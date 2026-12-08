@@ -8,14 +8,17 @@ import Foundation
 /// Torn API major version. v1 is frozen but not sunset: Torn's own OpenAPI document
 /// states that a v2 selection "will default to the API v1 version" where it has not been
 /// migrated, and every selection MacTorn relies on still returns its v1 shape. v2 is the
-/// actively developed surface. Reviewed against spec version 6.15.9 on 2026-11-11: every
-/// path below exists and none is deprecated.
+/// actively developed surface. Reviewed against spec version 6.23.1 and Torn's patch notes
+/// on 2026-12-08: every path below exists, none is deprecated, and no field MacTorn reads is
+/// marked for removal.
 ///
 /// Globally cached selections return one shared snapshot that no request can bypass.
 /// Since 2026-11-11 `market → itemmarket` is cached for an hour and `user → bounties` for
 /// five minutes (`cache_delay` / `bounties_delay` in the response say so); both are served
-/// a further cache window late. MacTorn reads no other globally cached selection, and
-/// nothing from `user → bazaar`, which became private the same day.
+/// a further cache window late. Since 2026-11-12 Torn's patch notes also give
+/// `user → properties` a one-hour global cache; it rides along in the fast poll at no extra
+/// request and its v1 response carries no cache fields, so its countdowns lag by up to that
+/// hour. MacTorn reads nothing from `user → bazaar`, which became private on 2026-11-11.
 enum TornAPIVersion: String, Equatable, Sendable {
     case v1
     case v2

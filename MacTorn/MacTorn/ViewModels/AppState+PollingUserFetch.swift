@@ -343,6 +343,9 @@ extension AppState {
                 let response = try await self.userSnapshotService.load(url)
                 receivedAt = self.time.now
                 guard response.statusCode == 200 else {
+                    if response.statusCode != 0, let error = tornAPIError(inNon200Body: response.data) {
+                        return .apiError(error, responseBytes: response.data.count)
+                    }
                     return .httpError(statusCode: response.statusCode, responseBytes: response.data.count)
                 }
                 return await self.userSnapshotService.parseSnapshot(

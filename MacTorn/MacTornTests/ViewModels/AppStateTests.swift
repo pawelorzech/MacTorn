@@ -300,6 +300,42 @@ final class AppStateTests: XCTestCase {
         XCTAssertFalse(appState.keyHalted, "polling must keep running")
     }
 
+    /// Cloudflare's challenge page is a 403 with an HTML body: still the edge, not the key.
+    func testHTTP403WithAnEdgeHTMLPageKeepsTheLastGoodSnapshot() async throws {
+        appState.apiKey = "valid_key"
+        try mockSession.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
+        appState.fetchData()
+        let loaded = await eventually { self.appState.player.data != nil }
+        XCTAssertTrue(loaded, "precondition: a good snapshot is on screen")
+
+        mockSession.setHTTPError(statusCode: 403)
+        mockSession.mockData = Data("<!DOCTYPE html><html><title>Just a moment...</title></html>".utf8)
+        appState.fetchData()
+        let reported = await eventually { self.appState.errorMsg == TornAPIError.httpStatusMessage(403) }
+
+        XCTAssertTrue(reported, "an edge page must be reported as a transient HTTP failure")
+        XCTAssertNotNil(appState.player.data, "an edge page must not wipe the last good snapshot")
+        XCTAssertFalse(appState.keyHalted)
+    }
+
+    /// Torn v2 with `X-Http-Status-Codes: true` (default from 2027-06-01) answers a rejected key
+    /// as HTTP 401 with the same envelope. It must halt exactly like the HTTP 200 form.
+    func testHTTP401WithATornEnvelopeHaltsLikeTheHTTP200Rejection() async throws {
+        let mock = MockNetworkSession()
+        let app = AppState(session: mock, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
+        defer { app.stopPolling() }
+        app.apiKey = "bad_key"
+        app.player.moneyData = MoneyData(cash: 42)
+        app.requester.testKeyInfo = TornKeyInfo.testFixture()
+        try mock.setTornAPIError(code: 2, message: "Incorrect key", statusCode: 401)
+        app.fetchData()
+
+        let halted = await eventually { app.keyHalted }
+        XCTAssertTrue(halted, "a 401 carrying code 2 must halt polling")
+        XCTAssertNil(app.player.moneyData, "revoked credentials must not leave stale account data visible")
+        XCTAssertEqual(app.errorMsg, "Incorrect key")
+    }
+
     // MARK: - Fetch Success Tests
 
     func testFetchData_success() async throws {

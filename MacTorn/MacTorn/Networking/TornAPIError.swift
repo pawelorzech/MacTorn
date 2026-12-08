@@ -184,9 +184,9 @@ enum TornAPIError: Error, Equatable, Sendable {
         }
     }
 
-    /// User-facing copy for a transport-level HTTP status. Torn reports key problems as
-    /// HTTP 200 with an error envelope, so any non-200 here is the edge or the backend
-    /// being unhappy, never a bad key; the status stays in the text for bug reports.
+    /// User-facing copy for a non-200 status whose body carries no Torn error envelope (one
+    /// with an envelope is classified as that Torn error instead), so it is the edge or the
+    /// backend being unhappy, never a bad key; the status stays in the text for bug reports.
     static func httpStatusMessage(_ status: Int) -> String {
         "Torn API is temporarily unavailable (HTTP \(status)) — retrying."
     }

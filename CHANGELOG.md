@@ -5,6 +5,30 @@ All notable changes to MacTorn will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] - 2026-12-08
+
+Ready for Torn's December API changes. What MacTorn reads from Torn, and how often, is unchanged.
+
+### Fixed
+- **Errors with real HTTP status codes.** Since 1 December Torn's API v2 can answer an error
+  with its real status (401, 403, 429…) instead of 200, and from 1 June 2027 that is the
+  default. MacTorn used to treat any such answer as a brief network hiccup, so a revoked key
+  would have been retried forever and a rate limit would not have paused requests. Torn's
+  error is now read whatever the status; a page from Torn's edge without one (Cloudflare's
+  403) is still a hiccup that keeps your last data on screen.
+
+### Changed
+- **Properties:** Torn's patch notes give property data a one-hour cache since 12 November,
+  so the empty Properties tab no longer promises a new property "after the next refresh".
+
+### Checked
+- Torn OpenAPI 6.23.1 and the patch notes up to 8 December: every endpoint MacTorn calls
+  exists and none is deprecated. MacTorn reads no deprecated field (`torn → items` vendor
+  prices, removed 1 January 2027; trade `timestamp`), not attacks `chain` (null from
+  1 January 2027), and sends neither `filters` nor `idFilter`, which `sortby` replaces.
+- The new rolling limit (100 requests per user per 60 s) is above MacTorn's own rolling cap
+  of 60 per minute.
+
 ## [2.0.1] - 2026-11-24
 
 Faster under the hood. Nothing you see, read from Torn or get notified about has changed.

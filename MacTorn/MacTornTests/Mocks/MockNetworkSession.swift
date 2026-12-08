@@ -81,8 +81,10 @@ final class MockNetworkSession: NetworkSession, @unchecked Sendable {
         mockError = nil
     }
 
-    /// Set up Torn API error response (v1 envelope: nested `error` object).
-    func setTornAPIError(code: Int, message: String) throws {
+    /// Set up Torn API error response (nested `error` object). `statusCode` other than 200
+    /// mimics v2 with `X-Http-Status-Codes: true` (Torn's default from 2027-06-01), which
+    /// keeps the same body: seen live as 401 + `{"error":{"code":2,"error":"Incorrect key"}}`.
+    func setTornAPIError(code: Int, message: String, statusCode: Int = 200) throws {
         let errorJSON: [String: Any] = [
             "error": [
                 "code": code,
@@ -92,7 +94,7 @@ final class MockNetworkSession: NetworkSession, @unchecked Sendable {
         mockData = try JSONSerialization.data(withJSONObject: errorJSON)
         mockResponse = HTTPURLResponse(
             url: URL(string: "https://api.torn.com")!,
-            statusCode: 200,
+            statusCode: statusCode,
             httpVersion: nil,
             headerFields: nil
         )

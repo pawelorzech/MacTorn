@@ -61,9 +61,10 @@ func tornRedactedURL(_ url: URL) -> String {
     return "\(scheme)://\(host)\(path)?[\(keys)]"
 }
 
-/// The classified Torn error in a response, or nil when the payload is not an error envelope.
-/// Torn reports errors as HTTP 200 in two shapes, so the envelope, not the status code, is the
-/// source of truth: v1 nests `{"error": {"code": Int, "error": String}}`, v2 puts `{"code": Int,
+/// The classified Torn error in an HTTP 200 response, or nil when the payload is not an error
+/// envelope (non-200 bodies go through `tornAPIError(inNon200Body:)`). Torn reports errors as
+/// HTTP 200 by default in two shapes, so the envelope, not the status code, is the source of
+/// truth: v1 nests `{"error": {"code": Int, "error": String}}`, v2 puts `{"code": Int,
 /// "error": String}` at the top level. Parsing only the v1 shape would swallow every v2 error.
 func tornAPIError(in json: [String: Any]) -> TornAPIError? {
     if let nested = json["error"] as? [String: Any] {
@@ -75,6 +76,22 @@ func tornAPIError(in json: [String: Any]) -> TornAPIError? {
         return TornAPIError.classify(code: code, message: message)
     }
     return nil
+}
+
+/// The Torn error in a response that did not come back as HTTP 200, or nil when it carries none.
+/// Since 2026-12-01 API v2 answers errors with their real status (401, 403, 404, 429, 5xx) when
+/// a request sends `X-Http-Status-Codes: true`, and Torn makes that the default on 2027-06-01;
+/// the body is the same envelope either way (seen live: 401 + `{"error":{"code":2,…}}`). Both
+/// an integer `code` and a string `error` are required, so an edge page (Cloudflare's 403/404
+/// HTML) or some proxy's JSON stays a transport failure and can never halt a good key.
+func tornAPIError(inNon200Body data: Data) -> TornAPIError? {
+    guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    let envelope = json["error"] as? [String: Any] ?? json
+    guard let number = envelope["code"] as? NSNumber,
+          CFGetTypeID(number) != CFBooleanGetTypeID(),
+          let code = envelope["code"] as? Int,
+          let message = envelope["error"] as? String else { return nil }
+    return TornAPIError.classify(code: code, message: message)
 }
 
 enum TornServiceResult<Value> {
@@ -95,6 +112,10 @@ extension TornAPIClient {
         let (data, response) = try await session.data(for: request(for: url))
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            // Torn's own error wins over the status; a body is never decoded as data here.
+            if response is HTTPURLResponse, let error = tornAPIError(inNon200Body: data) {
+                return .apiError(error, responseBytes: data.count)
+            }
             return .httpError(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0,
                               responseBytes: data.count)
         }

@@ -20,6 +20,67 @@ final class UserSnapshotServiceTests: XCTestCase {
         }
     }
 
+    /// Torn v2 with `X-Http-Status-Codes: true` (the default from 2027-06-01) keeps the error
+    /// envelope but changes the status. The envelope must still be classified, not booked as an
+    /// edge failure, and a body is never decoded as data.
+    func testNon200WithATornEnvelopeIsClassifiedAsTheTornError() async throws {
+        let url = URL(string: "https://api.torn.com/v2/key/info")!
+        let cases: [(status: Int, body: String, expected: TornErrorClass)] = [
+            (401, #"{"error":{"code":2,"error":"Incorrect key"}}"#, .permanentKey),    // literal live body
+            (429, #"{"error":{"code":5,"error":"Too many requests"}}"#, .rateLimit),
+            (404, #"{"code":33,"error":"No competition"}"#, .notAvailable),          // v2 top-level shape
+            (403, #"{"error":{"code":16,"error":"Access level of this key is not high enough"}}"#, .insufficientPermissions),
+        ]
+        for testCase in cases {
+            let mock = MockNetworkSession()
+            mock.setHTTPError(statusCode: testCase.status)
+            mock.mockData = Data(testCase.body.utf8)
+            let result = try await TornAPIClient.loadJSON(from: url, session: mock) { _, _ in
+                XCTFail("an error body must never be decoded as data")
+                return true
+            }
+            guard case .apiError(let error, let bytes) = result else {
+                return XCTFail("HTTP \(testCase.status) with an envelope must be a Torn error, got \(result)")
+            }
+            XCTAssertEqual(error.classification, testCase.expected, "HTTP \(testCase.status)")
+            XCTAssertEqual(bytes, testCase.body.utf8.count)
+        }
+    }
+
+    /// An edge page or a JSON body without an integer `code` is not Torn speaking: it stays a
+    /// transport failure, so it can never halt a good key.
+    func testNon200WithoutAnEnvelopeStaysAnHTTPError() async throws {
+        let url = URL(string: "https://api.torn.com/v2/user")!
+        let bodies = [
+            "<!DOCTYPE html><html><title>Just a moment...</title></html>",
+            #"{"error":"Forbidden"}"#,
+            #"{"error":{"error":"Incorrect key"}}"#,
+            #"{"code":"2","error":"Incorrect key"}"#,
+            #"{"code":2,"message":"Unauthorized"}"#,
+            #"{"code":2}"#,
+            #"{"error":{"code":2}}"#,
+            #"{"error":{}}"#,
+            #"{"code":true,"error":"x"}"#,
+            #"{"error":{"code":2,"error":42}}"#,
+            "",
+        ]
+        for body in bodies {
+            let mock = MockNetworkSession()
+            mock.setHTTPError(statusCode: 403)
+            mock.mockData = Data(body.utf8)
+            let result = try await TornAPIClient.loadJSON(from: url, session: mock) { _, _ in true }
+            guard case .httpError(403, _) = result else {
+                return XCTFail("\(body.prefix(30)) must stay an HTTP failure, got \(result)")
+            }
+        }
+        let nonHTTP = MockNetworkSession(
+            mockData: Data(#"{"error":{"code":2,"error":"Incorrect key"}}"#.utf8),
+            mockResponse: URLResponse(url: url, mimeType: nil, expectedContentLength: 0, textEncodingName: nil))
+        guard case .httpError(0, _) = try await TornAPIClient.loadJSON(from: url, session: nonHTTP, decode: { _, _ in true }) else {
+            return XCTFail("a non-HTTP response stays a boundary failure")
+        }
+    }
+
     @MainActor
     func testSharedTransportDecodesOutsideMainThread() async throws {
         let mock = MockNetworkSession(mockData: Data("{}".utf8))

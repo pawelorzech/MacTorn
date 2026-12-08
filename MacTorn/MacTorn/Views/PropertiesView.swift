@@ -30,7 +30,7 @@ struct PropertiesView: View {
                 BoardSection("Your properties") {
                     BoardEmptyState(
                         title: "No properties found",
-                        detail: "Properties you buy in Torn appear here after the next refresh."
+                        detail: "Torn updates property data about once an hour, so a property you just bought can take a while to show up here."
                     )
                 }
             }

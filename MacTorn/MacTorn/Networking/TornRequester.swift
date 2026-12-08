@@ -7,8 +7,9 @@ private let requesterLogger = Logger(subsystem: TornConstants.logSubsystem, cate
 /// Why a request that was sent produced no value.
 enum TornRequestFailure: Equatable, Sendable {
     case api(TornAPIError)
-    /// A transport-level status other than 200. Torn reports key problems as HTTP 200
-    /// with an error envelope, so this is the edge or the backend, never a bad key.
+    /// A status other than 200 whose body carries no Torn error envelope (an envelope is
+    /// classified as `.api` whatever the status), so this is the edge or the backend,
+    /// never a bad key.
     case http(Int)
     case malformed
     /// `nil` when the thrown error was not a `URLError`.
