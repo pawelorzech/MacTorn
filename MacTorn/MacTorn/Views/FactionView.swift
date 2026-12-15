@@ -4,6 +4,7 @@ import SwiftUI
 /// active war, what happened lately, and the armoury.
 struct FactionView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         BoardPage {
@@ -72,9 +73,10 @@ struct FactionView: View {
                     Spacer(minLength: Board.Space.s)
                     VStack(alignment: .trailing, spacing: 1) {
                         Text(TornFormatter.formatNumber(faction.respect))
-                            .font(.figure(24))
+                            .font(.figureRow)
                             .foregroundStyle(Board.ink)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                         Text("Respect")
                             .font(.boardDetail)
                             .foregroundStyle(Board.inkSecondary)
@@ -106,19 +108,32 @@ struct FactionView: View {
 
     private var armourySection: some View {
         BoardSection("Armoury quick use") {
-            HStack(spacing: 6) {
-                Button("Xanax") {
-                    openTorn(TornLink.page("factions.php?step=your#/tab=armoury&start=0&sub=donate"))
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(spacing: 6) {
+                        armouryButtons
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        armouryButtons
+                    }
                 }
-                .buttonStyle(.boardFill)
-                Button("Refill") { openTorn(TornLink.factionArmoury) }
-                    .buttonStyle(.boardFill)
-                Button("SED") { openTorn(TornLink.factionArmoury) }
-                    .buttonStyle(.boardFill)
             }
             .padding(.top, Board.Space.s)
         }
         .disabled(appState.factionData == nil)
+    }
+
+    @ViewBuilder
+    private var armouryButtons: some View {
+        Button("Xanax") {
+            openTorn(TornLink.page("factions.php?step=your#/tab=armoury&start=0&sub=donate"))
+        }
+        .buttonStyle(.boardFill)
+        Button("Refill") { openTorn(TornLink.factionArmoury) }
+            .buttonStyle(.boardFill)
+        Button("SED") { openTorn(TornLink.factionArmoury) }
+            .buttonStyle(.boardFill)
     }
 }
 
@@ -208,7 +223,8 @@ struct RankedWarView: View {
                         Text(lead >= 0 ? "Leading by \(TornFormatter.formatNumber(lead))" : "Behind by \(TornFormatter.formatNumber(-lead))")
                             .font(.boardCaption.weight(.medium))
                             .foregroundStyle(tone.ink)
-                            .lineLimit(1)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(verbatim: "\(mine.name) against \(opp.name)")
                         .font(.boardCaption)
@@ -232,7 +248,7 @@ struct RankedWarView: View {
                             Text(f.name)
                                 .font(.boardBody)
                                 .foregroundStyle(Board.ink)
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
                             Spacer()
                             Text(TornFormatter.formatNumber(f.score))
                                 .font(.figureValue)

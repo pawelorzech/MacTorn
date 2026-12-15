@@ -69,13 +69,13 @@ struct StocksView: View {
                             Text(metadata.name)
                                 .font(.boardCaption)
                                 .foregroundStyle(Board.inkSecondary)
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     } else {
                         Text("Stock details unavailable")
                             .font(.boardStrong)
                             .foregroundStyle(Board.ink)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(shares)
                         .font(.boardDetail)
@@ -86,6 +86,7 @@ struct StocksView: View {
                     .font(.figureValue)
                     .foregroundStyle(Board.ink)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
         }
         .accessibilityElement(children: .ignore)

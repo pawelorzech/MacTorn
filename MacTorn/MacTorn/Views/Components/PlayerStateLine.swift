@@ -32,7 +32,7 @@ struct PlayerStateLine: View {
                     .font(.boardCaption)
                     .foregroundStyle(Board.Tone.alert.ink)
                 Text(clock)
-                    .font(.figure(13))
+                    .font(.figureSmall)
                     .foregroundStyle(Board.Tone.alert.ink)
             }
             .transaction { $0.animation = nil }
@@ -48,7 +48,7 @@ struct PlayerStateLine: View {
             Text(text)
                 .font(.boardCaption)
                 .foregroundStyle(Board.inkSecondary)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
     }

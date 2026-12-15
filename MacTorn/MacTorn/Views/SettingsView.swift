@@ -59,6 +59,7 @@ private enum SettingsFocus: Hashable {
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(StoredPreference.appearanceMode) private var appearanceMode: AppearanceMode = .system
     @AppStorage(StoredPreference.reduceTransparency) private var reduceTransparencyOverride: Bool = false
     @AppStorage(StoredPreference.preferredBrowser) private var preferredBrowser: String = PreferredBrowser.system.rawValue
@@ -175,8 +176,9 @@ struct SettingsView: View {
     }
 
     private var sectionPicker: some View {
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4),
+        let columns = dynamicTypeSize.isAccessibilitySize ? 2 : 4
+        return LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns),
             spacing: 6
         ) {
             ForEach(SettingsSection.allCases) { section in
@@ -186,8 +188,11 @@ struct SettingsView: View {
                 } label: {
                     Text(section.compactTitle)
                         .font(.boardCaption.weight(isSelected ? .semibold : .regular))
-                        .lineLimit(1)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
                         .foregroundStyle(isSelected ? Board.onAccent : Board.inkSecondary)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 4)
                         .frame(maxWidth: .infinity, minHeight: 30)
                         .background(
                             isSelected ? Board.accent : Color.clear,
@@ -741,7 +746,7 @@ struct SettingsView: View {
                         .font(.boardDetail)
                         .foregroundStyle(Board.inkSecondary)
                     Text(TornEndpointRegistry.allSelections.joined(separator: ", "))
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.boardDetailMono)
                         .foregroundStyle(Board.ink)
                         .fixedSize(horizontal: false, vertical: true)
 

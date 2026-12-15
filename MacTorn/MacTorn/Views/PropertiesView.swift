@@ -55,7 +55,7 @@ struct PropertiesView: View {
                 .font(.boardCaption)
                 .foregroundStyle(Board.inkSecondary)
             Text(TornFormatter.formatMoney(NumericSafety.total(properties.map(\.marketprice))))
-                .font(.figure(34))
+                .figureDisplayFont()
                 .foregroundStyle(Board.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -78,12 +78,13 @@ struct PropertyCard: View {
                     Text(property.propertyType)
                         .font(.boardStrong)
                         .foregroundStyle(Board.ink)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: Board.Space.s)
                     Text(TornFormatter.formatMoney(property.marketprice))
                         .font(.figureValue)
                         .foregroundStyle(Board.ink)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
 
                 if !property.status.isEmpty {

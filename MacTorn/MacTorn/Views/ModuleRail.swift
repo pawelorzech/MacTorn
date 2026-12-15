@@ -6,6 +6,20 @@ import SwiftUI
 struct ModuleRail: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
+    @ScaledMetric(relativeTo: .body) private var scaledRailWidth: CGFloat = Board.railWidth
+    @ScaledMetric(relativeTo: .body) private var scaledButtonHeight: CGFloat = 32
+
+    private var railWidth: CGFloat {
+        min(max(scaledRailWidth, Board.railWidth), Board.maxRailWidth)
+    }
+
+    private var buttonWidth: CGFloat {
+        max(36, railWidth - 12)
+    }
+
+    private var buttonHeight: CGFloat {
+        min(max(scaledButtonHeight, 32), 44)
+    }
 
     var body: some View {
         VStack(spacing: 4) {
@@ -29,7 +43,7 @@ struct ModuleRail: View {
             settingsButton
         }
         .padding(.vertical, 10)
-        .frame(width: Board.railWidth)
+        .frame(width: railWidth)
         .frame(maxHeight: .infinity)
         .background(Board.rail)
         .overlay(alignment: .trailing) {
@@ -89,7 +103,7 @@ struct ModuleRail: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .frame(width: 36, height: 32)
+        .frame(width: buttonWidth, height: buttonHeight)
         .help("Commands and Quit")
         .accessibilityLabel("Commands")
         .accessibilityHint("Refresh, go to a module, open Settings or quit MacTorn")
@@ -111,12 +125,14 @@ struct ModuleRail: View {
 private struct RailGlyph: View {
     let systemImage: String
     let isSelected: Bool
+    @ScaledMetric(relativeTo: .body) private var scaledWidth: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var scaledHeight: CGFloat = 32
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+            .font(.boardBody.weight(isSelected ? .semibold : .regular))
             .foregroundStyle(isSelected ? Board.onAccent : Board.inkSecondary)
-            .frame(width: 36, height: 32)
+            .frame(width: min(max(scaledWidth, 36), 52), height: min(max(scaledHeight, 32), 44))
             .background(isSelected ? Board.accent : Color.clear, in: RoundedRectangle(cornerRadius: 8))
             .contentShape(RoundedRectangle(cornerRadius: 8))
     }

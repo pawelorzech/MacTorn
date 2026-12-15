@@ -4,6 +4,7 @@ import SwiftUI
 /// times, landing alerts and shop prices.
 struct TravelView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     // Deliberately separate from the legacy `privateIsland` preference: owning or
     // renting a PI does not prove that its Airstrip upgrade exists or that a pilot
     // is currently hired.
@@ -70,20 +71,36 @@ struct TravelView: View {
 
     private var alertsSection: some View {
         BoardSection("Alert me before landing") {
-            HStack(spacing: 6) {
-                ForEach(appState.travelNotificationSettings) { setting in
-                    ToggleChip(title: Self.shortName(setting), isOn: Binding(
-                        get: { setting.enabled },
-                        set: { newValue in
-                            var updated = setting
-                            updated.enabled = newValue
-                            appState.updateTravelNotificationSetting(updated)
-                        }
-                    ))
-                    .accessibilityLabel(setting.displayName)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    LazyVGrid(
+                        columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2),
+                        spacing: 6
+                    ) {
+                        alertChips
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        alertChips
+                    }
                 }
             }
             .padding(.top, Board.Space.s)
+        }
+    }
+
+    @ViewBuilder
+    private var alertChips: some View {
+        ForEach(appState.travelNotificationSettings) { setting in
+            ToggleChip(title: Self.shortName(setting), isOn: Binding(
+                get: { setting.enabled },
+                set: { newValue in
+                    var updated = setting
+                    updated.enabled = newValue
+                    appState.updateTravelNotificationSetting(updated)
+                }
+            ))
+            .accessibilityLabel(setting.displayName)
         }
     }
 
@@ -158,8 +175,9 @@ private struct PlaceLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(place)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.boardHeadline)
                 .foregroundStyle(Board.ink)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 StateDot(tone: tone)
                 Text(note)
@@ -175,6 +193,7 @@ private struct PlaceLine: View {
 /// Observes `travelSecondsRemaining`, which AppState ticks against Torn's clock.
 struct FlightBoard: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// `destination` is optional because `Travel.isTraveling` only requires a positive
     /// `time_left`: Torn can report an in-progress flight before the destination is set.
     let travel: Travel
@@ -188,23 +207,17 @@ struct FlightBoard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .lastTextBaseline, spacing: Board.Space.m) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Flying to")
-                        .font(.boardCaption)
-                        .foregroundStyle(Board.inkSecondary)
-                    Text(travel.destination ?? "Destination pending")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(Board.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: Board.Space.xs) {
+                    flightDestination
+                    flightCountdown
                 }
-                Spacer(minLength: Board.Space.s)
-                Text(TornFormatter.clock(secondsRemaining, zeroText: "Landed"))
-                    .font(.figureHero)
-                    .foregroundStyle(Board.Tone.counting.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+            } else {
+                HStack(alignment: .lastTextBaseline, spacing: Board.Space.m) {
+                    flightDestination
+                    Spacer(minLength: Board.Space.s)
+                    flightCountdown
+                }
             }
 
             ProgressLine(progress: progress, color: Board.Tone.counting.fill, height: 4)
@@ -227,6 +240,27 @@ struct FlightBoard: View {
             .foregroundStyle(Board.inkSecondary)
         }
         .transaction { $0.animation = nil }
+    }
+
+    private var flightDestination: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Flying to")
+                .font(.boardCaption)
+                .foregroundStyle(Board.inkSecondary)
+            Text(travel.destination ?? "Destination pending")
+                .font(.boardHeadline)
+                .foregroundStyle(Board.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var flightCountdown: some View {
+        Text(TornFormatter.clock(secondsRemaining, zeroText: "Landed"))
+            .figureHeroFont()
+            .foregroundStyle(Board.Tone.counting.ink)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .layoutPriority(1)
     }
 
     private static func time(_ unix: Int) -> String {

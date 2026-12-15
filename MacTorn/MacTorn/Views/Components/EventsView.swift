@@ -24,7 +24,7 @@ struct EventsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: Board.Space.s)
                             Text(ago)
-                                .font(.figure(13, weight: .regular))
+                                .font(.figureDetail)
                                 .foregroundStyle(Board.inkSecondary)
                         }
                     }

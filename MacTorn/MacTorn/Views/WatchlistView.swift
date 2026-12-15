@@ -197,7 +197,7 @@ struct WatchlistView: View {
                     Text(name)
                         .font(.boardBody)
                         .foregroundStyle(Board.ink)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: Board.Space.s)
                     Text("#\(id)")
                         .font(.boardDetail)
@@ -401,10 +401,11 @@ struct WatchlistPriceRow: View {
                 .frame(height: 26)
         } else if item.lastUpdated != nil {
             Text(formatPrice(item.lowestPrice))
-                .font(.figure(22))
+                .font(.figureRow)
                 .foregroundStyle(thresholdMet ? Board.Tone.ready.ink : Board.ink)
                 .lineLimit(1)
-                .fixedSize()
+                .minimumScaleFactor(0.75)
+                .layoutPriority(1)
         }
     }
 

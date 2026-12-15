@@ -6,6 +6,11 @@ struct ContentView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
     @State private var showSentryOptIn = false
+    @ScaledMetric(relativeTo: .body) private var scaledPanelWidth: CGFloat = Board.panelWidth
+
+    private var panelWidth: CGFloat {
+        min(max(scaledPanelWidth, Board.panelWidth), Board.maxPanelWidth)
+    }
 
     /// The very first fetch, before any data has ever arrived. Only during this window
     /// is the module content made inert; every later refresh keeps the UI live because
@@ -46,8 +51,9 @@ struct ContentView: View {
                     .accessibilityAddTraits(.isModal)
             }
         }
-        .frame(width: Board.panelWidth)
+        .frame(width: panelWidth)
         .frame(maxHeight: .infinity, alignment: .top)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .background(Board.surface)
         .tint(Board.accent)
         .environment(\.openMacTornSettings, OpenMacTornSettingsAction {
@@ -108,7 +114,7 @@ struct ContentView: View {
                 Text(headerTitle)
                     .font(.boardTitle)
                     .foregroundStyle(Board.ink)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 if currentTab == .status {
                     PlayerStateLine()

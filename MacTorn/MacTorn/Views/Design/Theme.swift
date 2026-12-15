@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import SwiftUI
 
 // MacTorn's visual language: "the dispatch board".
@@ -15,10 +16,13 @@ import SwiftUI
 enum Board {
     // MARK: Layout
 
-    /// The panel is one fixed width in the menu bar and in the window a widget opens.
+    /// Base panel dimensions at default macOS text size. Scaled with `@ScaledMetric`
+    /// in `ContentView` and `ModuleRail`, capped at `maxPanelWidth` / `maxRailWidth`.
     static let panelWidth: CGFloat = 360
+    static let maxPanelWidth: CGFloat = 480
     static let panelHeight: CGFloat = 640
     static let railWidth: CGFloat = 48
+    static let maxRailWidth: CGFloat = 64
     /// Horizontal inset of module content.
     static let gutter: CGFloat = 16
 
@@ -124,29 +128,68 @@ enum Board {
 // MARK: - Type
 
 extension Font {
-    /// Screen and player names.
-    static let boardTitle = Font.system(size: 16, weight: .semibold)
-    /// Section headings above a strong rule.
-    static let boardSection = Font.system(size: 12, weight: .semibold)
-    static let boardBody = Font.system(size: 13)
-    /// Row titles.
-    static let boardStrong = Font.system(size: 13, weight: .medium)
-    static let boardCaption = Font.system(size: 12)
-    /// Secondary lines under a row title; the smallest text in the app.
-    static let boardDetail = Font.system(size: 11)
+    /// Prominent destination or place headings (17pt semibold at default macOS size).
+    static let boardHeadline = Font.title2.weight(.semibold)
+    /// Screen and player names (15pt semibold at default macOS size).
+    static let boardTitle = Font.title3.weight(.semibold)
+    /// Section headings above a strong rule (12pt semibold at default macOS size).
+    static let boardSection = Font.callout.weight(.semibold)
+    /// Standard body copy (13pt at default macOS size).
+    static let boardBody = Font.body
+    /// Row titles and standard icon glyphs (13pt medium at default macOS size).
+    static let boardStrong = Font.body.weight(.medium)
+    /// Captions and control labels (12pt at default macOS size).
+    static let boardCaption = Font.callout
+    /// Secondary lines under a row title; the smallest prose text in the app (11pt at default).
+    static let boardDetail = Font.subheadline
+    /// Monospaced secondary detail text (e.g. API selection lists in Settings).
+    static let boardDetailMono = Font.system(.subheadline, design: .monospaced)
+    /// Large inline status icons (e.g. attack result glyphs).
+    static let boardIconLarge = Font.title3.weight(.medium)
+    /// Compact inline icon glyphs (e.g. module freshness refresh arrow).
+    static let boardMicroIcon = Font.caption2.weight(.semibold)
 
     /// Numerals: condensed SF with fixed-width digits, so a ticking countdown never shifts.
     /// The one place the app is typographically loud.
-    static func figure(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        Font.system(size: size, weight: weight).width(.condensed).monospacedDigit()
+    /// The countdown in a "Next up" row, respect totals, and prominent prices.
+    static let figureRow = Font.title.weight(.semibold).width(.condensed).monospacedDigit()
+    /// Values beside a label: meter readings, prices, counts.
+    static let figureValue = Font.title3.weight(.semibold).width(.condensed).monospacedDigit()
+    /// Secondary half of a meter reading (" / 150").
+    static let figureValueRegular = Font.title3.weight(.regular).width(.condensed).monospacedDigit()
+    /// Compact inline numerals: confinement timers and attack timestamps.
+    static let figureSmall = Font.body.weight(.medium).width(.condensed).monospacedDigit()
+    /// Quiet inline timestamps beside event lines.
+    static let figureDetail = Font.body.weight(.regular).width(.condensed).monospacedDigit()
+}
+
+/// Scales oversized display figures (34pt totals and 52pt hero timers) with Dynamic Type
+/// while keeping condensed SF and fixed-width digits.
+private struct ScaledFigureFontModifier: ViewModifier {
+    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat
+    private let weight: NSFont.Weight
+
+    init(baseSize: CGFloat, weight: NSFont.Weight = .semibold) {
+        _size = ScaledMetric(wrappedValue: baseSize, relativeTo: .largeTitle)
+        self.weight = weight
     }
 
-    /// The countdown in a "Next up" row.
-    static let figureRow = Font.figure(24)
-    /// Values beside a label: meter readings, prices, counts.
-    static let figureValue = Font.figure(16)
-    /// A screen's single headline number: a flight countdown, a total.
-    static let figureHero = Font.figure(52)
+    func body(content: Content) -> some View {
+        let nsFont = NSFont.systemFont(ofSize: size, weight: weight, width: .condensed)
+        content.font(Font(nsFont as CTFont).monospacedDigit())
+    }
+}
+
+extension View {
+    /// Section total figures such as tracked money and property market value (34pt at default).
+    func figureDisplayFont() -> some View {
+        modifier(ScaledFigureFontModifier(baseSize: 34))
+    }
+
+    /// A screen's single headline number: a flight countdown or battle stats total (52pt at default).
+    func figureHeroFont() -> some View {
+        modifier(ScaledFigureFontModifier(baseSize: 52))
+    }
 }
 
 // MARK: - Colour plumbing

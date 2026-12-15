@@ -39,11 +39,19 @@ struct AttacksView: View {
                             .font(.boardStrong)
                             .foregroundStyle(Board.inkSecondary)
                         Spacer(minLength: Board.Space.s)
-                        Text(total)
-                            .font(stats.total == nil ? .boardBody : .figureHero)
-                            .foregroundStyle(Board.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
+                        if stats.total == nil {
+                            Text(total)
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                        } else {
+                            Text(total)
+                                .figureHeroFont()
+                                .foregroundStyle(Board.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                        }
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -130,26 +138,26 @@ private struct AttackRow: View {
             BoardRow {
                 HStack(alignment: .center, spacing: Board.Space.m) {
                     Image(systemName: attack.resultIcon(forUserId: userId))
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.boardIconLarge)
                         .foregroundStyle(tone.ink)
-                        .frame(width: 20)
+                        .frame(minWidth: 20)
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 1) {
                         Text(opponentName)
                             .font(.boardStrong)
                             .foregroundStyle(Board.ink)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text("\(result), \(userWasAttacker ? "you attacked" : "attacked you")")
                             .font(.boardDetail)
                             .foregroundStyle(tone.ink)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     Spacer(minLength: Board.Space.s)
 
                     Text(timeAgo)
-                        .font(.figure(14, weight: .medium))
+                        .font(.figureSmall)
                         .foregroundStyle(Board.inkSecondary)
                         .lineLimit(1)
                 }

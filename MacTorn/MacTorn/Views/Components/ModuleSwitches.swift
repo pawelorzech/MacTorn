@@ -41,7 +41,7 @@ struct ModuleFreshness: View {
                         Text("not checked yet")
                     }
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.boardMicroIcon)
                         .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())

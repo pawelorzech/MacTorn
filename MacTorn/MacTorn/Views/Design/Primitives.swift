@@ -153,12 +153,12 @@ struct CountdownRow: View {
                     Text(title)
                         .font(.boardStrong)
                         .foregroundStyle(Board.ink)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let detail {
                         Text(detail)
                             .font(.boardDetail)
                             .foregroundStyle(Board.inkSecondary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: Board.Space.s)
@@ -166,7 +166,8 @@ struct CountdownRow: View {
                     .font(.figureRow)
                     .foregroundStyle(valueColor)
                     .lineLimit(1)
-                    .fixedSize()
+                    .minimumScaleFactor(0.7)
+                    .layoutPriority(1)
             }
             .padding(.leading, 13)
             .padding(.vertical, 8)
@@ -231,21 +232,38 @@ struct MeterReading: Identifiable {
 /// land on every cell, which made three elements per bar.)
 struct MeterGrid: View {
     let meters: [MeterReading]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             ForEach(meters) { meter in
-                HStack(spacing: 10) {
-                    // Every row lays out all the names and readings invisibly, so each
-                    // column is as wide as its widest entry in any row.
-                    ZStack(alignment: .leading) {
-                        ForEach(meters) { name($0).hidden() }
-                        name(meter)
-                    }
-                    ProgressLine(progress: meter.progress, color: meter.color)
-                    ZStack(alignment: .trailing) {
-                        ForEach(meters) { reading($0).hidden() }
-                        reading(meter)
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                                Text(meter.name)
+                                    .font(.boardBody)
+                                    .foregroundStyle(Board.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: Board.Space.s)
+                                reading(meter)
+                            }
+                            ProgressLine(progress: meter.progress, color: meter.color)
+                        }
+                    } else {
+                        HStack(spacing: 10) {
+                            // Every row lays out all the names and readings invisibly, so each
+                            // column is as wide as its widest entry in any row.
+                            ZStack(alignment: .leading) {
+                                ForEach(meters) { name($0).hidden() }
+                                name(meter)
+                            }
+                            ProgressLine(progress: meter.progress, color: meter.color)
+                            ZStack(alignment: .trailing) {
+                                ForEach(meters) { reading($0).hidden() }
+                                reading(meter)
+                            }
+                        }
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -265,10 +283,11 @@ struct MeterGrid: View {
 
     private func reading(_ meter: MeterReading) -> some View {
         (Text(TornFormatter.formatNumber(meter.current)).font(.figureValue).foregroundStyle(Board.ink)
-         + Text(" / \(TornFormatter.formatNumber(meter.maximum))").font(.figure(16, weight: .regular))
+         + Text(" / \(TornFormatter.formatNumber(meter.maximum))").font(.figureValueRegular)
             .foregroundStyle(Board.inkSecondary))
             .lineLimit(1)
-            .fixedSize()
+            .minimumScaleFactor(0.75)
+            .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
     }
 }
 
@@ -293,7 +312,7 @@ struct CountLabel: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(TornFormatter.formatNumber(count))
-                .font(.figure(20))
+                .font(.figureRow)
                 .foregroundStyle(Board.ink)
             Text(count == 1 ? noun : "\(noun)s")
                 .font(.boardCaption)

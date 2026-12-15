@@ -240,8 +240,9 @@ struct ForumThreadRow: View {
                 Text(thread.title)
                     .font(.boardStrong)
                     .foregroundStyle(Board.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .contentShape(Rectangle())
         }
@@ -268,7 +269,7 @@ struct ForumThreadRow: View {
                 }
             }
             .font(.boardDetail)
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
             .help(error)
         } else if let checked = thread.lastChecked {
             HStack(spacing: 4) {

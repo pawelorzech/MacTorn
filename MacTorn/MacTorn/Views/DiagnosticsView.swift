@@ -6,9 +6,14 @@ import AppKit
 struct DiagnosticsView: View {
     let appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .body) private var scaledPanelWidth: CGFloat = Board.panelWidth
 
     @State private var report: DiagnosticsReport?
     @State private var copied = false
+
+    private var panelWidth: CGFloat {
+        min(max(scaledPanelWidth, Board.panelWidth), Board.maxPanelWidth)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -113,7 +118,8 @@ struct DiagnosticsView: View {
                     .task { await load() }
             }
         }
-        .frame(width: Board.panelWidth, height: 560)
+        .frame(width: panelWidth, height: 560)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .background(Board.surface)
     }
 

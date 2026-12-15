@@ -110,6 +110,9 @@ struct CompetitionPanel: View {
 /// says what they are after — an item name, a country, or both.
 struct ShopPricesPanel: View {
     @Environment(AppState.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var buyColumnWidth: CGFloat = 62
+    @ScaledMetric(relativeTo: .body) private var marketColumnWidth: CGFloat = 70
     @State private var country = ShopPricesPanel.anyCountry
     @State private var search = ""
 
@@ -192,18 +195,20 @@ struct ShopPricesPanel: View {
             uniquingKeysWith: { first, _ in first }
         )
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Text("Item")
-                Spacer(minLength: 0)
-                Text("Buy").frame(width: 62, alignment: .trailing)
-                Text("Market").frame(width: 70, alignment: .trailing)
-            }
-            .font(.boardDetail)
-            .foregroundStyle(Board.inkSecondary)
-            .padding(.bottom, 4)
-            .accessibilityHidden(true)
+            if !dynamicTypeSize.isAccessibilitySize {
+                HStack(spacing: 10) {
+                    Text("Item")
+                    Spacer(minLength: 0)
+                    Text("Buy").frame(width: buyColumnWidth, alignment: .trailing)
+                    Text("Market").frame(width: marketColumnWidth, alignment: .trailing)
+                }
+                .font(.boardDetail)
+                .foregroundStyle(Board.inkSecondary)
+                .padding(.bottom, 4)
+                .accessibilityHidden(true)
 
-            Board.hairline.frame(height: 1)
+                Board.hairline.frame(height: 1)
+            }
 
             ForEach(matches.prefix(Self.rowCap)) { item in
                 row(item, watchedPrice: watchedPrices[item.id])
@@ -242,26 +247,66 @@ struct ShopPricesPanel: View {
         let more = offers.count - 1
 
         return BoardRow(verticalPadding: 7) {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 1) {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(item.name)
                         .font(.boardStrong)
                         .foregroundStyle(Board.ink)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("\(shown.shop), \(shown.country)" + (more > 0 ? " +\(more) more" : ""))
                         .font(.boardDetail)
                         .foregroundStyle(Board.inkSecondary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.m) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("Buy")
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                            Text(buy.map { "$\(TornFormatter.formatNumber($0))" } ?? "—")
+                                .font(.figureValue)
+                                .foregroundStyle(buy == nil ? Board.inkSecondary : Board.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        Spacer(minLength: Board.Space.s)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("Market")
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                            Text("$\(TornFormatter.formatNumber(market))")
+                                .font(.figureValue)
+                                .foregroundStyle(buy.map { market > $0 } == true ? Board.Tone.ready.ink : Board.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                    }
                 }
-                Spacer(minLength: 0)
-                Text(buy.map { "$\(TornFormatter.formatNumber($0))" } ?? "—")
-                    .font(.figureValue)
-                    .foregroundStyle(buy == nil ? Board.inkSecondary : Board.ink)
-                    .frame(width: 62, alignment: .trailing)
-                Text("$\(TornFormatter.formatNumber(market))")
-                    .font(.figureValue)
-                    .foregroundStyle(buy.map { market > $0 } == true ? Board.Tone.ready.ink : Board.ink)
-                    .frame(width: 70, alignment: .trailing)
+            } else {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.name)
+                            .font(.boardStrong)
+                            .foregroundStyle(Board.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("\(shown.shop), \(shown.country)" + (more > 0 ? " +\(more) more" : ""))
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Text(buy.map { "$\(TornFormatter.formatNumber($0))" } ?? "—")
+                        .font(.figureValue)
+                        .foregroundStyle(buy == nil ? Board.inkSecondary : Board.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(width: buyColumnWidth, alignment: .trailing)
+                    Text("$\(TornFormatter.formatNumber(market))")
+                        .font(.figureValue)
+                        .foregroundStyle(buy.map { market > $0 } == true ? Board.Tone.ready.ink : Board.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(width: marketColumnWidth, alignment: .trailing)
+                }
             }
         }
         .accessibilityElement(children: .ignore)
@@ -360,7 +405,7 @@ struct StockBonusPanel: View {
                                 Text(reference?.name ?? "Stock \(stock.id)")
                                     .font(.boardStrong)
                                     .foregroundStyle(Board.ink)
-                                    .lineLimit(1)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: Board.Space.s)
                                 bonusState(stock, reference: reference)
                             }

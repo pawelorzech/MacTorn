@@ -27,7 +27,8 @@ struct BoardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let label = configuration.label
             .font(.boardCaption.weight(.medium))
-            .lineLimit(1)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
 
         Group {
             switch kind {
@@ -37,6 +38,7 @@ struct BoardButtonStyle: ButtonStyle {
                 label
                     .foregroundStyle(foreground)
                     .padding(.horizontal, fillsWidth ? 6 : 10)
+                    .padding(.vertical, 4)
                     .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 30)
                     .background(background, in: RoundedRectangle(cornerRadius: Board.Radius.control))
                     .overlay {
@@ -94,10 +96,21 @@ struct TornLinks: View {
 
     let links: [Link]
     var columns = 3
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var effectiveColumns: Int {
+        if dynamicTypeSize.isAccessibilitySize {
+            return 1
+        }
+        if dynamicTypeSize >= .xxLarge {
+            return min(columns, 2)
+        }
+        return columns
+    }
 
     var body: some View {
         LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns),
+            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: effectiveColumns),
             spacing: 6
         ) {
             ForEach(links) { link in
@@ -119,9 +132,9 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .medium))
+                .font(.boardStrong)
                 .foregroundStyle(tone.ink)
-                .frame(width: 28, height: 28)
+                .frame(minWidth: 28, minHeight: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -143,8 +156,11 @@ struct ToggleChip: View {
         } label: {
             Text(title)
                 .font(.boardCaption.weight(isOn ? .semibold : .regular))
-                .lineLimit(1)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
                 .foregroundStyle(isOn ? Board.onAccent : Board.inkSecondary)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, minHeight: 30)
                 .background(isOn ? Board.accent : Color.clear, in: RoundedRectangle(cornerRadius: Board.Radius.control))
                 .overlay {

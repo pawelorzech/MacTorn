@@ -58,7 +58,7 @@ struct MoneyView: View {
                 .font(.boardCaption)
                 .foregroundStyle(Board.inkSecondary)
             Text(amount)
-                .font(.figure(34))
+                .figureDisplayFont()
                 .foregroundStyle(Board.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
@@ -134,6 +134,7 @@ private struct MoneyLine: View {
                     .font(.figureValue)
                     .foregroundStyle(Board.ink)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
         }
         .accessibilityElement(children: .ignore)
