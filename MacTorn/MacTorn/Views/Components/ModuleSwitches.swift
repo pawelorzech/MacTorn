@@ -24,7 +24,7 @@ struct ModuleFreshness: View {
     let feature: CompanionStore.Feature
 
     private var canRefresh: Bool {
-        !app.companion.isRefreshing && !app.keyHalted && app.connectivity.isConnected
+        !app.companion.isRefreshing(feature) && !app.keyHalted && app.connectivity.isConnected
     }
 
     var body: some View {
