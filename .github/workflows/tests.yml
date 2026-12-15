@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # macos-15 currently ships Xcode 16.4 at this exact path. Using DEVELOPER_DIR
 # avoids the mutable "latest-stable" selector and does not change runner-global state.
@@ -33,6 +33,14 @@ jobs:
           xcodebuild -version
           test "$(xcodebuild -version | head -1)" = "Xcode 16.4"
 
+      - name: Cache SwiftPM packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData/SourcePackages
+          key: ${{ runner.os }}-xcode-16.4-spm-${{ hashFiles('MacTorn/MacTorn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-16.4-spm-
+
       - name: Run unit tests with coverage
         run: |
           set -o pipefail
@@ -45,6 +53,7 @@ jobs:
             -parallel-testing-enabled NO \
             -resultBundlePath TestResults/UnitTests.xcresult \
             -derivedDataPath DerivedData/UnitTests \
+            -clonedSourcePackagesDirPath DerivedData/SourcePackages \
             -enableCodeCoverage YES \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
@@ -83,6 +92,14 @@ jobs:
           xcodebuild -version
           test "$(xcodebuild -version | head -1)" = "Xcode 16.4"
 
+      - name: Cache SwiftPM packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData/SourcePackages
+          key: ${{ runner.os }}-xcode-16.4-spm-${{ hashFiles('MacTorn/MacTorn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-16.4-spm-
+
       - name: Run hermetic fixture UI suite
         run: |
           set -o pipefail
@@ -95,6 +112,7 @@ jobs:
             -parallel-testing-enabled NO \
             -resultBundlePath TestResults/UITests.xcresult \
             -derivedDataPath DerivedData/UITests \
+            -clonedSourcePackagesDirPath DerivedData/SourcePackages \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
             | tee TestResults/ui-tests.log
@@ -122,6 +140,14 @@ jobs:
           xcodebuild -version
           test "$(xcodebuild -version | head -1)" = "Xcode 16.4"
 
+      - name: Cache SwiftPM packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData/SourcePackages
+          key: ${{ runner.os }}-xcode-16.4-spm-${{ hashFiles('MacTorn/MacTorn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-16.4-spm-
+
       - name: Validate app icon assets
         run: bash scripts/validate-app-icon.sh
 
@@ -136,6 +162,7 @@ jobs:
             -destination 'platform=macOS' \
             -resultBundlePath TestResults/Analyze.xcresult \
             -derivedDataPath DerivedData/Analyze \
+            -clonedSourcePackagesDirPath DerivedData/SourcePackages \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
             | tee TestResults/analyze.log
@@ -150,6 +177,7 @@ jobs:
             -destination 'generic/platform=macOS' \
             -resultBundlePath TestResults/Release.xcresult \
             -derivedDataPath DerivedData/Release \
+            -clonedSourcePackagesDirPath DerivedData/SourcePackages \
             ARCHS="arm64 x86_64" \
             ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_STYLE=Manual \

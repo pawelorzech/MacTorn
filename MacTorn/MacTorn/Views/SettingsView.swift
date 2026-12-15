@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
@@ -70,6 +71,7 @@ struct SettingsView: View {
     @State private var showCredits = false
     @State private var showDiagnostics = false
     @State private var availableBrowsers: [PreferredBrowser] = PreferredBrowser.availableBrowsers()
+    @State private var notificationAuthStatus: String?
     @FocusState private var settingsFocus: SettingsFocus?
 
     private let onDismiss: () -> Void
@@ -333,7 +335,7 @@ struct SettingsView: View {
                 // Button + BrowserManager rather than `Link`, so the Preferred Browser setting
                 // is honoured.
                 Button("Get API Key from Torn") {
-                    BrowserManager.shared.open(TornLink.apiKeyPreferences)
+                    BrowserManager.shared.open(TornLink.createAPIKey())
                 }
                 .buttonStyle(.boardInline)
             }
@@ -418,7 +420,180 @@ struct SettingsView: View {
     // MARK: - Notifications, modules, privacy
 
     private var notificationsSection: some View {
-        nextActionConfigSection
+        VStack(alignment: .leading, spacing: 0) {
+            notificationPermissionBanner
+
+            SwitchRow(
+                title: "Enable alerts",
+                detail: "Pause all MacTorn notifications without losing your settings below.",
+                isOn: alertPreferenceBinding(\.masterEnabled)
+            )
+            .uiTestID("uitest.alerts.master")
+
+            VStack(alignment: .leading, spacing: 0) {
+                alertSoundRow
+
+                alertGroupHeading("Bars")
+                ForEach(appState.notificationRules) { rule in
+                    barRuleRow(rule)
+                }
+
+                alertGroupHeading("Cooldowns & status")
+                SwitchRow(title: "Drug ready", isOn: alertPreferenceBinding(\.drugReadyEnabled))
+                SwitchRow(title: "Medical ready", isOn: alertPreferenceBinding(\.medicalReadyEnabled))
+                SwitchRow(title: "Booster ready", isOn: alertPreferenceBinding(\.boosterReadyEnabled))
+                SwitchRow(
+                    title: "Released",
+                    detail: "When hospital or jail ends.",
+                    isOn: alertPreferenceBinding(\.releasedEnabled)
+                )
+                SwitchRow(
+                    title: "Landed",
+                    detail: "When a flight arrives.",
+                    isOn: alertPreferenceBinding(\.landedEnabled)
+                )
+                SwitchRow(
+                    title: "Chain expiring",
+                    detail: "When faction chain timeout drops below 60 seconds.",
+                    isOn: alertPreferenceBinding(\.chainExpiringEnabled)
+                )
+                SwitchRow(title: "OC ready", isOn: alertPreferenceBinding(\.ocReadyEnabled))
+                SwitchRow(title: "Virus ready", isOn: alertPreferenceBinding(\.virusReadyEnabled))
+                SwitchRow(title: "Bounty on you", isOn: alertPreferenceBinding(\.bountyOnMeEnabled))
+
+                SettingChoiceRow(
+                    title: "Before landing",
+                    detail: "Scheduled reminders while flying."
+                ) {
+                    HStack(spacing: 6) {
+                        ForEach(appState.travelNotificationSettings) { setting in
+                            ToggleChip(title: setting.shortDisplayName, isOn: Binding(
+                                get: { setting.enabled },
+                                set: { newValue in
+                                    var updated = setting
+                                    updated.enabled = newValue
+                                    appState.updateTravelNotificationSetting(updated)
+                                }
+                            ))
+                            .accessibilityLabel(setting.displayName)
+                        }
+                    }
+                }
+            }
+            .disabled(!appState.alertPreferences.masterEnabled)
+            .opacity(appState.alertPreferences.masterEnabled ? 1 : 0.55)
+
+            alertGroupHeading("Display")
+            nextActionConfigSection
+        }
+        .task {
+            await refreshNotificationAuthStatus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await refreshNotificationAuthStatus() }
+        }
+    }
+
+    @ViewBuilder
+    private var notificationPermissionBanner: some View {
+        switch notificationAuthStatus {
+        case "not requested":
+            BoardNotice(
+                tone: .counting,
+                message: "Notifications not enabled"
+            ) {
+                Button("Enable Notifications") {
+                    Task {
+                        await appState.notifier.requestPermission()
+                        await refreshNotificationAuthStatus()
+                    }
+                }
+                .buttonStyle(.board(.counting, fillsWidth: false))
+            }
+            .padding(.top, Board.Space.m)
+            .padding(.bottom, Board.Space.s)
+            .uiTestID("uitest.alerts.permissionBanner")
+        case "denied":
+            BoardNotice(
+                tone: .alert,
+                message: "macOS notifications are off"
+            ) {
+                Button("Open System Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.board(.alert, fillsWidth: false))
+            }
+            .padding(.top, Board.Space.m)
+            .padding(.bottom, Board.Space.s)
+            .uiTestID("uitest.alerts.permissionBanner")
+        default:
+            EmptyView()
+        }
+    }
+
+    private var alertSoundRow: some View {
+        BoardRow {
+            HStack(spacing: Board.Space.s) {
+                Text("Alert sound")
+                    .font(.boardBody)
+                    .foregroundStyle(Board.ink)
+                Spacer(minLength: Board.Space.s)
+                Picker("Alert sound", selection: alertSoundBinding) {
+                    ForEach(NotificationSound.allCases, id: \.self) { sound in
+                        Text(sound.displayName).tag(sound)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityLabel("Alert sound")
+
+                IconButton(systemImage: "speaker.wave.2", label: "Preview alert sound") {
+                    appState.notifier.play(appState.alertPreferences.sound)
+                }
+                .disabled(appState.alertPreferences.sound == .none)
+            }
+        }
+    }
+
+    private func alertGroupHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.boardCaption.weight(.semibold))
+            .foregroundStyle(Board.inkSecondary)
+            .padding(.top, Board.Space.m)
+            .padding(.bottom, Board.Space.xs)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func barRuleRow(_ rule: NotificationRule) -> some View {
+        BoardRow {
+            HStack(spacing: Board.Space.s) {
+                Text(rule.displayTitle)
+                    .font(.boardBody)
+                    .foregroundStyle(Board.ink)
+                    .lineLimit(1)
+
+                Spacer(minLength: Board.Space.xs)
+
+                Text("\(rule.isFallingThreshold ? "≤" : "≥") \(rule.threshold)%")
+                    .font(.figureValue)
+                    .foregroundStyle(Board.inkSecondary)
+
+                Stepper("", value: ruleThresholdBinding(for: rule), in: 1...100)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityLabel("\(rule.displayTitle) threshold")
+                    .accessibilityValue("\(rule.threshold) percent")
+
+                Toggle("", isOn: ruleEnabledBinding(for: rule))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .accessibilityLabel("\(rule.displayTitle) alert")
+            }
+        }
     }
 
     private var modulesSection: some View {
@@ -618,6 +793,46 @@ struct SettingsView: View {
         )
     }
 
+    private func alertPreferenceBinding(_ keyPath: WritableKeyPath<AlertPreferences, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { appState.alertPreferences[keyPath: keyPath] },
+            set: { newValue in
+                appState.alertPreferences[keyPath: keyPath] = newValue
+            }
+        )
+    }
+
+    private var alertSoundBinding: Binding<NotificationSound> {
+        Binding(
+            get: { appState.alertPreferences.sound },
+            set: { newValue in
+                appState.alertPreferences.sound = newValue
+            }
+        )
+    }
+
+    private func ruleEnabledBinding(for rule: NotificationRule) -> Binding<Bool> {
+        Binding(
+            get: { appState.notificationRules.first { $0.id == rule.id }?.enabled ?? rule.enabled },
+            set: { newValue in
+                appState.updateNotificationRule(id: rule.id, enabled: newValue)
+            }
+        )
+    }
+
+    private func ruleThresholdBinding(for rule: NotificationRule) -> Binding<Int> {
+        Binding(
+            get: { appState.notificationRules.first { $0.id == rule.id }?.threshold ?? rule.threshold },
+            set: { newValue in
+                appState.updateNotificationRule(id: rule.id, threshold: newValue)
+            }
+        )
+    }
+
+    private func refreshNotificationAuthStatus() async {
+        notificationAuthStatus = await appState.notifier.authorizationStatusDescription()
+    }
+
     private var trimmedInputKey: String {
         inputKey.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -686,7 +901,7 @@ struct SettingsView: View {
                 }
                 .padding(.top, Board.Space.s)
             } label: {
-                Text("Next up categories")
+                Text("Status & widget countdowns")
                     .font(.boardStrong)
                     .foregroundStyle(Board.ink)
             }

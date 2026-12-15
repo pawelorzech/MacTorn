@@ -1904,3 +1904,302 @@ final class PollingCadenceChangeTests: XCTestCase {
         app.stopForumPolling()
     }
 }
+
+// MARK: - Unified Alerts Settings, Gating, Thresholds, and Sound
+
+@MainActor
+final class UnifiedAlertPreferencesTests: XCTestCase {
+    private func makeApp(
+        defaults: UserDefaults = .createMockDefaults(),
+        clock: TimeSource = MutableTimeSource(),
+        notifier: RecordingNotifier = RecordingNotifier()
+    ) -> (AppState, RecordingNotifier, UserDefaults) {
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier
+        )
+        return (app, notifier, defaults)
+    }
+
+    private func makeSnapshot(
+        energy: Bar = Bar(current: 50, maximum: 100),
+        nerve: Bar = Bar(current: 50, maximum: 100),
+        life: Bar = Bar(current: 100, maximum: 100),
+        happy: Bar = Bar(current: 50, maximum: 100),
+        cooldowns: Cooldowns = Cooldowns(drug: 100, medical: 100, booster: 100),
+        travel: Travel = Travel(destination: "Torn", timestamp: 0, departed: 0, timeLeft: 0),
+        status: Status = Status(description: "Okay", details: nil, state: "Okay", until: 0)
+    ) -> TornResponse {
+        TornResponse(
+            name: "Tester",
+            playerId: 1,
+            energy: energy,
+            nerve: nerve,
+            life: life,
+            happy: happy,
+            cooldowns: cooldowns,
+            travel: travel,
+            status: status,
+            events: nil,
+            serverTimestamp: nil,
+            legacyTimestamp: nil
+        )
+    }
+
+    // MARK: - AlertPreferences tolerant decoding & persistence
+
+    func testAlertPreferencesTolerantDecodingFallsBackToDefaults() throws {
+        let empty = Data("{}".utf8)
+        let decodedEmpty = try JSONDecoder().decode(AlertPreferences.self, from: empty)
+        XCTAssertEqual(decodedEmpty, AlertPreferences())
+
+        let partial = Data("""
+        {
+            "masterEnabled": false,
+            "sound": "UnknownFutureSound",
+            "medicalReadyEnabled": false
+        }
+        """.utf8)
+        let decodedPartial = try JSONDecoder().decode(AlertPreferences.self, from: partial)
+        XCTAssertFalse(decodedPartial.masterEnabled)
+        XCTAssertEqual(decodedPartial.sound, .default, "unknown sound raw value must fall back to .default")
+        XCTAssertTrue(decodedPartial.drugReadyEnabled)
+        XCTAssertFalse(decodedPartial.medicalReadyEnabled)
+        XCTAssertTrue(decodedPartial.boosterReadyEnabled)
+        XCTAssertTrue(decodedPartial.releasedEnabled)
+        XCTAssertTrue(decodedPartial.landedEnabled)
+        XCTAssertTrue(decodedPartial.chainExpiringEnabled)
+    }
+
+    func testAlertPreferencesRoundTripAndPersistenceAcrossRelaunch() {
+        let store = UserDefaults.createMockDefaults()
+        let (firstLaunch, _, _) = makeApp(defaults: store)
+        firstLaunch.alertPreferences.masterEnabled = false
+        firstLaunch.alertPreferences.sound = .glass
+        firstLaunch.alertPreferences.drugReadyEnabled = false
+        firstLaunch.alertPreferences.boosterReadyEnabled = false
+        firstLaunch.alertPreferences.chainExpiringEnabled = false
+
+        let (secondLaunch, _, _) = makeApp(defaults: store)
+        XCTAssertEqual(secondLaunch.alertPreferences, firstLaunch.alertPreferences)
+        XCTAssertFalse(secondLaunch.alertPreferences.masterEnabled)
+        XCTAssertEqual(secondLaunch.alertPreferences.sound, .glass)
+        XCTAssertFalse(secondLaunch.alertPreferences.drugReadyEnabled)
+        XCTAssertTrue(secondLaunch.alertPreferences.medicalReadyEnabled)
+        XCTAssertFalse(secondLaunch.alertPreferences.boosterReadyEnabled)
+        XCTAssertTrue(secondLaunch.alertPreferences.releasedEnabled)
+        XCTAssertTrue(secondLaunch.alertPreferences.landedEnabled)
+        XCTAssertFalse(secondLaunch.alertPreferences.chainExpiringEnabled)
+    }
+
+    // MARK: - Per-alert toggles (OC, virus, bounty)
+
+    func testMissingOCVirusBountyKeysDecodeToEnabled() throws {
+        let legacy = Data(#"{"masterEnabled":true,"drugReadyEnabled":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacy)
+        XCTAssertTrue(decoded.ocReadyEnabled)
+        XCTAssertTrue(decoded.virusReadyEnabled)
+        XCTAssertTrue(decoded.bountyOnMeEnabled)
+        XCTAssertFalse(decoded.drugReadyEnabled)
+    }
+
+    func testEachOCVirusBountyToggleSuppressesOnlyItsAlert() {
+        let cases: [(WritableKeyPath<AlertPreferences, Bool>, NotificationType)] = [
+            (\.ocReadyEnabled, .ocReady),
+            (\.virusReadyEnabled, .virusReady),
+            (\.bountyOnMeEnabled, .bountyOnMe)
+        ]
+        for (off, offType) in cases {
+            let (app, notifier, _) = makeApp()
+            app.alertPreferences[keyPath: off] = false
+            for (_, type) in cases { app.sendAlert(title: "t", body: "b", type: type) }
+            app.sendAlert(title: "t", body: "b", type: .drugReady)
+            let sent = notifier.sent.map(\.type)
+            XCTAssertFalse(sent.contains(offType), "\(offType) should be suppressed")
+            XCTAssertEqual(sent.count, cases.count, "other alerts must still fire for \(offType)")
+        }
+    }
+
+    // MARK: - Master mute gating
+
+    func testMasterToggleMutesAllAlertsWhilePreservingChildToggles() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(clock: clock)
+
+        // Seed latches in non-triggered state.
+        let initial = makeSnapshot(
+            energy: Bar(current: 50, maximum: 100),
+            cooldowns: Cooldowns(drug: 300, medical: 300, booster: 300),
+            travel: Travel(destination: "Japan", timestamp: 1_700_000_600, departed: 1_700_000_000, timeLeft: 600),
+            status: Status(description: "In hospital", details: nil, state: "Hospital", until: 1_700_000_100)
+        )
+        app.checkNotifications(newData: initial)
+        app.player.previousTravel = initial.travel
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Switch off master alerts; child toggles must stay intact.
+        app.alertPreferences.masterEnabled = false
+        XCTAssertTrue(app.alertPreferences.drugReadyEnabled)
+        XCTAssertTrue(app.alertPreferences.medicalReadyEnabled)
+        XCTAssertTrue(app.alertPreferences.boosterReadyEnabled)
+        XCTAssertTrue(app.alertPreferences.releasedEnabled)
+        XCTAssertTrue(app.alertPreferences.landedEnabled)
+        XCTAssertTrue(app.alertPreferences.chainExpiringEnabled)
+
+        // Trigger bar, cooldowns, landing, release, and chain expiring while muted.
+        let triggered = makeSnapshot(
+            energy: Bar(current: 100, maximum: 100),
+            cooldowns: Cooldowns(drug: 0, medical: 0, booster: 0),
+            travel: Travel(destination: "Japan", timestamp: 0, departed: 0, timeLeft: 0),
+            status: Status(description: "Okay", details: nil, state: "Okay", until: 0)
+        )
+        app.checkNotifications(newData: triggered)
+
+        app.faction.basic = FactionData(
+            name: "Test",
+            factionId: 1,
+            respect: 100,
+            chain: FactionChain(current: 10, max: 100, timeout: 1_700_000_030, cooldown: 0)
+        )
+        app.checkChainNotification()
+
+        XCTAssertTrue(notifier.sent.isEmpty, "master toggle off must block bar, cooldown, release, landing, and chain alerts")
+    }
+
+    // MARK: - Individual alert gating
+
+    func testIndividualCooldownReleaseLandingAndChainTogglesGateDelivery() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(clock: clock)
+
+        // Disable Medical, Booster, Released, and Chain; leave Drug and Landed enabled.
+        app.alertPreferences.medicalReadyEnabled = false
+        app.alertPreferences.boosterReadyEnabled = false
+        app.alertPreferences.releasedEnabled = false
+        app.alertPreferences.chainExpiringEnabled = false
+
+        let seed = makeSnapshot(
+            cooldowns: Cooldowns(drug: 300, medical: 300, booster: 300),
+            travel: Travel(destination: "UK", timestamp: 1_700_000_600, departed: 1_700_000_000, timeLeft: 600),
+            status: Status(description: "In jail", details: nil, state: "Jail", until: 1_700_000_100)
+        )
+        app.checkNotifications(newData: seed)
+        app.player.previousTravel = seed.travel
+
+        let triggered = makeSnapshot(
+            cooldowns: Cooldowns(drug: 0, medical: 0, booster: 0),
+            travel: Travel(destination: "UK", timestamp: 0, departed: 0, timeLeft: 0),
+            status: Status(description: "Okay", details: nil, state: "Okay", until: 0)
+        )
+        app.checkNotifications(newData: triggered)
+
+        app.faction.basic = FactionData(
+            name: "Test",
+            factionId: 1,
+            respect: 100,
+            chain: FactionChain(current: 10, max: 100, timeout: 1_700_000_030, cooldown: 0)
+        )
+        app.checkChainNotification()
+
+        XCTAssertEqual(notifier.sent.map(\.type), [.drugReady, .landed])
+    }
+
+    // MARK: - life_low falling threshold & bar rule persistence
+
+    func testLifeLowRuleFiresOnFallingThresholdAndRearmsAbove() {
+        let (app, notifier, _) = makeApp()
+        app.updateNotificationRule(id: "life_low", enabled: true, threshold: 25)
+
+        // Seed above threshold: no alert.
+        app.checkNotifications(newData: makeSnapshot(life: Bar(current: 80, maximum: 100)))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Drop to exact threshold (25%): fires once.
+        app.checkNotifications(newData: makeSnapshot(life: Bar(current: 25, maximum: 100)))
+        XCTAssertEqual(notifier.sent.map(\.type), [.life])
+
+        // Stay low (10%): does not repeat.
+        app.checkNotifications(newData: makeSnapshot(life: Bar(current: 10, maximum: 100)))
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Recover above threshold (26%): re-arms silently.
+        app.checkNotifications(newData: makeSnapshot(life: Bar(current: 26, maximum: 100)))
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Drop below threshold again (20%): fires again.
+        app.checkNotifications(newData: makeSnapshot(life: Bar(current: 20, maximum: 100)))
+        XCTAssertEqual(notifier.sent.map(\.type), [.life, .life])
+    }
+
+    func testUpdateNotificationRuleClampsThresholdAndPersists() {
+        let store = UserDefaults.createMockDefaults()
+        let (app, _, _) = makeApp(defaults: store)
+
+        app.updateNotificationRule(id: "energy_high", enabled: true, threshold: 0)
+        XCTAssertEqual(app.notificationRules.first { $0.id == "energy_high" }?.threshold, 1)
+
+        app.updateNotificationRule(id: "energy_high", enabled: true, threshold: 150)
+        XCTAssertEqual(app.notificationRules.first { $0.id == "energy_high" }?.threshold, 100)
+
+        app.updateNotificationRule(id: "energy_high", enabled: true, threshold: 75)
+        let (reloaded, _, _) = makeApp(defaults: store)
+        let rule = reloaded.notificationRules.first { $0.id == "energy_high" }
+        XCTAssertEqual(rule?.enabled, true)
+        XCTAssertEqual(rule?.threshold, 75)
+    }
+
+    // MARK: - Sound propagation & non-overlapping banner sound
+
+    func testPerRuleSoundOverridesGlobalSoundAndDefaultFallsBackToIt() {
+        let (app, notifier, _) = makeApp()
+        app.alertPreferences.sound = .glass
+        app.notificationRules = [
+            NotificationRule(id: "energy_full", barType: .energy, threshold: 100, enabled: true, soundName: "Hero"),
+            NotificationRule(id: "nerve_full", barType: .nerve, threshold: 100, enabled: true, soundName: "default")
+        ]
+        app.checkNotifications(newData: makeSnapshot(energy: Bar(current: 50, maximum: 100), nerve: Bar(current: 50, maximum: 100)))
+        app.checkNotifications(newData: makeSnapshot(energy: Bar(current: 100, maximum: 100), nerve: Bar(current: 100, maximum: 100)))
+
+        XCTAssertEqual(notifier.sent.first { $0.type == .energy }?.sound, .hero, "per-rule sound wins")
+        XCTAssertEqual(notifier.sent.first { $0.type == .nerve }?.sound, .glass, "\"default\" uses the global sound")
+    }
+
+
+    func testSharedSoundPropagatesToNotifierWithoutDuplicatePlayCall() {
+        let (app, notifier, _) = makeApp()
+        app.alertPreferences.sound = .glass
+
+        // Seed energy below 100%, then fill to 100%.
+        app.checkNotifications(newData: makeSnapshot(energy: Bar(current: 50, maximum: 100)))
+        app.checkNotifications(newData: makeSnapshot(energy: Bar(current: 100, maximum: 100)))
+
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .energy)
+        XCTAssertEqual(notifier.sent[0].sound, .glass)
+        XCTAssertTrue(notifier.sounds.isEmpty, "bar alert must not call notifier.play separately from notifier.send")
+
+        // Selecting .none propagates .none cleanly.
+        app.alertPreferences.sound = .none
+        app.checkNotifications(newData: makeSnapshot(cooldowns: Cooldowns(drug: 300, medical: 300, booster: 300)))
+        app.checkNotifications(newData: makeSnapshot(cooldowns: Cooldowns(drug: 0, medical: 300, booster: 300)))
+        XCTAssertEqual(notifier.sent.last?.type, .drugReady)
+        XCTAssertEqual(notifier.sent.last?.sound, NotificationSound.none)
+    }
+
+    func testNotificationManagerContentSoundAvoidsDefaultOverlap() {
+        let noneContent = NotificationManager.immediateContent(title: "T", body: "B", type: .energy, sound: .none)
+        XCTAssertNil(noneContent.sound, "None must deliver a silent banner")
+
+        let namedContent = NotificationManager.immediateContent(title: "T", body: "B", type: .energy, sound: .glass)
+        XCTAssertNil(namedContent.sound, "Named sounds play via NSSound and must not also set UNNotificationSound.default")
+
+        let defaultContent = NotificationManager.immediateContent(title: "T", body: "B", type: .energy, sound: .default)
+        XCTAssertNotNil(defaultContent.sound, "Default sound uses UNNotificationSound.default")
+
+        let scheduledSilent = NotificationManager.scheduledContent(title: "T", body: "B", type: .travelApproaching, sound: .none)
+        XCTAssertNil(scheduledSilent.sound, "Scheduled alerts must stay silent when sound is None")
+    }
+}

@@ -222,4 +222,237 @@ final class ItemCatalogTests: XCTestCase {
         XCTAssertEqual(state.addToWatchlist(input: "206"), .added(itemId: 206))
         XCTAssertEqual(state.watchlist.items.first?.name, "Item #206")
     }
+
+    // MARK: - Deferred Cache Decode & Lazy Indexing
+
+    private func makeCachedCatalog(count: Int) -> [Int: CachedCatalogItem] {
+        var catalog: [Int: CachedCatalogItem] = [:]
+        catalog.reserveCapacity(count)
+        for id in 1...count {
+            let shops: [CachedCatalogShop] = (id % 5 == 0)
+                ? [CachedCatalogShop(country: "Mexico", shop: "Flower Shop", buyPrice: id * 10, sellPrice: nil)]
+                : []
+            catalog[id] = CachedCatalogItem(name: "Item \(count - id + 1)", marketPrice: id * 100, shops: shops)
+        }
+        return catalog
+    }
+
+    /// Repeatable launch benchmark: pre-populates 5,000 cached catalog entries (including shop rows)
+    /// and measures `AppState.init()` wall time while confirming neither JSON decoding nor sorting
+    /// runs synchronously on `@MainActor`.
+    func testAppStateInitWithFiveThousandCachedItemsSkipsMainActorDecodeAndSort() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let encoded = try JSONEncoder().encode(makeCachedCatalog(count: 5_000))
+        defaults.set(encoded, forKey: "itemCatalogCache")
+        defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
+
+        measure {
+            let state = AppState(session: MockNetworkSession(),
+                                 connectivity: ControllableConnectivity(),
+                                 defaults: defaults)
+            XCTAssertTrue(state.itemCatalog.isEmpty,
+                          "AppState.init() must not synchronously decode itemCatalogCache on MainActor")
+            XCTAssertTrue(state.itemSearchIndex.isEmpty,
+                          "AppState.init() must not eagerly build itemSearchIndex on MainActor")
+            XCTAssertNil(state.cachedShopCatalog,
+                         "AppState.init() must not eagerly build cachedShopCatalog on MainActor")
+            XCTAssertTrue(state.isHydratingItemCatalogCache)
+            state.itemCatalogHydrationTask?.cancel()
+        }
+    }
+
+    func testLazyIndexesRemainUnbuiltUntilQueriedAfterAssignmentHydrationAndFetch() async throws {
+        // 1. Direct assignment marks search index dirty without sorting eagerly.
+        let directState = makeState()
+        directState.itemCatalog = [1: "Beer", 2: "Ice Beer", 3: "Bee Costume"]
+        XCTAssertTrue(directState.itemSearchIndex.isEmpty)
+        XCTAssertTrue(directState.itemSearchIndexDirty)
+        XCTAssertNil(directState.cachedShopCatalog)
+        // Empty and non-positive limit queries do not trigger an index rebuild.
+        XCTAssertTrue(directState.searchItems("").isEmpty)
+        XCTAssertTrue(directState.searchItems("bee", limit: 0).isEmpty)
+        XCTAssertTrue(directState.itemSearchIndex.isEmpty)
+        // First real query builds the index and preserves prefix-before-substring ordering.
+        XCTAssertEqual(directState.searchItems("bee").map(\.name), ["Bee Costume", "Beer", "Ice Beer"])
+        XCTAssertEqual(directState.itemSearchIndex.count, 3)
+        XCTAssertFalse(directState.itemSearchIndexDirty)
+
+        // 2. Background cache hydration populates itemCatalog without eagerly building either index.
+        let defaults = UserDefaults.createMockDefaults()
+        let expanded: [Int: CachedCatalogItem] = [
+            10: CachedCatalogItem(name: "Rose", marketPrice: 100, shops: [
+                CachedCatalogShop(country: "Mexico", shop: "Flower", buyPrice: 50, sellPrice: nil)
+            ]),
+            11: CachedCatalogItem(name: "Apple", marketPrice: 10, shops: [])
+        ]
+        defaults.set(try JSONEncoder().encode(expanded), forKey: "itemCatalogCache")
+        defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
+
+        let hydratedState = AppState(session: MockNetworkSession(),
+                                     connectivity: ControllableConnectivity(),
+                                     defaults: defaults)
+        await hydratedState.itemCatalogHydrationTask?.value
+        XCTAssertEqual(hydratedState.itemCatalog, [10: "Rose", 11: "Apple"])
+        XCTAssertTrue(hydratedState.itemSearchIndex.isEmpty)
+        XCTAssertNil(hydratedState.cachedShopCatalog)
+
+        XCTAssertEqual(hydratedState.searchItems("ro").map(\.id), [10])
+        XCTAssertEqual(hydratedState.itemSearchIndex.count, 2)
+        XCTAssertNil(hydratedState.cachedShopCatalog, "search must not eagerly build shop catalog")
+
+        XCTAssertEqual(hydratedState.cachedShopItems().map(\.id), [10])
+        XCTAssertEqual(hydratedState.cachedShopCatalog?.map(\.id), [10])
+
+        // 3. Legacy [Int: String] cache also hydrates off-MainActor with lazy search index.
+        let legacyDefaults = UserDefaults.createMockDefaults()
+        legacyDefaults.set(try JSONEncoder().encode([206: "Xanax"]), forKey: "itemCatalogCache")
+        let legacyState = AppState(session: MockNetworkSession(),
+                                   connectivity: ControllableConnectivity(),
+                                   defaults: legacyDefaults)
+        await legacyState.itemCatalogHydrationTask?.value
+        XCTAssertEqual(legacyState.itemCatalog, [206: "Xanax"])
+        XCTAssertFalse(legacyState.itemCatalogCacheExpanded)
+        XCTAssertTrue(legacyState.itemSearchIndex.isEmpty)
+        XCTAssertNil(legacyState.cachedShopCatalog)
+        XCTAssertEqual(legacyState.searchItems("xan").map(\.id), [206])
+
+        // 4. Network fetch leaves both indexes lazy until queried.
+        let fetchSession = MockNetworkSession(mockData: json([
+            "items": [[
+                "id": 30, "name": "Tulip",
+                "value": ["market_price": 300, "shops": [["country": "Netherlands", "shop": "Flower", "buy_price": 90]]]
+            ]]
+        ]))
+        let fetchedState = AppState(session: fetchSession,
+                                    connectivity: ControllableConnectivity(),
+                                    defaults: UserDefaults.createMockDefaults())
+        fetchedState.apiKey = "test-key"
+        await fetchedState.fetchItemCatalog()
+        XCTAssertEqual(fetchedState.itemCatalog, [30: "Tulip"])
+        XCTAssertTrue(fetchedState.itemSearchIndex.isEmpty)
+        XCTAssertNil(fetchedState.cachedShopCatalog)
+        XCTAssertEqual(fetchedState.cachedShopItems().map(\.id), [30])
+    }
+
+    func testFresherNetworkFetchIsNotOverwrittenByInFlightCacheHydration() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let oldCache: [Int: CachedCatalogItem] = [
+            10: CachedCatalogItem(name: "Old Rose", marketPrice: 50, shops: [
+                CachedCatalogShop(country: "Mexico", shop: "Flower", buyPrice: 25, sellPrice: nil)
+            ])
+        ]
+        let session = MockNetworkSession(mockData: json([
+            "items": [[
+                "id": 20, "name": "Fresh Dahlia",
+                "value": ["market_price": 200, "shops": [["country": "Mexico", "shop": "Flower", "buy_price": 80]]]
+            ]]
+        ]))
+        let state = AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults)
+        state.apiKey = "test-key"
+
+        let gate = SuspendedCatalogDecoderGate()
+        state.itemCatalogCacheDecoder = { data in
+            await gate.decode(data)
+        }
+        defaults.set(try JSONEncoder().encode(oldCache), forKey: "itemCatalogCache")
+        defaults.set(Date(timeIntervalSince1970: 1_000).timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
+
+        state.loadItemCatalogFromCache()
+        let hydrationTask = state.itemCatalogHydrationTask
+        await gate.waitUntilStarted()
+
+        // Network fetch completes before background cache hydration finishes.
+        let fetched = await state.fetchItemCatalog()
+        XCTAssertTrue(fetched)
+        XCTAssertEqual(state.itemCatalog, [20: "Fresh Dahlia"])
+
+        // Resume the older cache hydration and ensure it cannot overwrite the newer catalog.
+        await gate.resume()
+        await hydrationTask?.value
+
+        XCTAssertEqual(state.itemCatalog, [20: "Fresh Dahlia"])
+        XCTAssertEqual(state.cachedShopItems().map(\.id), [20])
+        XCTAssertFalse(state.isHydratingItemCatalogCache)
+    }
+
+    func testFreshHydratingCacheSuppressesRedundantNetworkFetchAndCoalescesShops() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 2_000_000))
+        let defaults = UserDefaults.createMockDefaults()
+        let freshCache: [Int: CachedCatalogItem] = [
+            42: CachedCatalogItem(name: "Orchid", marketPrice: 500, shops: [
+                CachedCatalogShop(country: "Hawaii", shop: "Flower", buyPrice: 250, sellPrice: nil)
+            ])
+        ]
+        let session = MockNetworkSession(mockData: json(["items": []]))
+        let state = AppState(session: session,
+                             connectivity: ControllableConnectivity(),
+                             defaults: defaults,
+                             time: clock)
+        state.apiKey = "test-key"
+
+        let gate = SuspendedCatalogDecoderGate()
+        state.itemCatalogCacheDecoder = { data in
+            await gate.decode(data)
+        }
+        defaults.set(try JSONEncoder().encode(freshCache), forKey: "itemCatalogCache")
+        defaults.set(clock.now.addingTimeInterval(-60).timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
+
+        state.loadItemCatalogFromCache()
+        await gate.waitUntilStarted()
+
+        // A poll tick before hydration completes must not trigger a redundant /v2/torn/items request.
+        state.triggerItemCatalogFetchIfNeeded()
+        XCTAssertTrue(session.requestedURLs.isEmpty)
+        XCTAssertFalse(state.requester.isInFlight("torn.items"))
+
+        // shopCatalogRefreshingIfNeeded() awaits the in-flight hydration and reuses the fresh cache.
+        let shopTask = Task { await state.shopCatalogRefreshingIfNeeded() }
+        await Task.yield()
+        await gate.resume()
+        let result = await shopTask.value
+
+        guard case .success(let shops) = result else {
+            return XCTFail("Expected .success from hydrated fresh cache, got \(result)")
+        }
+        XCTAssertEqual(shops.map(\.id), [42])
+        XCTAssertEqual(state.itemCatalog, [42: "Orchid"])
+        XCTAssertTrue(state.itemSearchIndex.isEmpty)
+        XCTAssertTrue(session.requestedURLs.isEmpty)
+
+        // Subsequent poll ticks also skip network fetch while cache remains fresh.
+        state.triggerItemCatalogFetchIfNeeded()
+        XCTAssertTrue(session.requestedURLs.isEmpty)
+    }
+}
+
+private actor SuspendedCatalogDecoderGate {
+    private var started = false
+    private var resumed = false
+    private var startWaiter: CheckedContinuation<Void, Never>?
+    private var resumeContinuation: CheckedContinuation<Void, Never>?
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { continuation in
+            startWaiter = continuation
+        }
+    }
+
+    func decode(_ data: Data) async -> DecodedItemCatalogCache? {
+        started = true
+        startWaiter?.resume()
+        startWaiter = nil
+        if !resumed {
+            await withCheckedContinuation { continuation in
+                resumeContinuation = continuation
+            }
+        }
+        return AppState.decodeItemCatalogCache(from: data)
+    }
+
+    func resume() {
+        resumed = true
+        resumeContinuation?.resume()
+        resumeContinuation = nil
+    }
 }

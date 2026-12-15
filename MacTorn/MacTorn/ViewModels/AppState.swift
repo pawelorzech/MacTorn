@@ -119,6 +119,16 @@ class AppState {
     var isLoading: Bool = false
     var notificationRules: [NotificationRule] = []
     var travelNotificationSettings: [TravelNotificationSetting] = []
+    var alertPreferences: AlertPreferences = AlertPreferences() {
+        didSet {
+            guard alertPreferences != oldValue else { return }
+            saveAlertPreferences()
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.sound != oldValue.sound {
+                syncScheduledTravelNotifications()
+            }
+        }
+    }
 
     // MARK: - New Data Sources
     // Row-based, display-only data pulled on a slow cadence (see fetchActivityData). Kept off `data`
@@ -140,17 +150,21 @@ class AppState {
                      cooldown: chain.cooldown)
     }
     var stocksMetadata: [Int: StockMetadata] = [:]
-    /// Torn's global item catalogue, id → name. Empty until the first successful fetch;
-    /// everything that reads it degrades to `Item #id` rather than waiting on it.
+    /// Torn's global item catalogue, id → name. Empty until the first successful fetch or
+    /// background cache hydration; everything that reads it degrades to `Item #id` rather
+    /// than waiting on it.
     var itemCatalog: [Int: String] = [:] {
         didSet {
             guard itemCatalog != oldValue else { return }
-            rebuildItemSearchIndex()
+            itemSearchIndex = []
+            itemSearchIndexDirty = !itemCatalog.isEmpty
         }
     }
-    /// Pre-sorted lowercased mirror of `itemCatalog`, used by `searchItems`. Rebuilt only when the
-    /// catalogue changes, not on every keystroke.
+    /// Pre-sorted lowercased mirror of `itemCatalog`, used by `searchItems`. Built lazily on
+    /// the first query after `itemCatalog` changes, not on every keystroke or at launch.
     @ObservationIgnored var itemSearchIndex: [(id: Int, name: String, lowered: String, isASCII: Bool)] = []
+    /// Tracks whether `itemSearchIndex` needs to be rebuilt on the next `searchItems` call.
+    @ObservationIgnored var itemSearchIndexDirty = false
 
     // MARK: - Update State
     var updateAvailable: GitHubRelease?
@@ -228,9 +242,26 @@ class AppState {
     /// True once an *expanded* (`[Int: CachedCatalogItem]`) cache was decoded. A legacy name-only cache
     /// leaves this false so the catalogue is refreshed into the expanded shape.
     @ObservationIgnored var itemCatalogCacheExpanded = false
-    /// In-memory shop list derived from the expanded item catalogue cache, avoiding repeated
-    /// full-catalogue JSON decodes from `UserDefaults` on the main actor.
+    /// In-memory shop list derived lazily from the expanded item catalogue cache, avoiding
+    /// eager sorting at launch or repeated full-catalogue JSON decodes from `UserDefaults`.
     @ObservationIgnored var cachedShopCatalog: [ShopItem]?
+    /// In-memory decoded expanded catalogue kept for lazy `[ShopItem]` construction without
+    /// re-decoding `UserDefaults` when the optional shops module is opened.
+    @ObservationIgnored var cachedExpandedCatalog: [Int: CachedCatalogItem]?
+    /// Monotonic generation bumped when cache hydration starts or a fresher network catalogue
+    /// lands, preventing an older in-flight hydration from overwriting newer data.
+    @ObservationIgnored var itemCatalogGeneration: UInt = 0
+    /// In-flight background cache hydration task started by `loadItemCatalogFromCache()`.
+    @ObservationIgnored var itemCatalogHydrationTask: Task<Void, Never>?
+    /// True while a background cache hydration task is running.
+    @ObservationIgnored var isHydratingItemCatalogCache = false
+    /// Off-MainActor cache decode closure. Defaults to `Task.detached` running
+    /// `AppState.decodeItemCatalogCache(from:)`; tests can override it to coordinate timing.
+    @ObservationIgnored var itemCatalogCacheDecoder: @Sendable (Data) async -> DecodedItemCatalogCache? = { data in
+        await Task.detached(priority: .utility) {
+            AppState.decodeItemCatalogCache(from: data)
+        }.value
+    }
 
     /// Non-secret persistence store. Injected so tests get an isolated `UserDefaults` suite instead of
     /// the process-wide `.standard`, which under parallel testing races across test classes on shared
@@ -310,6 +341,11 @@ class AppState {
         // didSet does not fire on init, so the dedup staleness window is seeded by hand
         // here and kept in step by the didSet from then on.
         self.notificationCoordinator.refreshInterval = TimeInterval(self.refreshInterval)
+
+        // didSet does not fire on init, so alert preferences are seeded directly here.
+        if let storedAlerts = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
+            self.alertPreferences = storedAlerts
+        }
 
         loadNotificationRules()
         loadTravelNotificationSettings()

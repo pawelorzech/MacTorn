@@ -25,20 +25,25 @@ extension AppState {
         }
 
         if let currentCD = newData.cooldowns {
-            if shouldFireCooldownReady(.drug, seconds: currentCD.drug) {
-                notifier.send(title: "Drug Ready! 💊", body: "Drug cooldown has ended", type: .drugReady)
+            if shouldFireCooldownReady(.drug, seconds: currentCD.drug),
+               alertPreferences.drugReadyEnabled {
+                sendAlert(title: "Drug Ready! 💊", body: "Drug cooldown has ended", type: .drugReady)
             }
-            if shouldFireCooldownReady(.medical, seconds: currentCD.medical) {
-                notifier.send(title: "Medical Ready! 🏥", body: "Medical cooldown has ended", type: .medicalReady)
+            if shouldFireCooldownReady(.medical, seconds: currentCD.medical),
+               alertPreferences.medicalReadyEnabled {
+                sendAlert(title: "Medical Ready! 🏥", body: "Medical cooldown has ended", type: .medicalReady)
             }
-            if shouldFireCooldownReady(.booster, seconds: currentCD.booster) {
-                notifier.send(title: "Booster Ready! 🚀", body: "Booster cooldown has ended", type: .boosterReady)
+            if shouldFireCooldownReady(.booster, seconds: currentCD.booster),
+               alertPreferences.boosterReadyEnabled {
+                sendAlert(title: "Booster Ready! 🚀", body: "Booster cooldown has ended", type: .boosterReady)
             }
         }
 
         if let prevTravel = player.previousTravel, let currentTravel = newData.travel {
             if prevTravel.isTraveling && !currentTravel.isTraveling {
-                notifier.send(title: "Landed!", body: "You have arrived in \(currentTravel.destination ?? "destination")", type: .landed)
+                if alertPreferences.landedEnabled {
+                    sendAlert(title: "Landed!", body: "You have arrived in \(currentTravel.destination ?? "destination")", type: .landed)
+                }
                 cancelLandingAlerts()
             }
             if !prevTravel.isTraveling && currentTravel.isTraveling {
@@ -52,8 +57,8 @@ extension AppState {
         // The chain check does NOT live here: chain data arrives on the faction endpoint, not in this
         // user snapshot. It fires from `checkChainNotification()` when the faction payload lands.
 
-        if shouldFireReleased(newData.status) {
-            notifier.send(title: "Released! 🎉", body: "You are now free", type: .released)
+        if shouldFireReleased(newData.status), alertPreferences.releasedEnabled {
+            sendAlert(title: "Released! 🎉", body: "You are now free", type: .released)
         }
     }
 
@@ -75,14 +80,18 @@ extension AppState {
     }
 
     /// Whether `rule` should fire for a bar now at `percentage`. Rising edge on crossing
-    /// the rule's threshold, re-armed when the bar drops back below it. Latched per rule,
-    /// so two rules on the same bar (80% and 100%) announce independently, and a rule
-    /// added while its threshold is already met seeds instead of firing at once.
+    /// the rule's threshold (`>=` for normal bars, `<=` for falling rules like `life_low`),
+    /// re-armed when the bar moves back across it. Latched per rule, so two rules on the
+    /// same bar (80% and 100%) announce independently, and a rule added while its threshold
+    /// is already met seeds instead of firing at once.
     func shouldFireBarThreshold(_ rule: NotificationRule, percentage: Double) -> Bool {
         guard rule.enabled else { return false }
+        let active = rule.isFallingThreshold
+            ? percentage <= Double(rule.threshold)
+            : percentage >= Double(rule.threshold)
         return notificationCoordinator.shouldFireOnEdge(
             AlertKey.bar(rule),
-            active: percentage >= Double(rule.threshold),
+            active: active,
             seedOnFirstSight: true
         )
     }
@@ -108,7 +117,8 @@ extension AppState {
     /// persistent edge latch inside `chainExpiringShouldFire` collapses repeats.
     func checkChainNotification() {
         guard let chain = liveChain, chainExpiringShouldFire(chain) else { return }
-        notifier.send(
+        guard alertPreferences.chainExpiringEnabled else { return }
+        sendAlert(
             title: "Chain Expiring! ⚠️",
             body: "Chain timeout in \(chain.timeoutRemaining(at: serverNow)) seconds!",
             type: .chainExpiring
@@ -145,21 +155,65 @@ extension AppState {
                 title = "Happy \(rule.threshold)%! 😊"
                 notificationType = .happy
             case .life:
-                title = "Life \(rule.threshold)%! ❤️"
+                title = rule.isFallingThreshold
+                    ? "Life low (\(rule.threshold)%)! ❤️"
+                    : "Life \(rule.threshold)%! ❤️"
                 notificationType = .life
             }
-            notifier.send(title: title, body: "\(barType.rawValue) is now at \(bar.current)/\(bar.maximum)", type: notificationType)
-
-            if let sound = NotificationSound(rawValue: rule.soundName) {
-                notifier.play(sound)
-            }
+            sendAlert(title: title, body: "\(barType.rawValue) is now at \(bar.current)/\(bar.maximum)", type: notificationType,
+                      sound: rule.soundOverride)
         }
+    }
+
+    /// Single delivery seam for immediate alerts: honours the master mute switch, the per-alert toggles for OC / virus / bounty, and applies
+    /// the shared alert sound (or a per-rule `sound` override) without duplicating `NSSound` playback.
+    func sendAlert(title: String, body: String, type: NotificationType, url: URL? = nil, sound: NotificationSound? = nil) {
+        guard alertPreferences.masterEnabled else { return }
+        switch type {
+        case .ocReady: guard alertPreferences.ocReadyEnabled else { return }
+        case .virusReady: guard alertPreferences.virusReadyEnabled else { return }
+        case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
+        default: break
+        }
+        notifier.send(title: title, body: body, type: type, url: url, sound: sound ?? alertPreferences.sound)
     }
 }
 
 extension AppState {
     private static var notificationRulesKey: String { "notificationRules" }
     private static var travelSettingsKey: String { "travelNotificationSettings" }
+    static var alertPreferencesKey: String { "alertPreferences" }
+
+    func loadAlertPreferences() {
+        if let saved = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
+            alertPreferences = saved
+        } else {
+            alertPreferences = AlertPreferences()
+        }
+    }
+
+    func saveAlertPreferences() {
+        defaults.setEncoded(alertPreferences, forKey: Self.alertPreferencesKey)
+    }
+
+    func updateNotificationRule(id: String, enabled: Bool? = nil, threshold: Int? = nil) {
+        guard let index = notificationRules.firstIndex(where: { $0.id == id }) else { return }
+        if let enabled {
+            notificationRules[index].enabled = enabled
+        }
+        if let threshold {
+            notificationRules[index].threshold = min(100, max(1, threshold))
+        }
+        saveNotificationRules()
+    }
+
+    func syncScheduledTravelNotifications() {
+        if let travel = player.data?.travel, travel.isTraveling {
+            scheduleTravelNotifications(for: travel)
+        } else if !alertPreferences.masterEnabled {
+            cancelLandingAlerts()
+        }
+    }
 
     func loadNotificationRules() {
         if let rules = defaults.decoded([NotificationRule].self, forKey: Self.notificationRulesKey) {
@@ -203,6 +257,7 @@ extension AppState {
 
     func scheduleTravelNotifications(for travel: Travel) {
         cancelLandingAlerts()
+        guard alertPreferences.masterEnabled else { return }
 
         // `travel.timestamp` is an absolute *server* timestamp, but a scheduled local notification fires
         // on the *Mac's* clock, so convert back through the skew.
@@ -226,7 +281,8 @@ extension AppState {
                     body: "You will arrive in \(travel.destination ?? "your destination") in \(timeText)",
                     type: .travelApproaching,
                     at: notificationDate,
-                    identifier: identifier
+                    identifier: identifier,
+                    sound: alertPreferences.sound
                 )
             }
         }
