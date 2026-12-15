@@ -114,6 +114,10 @@ class AppState {
     // MARK: - Observable State
     var widgetStore: WidgetSnapshotStore?
     @ObservationIgnored var widgetPublicationTask: Task<Void, Never>?
+    @ObservationIgnored var widgetClearTask: Task<Void, Never>?
+    @ObservationIgnored var widgetPublicationPending = false
+    @ObservationIgnored var widgetPublicationGeneration: UInt = 0
+    @ObservationIgnored var lastPublishedWidgetSnapshot: WidgetSnapshot?
     @ObservationIgnored var reloadWidgetTimelines: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
     var errorMsg: String?
     var isLoading: Bool = false

@@ -392,6 +392,7 @@ extension AppState {
             _ = await (faction, userV2, factionV2, activity, virusRead)
 
             guard !Task.isCancelled, self.accountSession.isCurrent(identity) else { return }
+            self.publishWidgets()
             if case .loaded = result { self.triggerReferenceDataFetchIfNeeded() }
         }
         return true
@@ -437,7 +438,6 @@ extension AppState {
         errorMsg = nil
 
         manageLiveTimer()
-        publishWidgets()
         checkFeedbackPrompt()
     }
 
@@ -461,7 +461,6 @@ extension AppState {
         else { return }
         let wasProgramming = player.virus
         player.virus = value
-        publishWidgets()
         if let wasProgramming, value == nil || value?.itemID != wasProgramming.itemID,
            notificationCoordinator.shouldFireOnce(AlertKey.virusReady, epoch: "\(wasProgramming.until)") {
             notifier.send(title: "Virus ready 💾",
@@ -485,7 +484,6 @@ extension AppState {
     /// Applies only sections that decoded, so one bad sibling cannot erase another's
     /// last good value.
     func applyUserV2Payload(_ payload: UserV2Payload) {
-        defer { publishWidgets() }
         switch payload.organizedCrime {
         case .unchanged:
             break
