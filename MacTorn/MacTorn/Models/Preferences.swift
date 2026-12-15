@@ -173,6 +173,9 @@ struct AlertPreferences: Codable, Equatable {
     var releasedEnabled: Bool = true
     var landedEnabled: Bool = true
     var chainExpiringEnabled: Bool = true
+    var ocReadyEnabled: Bool = true
+    var virusReadyEnabled: Bool = true
+    var bountyOnMeEnabled: Bool = true
 }
 
 /// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
@@ -190,6 +193,9 @@ extension AlertPreferences {
         releasedEnabled = try container.decodeIfPresent(Bool.self, forKey: .releasedEnabled) ?? true
         landedEnabled = try container.decodeIfPresent(Bool.self, forKey: .landedEnabled) ?? true
         chainExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .chainExpiringEnabled) ?? true
+        ocReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocReadyEnabled) ?? true
+        virusReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .virusReadyEnabled) ?? true
+        bountyOnMeEnabled = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMeEnabled) ?? true
     }
 }
 

@@ -1995,6 +1995,34 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertFalse(secondLaunch.alertPreferences.chainExpiringEnabled)
     }
 
+    // MARK: - Per-alert toggles (OC, virus, bounty)
+
+    func testMissingOCVirusBountyKeysDecodeToEnabled() throws {
+        let legacy = Data(#"{"masterEnabled":true,"drugReadyEnabled":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacy)
+        XCTAssertTrue(decoded.ocReadyEnabled)
+        XCTAssertTrue(decoded.virusReadyEnabled)
+        XCTAssertTrue(decoded.bountyOnMeEnabled)
+        XCTAssertFalse(decoded.drugReadyEnabled)
+    }
+
+    func testEachOCVirusBountyToggleSuppressesOnlyItsAlert() {
+        let cases: [(WritableKeyPath<AlertPreferences, Bool>, NotificationType)] = [
+            (\.ocReadyEnabled, .ocReady),
+            (\.virusReadyEnabled, .virusReady),
+            (\.bountyOnMeEnabled, .bountyOnMe)
+        ]
+        for (off, offType) in cases {
+            let (app, notifier, _) = makeApp()
+            app.alertPreferences[keyPath: off] = false
+            for (_, type) in cases { app.sendAlert(title: "t", body: "b", type: type) }
+            app.sendAlert(title: "t", body: "b", type: .drugReady)
+            let sent = notifier.sent.map(\.type)
+            XCTAssertFalse(sent.contains(offType), "\(offType) should be suppressed")
+            XCTAssertEqual(sent.count, cases.count, "other alerts must still fire for \(offType)")
+        }
+    }
+
     // MARK: - Master mute gating
 
     func testMasterToggleMutesAllAlertsWhilePreservingChildToggles() {

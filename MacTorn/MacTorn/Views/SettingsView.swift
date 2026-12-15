@@ -457,6 +457,9 @@ struct SettingsView: View {
                     detail: "When faction chain timeout drops below 60 seconds.",
                     isOn: alertPreferenceBinding(\.chainExpiringEnabled)
                 )
+                SwitchRow(title: "OC ready", isOn: alertPreferenceBinding(\.ocReadyEnabled))
+                SwitchRow(title: "Virus ready", isOn: alertPreferenceBinding(\.virusReadyEnabled))
+                SwitchRow(title: "Bounty on you", isOn: alertPreferenceBinding(\.bountyOnMeEnabled))
 
                 SettingChoiceRow(
                     title: "Before landing",
