@@ -148,6 +148,7 @@
 		D34E8D196906E62F592C8EA9 /* AppRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92DF634C5EBE4EB3A6927D0B /* AppRoot.swift */; };
 		DBDA6DE7BC372C1466FE0C67 /* MacTornWidgets.appex in Embed Widget Extension */ = {isa = PBXBuildFile; fileRef = 55E88984582EA230E4769059 /* MacTornWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		DEDBFE72753DFA68DB34CD09 /* TornLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DFC2E20B21708BAB66AEA40 /* TornLink.swift */; };
+		E1A4C8B29F3D47E6A51B2C3D /* TornLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B5D9C3AF4E58F7B62C3D4E /* TornLinkTests.swift */; };
 		EA33BF04B61541811AD31716 /* Faction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5859564BE771738DDF5DDCFE /* Faction.swift */; };
 		EEA1EAF0C121ADB661433C19 /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3E426F61328CF1462BC13E8 /* Navigation.swift */; };
 		F2AE96DBDC7C03A0EE0BE4E1 /* WidgetSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADD85E9523C992FBE1C69B85 /* WidgetSnapshotTests.swift */; };
@@ -212,6 +213,7 @@
 		55E88984582EA230E4769059 /* MacTornWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MacTornWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5859564BE771738DDF5DDCFE /* Faction.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Faction.swift; sourceTree = "<group>"; };
 		5DFC2E20B21708BAB66AEA40 /* TornLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TornLink.swift; sourceTree = "<group>"; };
+		E2B5D9C3AF4E58F7B62C3D4E /* TornLinkTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TornLinkTests.swift; sourceTree = "<group>"; };
 		60FF0E1DBB72B88C9FE868C3 /* MenuBarDisplay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MenuBarDisplay.swift; sourceTree = "<group>"; };
 		676563671F15BABF889F2167 /* TornAPIClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TornAPIClient.swift; sourceTree = "<group>"; };
 		67660DBB0FF884CB822A0B15 /* Notifying.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notifying.swift; sourceTree = "<group>"; };
@@ -651,6 +653,7 @@
 				BBB10025 /* TornAPIErrorTests.swift */,
 				BBB10037 /* UpdateManagerTests.swift */,
 				77B0CDF6EC8EAC214AE6EB2C /* RetryBackoffTests.swift */,
+				E2B5D9C3AF4E58F7B62C3D4E /* TornLinkTests.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -1022,6 +1025,7 @@
 				F2AE96DBDC7C03A0EE0BE4E1 /* WidgetSnapshotTests.swift in Sources */,
 				6566E646EBD1593CB893930B /* RetryBackoffTests.swift in Sources */,
 				02A3FC3E6EE159E363A6148F /* LiveTimerTests.swift in Sources */,
+				E1A4C8B29F3D47E6A51B2C3D /* TornLinkTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
