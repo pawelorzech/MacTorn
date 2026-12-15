@@ -119,6 +119,16 @@ class AppState {
     var isLoading: Bool = false
     var notificationRules: [NotificationRule] = []
     var travelNotificationSettings: [TravelNotificationSetting] = []
+    var alertPreferences: AlertPreferences = AlertPreferences() {
+        didSet {
+            guard alertPreferences != oldValue else { return }
+            saveAlertPreferences()
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.sound != oldValue.sound {
+                syncScheduledTravelNotifications()
+            }
+        }
+    }
 
     // MARK: - New Data Sources
     // Row-based, display-only data pulled on a slow cadence (see fetchActivityData). Kept off `data`
@@ -310,6 +320,11 @@ class AppState {
         // didSet does not fire on init, so the dedup staleness window is seeded by hand
         // here and kept in step by the didSet from then on.
         self.notificationCoordinator.refreshInterval = TimeInterval(self.refreshInterval)
+
+        // didSet does not fire on init, so alert preferences are seeded directly here.
+        if let storedAlerts = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
+            self.alertPreferences = storedAlerts
+        }
 
         loadNotificationRules()
         loadTravelNotificationSettings()

@@ -41,6 +41,11 @@ struct TravelNotificationSetting: Codable, Identifiable, Equatable {
         return "\(secondsBefore) sec before"
     }
 
+    /// "2 min", "30 sec": compact label when the surrounding heading already says "before landing".
+    var shortDisplayName: String {
+        displayName.replacingOccurrences(of: " before", with: "")
+    }
+
     static let defaults: [TravelNotificationSetting] = [
         TravelNotificationSetting(id: "travel_2min", secondsBefore: 120, enabled: false),
         TravelNotificationSetting(id: "travel_1min", secondsBefore: 60, enabled: true),
@@ -80,6 +85,22 @@ struct NotificationRule: Codable, Identifiable, Equatable {
         case life = "Life"
     }
     
+    /// Whether this rule fires when the bar falls to or below `threshold` rather than rising to or above it.
+    var isFallingThreshold: Bool {
+        id == "life_low"
+    }
+
+    var displayTitle: String {
+        switch id {
+        case "energy_full": return "Energy full"
+        case "energy_high": return "Energy high"
+        case "nerve_full": return "Nerve full"
+        case "happy_full": return "Happy full"
+        case "life_low": return "Life low"
+        default: return barType.rawValue
+        }
+    }
+
     static let defaults: [NotificationRule] = [
         NotificationRule(id: "energy_full", barType: .energy, threshold: 100, enabled: true, soundName: "default"),
         NotificationRule(id: "energy_high", barType: .energy, threshold: 80, enabled: false, soundName: "default"),
@@ -115,7 +136,7 @@ extension NotificationRule {
     }
 }
 
-enum NotificationSound: String, CaseIterable {
+enum NotificationSound: String, Codable, CaseIterable {
     case `default` = "default"
     case ping = "Ping"
     case glass = "Glass"
@@ -134,6 +155,35 @@ enum NotificationSound: String, CaseIterable {
         case .submarine: return "Submarine"
         case .none: return "None"
         }
+    }
+}
+
+struct AlertPreferences: Codable, Equatable {
+    var masterEnabled: Bool = true
+    var sound: NotificationSound = .default
+    var drugReadyEnabled: Bool = true
+    var medicalReadyEnabled: Bool = true
+    var boosterReadyEnabled: Bool = true
+    var releasedEnabled: Bool = true
+    var landedEnabled: Bool = true
+    var chainExpiringEnabled: Bool = true
+}
+
+/// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
+extension AlertPreferences {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        masterEnabled = try container.decodeIfPresent(Bool.self, forKey: .masterEnabled) ?? true
+        // Decoded through raw String so an unrecognised sound from another build falls back
+        // to `.default` instead of throwing and discarding all other alert toggles.
+        let rawSound = try container.decodeIfPresent(String.self, forKey: .sound)
+        sound = rawSound.flatMap(NotificationSound.init(rawValue:)) ?? .default
+        drugReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .drugReadyEnabled) ?? true
+        medicalReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .medicalReadyEnabled) ?? true
+        boosterReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .boosterReadyEnabled) ?? true
+        releasedEnabled = try container.decodeIfPresent(Bool.self, forKey: .releasedEnabled) ?? true
+        landedEnabled = try container.decodeIfPresent(Bool.self, forKey: .landedEnabled) ?? true
+        chainExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .chainExpiringEnabled) ?? true
     }
 }
 

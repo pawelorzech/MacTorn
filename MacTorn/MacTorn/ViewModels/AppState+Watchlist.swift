@@ -93,14 +93,14 @@ extension AppState {
     func postPriceAlerts(_ alerts: [MarketPriceAlert]) {
         guard let first = alerts.first else { return }
         if alerts.count == 1 {
-            notifier.send(title: "Price Alert: \(first.name)",
-                          body: "Lowest price dropped to \(TornFormatter.formatMoney(first.price))",
-                          type: .priceAlert)
+            sendAlert(title: "Price Alert: \(first.name)",
+                      body: "Lowest price dropped to \(TornFormatter.formatMoney(first.price))",
+                      type: .priceAlert)
             return
         }
         let preview = alerts.prefix(3).map(\.name).joined(separator: ", ")
         let extra = alerts.count > 3 ? " +\(alerts.count - 3) more" : ""
-        notifier.send(title: "\(alerts.count) price alerts", body: "\(preview)\(extra)", type: .priceAlert)
+        sendAlert(title: "\(alerts.count) price alerts", body: "\(preview)\(extra)", type: .priceAlert)
     }
 
     /// Sets or clears an item's alert threshold. A new threshold re-arms the alert.
