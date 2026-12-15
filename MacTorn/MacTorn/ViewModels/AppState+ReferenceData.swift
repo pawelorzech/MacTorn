@@ -29,6 +29,11 @@ struct CachedCatalogShop: Codable, Sendable {
     let sellPrice: Int?
 }
 
+enum DecodedItemCatalogCache: Sendable {
+    case expanded(names: [Int: String], items: [Int: CachedCatalogItem])
+    case legacy([Int: String])
+}
+
 enum ShopCatalogRefreshResult {
     case success([ShopItem])
     case pending([ShopItem])
@@ -130,24 +135,75 @@ extension AppState {
 
     // MARK: Cache
 
-    func loadItemCatalogFromCache() {
-        guard let data = defaults.data(forKey: Self.itemCatalogCacheKey) else {
-            cachedShopCatalog = nil
-            return
-        }
+    /// Decodes a persisted item catalog blob off `@MainActor`, supporting both the current
+    /// `[Int: CachedCatalogItem]` format and the legacy `[Int: String]` format.
+    nonisolated static func decodeItemCatalogCache(from data: Data) -> DecodedItemCatalogCache? {
         if let cached = try? JSONDecoder().decode([Int: CachedCatalogItem].self, from: data) {
-            itemCatalog = cached.mapValues(\.name)
-            itemCatalogCacheExpanded = true
-            cachedShopCatalog = Self.buildShopItems(from: cached)
-        } else if let legacy = try? JSONDecoder().decode([Int: String].self, from: data) {
-            // A cache written before the shop fields existed: keep its names immediately and refresh once to
-            // add the public shop fields from the same `/torn/items` response.
-            itemCatalog = legacy
-            itemCatalogCacheExpanded = false
-            cachedShopCatalog = nil
+            return .expanded(names: cached.mapValues(\.name), items: cached)
         }
+        if let legacy = try? JSONDecoder().decode([Int: String].self, from: data) {
+            return .legacy(legacy)
+        }
+        return nil
+    }
+
+    /// Seeds lightweight catalog metadata synchronously and decodes the persisted JSON blob
+    /// asynchronously off `@MainActor` when cached data is present.
+    func loadItemCatalogFromCache() {
+        itemCatalogHydrationTask?.cancel()
+        itemCatalogHydrationTask = nil
+        cachedExpandedCatalog = nil
+        cachedShopCatalog = nil
+
         let fetchedAt = defaults.double(forKey: Self.itemCatalogFetchedAtKey)
         itemCatalogFetchedAt = fetchedAt > 0 ? Date(timeIntervalSince1970: fetchedAt) : nil
+
+        guard let data = defaults.data(forKey: Self.itemCatalogCacheKey) else {
+            isHydratingItemCatalogCache = false
+            return
+        }
+
+        itemCatalogGeneration &+= 1
+        let generation = itemCatalogGeneration
+        isHydratingItemCatalogCache = true
+        let decoder = itemCatalogCacheDecoder
+
+        itemCatalogHydrationTask = Task { [weak self] in
+            let decoded = await decoder(data)
+            guard let self, !Task.isCancelled, self.itemCatalogGeneration == generation else { return }
+            self.applyDecodedItemCatalogCache(decoded)
+        }
+    }
+
+    private func applyDecodedItemCatalogCache(_ decoded: DecodedItemCatalogCache?) {
+        isHydratingItemCatalogCache = false
+        itemCatalogHydrationTask = nil
+        switch decoded {
+        case .expanded(let names, let items):
+            itemCatalog = names
+            cachedExpandedCatalog = items
+            cachedShopCatalog = nil
+            itemCatalogCacheExpanded = true
+        case .legacy(let legacy):
+            // A cache written before the shop fields existed: keep its names immediately and
+            // refresh once to add the public shop fields from the same `/torn/items` response.
+            itemCatalog = legacy
+            cachedExpandedCatalog = nil
+            cachedShopCatalog = nil
+            itemCatalogCacheExpanded = false
+        case nil:
+            cachedExpandedCatalog = nil
+            cachedShopCatalog = nil
+            itemCatalogCacheExpanded = false
+        }
+    }
+
+    /// True while background cache hydration is still running for a cache whose persisted
+    /// timestamp is within `itemCatalogMaxAge`, preventing a redundant network fetch at launch.
+    private var isHydratingFreshItemCatalogCache: Bool {
+        guard isHydratingItemCatalogCache,
+              let fetchedAt = itemCatalogFetchedAt else { return false }
+        return time.now.timeIntervalSince(fetchedAt) <= Self.itemCatalogMaxAge
     }
 
     /// True when the catalogue is missing or old enough to be worth re-reading. Reads only in-memory
@@ -161,6 +217,7 @@ extension AppState {
     /// Refreshes the catalogue if it is stale and nothing is holding it back. Safe to call
     /// on every poll — it does nothing almost every time.
     func triggerItemCatalogFetchIfNeeded() {
+        guard !isHydratingFreshItemCatalogCache else { return }
         guard itemCatalogIsStale, !apiKey.isEmpty else { return }
         guard itemCatalogBackoff.allows(at: time.now), !requester.isInFlight("torn.items") else { return }
         accountSession.startTask(.itemCatalog) { _ = await self.fetchItemCatalog() }
@@ -173,8 +230,14 @@ extension AppState {
         await fetchReferenceData("torn.items", cacheKey: Self.itemCatalogCacheKey,
                                  parse: { Self.parseItemCatalog(json: $0, logger: $1) },
                                  onFailure: { itemCatalogBackoff.fail(at: time.now) }) { parsed in
+            itemCatalogGeneration &+= 1
+            itemCatalogHydrationTask?.cancel()
+            itemCatalogHydrationTask = nil
+            isHydratingItemCatalogCache = false
+
             itemCatalog = parsed.mapValues(\.name)
-            cachedShopCatalog = Self.buildShopItems(from: parsed)
+            cachedExpandedCatalog = parsed
+            cachedShopCatalog = nil
             let now = time.now
             itemCatalogFetchedAt = now
             itemCatalogCacheExpanded = true
@@ -187,28 +250,68 @@ extension AppState {
     /// Supplies the optional shop module from the same public catalogue/cache used by
     /// item-name search. A fresh catalogue never causes a second full download.
     func shopCatalogRefreshingIfNeeded() async -> ShopCatalogRefreshResult {
-        if cachedShopCatalog == nil || !itemCatalogCacheExpanded {
+        if let hydrationTask = itemCatalogHydrationTask {
+            await hydrationTask.value
+        } else if itemCatalog.isEmpty, cachedExpandedCatalog == nil, cachedShopCatalog == nil,
+                  defaults.data(forKey: Self.itemCatalogCacheKey) != nil {
             loadItemCatalogFromCache()
+            await itemCatalogHydrationTask?.value
         }
-        let cached = cachedShopItems()
+        let cached = await loadShopItemsOffMainActor()
         guard itemCatalogIsStale else { return .success(cached) }
         guard !requester.isInFlight("torn.items") else { return .pending(cached) }
         if let denial = requester.denial("torn.items") {
             return .denied(denial.userExplanation, cached)
         }
         guard itemCatalogBackoff.allows(at: time.now) else { return .pending(cached) }
-        return await fetchItemCatalog() ? .success(cachedShopItems()) : .failed(cachedShopItems())
+        let fetched = await fetchItemCatalog()
+        let items = await loadShopItemsOffMainActor()
+        return fetched ? .success(items) : .failed(items)
+    }
+
+    private func loadShopItemsOffMainActor() async -> [ShopItem] {
+        if let cached = cachedShopCatalog { return cached }
+        let generation = itemCatalogGeneration
+        if let expanded = cachedExpandedCatalog {
+            let built = await Task.detached(priority: .utility) {
+                Self.buildShopItems(from: expanded)
+            }.value
+            if itemCatalogGeneration == generation {
+                cachedShopCatalog = built
+                return built
+            }
+            return cachedShopItems()
+        }
+        guard let data = defaults.data(forKey: Self.itemCatalogCacheKey) else { return [] }
+        let decoder = itemCatalogCacheDecoder
+        let decoded = await decoder(data)
+        guard case .expanded(_, let items) = decoded else { return [] }
+        let built = await Task.detached(priority: .utility) {
+            Self.buildShopItems(from: items)
+        }.value
+        if itemCatalogGeneration == generation {
+            cachedExpandedCatalog = items
+            cachedShopCatalog = built
+            return built
+        }
+        return cachedShopItems()
     }
 
     func cachedShopItems() -> [ShopItem] {
         if let cached = cachedShopCatalog { return cached }
+        if let expanded = cachedExpandedCatalog {
+            let built = Self.buildShopItems(from: expanded)
+            cachedShopCatalog = built
+            return built
+        }
         guard let decoded = cachedCatalogItems() else { return [] }
+        cachedExpandedCatalog = decoded
         let built = Self.buildShopItems(from: decoded)
         cachedShopCatalog = built
         return built
     }
 
-    private static func buildShopItems(from cached: [Int: CachedCatalogItem]) -> [ShopItem] {
+    private nonisolated static func buildShopItems(from cached: [Int: CachedCatalogItem]) -> [ShopItem] {
         cached.compactMap { id, item in
             guard !item.shops.isEmpty else { return nil }
             return ShopItem(
@@ -309,6 +412,10 @@ extension AppState {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !needle.isEmpty else { return [] }
 
+        if itemSearchIndexDirty, !itemCatalog.isEmpty {
+            rebuildItemSearchIndex()
+        }
+
         var prefixMatches: [TornItemSummary] = []
         var containsMatches: [TornItemSummary] = []
         prefixMatches.reserveCapacity(limit)
@@ -388,7 +495,8 @@ extension AppState {
         }
     }
 
-    /// Rebuilds the pre-sorted lowercased search mirror. Called only when `itemCatalog` changes.
+    /// Rebuilds the pre-sorted lowercased search mirror. Called lazily on the first
+    /// `searchItems(_:limit:)` query after `itemCatalog` changes.
     func rebuildItemSearchIndex() {
         itemSearchIndex = itemCatalog
             .map { id, name in
@@ -399,6 +507,7 @@ extension AppState {
                 let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
                 return order == .orderedAscending || (order == .orderedSame && lhs.id < rhs.id)
             }
+        itemSearchIndexDirty = false
     }
 
     /// Replaces the `Item #id` placeholders on the watchlist once real names are known.
