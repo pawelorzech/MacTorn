@@ -6,7 +6,7 @@ enum ForeignStockFetchOutcome: Equatable, Sendable {
     case failed(String)
 }
 
-/// Decodes third-party community foreign stock feeds (YATA, Prometheus, Torn Intel)
+/// Decodes third-party community foreign stock feeds (YATA, Prometheus)
 /// into validated, bounded `ForeignStockSnapshot` values.
 enum ForeignStockFeedParser {
     nonisolated static func parse(
@@ -23,25 +23,16 @@ enum ForeignStockFeedParser {
         var countryUpdatedAt: [TornDestination: Int] = [:]
         var seenIDs = Set<String>()
 
-        if let stocksByCountry = (root["stocks"] as? [String: Any]) ?? (root["countries"] as? [String: Any]) {
-            parseCountryMap(
-                stocksByCountry,
-                fallbackTimestamp: topTimestamp,
-                entries: &entries,
-                countryUpdatedAt: &countryUpdatedAt,
-                seenIDs: &seenIDs
-            )
-        } else if let flatRows = (root["stocks"] as? [[String: Any]]) ?? (root["items"] as? [[String: Any]]) {
-            parseFlatRows(
-                flatRows,
-                fallbackTimestamp: topTimestamp,
-                entries: &entries,
-                countryUpdatedAt: &countryUpdatedAt,
-                seenIDs: &seenIDs
-            )
-        } else {
+        guard let stocksByCountry = (root["stocks"] as? [String: Any]) ?? (root["countries"] as? [String: Any]) else {
             return nil
         }
+        parseCountryMap(
+            stocksByCountry,
+            fallbackTimestamp: topTimestamp,
+            entries: &entries,
+            countryUpdatedAt: &countryUpdatedAt,
+            seenIDs: &seenIDs
+        )
 
         guard !entries.isEmpty else { return nil }
         return ForeignStockSnapshot(
@@ -85,29 +76,6 @@ enum ForeignStockFeedParser {
                 if seenIDs.insert(entry.id).inserted {
                     entries.append(entry)
                 }
-            }
-        }
-    }
-
-    private nonisolated static func parseFlatRows(
-        _ rows: [[String: Any]],
-        fallbackTimestamp: Int,
-        entries: inout [ForeignStockEntry],
-        countryUpdatedAt: inout [TornDestination: Int],
-        seenIDs: inout Set<String>
-    ) {
-        for row in rows {
-            guard entries.count < ForeignStockLimits.maxEntries else { break }
-            guard let rawCountry = row["country"] as? String,
-                  let destination = TornDestination.fromFeedCode(rawCountry) else { continue }
-            guard let entry = parseEntry(row, destination: destination, defaultUpdatedAt: fallbackTimestamp) else {
-                continue
-            }
-            if entry.updatedAt > 0 {
-                countryUpdatedAt[destination] = max(countryUpdatedAt[destination] ?? 0, entry.updatedAt)
-            }
-            if seenIDs.insert(entry.id).inserted {
-                entries.append(entry)
             }
         }
     }

@@ -43,9 +43,9 @@ struct TravelView: View {
 
             if appState.foreignStocks.isEnabled {
                 ForeignStockPanel(flightMethodRawValue: $flightMethodRawValue)
-            } else {
-                ShopPricesPanel()
             }
+            // The catalog lookup covers every Torn shop, not only abroad; the live feed adds to it.
+            ShopPricesPanel()
 
             BoardSection("Open in Torn") {
                 TornLinks(links: [

@@ -194,7 +194,7 @@ Notifications are separately opt-in, per module:
 - **Travel:** a catalog shop-price lookup by item name or country (compared with catalog or
   last-known watchlist prices), plus an optional **Live foreign stocks** feed in
   **Settings › Modules** (off by default) that fetches public stock counts from community
-  feeds (YATA, Prometheus, Torn Intel) with travel capacity profit estimates. No Torn API
+  feeds (YATA, Prometheus) with travel capacity profit estimates. No Torn API
   key, player ID, or account data is sent to third-party stock providers.
 
 Modules preserve the last successful data with its checked time and error message on

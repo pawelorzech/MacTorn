@@ -280,7 +280,6 @@ final class ForeignStockTests: XCTestCase {
         clock.advance(ForeignStockStore.minimumRefreshCooldown)
         session.setError(for: ForeignStockProvider.yata.hostLabel, error: MockNetworkError.connectionFailed)
         session.setError(for: ForeignStockProvider.prometheus.hostLabel, error: MockNetworkError.connectionFailed)
-        session.setError(for: ForeignStockProvider.tornIntel.hostLabel, error: MockNetworkError.connectionFailed)
 
         await store.refreshIfDue(isConnected: true)
 

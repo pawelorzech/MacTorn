@@ -35,9 +35,8 @@ enum ForeignStockLimits {
 enum ForeignStockProvider: String, CaseIterable, Identifiable, Sendable {
     case yata
     case prometheus
-    case tornIntel
 
-    static let fallbackOrder: [ForeignStockProvider] = [.yata, .prometheus, .tornIntel]
+    static let fallbackOrder: [ForeignStockProvider] = [.yata, .prometheus]
 
     var id: String { rawValue }
 
@@ -45,7 +44,6 @@ enum ForeignStockProvider: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .yata: return "YATA"
         case .prometheus: return "Prometheus"
-        case .tornIntel: return "Torn Intel"
         }
     }
 
@@ -53,7 +51,6 @@ enum ForeignStockProvider: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .yata: return "yata.yt"
         case .prometheus: return "prombot.co.uk"
-        case .tornIntel: return "tornintel.com"
         }
     }
 
@@ -61,7 +58,6 @@ enum ForeignStockProvider: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .yata: return URL(string: "https://yata.yt/api/v1/travel/export/")!
         case .prometheus: return URL(string: "https://prombot.co.uk:8443/api/travel")!
-        case .tornIntel: return URL(string: "https://tornintel.com/api/v1/travel")!
         }
     }
 }
