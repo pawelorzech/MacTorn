@@ -27,4 +27,4 @@ Run these targets from the repository root:
 
 - **Code signing**: Local Debug/test builds disable code signing (`CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO`). `make release` intentionally produces a universal ad-hoc signed bundle for local verification; distribution builds use `make release-signed DEVELOPER_ID="..."`.
 - **Clean state**: Run `make clean` to remove `build/`, `DerivedData/`, and `TestResults/`.
-- **CI parity**: Before opening a PR, run `make icon-check`, `make analyze`, `make coverage-gate`, `make test-ui`, `make release && make verify-release`, and `make scan` when on macOS with Xcode 16.4.
+- **CI parity**: Before opening a PR, run `make icon-check`, `make analyze`, `make coverage-gate`, `make release && make verify-release`, and `make scan` when on macOS with Xcode 16.4. Ask the owner before running `make test-ui`: XCUITest takes over the screen.
