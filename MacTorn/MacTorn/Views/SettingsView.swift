@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case account
@@ -69,6 +70,7 @@ struct SettingsView: View {
     @State private var inputKey: String = ""
     @State private var showCredits = false
     @State private var showDiagnostics = false
+    @State private var notificationPermissionStatus: String?
     @State private var availableBrowsers: [PreferredBrowser] = PreferredBrowser.availableBrowsers()
     @FocusState private var settingsFocus: SettingsFocus?
 
@@ -418,7 +420,101 @@ struct SettingsView: View {
     // MARK: - Notifications, modules, privacy
 
     private var notificationsSection: some View {
-        nextActionConfigSection
+        VStack(alignment: .leading, spacing: Board.Space.l) {
+            notificationPermissionNotice
+
+            BoardSection("Bars") {
+                ForEach(appState.notificationRules) { rule in
+                    SwitchRow(title: rule.displayName, isOn: barRuleBinding(id: rule.id))
+                        .uiTestID("uitest.alert.bar.\(rule.id)")
+                }
+            }
+
+            BoardSection("Cooldowns") {
+                SwitchRow(title: "Drug ready", isOn: alertPreferenceBinding(\.drugReady))
+                    .uiTestID("uitest.alert.drugReady")
+                SwitchRow(title: "Medical ready", isOn: alertPreferenceBinding(\.medicalReady))
+                    .uiTestID("uitest.alert.medicalReady")
+                SwitchRow(title: "Booster ready", isOn: alertPreferenceBinding(\.boosterReady))
+                    .uiTestID("uitest.alert.boosterReady")
+            }
+
+            BoardSection("Events") {
+                SwitchRow(title: "Landed", isOn: alertPreferenceBinding(\.landed))
+                    .uiTestID("uitest.alert.landed")
+                SwitchRow(title: "Hospital or jail release", isOn: alertPreferenceBinding(\.released))
+                    .uiTestID("uitest.alert.released")
+                SwitchRow(title: "Chain expiring", isOn: alertPreferenceBinding(\.chainExpiring))
+                    .uiTestID("uitest.alert.chainExpiring")
+                SwitchRow(title: "Organized Crime ready", isOn: alertPreferenceBinding(\.ocReady))
+                    .uiTestID("uitest.alert.ocReady")
+                SwitchRow(title: "Virus ready", isOn: alertPreferenceBinding(\.virusReady))
+                    .uiTestID("uitest.alert.virusReady")
+                SwitchRow(title: "Bounty on you", isOn: alertPreferenceBinding(\.bountyOnMe))
+                    .uiTestID("uitest.alert.bountyOnMe")
+            }
+
+            Text("Travel lead-time, Watchlist, Forums, and optional module alerts are configured in their respective tabs.")
+                .font(.boardDetail)
+                .foregroundStyle(Board.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, Board.Space.m)
+        .task {
+            await refreshNotificationStatus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await refreshNotificationStatus() }
+        }
+    }
+
+    @ViewBuilder
+    private var notificationPermissionNotice: some View {
+        if let status = notificationPermissionStatus {
+            switch status {
+            case "not requested":
+                BoardNotice(
+                    tone: .counting,
+                    message: "Notifications not requested",
+                    detail: "Allow macOS notifications so MacTorn can alert you."
+                ) {
+                    Button("Allow") {
+                        Task {
+                            await appState.notifier.requestPermission()
+                            await refreshNotificationStatus()
+                        }
+                    }
+                    .buttonStyle(.board(.counting, fillsWidth: false))
+                    .uiTestID("uitest.notifications.requestPermission")
+                }
+                .uiTestID("uitest.notifications.permissionNotice")
+            case "denied":
+                BoardNotice(
+                    tone: .alert,
+                    message: "Notifications denied",
+                    detail: "Enable MacTorn in System Settings to receive alerts."
+                ) {
+                    Button("Open Settings") {
+                        openNotificationSettings()
+                    }
+                    .buttonStyle(.board(.alert, fillsWidth: false))
+                    .uiTestID("uitest.notifications.openSettings")
+                }
+                .uiTestID("uitest.notifications.permissionNotice")
+            case "authorized", "provisional", "ephemeral":
+                BoardNotice(
+                    tone: .ready,
+                    message: "macOS notifications: \(status)"
+                )
+                .uiTestID("uitest.notifications.permissionNotice")
+            default:
+                BoardNotice(
+                    tone: .idle,
+                    message: "macOS notifications: \(status)"
+                )
+                .uiTestID("uitest.notifications.permissionNotice")
+            }
+        }
     }
 
     private var modulesSection: some View {
@@ -511,6 +607,8 @@ struct SettingsView: View {
                   + "Turn this on to use solid backgrounds even when that system setting is off.")
             .accessibilityHint("Forces solid backgrounds regardless of the system "
                                + "Reduce transparency setting")
+
+            nextActionConfigSection
         }
     }
 
@@ -580,6 +678,36 @@ struct SettingsView: View {
     }
 
     // MARK: - Bindings
+
+    private func barRuleBinding(id: String) -> Binding<Bool> {
+        Binding(
+            get: {
+                appState.notificationRules.first(where: { $0.id == id })?.enabled ?? false
+            },
+            set: { enabled in
+                guard let index = appState.notificationRules.firstIndex(where: { $0.id == id }) else { return }
+                appState.notificationRules[index].enabled = enabled
+                appState.saveNotificationRules()
+            }
+        )
+    }
+
+    private func alertPreferenceBinding(_ keyPath: WritableKeyPath<AlertPreferences, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { appState.alertPreferences[keyPath: keyPath] },
+            set: { appState.alertPreferences[keyPath: keyPath] = $0 }
+        )
+    }
+
+    private func refreshNotificationStatus() async {
+        notificationPermissionStatus = await appState.notifier.authorizationStatusDescription()
+    }
+
+    private func openNotificationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 
     private var refreshIntervalBinding: Binding<Int> {
         Binding(

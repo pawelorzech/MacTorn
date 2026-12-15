@@ -749,3 +749,349 @@ final class NotificationRestartTests: XCTestCase {
         )
     }
 }
+
+// MARK: - Core alert preferences, life_low threshold, and send gating
+
+@MainActor
+final class CoreAlertPreferencesTests: XCTestCase {
+    var defaults: UserDefaults!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        defaults = .createMockDefaults()
+    }
+
+    private func makeApp(
+        session: MockNetworkSession = MockNetworkSession(),
+        notifier: RecordingNotifier = RecordingNotifier(),
+        clock: TimeSource = SystemTimeSource()
+    ) -> (AppState, RecordingNotifier) {
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier
+        )
+        return (app, notifier)
+    }
+
+    // MARK: - Defaults, persistence, and tolerant decoding
+
+    func testFreshInstallUpgradePreservesExistingDefaultAlerts() {
+        let (app, _) = makeApp()
+        let enabledBarIDs = Set(app.notificationRules.filter(\.enabled).map(\.id))
+        XCTAssertEqual(enabledBarIDs, ["energy_full", "nerve_full"])
+        XCTAssertEqual(app.alertPreferences, .defaults)
+        XCTAssertTrue(app.alertPreferences.drugReady)
+        XCTAssertTrue(app.alertPreferences.medicalReady)
+        XCTAssertTrue(app.alertPreferences.boosterReady)
+        XCTAssertTrue(app.alertPreferences.landed)
+        XCTAssertTrue(app.alertPreferences.released)
+        XCTAssertTrue(app.alertPreferences.chainExpiring)
+        XCTAssertTrue(app.alertPreferences.virusReady)
+        XCTAssertTrue(app.alertPreferences.ocReady)
+        XCTAssertTrue(app.alertPreferences.bountyOnMe)
+    }
+
+    func testAlertPreferencesPersistAcrossRelaunch() {
+        let (firstRun, _) = makeApp()
+        firstRun.alertPreferences.boosterReady = false
+        firstRun.alertPreferences.bountyOnMe = false
+        firstRun.alertPreferences.virusReady = false
+
+        let (secondRun, _) = makeApp()
+        XCTAssertFalse(secondRun.alertPreferences.boosterReady)
+        XCTAssertFalse(secondRun.alertPreferences.bountyOnMe)
+        XCTAssertFalse(secondRun.alertPreferences.virusReady)
+        XCTAssertTrue(secondRun.alertPreferences.drugReady)
+        XCTAssertTrue(secondRun.alertPreferences.ocReady)
+    }
+
+    func testAlertPreferencesTolerantDecodingDefaultsMissingFieldsToTrue() throws {
+        let empty = try decode(AlertPreferences.self, from: "{}")
+        XCTAssertEqual(empty, .defaults)
+
+        let partial = try decode(AlertPreferences.self, from: """
+        {"boosterReady": false, "bountyOnMe": false}
+        """)
+        XCTAssertFalse(partial.boosterReady)
+        XCTAssertFalse(partial.bountyOnMe)
+        XCTAssertTrue(partial.drugReady)
+        XCTAssertTrue(partial.medicalReady)
+        XCTAssertTrue(partial.landed)
+        XCTAssertTrue(partial.released)
+        XCTAssertTrue(partial.chainExpiring)
+        XCTAssertTrue(partial.virusReady)
+        XCTAssertTrue(partial.ocReady)
+    }
+
+    // MARK: - life_low low-threshold rule
+
+    func testLifeLowFiresWhenLifeDropsToOrBelow20AndNotAt100() {
+        let (app, _) = makeApp()
+        let lifeLow = NotificationRule(id: "life_low", barType: .life, threshold: 20, enabled: true, soundName: "default")
+
+        XCTAssertFalse(app.shouldFireBarThreshold(lifeLow, percentage: 100), "full life must not fire life_low")
+        XCTAssertFalse(app.shouldFireBarThreshold(lifeLow, percentage: 21), "still above 20%")
+        XCTAssertTrue(app.shouldFireBarThreshold(lifeLow, percentage: 20), "dropped to 20% — fire")
+        XCTAssertFalse(app.shouldFireBarThreshold(lifeLow, percentage: 10), "still low — already fired")
+        XCTAssertFalse(app.shouldFireBarThreshold(lifeLow, percentage: 60), "recovered — re-arm")
+        XCTAssertTrue(app.shouldFireBarThreshold(lifeLow, percentage: 15), "dropped again — fire")
+    }
+
+    func testBarRuleReEnablingWhileThresholdMetDoesNotFireFalseBanner() throws {
+        let (app, notifier) = makeApp()
+        let halfEnergy = try decode(TornResponse.self, from: """
+        {"bars": {
+            "energy": {"current": 50, "maximum": 100, "increment": 5, "interval": 600, "ticktime": 300, "fulltime": 6000},
+            "nerve": {"current": 10, "maximum": 50, "increment": 1, "interval": 300, "ticktime": 100, "fulltime": 12000},
+            "happy": {"current": 500, "maximum": 1000, "increment": 5, "interval": 900, "ticktime": 400, "fulltime": 90000},
+            "life": {"current": 1000, "maximum": 1000, "increment": 50, "interval": 300, "ticktime": 0, "fulltime": 0}
+        }}
+        """)
+        let fullEnergy = try decode(TornResponse.self, from: """
+        {"bars": {
+            "energy": {"current": 100, "maximum": 100, "increment": 5, "interval": 600, "ticktime": 0, "fulltime": 0},
+            "nerve": {"current": 10, "maximum": 50, "increment": 1, "interval": 300, "ticktime": 100, "fulltime": 12000},
+            "happy": {"current": 500, "maximum": 1000, "increment": 5, "interval": 900, "ticktime": 400, "fulltime": 90000},
+            "life": {"current": 1000, "maximum": 1000, "increment": 50, "interval": 300, "ticktime": 0, "fulltime": 0}
+        }}
+        """)
+
+        // Seed while energy is at 50%.
+        app.checkNotifications(newData: halfEnergy)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Disable energy_full while energy fills to 100%.
+        let idx = try XCTUnwrap(app.notificationRules.firstIndex(where: { $0.id == "energy_full" }))
+        app.notificationRules[idx].enabled = false
+        app.checkNotifications(newData: fullEnergy)
+        XCTAssertTrue(notifier.sent.isEmpty, "disabled bar rule must not send")
+
+        // Re-enable while energy is still 100% — must not fire a stale banner.
+        app.notificationRules[idx].enabled = true
+        app.checkNotifications(newData: fullEnergy)
+        XCTAssertTrue(notifier.sent.isEmpty, "re-enabling while already full must stay silent")
+
+        // Drop below 100% and refill — now it fires.
+        app.checkNotifications(newData: halfEnergy)
+        app.checkNotifications(newData: fullEnergy)
+        XCTAssertEqual(notifier.sent.map(\.type), [.energy])
+    }
+
+    // MARK: - Cooldown alert gating and re-enable seeding
+
+    func testDisabledCooldownAlertsDoNotSendAndReEnablingSeedsCleanly() throws {
+        let (app, notifier) = makeApp()
+        let running = try decode(TornResponse.self, from: """
+        {"cooldowns": {"drug": 500, "medical": 300, "booster": 200}}
+        """)
+        let ready = try decode(TornResponse.self, from: """
+        {"cooldowns": {"drug": 0, "medical": 0, "booster": 0}}
+        """)
+
+        app.checkNotifications(newData: running)
+        app.alertPreferences.drugReady = false
+        app.alertPreferences.medicalReady = false
+        app.alertPreferences.boosterReady = false
+
+        app.checkNotifications(newData: ready)
+        XCTAssertTrue(notifier.sent.isEmpty, "disabled cooldown alerts must not send")
+
+        // Re-enabling while still at 0 must not produce a stale banner storm.
+        app.alertPreferences.drugReady = true
+        app.alertPreferences.medicalReady = true
+        app.alertPreferences.boosterReady = true
+        app.checkNotifications(newData: ready)
+        XCTAssertTrue(notifier.sent.isEmpty, "latches stayed current while muted")
+
+        // A genuine new cycle fires all three.
+        app.checkNotifications(newData: running)
+        app.checkNotifications(newData: ready)
+        XCTAssertEqual(notifier.sent.map(\.type), [.drugReady, .medicalReady, .boosterReady])
+    }
+
+    // MARK: - Event alert gating (landed, released, chain, virus, OC, bounty)
+
+    func testDisabledLandedAlertDoesNotSendButCancelsPendingLandingAlerts() throws {
+        let (app, notifier) = makeApp()
+        app.player.previousTravel = makeTravel(destination: "Mexico", timestamp: 1_700_001_000, timeLeft: 60)
+        let arrived = try decode(TornResponse.self, from: """
+        {"travel": {"destination": "Mexico", "timestamp": 1700001000, "departed": 1700000000, "time_left": 0}}
+        """)
+
+        app.alertPreferences.landed = false
+        app.checkNotifications(newData: arrived)
+        XCTAssertTrue(notifier.sent.isEmpty, "disabled landed alert must not send")
+        XCTAssertFalse(notifier.cancelled.isEmpty, "pending approaching-landing alerts should still be cancelled")
+
+        // When enabled, landing fires.
+        app.alertPreferences.landed = true
+        app.player.previousTravel = makeTravel(destination: "Japan", timestamp: 1_700_002_000, timeLeft: 30)
+        let arrivedJapan = try decode(TornResponse.self, from: """
+        {"travel": {"destination": "Japan", "timestamp": 1700002000, "departed": 1700000000, "time_left": 0}}
+        """)
+        app.checkNotifications(newData: arrivedJapan)
+        XCTAssertEqual(notifier.sent.map(\.type), [.landed])
+    }
+
+    func testDisabledReleasedAlertDoesNotSendAndReEnablingSeedsCleanly() throws {
+        let (app, notifier) = makeApp()
+        let hospital = try decode(TornResponse.self, from: """
+        {"status": {"description": "In hospital", "state": "Hospital", "until": 1700000500}}
+        """)
+        let okay = try decode(TornResponse.self, from: """
+        {"status": {"description": "Okay", "state": "Okay", "until": 0}}
+        """)
+
+        app.checkNotifications(newData: hospital)
+        app.alertPreferences.released = false
+        app.checkNotifications(newData: okay)
+        XCTAssertTrue(notifier.sent.isEmpty, "disabled released alert must not send")
+
+        app.alertPreferences.released = true
+        app.checkNotifications(newData: okay)
+        XCTAssertTrue(notifier.sent.isEmpty, "re-enabling after release must not fire stale banner")
+
+        app.checkNotifications(newData: hospital)
+        app.checkNotifications(newData: okay)
+        XCTAssertEqual(notifier.sent.map(\.type), [.released])
+    }
+
+    func testDisabledChainExpiringAlertDoesNotSendAndReEnablingSeedsCleanly() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier) = makeApp(clock: clock)
+        let dangerTimeout = Int(clock.now.timeIntervalSince1970) + 30
+        let safeTimeout = Int(clock.now.timeIntervalSince1970) + 300
+
+        app.alertPreferences.chainExpiring = false
+        app.faction.basic = FactionData(chain: FactionChain(current: 10, max: 100, timeout: dangerTimeout))
+        app.checkChainNotification()
+        XCTAssertTrue(notifier.sent.isEmpty, "disabled chainExpiring alert must not send")
+
+        // Re-enable while still in the same danger window — latch stays latched, no false banner.
+        app.alertPreferences.chainExpiring = true
+        app.checkChainNotification()
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Member hits (safe), then re-enters danger — now fires.
+        app.faction.basic = FactionData(chain: FactionChain(current: 11, max: 100, timeout: safeTimeout))
+        app.checkChainNotification()
+        app.faction.basic = FactionData(chain: FactionChain(current: 11, max: 100, timeout: dangerTimeout))
+        app.checkChainNotification()
+        XCTAssertEqual(notifier.sent.map(\.type), [.chainExpiring])
+    }
+
+    func testDisabledVirusReadyAlertDoesNotSendAndLatchesEpoch() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let mock = MockNetworkSession()
+        mock.mockData = Data(#"{"virus":null}"#.utf8)
+        let (app, notifier) = makeApp(session: mock, clock: clock)
+        app.apiKey = "valid_key"
+        app.alertPreferences.virusReady = false
+
+        let finished = VirusProgramming(itemID: 10, name: "Stealth Virus", until: 1_699_999_900)
+        app.player.virus = finished
+        await app.fetchVirusIfNeeded()
+        XCTAssertTrue(notifier.sent.isEmpty, "disabled virusReady alert must not send")
+
+        // Re-enable and replay the exact same virus epoch — already latched, must not fire.
+        app.alertPreferences.virusReady = true
+        clock.advance(3600)
+        app.player.virus = finished
+        await app.fetchVirusIfNeeded()
+        XCTAssertTrue(notifier.sent.isEmpty, "re-enabling must not re-announce an already-latched virus")
+
+        // A brand-new virus finishes — fires.
+        clock.advance(3600)
+        app.player.virus = VirusProgramming(itemID: 11, name: "Tunneling Virus", until: 1_700_005_000)
+        await app.fetchVirusIfNeeded()
+        XCTAssertEqual(notifier.sent.map(\.type), [.virusReady])
+    }
+
+    func testDisabledOCReadyAlertDoesNotSendAndLatchesEpoch() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier) = makeApp(clock: clock)
+        let readyOC = OrganizedCrime2(id: 42, name: "Stage Fright", readyAt: 1_699_999_000)
+        let payload = UserV2Payload(
+            organizedCrime: .replace(readyOC),
+            refills: .unchanged,
+            education: .unchanged,
+            bounties: .unchanged,
+            bountiesTimestamp: nil,
+            bountiesDelay: nil,
+            notifications: .unchanged,
+            malformedSelections: []
+        )
+
+        app.alertPreferences.ocReady = false
+        app.applyUserV2Payload(payload)
+        XCTAssertTrue(notifier.sent.isEmpty, "disabled ocReady alert must not send")
+
+        // Re-enable and re-apply same OC — already latched, no false banner.
+        app.alertPreferences.ocReady = true
+        app.applyUserV2Payload(payload)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // New OC becomes ready — fires.
+        let nextOC = OrganizedCrime2(id: 43, name: "Break the Bank", readyAt: 1_699_999_500)
+        app.applyUserV2Payload(UserV2Payload(
+            organizedCrime: .replace(nextOC),
+            refills: .unchanged,
+            education: .unchanged,
+            bounties: .unchanged,
+            bountiesTimestamp: nil,
+            bountiesDelay: nil,
+            notifications: .unchanged,
+            malformedSelections: []
+        ))
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocReady])
+    }
+
+    func testDisabledBountyAlertDoesNotSendAndLatchesSeenBounties() throws {
+        let (app, notifier) = makeApp()
+        let firstBounty = try XCTUnwrap(TornAPIFixtures.decodedBounty(reward: 1_000_000))
+        let secondBounty = try XCTUnwrap(TornAPIFixtures.decodedBounty(reward: 2_000_000, targetId: 999))
+
+        app.alertPreferences.bountyOnMe = false
+        app.applyUserV2Payload(UserV2Payload(
+            organizedCrime: .unchanged,
+            refills: .unchanged,
+            education: .unchanged,
+            bounties: .replace([firstBounty]),
+            bountiesTimestamp: 100,
+            bountiesDelay: 30,
+            notifications: .unchanged,
+            malformedSelections: []
+        ))
+        XCTAssertTrue(notifier.sent.isEmpty, "disabled bountyOnMe alert must not send")
+
+        // Re-enable and re-poll the same bounty — already recorded, no stale banner.
+        app.alertPreferences.bountyOnMe = true
+        app.applyUserV2Payload(UserV2Payload(
+            organizedCrime: .unchanged,
+            refills: .unchanged,
+            education: .unchanged,
+            bounties: .replace([firstBounty]),
+            bountiesTimestamp: 200,
+            bountiesDelay: 30,
+            notifications: .unchanged,
+            malformedSelections: []
+        ))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // A genuinely new bounty arrives — fires.
+        app.applyUserV2Payload(UserV2Payload(
+            organizedCrime: .unchanged,
+            refills: .unchanged,
+            education: .unchanged,
+            bounties: .replace([firstBounty, secondBounty]),
+            bountiesTimestamp: 300,
+            bountiesDelay: 30,
+            notifications: .unchanged,
+            malformedSelections: []
+        ))
+        XCTAssertEqual(notifier.sent.map(\.type), [.bountyOnMe])
+    }
+}

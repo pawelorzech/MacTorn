@@ -118,6 +118,12 @@ class AppState {
     var errorMsg: String?
     var isLoading: Bool = false
     var notificationRules: [NotificationRule] = []
+    var alertPreferences: AlertPreferences = .defaults {
+        didSet {
+            guard alertPreferences != oldValue else { return }
+            saveAlertPreferences()
+        }
+    }
     var travelNotificationSettings: [TravelNotificationSetting] = []
 
     // MARK: - New Data Sources
@@ -312,6 +318,7 @@ class AppState {
         self.notificationCoordinator.refreshInterval = TimeInterval(self.refreshInterval)
 
         loadNotificationRules()
+        loadAlertPreferences()
         loadTravelNotificationSettings()
         watchlist.load()
         forumWatch.load()

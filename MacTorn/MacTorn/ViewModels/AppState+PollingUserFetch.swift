@@ -463,7 +463,8 @@ extension AppState {
         player.virus = value
         publishWidgets()
         if let wasProgramming, value == nil || value?.itemID != wasProgramming.itemID,
-           notificationCoordinator.shouldFireOnce(AlertKey.virusReady, epoch: "\(wasProgramming.until)") {
+           notificationCoordinator.shouldFireOnce(AlertKey.virusReady, epoch: "\(wasProgramming.until)"),
+           alertPreferences.virusReady {
             notifier.send(title: "Virus ready 💾",
                           body: "\(wasProgramming.name) has finished programming",
                           type: .virusReady)
@@ -492,7 +493,7 @@ extension AppState {
         case .replace(let value):
             player.organizedCrime = value
             player.organizedCrimeUnavailableReason = nil
-            if shouldNotifyOCReady(value), let value {
+            if shouldNotifyOCReady(value), let value, alertPreferences.ocReady {
                 notifier.send(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
             }
         case .unavailable(let message):
@@ -528,7 +529,7 @@ extension AppState {
         let fresh = player.bountiesOnMe.filter {
             notificationCoordinator.shouldFireOnce(AlertKey.bounty($0.id), epoch: $0.id)
         }
-        guard let banner = Self.bountyBanner(for: fresh) else { return }
+        guard alertPreferences.bountyOnMe, let banner = Self.bountyBanner(for: fresh) else { return }
         notifier.send(title: banner.title, body: banner.body, type: .bountyOnMe)
     }
 

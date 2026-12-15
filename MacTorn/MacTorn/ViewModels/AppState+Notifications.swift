@@ -25,20 +25,22 @@ extension AppState {
         }
 
         if let currentCD = newData.cooldowns {
-            if shouldFireCooldownReady(.drug, seconds: currentCD.drug) {
+            if shouldFireCooldownReady(.drug, seconds: currentCD.drug), alertPreferences.drugReady {
                 notifier.send(title: "Drug Ready! 💊", body: "Drug cooldown has ended", type: .drugReady)
             }
-            if shouldFireCooldownReady(.medical, seconds: currentCD.medical) {
+            if shouldFireCooldownReady(.medical, seconds: currentCD.medical), alertPreferences.medicalReady {
                 notifier.send(title: "Medical Ready! 🏥", body: "Medical cooldown has ended", type: .medicalReady)
             }
-            if shouldFireCooldownReady(.booster, seconds: currentCD.booster) {
+            if shouldFireCooldownReady(.booster, seconds: currentCD.booster), alertPreferences.boosterReady {
                 notifier.send(title: "Booster Ready! 🚀", body: "Booster cooldown has ended", type: .boosterReady)
             }
         }
 
         if let prevTravel = player.previousTravel, let currentTravel = newData.travel {
             if prevTravel.isTraveling && !currentTravel.isTraveling {
-                notifier.send(title: "Landed!", body: "You have arrived in \(currentTravel.destination ?? "destination")", type: .landed)
+                if alertPreferences.landed {
+                    notifier.send(title: "Landed!", body: "You have arrived in \(currentTravel.destination ?? "destination")", type: .landed)
+                }
                 cancelLandingAlerts()
             }
             if !prevTravel.isTraveling && currentTravel.isTraveling {
@@ -52,7 +54,7 @@ extension AppState {
         // The chain check does NOT live here: chain data arrives on the faction endpoint, not in this
         // user snapshot. It fires from `checkChainNotification()` when the faction payload lands.
 
-        if shouldFireReleased(newData.status) {
+        if shouldFireReleased(newData.status), alertPreferences.released {
             notifier.send(title: "Released! 🎉", body: "You are now free", type: .released)
         }
     }
@@ -75,16 +77,20 @@ extension AppState {
     }
 
     /// Whether `rule` should fire for a bar now at `percentage`. Rising edge on crossing
-    /// the rule's threshold, re-armed when the bar drops back below it. Latched per rule,
-    /// so two rules on the same bar (80% and 100%) announce independently, and a rule
-    /// added while its threshold is already met seeds instead of firing at once.
+    /// the rule's threshold (or dropping to/below it for `life_low`), re-armed when the bar
+    /// moves back to the safe side. The latch is updated even while the rule is disabled so
+    /// re-enabling it when the threshold is already met seeds silently instead of firing a
+    /// stale banner.
     func shouldFireBarThreshold(_ rule: NotificationRule, percentage: Double) -> Bool {
-        guard rule.enabled else { return false }
-        return notificationCoordinator.shouldFireOnEdge(
+        let active = rule.isLowThreshold
+            ? percentage <= Double(rule.threshold)
+            : percentage >= Double(rule.threshold)
+        let crossed = notificationCoordinator.shouldFireOnEdge(
             AlertKey.bar(rule),
-            active: percentage >= Double(rule.threshold),
+            active: active,
             seedOnFirstSight: true
         )
+        return rule.enabled && crossed
     }
 
     /// Whether the "Released!" alert should fire for this status. Rising edge on
@@ -107,7 +113,7 @@ extension AppState {
     /// is published, since chain data enters the system there. Safe to call on every faction poll: the
     /// persistent edge latch inside `chainExpiringShouldFire` collapses repeats.
     func checkChainNotification() {
-        guard let chain = liveChain, chainExpiringShouldFire(chain) else { return }
+        guard let chain = liveChain, chainExpiringShouldFire(chain), alertPreferences.chainExpiring else { return }
         notifier.send(
             title: "Chain Expiring! ⚠️",
             body: "Chain timeout in \(chain.timeoutRemaining(at: serverNow)) seconds!",
@@ -159,6 +165,7 @@ extension AppState {
 
 extension AppState {
     private static var notificationRulesKey: String { "notificationRules" }
+    private static var alertPreferencesKey: String { "alertPreferences" }
     private static var travelSettingsKey: String { "travelNotificationSettings" }
 
     func loadNotificationRules() {
@@ -172,6 +179,18 @@ extension AppState {
 
     func saveNotificationRules() {
         defaults.setEncoded(notificationRules, forKey: Self.notificationRulesKey)
+    }
+
+    func loadAlertPreferences() {
+        if let saved = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
+            alertPreferences = saved
+        } else {
+            alertPreferences = .defaults
+        }
+    }
+
+    func saveAlertPreferences() {
+        defaults.setEncoded(alertPreferences, forKey: Self.alertPreferencesKey)
     }
 
     func loadTravelNotificationSettings() {

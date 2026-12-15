@@ -88,6 +88,50 @@ struct NotificationRule: Codable, Identifiable, Equatable {
         NotificationRule(id: "life_low", barType: .life, threshold: 20, enabled: false, soundName: "default")
     ]
 
+    /// Low-threshold rules (such as `life_low`) alert when the bar drops to or below `threshold`
+    /// rather than when it rises to or above it.
+    var isLowThreshold: Bool {
+        id == "life_low"
+    }
+
+    var displayName: String {
+        if isLowThreshold {
+            return "\(barType.rawValue) \(threshold)% or below"
+        }
+        return "\(barType.rawValue) \(threshold)%"
+    }
+}
+
+/// Persisted enable/disable toggles for the 9 non-bar core macOS alerts.
+/// All default to enabled so upgrades from versions without these toggles preserve existing behavior.
+struct AlertPreferences: Codable, Equatable {
+    var drugReady: Bool = true
+    var medicalReady: Bool = true
+    var boosterReady: Bool = true
+    var landed: Bool = true
+    var released: Bool = true
+    var chainExpiring: Bool = true
+    var virusReady: Bool = true
+    var ocReady: Bool = true
+    var bountyOnMe: Bool = true
+
+    static let defaults = AlertPreferences()
+}
+
+/// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
+extension AlertPreferences {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        drugReady = try container.decodeIfPresent(Bool.self, forKey: .drugReady) ?? true
+        medicalReady = try container.decodeIfPresent(Bool.self, forKey: .medicalReady) ?? true
+        boosterReady = try container.decodeIfPresent(Bool.self, forKey: .boosterReady) ?? true
+        landed = try container.decodeIfPresent(Bool.self, forKey: .landed) ?? true
+        released = try container.decodeIfPresent(Bool.self, forKey: .released) ?? true
+        chainExpiring = try container.decodeIfPresent(Bool.self, forKey: .chainExpiring) ?? true
+        virusReady = try container.decodeIfPresent(Bool.self, forKey: .virusReady) ?? true
+        ocReady = try container.decodeIfPresent(Bool.self, forKey: .ocReady) ?? true
+        bountyOnMe = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMe) ?? true
+    }
 }
 
 /// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
