@@ -333,7 +333,7 @@ struct SettingsView: View {
                 // Button + BrowserManager rather than `Link`, so the Preferred Browser setting
                 // is honoured.
                 Button("Get API Key from Torn") {
-                    BrowserManager.shared.open(TornLink.apiKeyPreferences)
+                    BrowserManager.shared.open(TornLink.createAPIKey())
                 }
                 .buttonStyle(.boardInline)
             }

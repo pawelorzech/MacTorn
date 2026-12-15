@@ -1,0 +1,53 @@
+import XCTest
+@testable import MacTorn
+
+final class TornLinkTests: XCTestCase {
+    func testCreateAPIKey_defaultPrefillsMacTornAndRequiredAccessLevel() {
+        let url = TornLink.createAPIKey()
+
+        XCTAssertEqual(
+            url.absoluteString,
+            "https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title=MacTorn&type=\(TornEndpointRegistry.requiredAccessLevel.rawValue)"
+        )
+        XCTAssertEqual(
+            url.absoluteString,
+            "https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title=MacTorn&type=3"
+        )
+        XCTAssertTrue(BrowserManager.isWebURL(url))
+    }
+
+    func testCreateAPIKey_percentEncodesCustomTitlesWithSpacesAndReservedCharacters() {
+        let spacedURL = TornLink.createAPIKey(title: "MacTorn Work")
+        XCTAssertEqual(
+            spacedURL.absoluteString,
+            "https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title=MacTorn%20Work&type=3"
+        )
+        XCTAssertTrue(BrowserManager.isWebURL(spacedURL))
+
+        let reservedURL = TornLink.createAPIKey(title: "Mac & Torn=1#2?3")
+        XCTAssertEqual(
+            reservedURL.absoluteString,
+            "https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title=Mac%20%26%20Torn%3D1%232%3F3&type=3"
+        )
+        XCTAssertTrue(BrowserManager.isWebURL(reservedURL))
+    }
+
+    func testCreateAPIKey_supportsAllAccessLevels() {
+        for level in TornKeyAccessLevel.allCases {
+            let url = TornLink.createAPIKey(title: "MacTorn", accessLevel: level)
+            XCTAssertEqual(
+                url.absoluteString,
+                "https://www.torn.com/preferences.php#tab=api?&step=addNewKey&title=MacTorn&type=\(level.rawValue)"
+            )
+            XCTAssertTrue(BrowserManager.isWebURL(url))
+        }
+    }
+
+    func testAPIKeyPreferences_remainsGenericAPITab() {
+        XCTAssertEqual(
+            TornLink.apiKeyPreferences.absoluteString,
+            "https://www.torn.com/preferences.php#tab=api"
+        )
+        XCTAssertTrue(BrowserManager.isWebURL(TornLink.apiKeyPreferences))
+    }
+}

@@ -20,6 +20,18 @@ enum TornLink {
     static let factionArmoury = factionTab("armoury")
     static let apiKeyPreferences = page("preferences.php#tab=api")
 
+    private static let fragmentQueryValueAllowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    )
+
+    static func createAPIKey(
+        title: String = "MacTorn",
+        accessLevel: TornKeyAccessLevel = TornEndpointRegistry.requiredAccessLevel
+    ) -> URL {
+        let encodedTitle = title.addingPercentEncoding(withAllowedCharacters: fragmentQueryValueAllowed) ?? ""
+        return page("preferences.php#tab=api?&step=addNewKey&title=\(encodedTitle)&type=\(accessLevel.rawValue)")
+    }
+
     static func itemMarket(itemID: Int) -> URL {
         page("page.php?sid=ItemMarket#/market/view=item&itemID=\(itemID)")
     }

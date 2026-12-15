@@ -91,7 +91,7 @@ struct TradeV2: Decodable, Identifiable {
     }
     var signature: String { "\(modifiedAt ?? 0):\(completedAt ?? 0):\(expiresAt ?? 0):\(description)" }
 }
-struct ShopItem: Decodable, Identifiable {
+struct ShopItem: Decodable, Identifiable, Sendable {
     let id: Int
     let name: String
     let value: Value
@@ -104,12 +104,12 @@ struct ShopItem: Decodable, Identifiable {
         self.type = type
     }
 
-    struct Value: Decodable {
+    struct Value: Decodable, Sendable {
         let marketPrice: Int
         let shops: [Shop]
         enum CodingKeys: String, CodingKey { case shops; case marketPrice = "market_price" }
     }
-    struct Shop: Decodable {
+    struct Shop: Decodable, Sendable {
         let country: String
         let shop: String
         let buyPrice: Int?
