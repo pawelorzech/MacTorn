@@ -369,40 +369,59 @@ final class UserSnapshotContractTests: XCTestCase {
         "battlestats", "properties", "stocks",
     ]
 
-    func testFullCapabilitiesAcceptARealSnapshot() {
-        XCTAssertTrue(UserSnapshotContract.isSatisfied(
-            by: TornAPIFixtures.validFullResponse(),
+    func testFullCapabilitiesAcceptARealSnapshot() async throws {
+        let service = UserSnapshotService(session: MockNetworkSession())
+        let data = try TornAPIFixtures.toData(TornAPIFixtures.validFullResponse())
+        let result = await service.parseSnapshot(
+            data: data,
             requestedSelections: requested,
             grantedSelections: requested
-        ))
+        )
+        guard case .success = result else {
+            return XCTFail("Expected .success for full snapshot, got \(result)")
+        }
     }
 
-    func testCustomProfileCapabilityDoesNotArbitrarilyRequireBars() {
+    func testCustomProfileCapabilityDoesNotArbitrarilyRequireBars() async throws {
+        let service = UserSnapshotService(session: MockNetworkSession())
         let profileOnly: [String: Any] = [
             "name": "CustomKeyPlayer",
             "player_id": 42,
         ]
-
-        XCTAssertTrue(UserSnapshotContract.isSatisfied(
-            by: profileOnly,
+        let data = try TornAPIFixtures.toData(profileOnly)
+        let result = await service.parseSnapshot(
+            data: data,
             requestedSelections: requested,
             grantedSelections: ["profile"]
-        ))
+        )
+        guard case .success = result else {
+            return XCTFail("Expected .success for profile-only snapshot, got \(result)")
+        }
     }
 
-    func testUnderprivilegedKeyWithoutRequestedCapabilitiesRejectsPayload() {
-        XCTAssertFalse(UserSnapshotContract.isSatisfied(
-            by: ["name": "Unexpected"],
+    func testUnderprivilegedKeyWithoutRequestedCapabilitiesRejectsPayload() async throws {
+        let service = UserSnapshotService(session: MockNetworkSession())
+        let data = try TornAPIFixtures.toData(["name": "Unexpected"])
+        let result = await service.parseSnapshot(
+            data: data,
             requestedSelections: requested,
             grantedSelections: []
-        ))
+        )
+        guard case .malformed = result else {
+            return XCTFail("Expected .malformed when no capabilities are granted, got \(result)")
+        }
     }
 
-    func testEmptyObjectIsNeverASuccessfulSnapshot() {
-        XCTAssertFalse(UserSnapshotContract.isSatisfied(
-            by: [:],
+    func testEmptyObjectIsNeverASuccessfulSnapshot() async throws {
+        let service = UserSnapshotService(session: MockNetworkSession())
+        let data = try TornAPIFixtures.toData([:])
+        let result = await service.parseSnapshot(
+            data: data,
             requestedSelections: requested,
             grantedSelections: nil
-        ))
+        )
+        guard case .malformed = result else {
+            return XCTFail("Expected .malformed for empty object, got \(result)")
+        }
     }
 }

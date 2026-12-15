@@ -22,8 +22,8 @@ final class HostileNumericTests: XCTestCase {
     }
 
     func testBattleStatsTotalIsNilWhenTheSumOverflows() {
-        XCTAssertNil(UserSnapshotService.parseBattleStats(["strength": Int.max, "defense": 1]).total)
-        XCTAssertEqual(UserSnapshotService.parseBattleStats(["strength": 40, "defense": 2]).total, 42)
+        XCTAssertNil(BattleStats(strength: Int.max, defense: 1).total)
+        XCTAssertEqual(BattleStats(strength: 40, defense: 2).total, 42)
     }
 
     func testOverflowingDurationsAndOrdinaryDeadline() throws {
