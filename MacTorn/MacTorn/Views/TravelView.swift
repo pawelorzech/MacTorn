@@ -72,7 +72,7 @@ struct TravelView: View {
         BoardSection("Alert me before landing") {
             HStack(spacing: 6) {
                 ForEach(appState.travelNotificationSettings) { setting in
-                    ToggleChip(title: Self.shortName(setting), isOn: Binding(
+                    ToggleChip(title: setting.shortDisplayName, isOn: Binding(
                         get: { setting.enabled },
                         set: { newValue in
                             var updated = setting
@@ -85,11 +85,6 @@ struct TravelView: View {
             }
             .padding(.top, Board.Space.s)
         }
-    }
-
-    /// "2 min", "30 sec": the section heading already says "before landing".
-    private static func shortName(_ setting: TravelNotificationSetting) -> String {
-        setting.displayName.replacingOccurrences(of: " before", with: "")
     }
 
     // MARK: - Flight times

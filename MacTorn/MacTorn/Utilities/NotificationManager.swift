@@ -99,8 +99,8 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         }
     }
 
-    func send(title: String, body: String, type: NotificationType, url: URL?) {
-        let content = Self.content(title: title, body: body, type: type)
+    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound) {
+        let content = Self.immediateContent(title: title, body: body, type: type, sound: sound)
         if let url {
             content.userInfo["customURL"] = url.absoluteString
         }
@@ -110,13 +110,18 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
                 logger.error("Notification error: \(error.localizedDescription)")
             }
         }
+        // Named sounds play via NSSound while the banner carries `sound = nil`, so the
+        // system default chime never overlaps the chosen alert sound.
+        if sound != .none && sound != .default {
+            play(sound)
+        }
     }
 
-    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String) {
+    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, sound: NotificationSound) {
         let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let request = UNNotificationRequest(
             identifier: identifier,
-            content: Self.content(title: title, body: body, type: type),
+            content: Self.scheduledContent(title: title, body: body, type: type, sound: sound),
             trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
         )
         UNUserNotificationCenter.current().add(request) { error in
@@ -145,11 +150,41 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         }
     }
 
-    private static func content(title: String, body: String, type: NotificationType) -> UNMutableNotificationContent {
+    /// Builds banner content for an immediate notification. `.default` lets macOS play its
+    /// standard notification chime; `.none` and named sounds leave `content.sound` nil so
+    /// silence stays silent and named sounds played via `NSSound` never overlap the chime.
+    /// `internal` for `@testable` verification without touching `UNUserNotificationCenter`.
+    static func immediateContent(
+        title: String,
+        body: String,
+        type: NotificationType,
+        sound: NotificationSound
+    ) -> UNMutableNotificationContent {
+        makeContent(title: title, body: body, type: type, systemSound: sound == .default ? .default : nil)
+    }
+
+    /// Builds banner content for a scheduled notification, where `NSSound` cannot be
+    /// triggered synchronously at fire time. `.none` stays silent; any audible setting uses
+    /// the system notification sound.
+    static func scheduledContent(
+        title: String,
+        body: String,
+        type: NotificationType,
+        sound: NotificationSound
+    ) -> UNMutableNotificationContent {
+        makeContent(title: title, body: body, type: type, systemSound: sound == .none ? nil : .default)
+    }
+
+    private static func makeContent(
+        title: String,
+        body: String,
+        type: NotificationType,
+        systemSound: UNNotificationSound?
+    ) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = title.sanitizedForDisplay(limit: notificationTitleMaxLength)
         content.body = body.sanitizedForDisplay(limit: notificationBodyMaxLength)
-        content.sound = .default
+        content.sound = systemSound
         content.categoryIdentifier = type.rawValue
         return content
     }
@@ -174,6 +209,8 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .sound])
+        let options: UNNotificationPresentationOptions =
+            notification.request.content.sound == nil ? [.banner] : [.banner, .sound]
+        completionHandler(options)
     }
 }

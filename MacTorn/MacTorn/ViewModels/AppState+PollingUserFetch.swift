@@ -464,9 +464,9 @@ extension AppState {
         publishWidgets()
         if let wasProgramming, value == nil || value?.itemID != wasProgramming.itemID,
            notificationCoordinator.shouldFireOnce(AlertKey.virusReady, epoch: "\(wasProgramming.until)") {
-            notifier.send(title: "Virus ready 💾",
-                          body: "\(wasProgramming.name) has finished programming",
-                          type: .virusReady)
+            sendAlert(title: "Virus ready 💾",
+                      body: "\(wasProgramming.name) has finished programming",
+                      type: .virusReady)
         }
     }
 
@@ -493,7 +493,7 @@ extension AppState {
             player.organizedCrime = value
             player.organizedCrimeUnavailableReason = nil
             if shouldNotifyOCReady(value), let value {
-                notifier.send(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
+                sendAlert(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
             }
         case .unavailable(let message):
             player.organizedCrime = nil
@@ -529,7 +529,7 @@ extension AppState {
             notificationCoordinator.shouldFireOnce(AlertKey.bounty($0.id), epoch: $0.id)
         }
         guard let banner = Self.bountyBanner(for: fresh) else { return }
-        notifier.send(title: banner.title, body: banner.body, type: .bountyOnMe)
+        sendAlert(title: banner.title, body: banner.body, type: .bountyOnMe)
     }
 
     /// Several fresh bounties collapse into one summary banner rather than a stack.

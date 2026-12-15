@@ -104,22 +104,35 @@ final class RecordingNotifier: Notifying {
         let body: String
         let type: NotificationType
         let url: URL?
+        let sound: NotificationSound
+
+        init(title: String, body: String, type: NotificationType, url: URL? = nil, sound: NotificationSound = .default) {
+            self.title = title
+            self.body = body
+            self.type = type
+            self.url = url
+            self.sound = sound
+        }
     }
 
+    var authorizationStatus: String = "not requested"
+    private(set) var permissionRequestCount = 0
     private(set) var sent: [Sent] = []
     private(set) var scheduled: [String] = []
+    private(set) var scheduledSounds: [NotificationSound] = []
     private(set) var cancelled: [[String]] = []
     private(set) var sounds: [NotificationSound] = []
 
     nonisolated init() {}
 
-    func requestPermission() async {}
-    func authorizationStatusDescription() async -> String { "not requested" }
-    func send(title: String, body: String, type: NotificationType, url: URL?) {
-        sent.append(Sent(title: title, body: body, type: type, url: url))
+    func requestPermission() async { permissionRequestCount += 1 }
+    func authorizationStatusDescription() async -> String { authorizationStatus }
+    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound) {
+        sent.append(Sent(title: title, body: body, type: type, url: url, sound: sound))
     }
-    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String) {
+    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, sound: NotificationSound) {
         scheduled.append(identifier)
+        scheduledSounds.append(sound)
     }
     func cancelPending(identifiers: [String]) { cancelled.append(identifiers) }
     func play(_ sound: NotificationSound) { sounds.append(sound) }
