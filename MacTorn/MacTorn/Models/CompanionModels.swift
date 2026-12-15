@@ -95,6 +95,15 @@ struct ShopItem: Decodable, Identifiable {
     let id: Int
     let name: String
     let value: Value
+    let type: String?
+
+    init(id: Int, name: String, value: Value, type: String? = nil) {
+        self.id = id
+        self.name = name
+        self.value = value
+        self.type = type
+    }
+
     struct Value: Decodable {
         let marketPrice: Int
         let shops: [Shop]

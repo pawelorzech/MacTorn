@@ -41,7 +41,11 @@ struct TravelView: View {
                 flightTimesSection
             }
 
-            ShopPricesPanel()
+            if appState.foreignStocks.isEnabled {
+                ForeignStockPanel(flightMethodRawValue: $flightMethodRawValue)
+            } else {
+                ShopPricesPanel()
+            }
 
             BoardSection("Open in Torn") {
                 TornLinks(links: [

@@ -20,6 +20,14 @@ struct CachedCatalogItem: Codable, Sendable {
     let name: String
     let marketPrice: Int
     let shops: [CachedCatalogShop]
+    let type: String?
+
+    init(name: String, marketPrice: Int, shops: [CachedCatalogShop], type: String? = nil) {
+        self.name = name
+        self.marketPrice = marketPrice
+        self.shops = shops
+        self.type = type
+    }
 }
 
 struct CachedCatalogShop: Codable, Sendable {
@@ -220,7 +228,8 @@ extension AppState {
                         ShopItem.Shop(country: $0.country, shop: $0.shop,
                                       buyPrice: $0.buyPrice, sellPrice: $0.sellPrice)
                     }
-                )
+                ),
+                type: item.type
             )
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
@@ -280,7 +289,9 @@ extension AppState {
                     }
                 }
             }
-            result[id] = CachedCatalogItem(name: name, marketPrice: marketPrice, shops: shops)
+            let itemType = (item["type"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            result[id] = CachedCatalogItem(name: name, marketPrice: marketPrice, shops: shops, type: itemType)
         }
         return result
     }

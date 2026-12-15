@@ -61,7 +61,7 @@ struct Travel: Codable, Equatable {
     }
 }
 
-enum TornDestination: String, CaseIterable, Identifiable {
+enum TornDestination: String, CaseIterable, Identifiable, Hashable, Sendable {
     case mexico = "Mexico"
     case caymanIslands = "Cayman Islands"
     case canada = "Canada"
@@ -76,9 +76,29 @@ enum TornDestination: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    enum FlightMethod: String, CaseIterable {
+    enum FlightMethod: String, CaseIterable, Sendable {
         case standard = "Standard"
         case airstrip = "Airstrip + pilot"
+    }
+
+    /// Maps community stock feed country codes (e.g. "mex", "uni", "sou") or full country
+    /// names to a `TornDestination`.
+    static func fromFeedCode(_ code: String) -> TornDestination? {
+        let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "mex", "mexico": return .mexico
+        case "cay", "cayman", "cayman islands": return .caymanIslands
+        case "can", "canada": return .canada
+        case "haw", "hawaii": return .hawaii
+        case "uni", "uk", "united kingdom": return .unitedKingdom
+        case "arg", "argentina": return .argentina
+        case "swi", "switzerland": return .switzerland
+        case "jap", "japan": return .japan
+        case "chi", "china": return .china
+        case "uae", "united arab emirates": return .uae
+        case "sou", "sa", "south africa": return .southAfrica
+        default: return nil
+        }
     }
 
     /// Torn documents up to 3% variance around the published base durations.
