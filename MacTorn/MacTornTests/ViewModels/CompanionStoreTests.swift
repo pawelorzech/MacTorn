@@ -29,9 +29,18 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(session.requestedURLs.isEmpty)
     }
 
-    private func makeApp(_ session: NetworkSession, defaults: UserDefaults = .createMockDefaults()) -> AppState {
+    private func makeApp(_ session: NetworkSession, defaults: UserDefaults = .createMockDefaults(),
+                         time: TimeSource = SystemTimeSource()) -> AppState {
         AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults,
+                 time: time,
                  accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore()))
+    }
+
+    private func waitForCompanion(_ app: AppState) async {
+        let tasks = Array(app.companion.featureTasks.values)
+        for task in tasks {
+            await task.value
+        }
     }
     func testStockWireKeepsFractionalTransactionPricesAndBonus() throws {
         let response = try JSONDecoder().decode(StocksV2Response.self, from: Data(#"{"stocks":[{"id":1,"shares":10,"bonus":{"available":true,"increment":1,"progress":7,"frequency":7},"transactions":[{"id":3,"shares":10,"price":12.75,"timestamp":100}]}]}"#.utf8))
@@ -74,7 +83,7 @@ final class CompanionStoreTests: XCTestCase {
 
         app.companion.setEnabled(.shops, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         XCTAssertEqual(session.requestedURLs.count, 1,
                        "enabling shops must reuse the fresh full-catalog response")
         XCTAssertEqual(app.companion.shops.first?.value.shops.first?.buyPrice, 50)
@@ -82,7 +91,7 @@ final class CompanionStoreTests: XCTestCase {
         app.companion.reset()
         app.companion.setEnabled(.shops, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         XCTAssertEqual(session.requestedURLs.count, 1,
                        "account-scoped reset must reload the public cache without downloading it")
         XCTAssertEqual(app.companion.shops.map(\.id), [2])
@@ -109,14 +118,14 @@ final class CompanionStoreTests: XCTestCase {
 
         app.companion.setEnabled(.shops, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         let countWhilePending = await session.requestCount
         XCTAssertEqual(countWhilePending, 1)
 
         await session.finish()
         await catalog.value
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         let finalCount = await session.requestCount
         XCTAssertEqual(finalCount, 1)
         XCTAssertEqual(app.companion.shops.map(\.id), [2])
@@ -138,7 +147,7 @@ final class CompanionStoreTests: XCTestCase {
         app.requester.testKeyInfo = try JSONDecoder().decode(TornKeyInfo.Response.self, from: infoData).info
         app.companion.setEnabled(.shops, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
 
         XCTAssertTrue(session.requestedURLs.isEmpty)
         XCTAssertNotNil(app.companion.errors["torn.items"])
@@ -148,7 +157,7 @@ final class CompanionStoreTests: XCTestCase {
         // A subsequent tick evaluates the gate again; denial never becomes the normal
         // one-week successful cadence.
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         XCTAssertNotNil(app.companion.errors["torn.items"])
         XCTAssertNil(app.companion.fetchedAt["torn.items"])
     }
@@ -196,13 +205,14 @@ final class CompanionStoreTests: XCTestCase {
         let session = MockNetworkSession(mockData: Data(#"{"trades":[]}"#.utf8))
         let app = makeApp(session)
         app.companion.start(app: app)
-        XCTAssertNil(app.companion.task)
+        XCTAssertTrue(app.companion.featureTasks.isEmpty)
+        XCTAssertFalse(app.companion.isRefreshing)
         app.companion.setEnabled(.trades, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         XCTAssertEqual(session.requestedURLs.count, 1)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         XCTAssertEqual(session.requestedURLs.count, 1)
         app.companion.reset()
     }
@@ -211,8 +221,9 @@ final class CompanionStoreTests: XCTestCase {
         let app = makeApp(session)
         app.companion.setEnabled(.competition, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
-        XCTAssertEqual(session.requestedURLs.map(\.path), ["/v2/user/competition", "/v2/torn/calendar", "/v2/user/calendar"])
+        await waitForCompanion(app)
+        XCTAssertEqual(Set(session.requestedURLs.map(\.path)), ["/v2/user/competition", "/v2/torn/calendar", "/v2/user/calendar"])
+        XCTAssertEqual(session.requestedURLs.count, 3)
         app.companion.reset()
     }
     // MARK: - Competition variants, error codes 32/33, calendar
@@ -248,13 +259,14 @@ final class CompanionStoreTests: XCTestCase {
         try seedElimination(app)
         app.companion.setEnabled(.competition, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         XCTAssertNil(app.companion.competition)
         XCTAssertTrue(app.companion.teams.isEmpty)
         XCTAssertNil(app.companion.errors["user.competition"])
         XCTAssertEqual(app.companion.notAvailable["user.competition"], 33)
         XCTAssertEqual(app.requester.health.latest(for: "user.competition")?.outcome, .ok)
         XCTAssertNil(app.errorMsg)
+        XCTAssertFalse(session.requestedURLs.map(\.path).contains("/v2/torn/elimination"))
         app.companion.reset()
     }
     func testClosedEliminationCodeKeepsTeamsAndRecordsNoFailure() async throws {
@@ -263,7 +275,7 @@ final class CompanionStoreTests: XCTestCase {
         try seedElimination(app)
         app.companion.setEnabled(.competition, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         XCTAssertNotNil(app.companion.competition)
         XCTAssertEqual(app.companion.teams.count, 1)
         XCTAssertEqual(app.companion.notAvailable["torn.elimination"], 32)
@@ -277,7 +289,7 @@ final class CompanionStoreTests: XCTestCase {
         try seedElimination(app)
         app.companion.setEnabled(.competition, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         XCTAssertNil(app.companion.competition)
         XCTAssertTrue(app.companion.teams.isEmpty)
         XCTAssertNil(app.companion.errors["user.competition"])
@@ -346,7 +358,7 @@ final class CompanionStoreTests: XCTestCase {
         let app = makeApp(session)
         app.companion.setEnabled(.competition, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         XCTAssertNotNil(app.companion.fetchedAt["torn.calendar"])
         XCTAssertNil(app.companion.calendarStartTime)
         XCTAssertTrue(app.companion.calendarEntries.isEmpty)
@@ -357,7 +369,7 @@ final class CompanionStoreTests: XCTestCase {
         let app = makeApp(session)
         app.companion.setEnabled(.trades, true, app: app)
         app.companion.start(app: app)
-        await app.companion.task?.value
+        await waitForCompanion(app)
         XCTAssertEqual(app.companion.trades.count, 1)
         session.mockData = Data(#"{"trades":"broken"}"#.utf8)
         let result: TradesResponse? = await app.companion.request("user.trades", app: app)
@@ -411,7 +423,7 @@ final class CompanionStoreTests: XCTestCase {
         let app = makeApp(session)
         app.companion.setEnabled(.shops, true, app: app)
         app.companion.start(app: app)
-        let pending = app.companion.task
+        let pending = app.companion.featureTasks[.shops]
         await session.waitForRequest()
         app.companion.setEnabled(.shops, false, app: app)
         await session.finish()
@@ -427,7 +439,7 @@ final class CompanionStoreTests: XCTestCase {
         let app = makeApp(session)
         app.companion.setEnabled(.shops, true, app: app)
         app.companion.start(app: app)
-        let pending = app.companion.task
+        let pending = app.companion.featureTasks[.shops]
         await session.waitForRequest()
         app.apiKey = "other-account"
         await session.finish()
@@ -461,6 +473,178 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNil(result)
         XCTAssertNil(app.companion.fetchedAt["user.trades"])
     }
+
+    // MARK: - Per-feature tasks and bounded concurrency
+
+    func testAllModulesEnabledRunConcurrentlyWithinBoundedLimitOfFour() async {
+        let session = CompanionConcurrencySession(
+            delayNanoseconds: 50_000_000,
+            payloads: ["/v2/user/competition": Data(eliminationJSON.utf8)]
+        )
+        let app = makeApp(session)
+        for feature in CompanionStore.Feature.allCases {
+            app.companion.setEnabled(feature, true, app: app)
+        }
+        app.companion.start(app: app)
+        XCTAssertTrue(app.companion.isRefreshing)
+        XCTAssertEqual(app.companion.featureTasks.count, CompanionStore.Feature.allCases.count)
+        await waitForCompanion(app)
+
+        let maxInFlight = await session.maxInFlight
+        let paths = await session.requestedPaths
+        XCTAssertGreaterThan(maxInFlight, 1, "independent companion endpoints must overlap concurrently")
+        XCTAssertLessThanOrEqual(maxInFlight, 4, "companion refresh must never exceed 4 concurrent requests")
+        XCTAssertEqual(Set(paths), [
+            "/v2/user/organizedcrimes",
+            "/v2/torn/stocks",
+            "/v2/user/stocks",
+            "/v2/user/competition",
+            "/v2/torn/elimination",
+            "/v2/torn/calendar",
+            "/v2/user/calendar",
+            "/v2/user/trades",
+            "/v2/torn/items"
+        ])
+        XCTAssertEqual(paths.count, 9)
+        XCTAssertFalse(app.companion.isRefreshing)
+        XCTAssertTrue(app.companion.featureTasks.isEmpty)
+        app.companion.reset()
+    }
+
+    func testCompetitionDuringEliminationRequestsTeamsOnlyAfterCompetitionCompletes() async {
+        let session = CompanionConcurrencySession(
+            delayNanoseconds: 30_000_000,
+            payloads: ["/v2/user/competition": Data(eliminationJSON.utf8)]
+        )
+        let app = makeApp(session)
+        app.companion.setEnabled(.competition, true, app: app)
+        app.companion.start(app: app)
+        await waitForCompanion(app)
+
+        let events = await session.events
+        let competitionEnd = events.firstIndex(of: "end:/v2/user/competition")
+        let eliminationStart = events.firstIndex(of: "start:/v2/torn/elimination")
+        XCTAssertNotNil(competitionEnd)
+        XCTAssertNotNil(eliminationStart)
+        if let competitionEnd, let eliminationStart {
+            XCTAssertLessThan(competitionEnd, eliminationStart,
+                              "torn.elimination must run only after user.competition completes")
+        }
+        XCTAssertEqual(app.companion.competition?.isElimination, true)
+        XCTAssertEqual(app.companion.teams.count, 1)
+        app.companion.reset()
+    }
+
+    func testRetryOnIdleFeatureCompletesWhileAnotherFeatureIsSuspended() async {
+        let clock = MutableTimeSource()
+        let session = CompanionConcurrencySession(suspendedPaths: ["/v2/user/competition"])
+        let app = makeApp(session, time: clock)
+        app.companion.setEnabled(.competition, true, app: app)
+        app.companion.setEnabled(.trades, true, app: app)
+        app.companion.start(app: app)
+
+        await session.waitForSuspended("/v2/user/competition")
+        await app.companion.featureTasks[.trades]?.value
+
+        XCTAssertTrue(app.companion.isRefreshing)
+        XCTAssertTrue(app.companion.isRefreshing(.competition))
+        XCTAssertFalse(app.companion.isRefreshing(.trades))
+        let initialTradesCount = await session.requestCount(for: "/v2/user/trades")
+        XCTAssertEqual(initialTradesCount, 1)
+
+        clock.advance(31)
+        app.companion.retry(.trades, app: app)
+        XCTAssertTrue(app.companion.isRefreshing(.trades))
+        await app.companion.featureTasks[.trades]?.value
+
+        let retriedTradesCount = await session.requestCount(for: "/v2/user/trades")
+        XCTAssertEqual(retriedTradesCount, 2, "manual retry for an idle feature must run while another feature is suspended")
+        XCTAssertTrue(app.companion.isRefreshing(.competition))
+
+        await session.resumeAll()
+        await waitForCompanion(app)
+        app.companion.reset()
+    }
+
+    func testDisablingOneFeatureDoesNotCancelOrClearOtherEnabledFeatures() async {
+        let session = CompanionConcurrencySession(
+            suspendedPaths: ["/v2/user/trades", "/v2/user/organizedcrimes"]
+        )
+        let app = makeApp(session)
+        app.companion.setEnabled(.trades, true, app: app)
+        app.companion.setEnabled(.recruiting, true, app: app)
+        app.companion.start(app: app)
+
+        let tradesTask = app.companion.featureTasks[.trades]
+        let recruitingTask = app.companion.featureTasks[.recruiting]
+        await session.waitForSuspended("/v2/user/trades")
+        await session.waitForSuspended("/v2/user/organizedcrimes")
+
+        app.companion.setEnabled(.trades, false, app: app)
+        XCTAssertNil(app.companion.featureTasks[.trades])
+        XCTAssertNotNil(app.companion.featureTasks[.recruiting])
+
+        await session.resumeAll()
+        await tradesTask?.value
+        await recruitingTask?.value
+
+        XCTAssertTrue(app.companion.trades.isEmpty)
+        XCTAssertNil(app.companion.fetchedAt["user.trades"])
+        XCTAssertEqual(app.companion.recruiting.count, 1)
+        XCTAssertNotNil(app.companion.fetchedAt["user.recruiting"])
+        app.companion.reset()
+    }
+
+    func testAccountSwitchCancelsAllActiveFeatureTasksAndDiscardsInFlightResponses() async {
+        let session = CompanionConcurrencySession(
+            suspendedPaths: ["/v2/user/trades", "/v2/user/organizedcrimes"]
+        )
+        let app = makeApp(session)
+        app.companion.setEnabled(.trades, true, app: app)
+        app.companion.setEnabled(.recruiting, true, app: app)
+        app.companion.start(app: app)
+
+        let pendingTasks = Array(app.companion.featureTasks.values)
+        await session.waitForSuspended("/v2/user/trades")
+        await session.waitForSuspended("/v2/user/organizedcrimes")
+
+        app.apiKey = "other-account-key"
+        XCTAssertTrue(app.companion.featureTasks.isEmpty)
+        XCTAssertFalse(app.companion.isRefreshing)
+
+        await session.resumeAll()
+        for task in pendingTasks {
+            await task.value
+        }
+
+        XCTAssertTrue(app.companion.trades.isEmpty)
+        XCTAssertTrue(app.companion.recruiting.isEmpty)
+        XCTAssertTrue(app.companion.fetchedAt.isEmpty)
+        XCTAssertTrue(app.requester.inFlight.isEmpty)
+    }
+
+    func testMultiModuleRefreshLatencyDropsMoreThanFiftyPercentComparedToSequential() async {
+        let perRequestDelaySeconds = 0.08
+        let session = CompanionConcurrencySession(
+            delayNanoseconds: UInt64(perRequestDelaySeconds * 1_000_000_000)
+        )
+        let app = makeApp(session)
+        for feature in CompanionStore.Feature.allCases {
+            app.companion.setEnabled(feature, true, app: app)
+        }
+
+        let start = Date()
+        app.companion.start(app: app)
+        await waitForCompanion(app)
+        let elapsed = Date().timeIntervalSince(start)
+
+        let requestCount = await session.requestedPaths.count
+        let sequentialBaseline = Double(requestCount) * perRequestDelaySeconds
+        XCTAssertEqual(requestCount, 8)
+        XCTAssertLessThan(elapsed, sequentialBaseline * 0.5,
+                          "concurrent refresh (\(elapsed)s) must be >50% faster than sequential baseline (\(sequentialBaseline)s)")
+        app.companion.reset()
+    }
 }
 private final class CompanionTestKeyStore: APIKeyStoring, @unchecked Sendable {
     private var key = "companion-test-key"
@@ -481,4 +665,78 @@ private actor CompanionSuspendedSession: NetworkSession {
     }
     func waitForRequest() async { while !requested { await Task.yield() } }
     func finish() { waiting?.resume(); waiting = nil }
+}
+private actor CompanionConcurrencySession: NetworkSession {
+    private static let defaultPayloads: [String: Data] = [
+        "/v2/user/organizedcrimes": Data(#"{"organizedcrimes":[{"id":1,"name":"Test crime","status":"Recruiting","slots":[{"position":"Muscle","position_info":{"id":"P1","label":"Muscle #1"},"checkpoint_pass_rate":90,"user":null}]}]}"#.utf8),
+        "/v2/torn/stocks": Data(#"{"stocks":[]}"#.utf8),
+        "/v2/user/stocks": Data(#"{"stocks":[]}"#.utf8),
+        "/v2/user/competition": Data(#"{"competition":{"name":"Halloween"}}"#.utf8),
+        "/v2/torn/elimination": Data(#"{"elimination":[{"id":4,"name":"Red","participants_left":23,"position":1,"score":8,"lives":10,"eliminated":false,"attacking_summary":[]}]}"#.utf8),
+        "/v2/torn/calendar": Data(#"{"calendar":{"competitions":[],"events":[]}}"#.utf8),
+        "/v2/user/calendar": Data(#"{"calendar":{"start_time":"10:30 TCT"}}"#.utf8),
+        "/v2/user/trades": Data(#"{"trades":[{"id":1,"user":{"id":1},"trader":{"id":2},"description":"Exchange","completed_at":null,"expires_at":500,"modified_at":100}]}"#.utf8),
+        "/v2/torn/items": Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flower shop","buy_price":50,"sell_price":null}]}}]}"#.utf8),
+    ]
+
+    private let delayNanoseconds: UInt64
+    private let payloads: [String: Data]
+    private var suspendedPaths: Set<String>
+    private var waitingByPath: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var inFlight = 0
+    private(set) var maxInFlight = 0
+    private(set) var requestedPaths: [String] = []
+    private(set) var events: [String] = []
+
+    init(delayNanoseconds: UInt64 = 0,
+         payloads: [String: Data] = [:],
+         suspendedPaths: Set<String> = []) {
+        self.delayNanoseconds = delayNanoseconds
+        self.payloads = Self.defaultPayloads.merging(payloads) { _, override in override }
+        self.suspendedPaths = suspendedPaths
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let path = request.url?.path ?? ""
+        inFlight += 1
+        maxInFlight = max(maxInFlight, inFlight)
+        requestedPaths.append(path)
+        events.append("start:\(path)")
+        defer {
+            inFlight -= 1
+            events.append("end:\(path)")
+        }
+
+        if suspendedPaths.contains(path) {
+            await withCheckedContinuation { continuation in
+                waitingByPath[path, default: []].append(continuation)
+            }
+        }
+        if delayNanoseconds > 0 {
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
+        }
+
+        let body = payloads[path] ?? Data("{}".utf8)
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        return (body, response)
+    }
+
+    func waitForSuspended(_ path: String) async {
+        while waitingByPath[path]?.isEmpty ?? true {
+            await Task.yield()
+        }
+    }
+
+    func resumeAll() {
+        suspendedPaths.removeAll()
+        let pending = waitingByPath.values.flatMap { $0 }
+        waitingByPath.removeAll()
+        for continuation in pending {
+            continuation.resume()
+        }
+    }
+
+    func requestCount(for path: String) -> Int {
+        requestedPaths.filter { $0 == path }.count
+    }
 }
