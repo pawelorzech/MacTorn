@@ -8,6 +8,8 @@ enum StoredPreference {
     static let preferredBrowser = "preferredBrowser"
     static let boosterCooldownTarget = "boosterCooldownTarget"
     static let privateIsland = "privateIsland"
+    static let liveForeignStocksEnabled = "liveForeignStocksEnabled"
+    static let travelItemCapacity = "travelItemCapacity"
 }
 
 enum AppearanceMode: String, CaseIterable {

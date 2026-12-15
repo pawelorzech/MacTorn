@@ -191,9 +191,11 @@ Notifications are separately opt-in, per module:
   Elimination team standings, remaining players and attacks during the last completed minute,
   plus the Torn calendar: running and upcoming events. Team data is requested only during Elimination.
 - **Money:** active trades, change alerts and on-demand offered-item details.
-- **Travel:** a shop-price lookup by item name or country, compared with catalog or
-  last-known watchlist prices. It opens on the country you are flying to or standing in.
-  Prices do not guarantee live shop inventory or profit.
+- **Travel:** a catalog shop-price lookup by item name or country (compared with catalog or
+  last-known watchlist prices), plus an optional **Live foreign stocks** feed in
+  **Settings › Modules** (off by default) that fetches public stock counts from community
+  feeds (YATA, Prometheus) with travel capacity profit estimates. No Torn API
+  key, player ID, or account data is sent to third-party stock providers.
 
 Modules preserve the last successful data with its checked time and error message on
 failures. Account changes discard responses and alert baselines. Initial loads do not

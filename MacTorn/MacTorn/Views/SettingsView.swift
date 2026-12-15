@@ -598,13 +598,22 @@ struct SettingsView: View {
 
     private var modulesSection: some View {
         VStack(alignment: .leading, spacing: Board.Space.s) {
-            Text("Optional extras that use more of your Torn API budget. Once switched on, each one appears inside its tab.")
+            Text("Optional extras that appear inside their tabs. Torn API modules use your API budget; live foreign stocks use public community feeds.")
                 .font(.boardDetail)
                 .foregroundStyle(Board.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, Board.Space.s)
 
             ModuleSwitchList()
+
+            SwitchRow(
+                title: "Live foreign stocks",
+                detail: "Live quantities, update age, and trip profit in Travel from public community feeds (YATA, Prometheus). Off by default; never sends your Torn API key or account data.",
+                isOn: Binding(
+                    get: { appState.foreignStocks.isEnabled },
+                    set: { appState.foreignStocks.setEnabled($0) }
+                )
+            )
         }
     }
 
@@ -950,6 +959,10 @@ struct SettingsView: View {
                     disclosureLine(
                         "exclamationmark.shield",
                         "Crash reporting is **opt-in** and off by default; no Torn data is sent."
+                    )
+                    disclosureLine(
+                        "globe",
+                        "Live foreign stocks is **opt-in** and off by default. When enabled, MacTorn fetches public stock counts from **yata.yt** and **prombot.co.uk** without sending your Torn API key, player ID, or account data."
                     )
 
                     Text("Selections requested")

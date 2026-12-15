@@ -49,6 +49,7 @@ class AppState {
     private static let appLogger = Logger(subsystem: TornConstants.logSubsystem, category: "AppState")
     var logger: Logger { Self.appLogger }
     let companion: CompanionStore
+    let foreignStocks: ForeignStockStore
     /// Torn data for the signed-in account. Replaced wholesale on an account change.
     var player = PlayerState()
 
@@ -317,6 +318,7 @@ class AppState {
          userSnapshotService: UserSnapshotServicing? = nil,
          notifier: Notifying = SilentNotifier()) {
         self.companion = CompanionStore(defaults: defaults, notifier: notifier)
+        self.foreignStocks = ForeignStockStore(session: session, defaults: defaults, time: time)
         self.notifier = notifier
         self.updateManager = UpdateManager(session: session)
         self.connectivity = connectivity ?? NetworkMonitor.shared

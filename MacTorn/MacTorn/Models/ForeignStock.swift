@@ -1,0 +1,312 @@
+import Foundation
+
+/// Validation bounds for third-party foreign stock payloads and travel capacity inputs.
+enum ForeignStockLimits {
+    static let maxEntries = 2_000
+    static let maxQuantity = 1_000_000
+    static let maxPrice = 10_000_000_000
+    /// 2100-01-01T00:00:00Z — upper bound so absurd timestamps cannot overflow date math.
+    static let maxTimestamp = 4_102_444_800
+    static let minCapacity = 1
+    static let maxCapacity = 35
+    static let defaultCapacity = 10
+
+    static func clampedCapacity(_ value: Int) -> Int {
+        min(maxCapacity, max(minCapacity, value))
+    }
+
+    static func validatedQuantity(_ raw: Int) -> Int {
+        min(maxQuantity, max(0, raw))
+    }
+
+    static func validatedPrice(_ raw: Int) -> Int? {
+        guard raw >= 0, raw <= maxPrice else { return nil }
+        return raw
+    }
+
+    static func validatedTimestamp(_ raw: Int) -> Int {
+        guard raw > 0, raw <= maxTimestamp else { return 0 }
+        return raw
+    }
+}
+
+/// Community foreign stock feed providers queried in fallback order.
+/// None of these endpoints receive the user's Torn API key, player ID, or private data.
+enum ForeignStockProvider: String, CaseIterable, Identifiable, Sendable {
+    case yata
+    case prometheus
+
+    static let fallbackOrder: [ForeignStockProvider] = [.yata, .prometheus]
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .yata: return "YATA"
+        case .prometheus: return "Prometheus"
+        }
+    }
+
+    var hostLabel: String {
+        switch self {
+        case .yata: return "yata.yt"
+        case .prometheus: return "prombot.co.uk"
+        }
+    }
+
+    var url: URL {
+        switch self {
+        case .yata: return URL(string: "https://yata.yt/api/v1/travel/export/")!
+        case .prometheus: return URL(string: "https://prombot.co.uk:8443/api/travel")!
+        }
+    }
+}
+
+enum ForeignStockItemType: String, CaseIterable, Identifiable, Sendable {
+    case all = "All types"
+    case plushie = "Plushies"
+    case flower = "Flowers"
+    case drug = "Drugs"
+    case weapon = "Weapons"
+    case armor = "Armor"
+    case other = "Other"
+
+    var id: String { rawValue }
+
+    private static let knownFlowerNames: Set<String> = [
+        "african violet",
+        "banana orchid",
+        "ceibo flower",
+        "cherry blossom",
+        "crocus",
+        "dahlia",
+        "edelweiss",
+        "heather",
+        "orchid",
+        "peony",
+        "tribulus omanense",
+    ]
+
+    private static let knownDrugNames: Set<String> = [
+        "cannabis",
+        "ecstasy",
+        "ketamine",
+        "lsd",
+        "opium",
+        "pcp",
+        "shrooms",
+        "speed",
+        "vicodin",
+        "xanax",
+    ]
+
+    static func classify(catalogType: String?, itemName: String) -> ForeignStockItemType {
+        if let rawType = catalogType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !rawType.isEmpty {
+            switch rawType {
+            case "plushie": return .plushie
+            case "flower": return .flower
+            case "drug": return .drug
+            case "primary", "secondary", "melee", "temporary", "weapon": return .weapon
+            case "defensive", "armor": return .armor
+            default: break
+            }
+        }
+
+        let lowered = itemName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lowered.contains("plushie") { return .plushie }
+        if knownFlowerNames.contains(lowered) { return .flower }
+        if knownDrugNames.contains(lowered) { return .drug }
+        return .other
+    }
+}
+
+enum ForeignStockSort: String, CaseIterable, Identifiable, Sendable {
+    case profitPerHour = "Profit / hr"
+    case profitPerTrip = "Profit / trip"
+    case quantity = "Stock"
+    case updateAge = "Updated"
+
+    var id: String { rawValue }
+}
+
+enum ForeignStockMarketPriceSource: Equatable, Sendable {
+    case watchlist
+    case catalog
+    case unavailable
+}
+
+struct ForeignStockEntry: Identifiable, Equatable, Sendable {
+    let itemId: Int
+    let name: String
+    let country: TornDestination
+    let quantity: Int
+    let buyPrice: Int
+    let updatedAt: Int
+
+    var id: String { "\(country.rawValue):\(itemId)" }
+}
+
+struct ForeignStockSnapshot: Equatable, Sendable {
+    let provider: ForeignStockProvider
+    let fetchedAt: Date
+    let entries: [ForeignStockEntry]
+    let countryUpdatedAt: [TornDestination: Int]
+}
+
+struct ForeignStockProfitRow: Identifiable, Equatable, Sendable {
+    let entry: ForeignStockEntry
+    let itemType: ForeignStockItemType
+    let marketPrice: Int?
+    let marketPriceSource: ForeignStockMarketPriceSource
+    let capacity: Int
+    let roundTripMinutes: Int
+    let profitPerItem: Int?
+    let profitPerTrip: Int?
+    let profitPerHour: Int?
+
+    var id: String { entry.id }
+
+    init(
+        entry: ForeignStockEntry,
+        itemType: ForeignStockItemType,
+        marketPrice: Int?,
+        marketPriceSource: ForeignStockMarketPriceSource,
+        capacity: Int,
+        flightMethod: TornDestination.FlightMethod
+    ) {
+        self.entry = entry
+        self.itemType = itemType
+        let clampedCapacity = ForeignStockLimits.clampedCapacity(capacity)
+        self.capacity = clampedCapacity
+        let oneWay = entry.country.flightTimeMinutes(method: flightMethod)
+        let roundTrip = oneWay * 2
+        self.roundTripMinutes = roundTrip
+
+        if let marketPrice, marketPrice > 0, entry.buyPrice > 0 {
+            self.marketPrice = marketPrice
+            self.marketPriceSource = marketPriceSource
+            let (perItem, subOverflow) = marketPrice.subtractingReportingOverflow(entry.buyPrice)
+            if subOverflow {
+                self.profitPerItem = nil
+                self.profitPerTrip = nil
+                self.profitPerHour = nil
+            } else {
+                self.profitPerItem = perItem
+                let (perTrip, mulOverflow) = perItem.multipliedReportingOverflow(by: clampedCapacity)
+                if mulOverflow {
+                    self.profitPerTrip = nil
+                    self.profitPerHour = nil
+                } else {
+                    self.profitPerTrip = perTrip
+                    self.profitPerHour = Self.computeProfitPerHour(profitPerTrip: perTrip, roundTripMinutes: roundTrip)
+                }
+            }
+        } else {
+            self.marketPrice = nil
+            self.marketPriceSource = .unavailable
+            self.profitPerItem = nil
+            self.profitPerTrip = nil
+            self.profitPerHour = nil
+        }
+    }
+
+    private static func computeProfitPerHour(profitPerTrip: Int, roundTripMinutes: Int) -> Int? {
+        guard roundTripMinutes > 0 else { return nil }
+        let hourly = (Double(profitPerTrip) * 60.0) / Double(roundTripMinutes)
+        guard hourly.isFinite,
+              hourly >= Double(Int.min / 2),
+              hourly <= Double(Int.max / 2) else { return nil }
+        return Int(hourly.rounded())
+    }
+}
+
+enum ForeignStockCatalog {
+    static func rows(
+        from snapshot: ForeignStockSnapshot,
+        catalogPrices: [Int: Int],
+        watchlistPrices: [Int: Int],
+        catalogTypes: [Int: String],
+        capacity: Int,
+        flightMethod: TornDestination.FlightMethod,
+        country: TornDestination? = nil,
+        search: String = "",
+        itemType: ForeignStockItemType = .all,
+        inStockOnly: Bool = false,
+        sort: ForeignStockSort = .profitPerHour
+    ) -> [ForeignStockProfitRow] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let built: [ForeignStockProfitRow] = snapshot.entries.compactMap { entry in
+            if let country, entry.country != country { return nil }
+            if inStockOnly && entry.quantity <= 0 { return nil }
+
+            let classified = ForeignStockItemType.classify(
+                catalogType: catalogTypes[entry.itemId],
+                itemName: entry.name
+            )
+            if itemType != .all && classified != itemType { return nil }
+
+            if !query.isEmpty {
+                let matchesName = entry.name.localizedCaseInsensitiveContains(query)
+                let matchesCountry = entry.country.rawValue.localizedCaseInsensitiveContains(query)
+                guard matchesName || matchesCountry else { return nil }
+            }
+
+            let marketPrice: Int?
+            let source: ForeignStockMarketPriceSource
+            if let watched = watchlistPrices[entry.itemId], watched > 0 {
+                marketPrice = watched
+                source = .watchlist
+            } else if let catalog = catalogPrices[entry.itemId], catalog > 0 {
+                marketPrice = catalog
+                source = .catalog
+            } else {
+                marketPrice = nil
+                source = .unavailable
+            }
+
+            return ForeignStockProfitRow(
+                entry: entry,
+                itemType: classified,
+                marketPrice: marketPrice,
+                marketPriceSource: source,
+                capacity: capacity,
+                flightMethod: flightMethod
+            )
+        }
+
+        return built.sorted { lhs, rhs in
+            switch sort {
+            case .profitPerHour:
+                if lhs.profitPerHour != rhs.profitPerHour {
+                    return compareOptionalDescending(lhs.profitPerHour, rhs.profitPerHour)
+                }
+            case .profitPerTrip:
+                if lhs.profitPerTrip != rhs.profitPerTrip {
+                    return compareOptionalDescending(lhs.profitPerTrip, rhs.profitPerTrip)
+                }
+            case .quantity:
+                if lhs.entry.quantity != rhs.entry.quantity {
+                    return lhs.entry.quantity > rhs.entry.quantity
+                }
+            case .updateAge:
+                if lhs.entry.updatedAt != rhs.entry.updatedAt {
+                    return lhs.entry.updatedAt > rhs.entry.updatedAt
+                }
+            }
+            let nameOrder = lhs.entry.name.localizedCaseInsensitiveCompare(rhs.entry.name)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return lhs.entry.country.rawValue < rhs.entry.country.rawValue
+        }
+    }
+
+    private static func compareOptionalDescending(_ lhs: Int?, _ rhs: Int?) -> Bool {
+        switch (lhs, rhs) {
+        case let (l?, r?): return l > r
+        case (_?, nil): return true
+        case (nil, _?): return false
+        case (nil, nil): return false
+        }
+    }
+}
