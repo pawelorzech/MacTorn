@@ -269,6 +269,9 @@ Xcode 16.4, which is the reference toolchain for reproducible local results.
 ```bash
 git clone https://github.com/pawelorzech/MacTorn.git
 cd MacTorn
+brew install gitleaks swiftlint swiftformat
+make hooks
+make lint
 make build
 ```
 
@@ -279,6 +282,10 @@ Open the project in Xcode with `make open`, or directly open
 
 | Command | Purpose |
 | --- | --- |
+| `make lint` | Run SwiftLint (`--strict`) and SwiftFormat (`--lint`) |
+| `make format` | Format Swift files in place with SwiftFormat |
+| `make format-check` | Verify Swift formatting matches `.swiftformat` |
+| `make hooks` | Install pre-commit hooks (`gitleaks`, SwiftLint, SwiftFormat) |
 | `make test` | Unit tests |
 | `make test-ui` | Hermetic fixture-driven UI tests |
 | `make test-all` | Unit and UI tests |
@@ -289,9 +296,10 @@ Open the project in Xcode with `make open`, or directly open
 | `make verify-release` | Verify `arm64`/`x86_64` slices and ad-hoc signature |
 | `make scan` | Scan Git history for secrets with gitleaks |
 
-Code signing is disabled for normal local builds and tests. `make release` deliberately
-uses strict ad-hoc signing; `make release-signed DEVELOPER_ID="…"` is available for a
-Developer ID workflow.
+Swift compiler warnings are treated as errors (`SWIFT_TREAT_WARNINGS_AS_ERRORS = YES`)
+across all MacTorn project targets. Code signing is disabled for normal local builds and
+tests. `make release` deliberately uses strict ad-hoc signing;
+`make release-signed DEVELOPER_ID="…"` is available for a Developer ID workflow.
 
 ### Architecture
 

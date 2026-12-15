@@ -1,17 +1,32 @@
 #!/usr/bin/env bash
 #
-# MacTorn pre-commit hook: block commits that contain secrets.
+# MacTorn pre-commit hook: block commits that contain secrets or fail Swift lint/format gates.
 # Installed via `make hooks` (sets core.hooksPath to .githooks).
-# Scans only what is staged, using the repo's .gitleaks.toml.
+# Scans staged changes with gitleaks (.gitleaks.toml), then runs SwiftLint and SwiftFormat
+# on staged `.swift` files.
 
 set -euo pipefail
 
 # Fail closed. A missing scanner used to `exit 0` with a warning, so on a machine
-# where gitleaks was never installed (or was removed) `make hooks` left a hook that
-# looked installed but checked nothing — and the warning scrolls past unread.
+# where required tools were never installed (or were removed) `make hooks` left a hook
+# that looked installed but checked nothing — and the warning scrolls past unread.
 if ! command -v gitleaks >/dev/null 2>&1; then
   echo "🛑 Commit blocked: gitleaks is not installed, so staged changes were NOT scanned."
   echo "    • Install it:      brew install gitleaks"
+  echo "    • Or skip once:    git commit --no-verify   (you take responsibility)"
+  exit 1
+fi
+
+if ! command -v swiftlint >/dev/null 2>&1; then
+  echo "🛑 Commit blocked: swiftlint is not installed, so staged Swift files were NOT linted."
+  echo "    • Install it:      brew install swiftlint"
+  echo "    • Or skip once:    git commit --no-verify   (you take responsibility)"
+  exit 1
+fi
+
+if ! command -v swiftformat >/dev/null 2>&1; then
+  echo "🛑 Commit blocked: swiftformat is not installed, so staged Swift files were NOT checked."
+  echo "    • Install it:      brew install swiftformat"
   echo "    • Or skip once:    git commit --no-verify   (you take responsibility)"
   exit 1
 fi
@@ -23,4 +38,28 @@ if ! gitleaks git --staged --no-banner --redact --config .gitleaks.toml; then
   echo "   • If it's a false positive, allowlist it in .gitleaks.toml, or"
   echo "   • Bypass once with: git commit --no-verify"
   exit 1
+fi
+
+staged_swift=()
+while IFS= read -r -d '' file; do
+  staged_swift+=("$file")
+done < <(git diff --cached --name-only --diff-filter=ACM -z -- '*.swift')
+
+if (( ${#staged_swift[@]} > 0 )); then
+  if ! swiftlint lint --strict --quiet --force-exclude "${staged_swift[@]}"; then
+    echo ""
+    echo "🛑 Commit blocked: SwiftLint found violations in staged Swift files (see above)."
+    echo "   • Fix violations and run: make lint"
+    echo "   • Bypass once with:       git commit --no-verify"
+    exit 1
+  fi
+
+  if ! swiftformat --lint "${staged_swift[@]}"; then
+    echo ""
+    echo "🛑 Commit blocked: staged Swift files do not match .swiftformat (see above)."
+    echo "   • Auto-format with: make format"
+    echo "   • Verify with:      make lint"
+    echo "   • Bypass once with: git commit --no-verify"
+    exit 1
+  fi
 fi

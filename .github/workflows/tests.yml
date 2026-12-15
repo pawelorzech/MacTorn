@@ -19,6 +19,24 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
 
 jobs:
+  lint:
+    name: Lint and Format
+    runs-on: macos-15
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install SwiftLint and SwiftFormat
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install swiftlint swiftformat
+
+      - name: Run SwiftLint (strict)
+        run: swiftlint lint --strict
+
+      - name: Run SwiftFormat (lint)
+        run: swiftformat --lint .
+
   unit-tests:
     name: Unit Tests and Coverage
     runs-on: macos-15

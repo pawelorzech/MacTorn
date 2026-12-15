@@ -3,7 +3,7 @@
 
 .PHONY: test test-unit test-ui test-all build analyze clean coverage coverage-gate help \
 	release verify-release release-signed diagnose-xctest hooks scan quick-test watch \
-	open test-summary icon-check
+	open test-summary icon-check lint format format-check
 
 RELEASE_DERIVED_DATA ?= DerivedData/Release
 RELEASE_APP := $(RELEASE_DERIVED_DATA)/Build/Products/Release/MacTorn.app
@@ -16,6 +16,9 @@ help:
 	@echo "  make test-ui         - Run UI tests"
 	@echo "  make build           - Build the app in Debug mode"
 	@echo "  make analyze         - Run Xcode static analysis"
+	@echo "  make lint            - Run SwiftLint (strict) and SwiftFormat (lint) checks"
+	@echo "  make format          - Format Swift files in place with SwiftFormat"
+	@echo "  make format-check    - Verify Swift files match .swiftformat without modifying them"
 	@echo "  make icon-check      - Validate app icon formats and dimensions"
 	@echo "  make release         - Build the app in Release mode (ad-hoc signed, dev only)"
 	@echo "  make verify-release  - Verify universal architectures and strict ad-hoc signature"
@@ -24,7 +27,7 @@ help:
 	@echo "  make clean           - Clean build artifacts"
 	@echo "  make coverage        - Run tests with code coverage"
 	@echo "  make coverage-gate   - Enforce >=80% coverage on critical modules"
-	@echo "  make hooks           - Install the gitleaks pre-commit secret scan"
+	@echo "  make hooks           - Install pre-commit hooks (gitleaks, SwiftLint, SwiftFormat)"
 	@echo "  make scan            - Scan full git history for secrets"
 	@echo ""
 	@echo "  Example:"
@@ -204,12 +207,31 @@ watch:
 open:
 	open MacTorn/MacTorn.xcodeproj
 
-# Install git hooks (gitleaks secret scan on every commit)
+# Run SwiftLint in strict mode and SwiftFormat in lint mode (matches CI lint job)
+lint:
+	@command -v swiftlint >/dev/null 2>&1 || { echo "❌ swiftlint not found. Install with: brew install swiftlint"; exit 1; }
+	@command -v swiftformat >/dev/null 2>&1 || { echo "❌ swiftformat not found. Install with: brew install swiftformat"; exit 1; }
+	swiftlint lint --strict
+	swiftformat --lint .
+
+# Format Swift files in place using .swiftformat
+format:
+	@command -v swiftformat >/dev/null 2>&1 || { echo "❌ swiftformat not found. Install with: brew install swiftformat"; exit 1; }
+	swiftformat .
+
+# Verify Swift formatting matches .swiftformat without modifying files
+format-check:
+	@command -v swiftformat >/dev/null 2>&1 || { echo "❌ swiftformat not found. Install with: brew install swiftformat"; exit 1; }
+	swiftformat --lint .
+
+# Install git hooks (gitleaks, SwiftLint, and SwiftFormat on every commit)
 hooks:
 	@command -v gitleaks >/dev/null 2>&1 || { echo "❌ gitleaks not found. Install with: brew install gitleaks"; exit 1; }
+	@command -v swiftlint >/dev/null 2>&1 || { echo "❌ swiftlint not found. Install with: brew install swiftlint"; exit 1; }
+	@command -v swiftformat >/dev/null 2>&1 || { echo "❌ swiftformat not found. Install with: brew install swiftformat"; exit 1; }
 	git config core.hooksPath .githooks
 	chmod +x .githooks/*
-	@echo "✅ Git hooks installed (core.hooksPath -> .githooks). gitleaks runs on every commit."
+	@echo "✅ Git hooks installed (core.hooksPath -> .githooks). gitleaks, SwiftLint, and SwiftFormat run on every commit."
 
 # Scan the entire git history for secrets
 scan:
