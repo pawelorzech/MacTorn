@@ -2186,7 +2186,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         app.checkNotifications(newData: makeSnapshot(cooldowns: Cooldowns(drug: 300, medical: 300, booster: 300)))
         app.checkNotifications(newData: makeSnapshot(cooldowns: Cooldowns(drug: 0, medical: 300, booster: 300)))
         XCTAssertEqual(notifier.sent.last?.type, .drugReady)
-        XCTAssertEqual(notifier.sent.last?.sound, .none)
+        XCTAssertEqual(notifier.sent.last?.sound, NotificationSound.none)
     }
 
     func testNotificationManagerContentSoundAvoidsDefaultOverlap() {

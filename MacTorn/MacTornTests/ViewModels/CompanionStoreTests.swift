@@ -165,8 +165,8 @@ final class CompanionStoreTests: XCTestCase {
         app.alertPreferences.masterEnabled = master
         app.companion.minimumCPR = 70
         app.companion.setAlerts(.recruiting, true)
-        _ = app.companion.newlyAvailable([], feature: .recruiting)
         app.companion.setEnabled(.recruiting, true, app: app)
+        _ = app.companion.newlyAvailable([], feature: .recruiting)
         app.companion.start(app: app)
         await app.companion.task?.value
         app.companion.reset()
