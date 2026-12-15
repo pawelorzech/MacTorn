@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 @MainActor
 final class ForumWatchServiceTests: XCTestCase {
@@ -156,7 +156,6 @@ final class ForumWatchServiceTests: XCTestCase {
 
 @MainActor
 final class ForumWatchResilienceTests: XCTestCase {
-
     private func makeService(_ defaults: UserDefaults) -> ForumWatchService {
         ForumWatchService(defaults: defaults)
     }
@@ -168,7 +167,7 @@ final class ForumWatchResilienceTests: XCTestCase {
 
         let service = makeService(defaults)
         service.load()
-        service.save()   // the forum poll saves on its own schedule
+        service.save() // the forum poll saves on its own schedule
 
         XCTAssertEqual(defaults.data(forKey: "forumWatchedThreads"), corrupt)
         XCTAssertEqual(defaults.data(forKey: "forumWatchedThreads.unreadable"), corrupt)
@@ -222,7 +221,6 @@ final class ForumWatchResilienceTests: XCTestCase {
 
 @MainActor
 final class ForumThreadParseTests: XCTestCase {
-
     private func parse(_ json: [String: Any]) async throws -> TornServiceResult<ForumThreadSnapshot> {
         let mock = MockNetworkSession()
         try mock.setSuccessResponse(json: json)

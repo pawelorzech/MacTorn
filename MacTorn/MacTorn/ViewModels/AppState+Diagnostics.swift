@@ -132,11 +132,11 @@ extension AppState {
                           hasContent: watchlist.items.contains { $0.lastUpdated != nil },
                           staleAfter: watchlistStaleAfter,
                           rowHealth: watchlist.items.map {
-            let checkedAt = $0.lastFetchedAt ?? $0.lastUpdated
-            return EndpointHealth(endpointID: "market.item", outcome: $0.error != nil ? .error : $0.lastUpdated == nil ? .pending : .ok,
-                                  latencyMs: 0, responseBytes: 0, at: checkedAt ?? time.now,
-                                  errorClass: nil, lastSuccessfulAt: checkedAt)
-        })
+                              let checkedAt = $0.lastFetchedAt ?? $0.lastUpdated
+                              return EndpointHealth(endpointID: "market.item", outcome: $0.error != nil ? .error : $0.lastUpdated == nil ? .pending : .ok,
+                                                    latencyMs: 0, responseBytes: 0, at: checkedAt ?? time.now,
+                                                    errorClass: nil, lastSuccessfulAt: checkedAt)
+                          })
     }
 
     /// An item is left alone for one cache window, then read on the next alert tick or two
@@ -151,10 +151,10 @@ extension AppState {
                           hasContent: forumWatch.threads.contains { $0.lastChecked != nil },
                           staleAfter: TimeInterval(max(forumWatch.config.pollingIntervalSeconds, ForumWatchConfig.defaultPollingInterval)) + 30,
                           rowHealth: forumWatch.threads.map {
-            EndpointHealth(endpointID: "forum.thread", outcome: $0.error != nil ? .error : $0.lastChecked == nil ? .pending : .ok,
-                           latencyMs: 0, responseBytes: 0, at: $0.lastChecked ?? time.now,
-                           errorClass: nil, lastSuccessfulAt: $0.lastChecked)
-        })
+                              EndpointHealth(endpointID: "forum.thread", outcome: $0.error != nil ? .error : $0.lastChecked == nil ? .pending : .ok,
+                                             latencyMs: 0, responseBytes: 0, at: $0.lastChecked ?? time.now,
+                                             errorClass: nil, lastSuccessfulAt: $0.lastChecked)
+                          })
     }
 }
 
@@ -173,7 +173,8 @@ private struct ModuleFacts {
     static let stocks = ModuleFacts(endpointIDs: ["user.fast"], staleAfter: 120, requiredUserSelections: ["stocks"])
     static let attacks = ModuleFacts(endpointIDs: ["user.fast", "user.activity"], staleAfter: 360)
     static let faction = ModuleFacts(
-        endpointIDs: ["faction.basic", "faction.rankedwars", "faction.news", "user.v2"], staleAfter: 360)
+        endpointIDs: ["faction.basic", "faction.rankedwars", "faction.news", "user.v2"], staleAfter: 360
+    )
 }
 
 extension AppState {

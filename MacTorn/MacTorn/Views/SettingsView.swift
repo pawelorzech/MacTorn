@@ -319,7 +319,7 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.board)
                     .disabled(appState.keyValidation == .validating
-                              || (trimmedInputKey.isEmpty && appState.apiKey.isEmpty))
+                        || (trimmedInputKey.isEmpty && appState.apiKey.isEmpty))
                     .uiTestID("uitest.testConnection")
                 }
 
@@ -508,9 +508,9 @@ struct SettingsView: View {
                 isOn: $reduceTransparencyOverride
             )
             .help("MacTorn already follows System Settings, Accessibility, Display, Reduce transparency. "
-                  + "Turn this on to use solid backgrounds even when that system setting is off.")
+                + "Turn this on to use solid backgrounds even when that system setting is off.")
             .accessibilityHint("Forces solid backgrounds regardless of the system "
-                               + "Reduce transparency setting")
+                + "Reduce transparency setting")
         }
     }
 

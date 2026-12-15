@@ -19,7 +19,7 @@ struct StatusView: View {
                     MeterReading(name: "Energy", current: bars.energy.current, maximum: bars.energy.maximum, color: Board.Meter.energy),
                     MeterReading(name: "Nerve", current: bars.nerve.current, maximum: bars.nerve.maximum, color: Board.Meter.nerve),
                     MeterReading(name: "Happy", current: bars.happy.current, maximum: bars.happy.maximum, color: Board.Meter.happy),
-                    MeterReading(name: "Life", current: bars.life.current, maximum: bars.life.maximum, color: Board.Meter.life),
+                    MeterReading(name: "Life", current: bars.life.current, maximum: bars.life.maximum, color: Board.Meter.life)
                 ])
             }
 
@@ -81,7 +81,7 @@ struct StatusView: View {
             (messages, "message", TornLink.page("messages.php")),
             (counts?.events ?? 0, "event", TornLink.page("events.php")),
             (counts?.awards ?? 0, "award", TornLink.page("awards.php")),
-            (counts?.competition ?? 0, "competition", TornLink.page("competition.php")),
+            (counts?.competition ?? 0, "competition", TornLink.page("competition.php"))
         ].filter { $0.count > 0 }
 
         return BoardSection("Waiting for you") {

@@ -1,6 +1,7 @@
 import Foundation
 
 // MARK: - Organized Crime 2.0 (player's own OC via v2 /user?selections=organizedcrime)
+
 //
 // Torn migrated every faction to Organized Crimes 2.0 (~Feb 2025). The old v1
 // `faction/?selections=crimes` selection now only returns frozen OC-1.0 history (0 active) and its
@@ -10,9 +11,9 @@ struct OrganizedCrime2: Codable, Equatable, Identifiable {
     let id: Int
     let name: String
     let difficulty: Int?
-    let status: String?          // e.g. "Planning", "Recruiting", "Successful"
+    let status: String? // e.g. "Planning", "Recruiting", "Successful"
     let createdAt: Int?
-    let readyAt: Int?            // epoch when the OC becomes executable
+    let readyAt: Int? // epoch when the OC becomes executable
     let expiredAt: Int?
     let executedAt: Int?
     let slots: [OCSlot]?
@@ -81,6 +82,7 @@ struct OCSlotUser: Codable, Equatable {
 }
 
 // MARK: - Daily Refills (v2 /user?selections=refills)
+
 struct Refills: Codable, Equatable {
     let energy: Bool
     let nerve: Bool
@@ -179,6 +181,7 @@ struct VirusProgramming: Codable, Equatable, Sendable {
 }
 
 // MARK: - Education (v2 /user?selections=education)
+
 struct EducationStatus: Codable, Equatable {
     let complete: [Int]
     let current: CurrentEducation?
@@ -198,16 +201,17 @@ struct EducationStatus: Codable, Equatable {
 
 struct CurrentEducation: Codable, Equatable {
     let id: Int?
-    let until: Int?   // epoch when the current course completes
+    let until: Int? // epoch when the current course completes
 }
 
 // MARK: - Bounty (v2 /user?selections=bounties)
+
 struct Bounty: Codable, Equatable, Identifiable {
     let targetId: Int
     let targetName: String?
     let targetLevel: Int?
     let listerId: Int?
-    let listerName: String?     // null when the bounty is anonymous
+    let listerName: String? // null when the bounty is anonymous
     let reward: Int
     let reason: String?
     let quantity: Int?

@@ -203,7 +203,7 @@ final class TornRequester {
     }
 
     private func conclude<Value>(_ result: TornServiceResult<Value>, for request: TornPreparedRequest,
-                         since start: Date) -> TornFetch<Value> {
+                                 since start: Date) -> TornFetch<Value> {
         let id = request.endpointID
         switch result {
         case .success(let value, let bytes):

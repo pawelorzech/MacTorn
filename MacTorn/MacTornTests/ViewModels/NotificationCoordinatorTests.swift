@@ -1,10 +1,9 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Etap E — the dedup primitives, their persistence, and the AppState chain wiring.
 @MainActor
 final class NotificationCoordinatorTests: XCTestCase {
-
     var defaults: UserDefaults!
 
     override func setUp() async throws {
@@ -154,7 +153,7 @@ final class NotificationCoordinatorTests: XCTestCase {
 
     func testStoreLoadOnlyKeepsTheHottestRows() {
         let latchStore = ["notifications", "latched", "v2"].joined(separator: ".")
-        let rows = (0..<(NotificationCoordinator.maxTrackedKeys + 10)).map { "k\($0)\u{1F}1\u{1F}1700000000" }
+        let rows = (0 ..< (NotificationCoordinator.maxTrackedKeys + 10)).map { "k\($0)\u{1F}1\u{1F}1700000000" }
         defaults.set(rows, forKey: latchStore)
         let coord = NotificationCoordinator(defaults: defaults, time: MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000)))
         XCTAssertFalse(coord.shouldFireOnEdge("k\(NotificationCoordinator.maxTrackedKeys + 9)", active: true), "hottest row survives, still latched")
@@ -207,8 +206,8 @@ final class NotificationCoordinatorTests: XCTestCase {
         let appState = AppState(session: MockNetworkSession(), defaults: defaults)
         // Poll repeatedly while the chain sits in the danger window.
         var fireCount = 0
-        for _ in 0..<10 {
-            if appState.chainExpiringShouldFire(chain(inSeconds: 45)) { fireCount += 1 }
+        for _ in 0 ..< 10 where appState.chainExpiringShouldFire(chain(inSeconds: 45)) {
+            fireCount += 1
         }
         XCTAssertEqual(fireCount, 1, "exactly one alert while timeout stays < 60s")
     }
@@ -231,6 +230,7 @@ final class NotificationCoordinatorTests: XCTestCase {
     }
 
     // MARK: - Store bounds (#47 / #53)
+
     //
     // Both stores are keyed by strings that embed unbounded identities — `bounty.<id>`,
     // `market.<itemId>`, per-rule bar thresholds. Nothing ever removes a key that has
@@ -264,7 +264,7 @@ final class NotificationCoordinatorTests: XCTestCase {
 
     func testEpochStoreIsBoundedAcrossManyDistinctIdentities() {
         let coord = NotificationCoordinator(defaults: defaults)
-        for i in 0..<2000 {
+        for i in 0 ..< 2000 {
             coord.shouldFireOnce("bounty.\(i)", epoch: "\(i)")
         }
         XCTAssertLessThanOrEqual(
@@ -275,7 +275,7 @@ final class NotificationCoordinatorTests: XCTestCase {
 
     func testEdgeLatchStoreIsBoundedAcrossManyDistinctIdentities() {
         let coord = NotificationCoordinator(defaults: defaults)
-        for i in 0..<2000 {
+        for i in 0 ..< 2000 {
             coord.shouldFireOnEdge("price.\(i)", active: true)
         }
         XCTAssertLessThanOrEqual(
@@ -289,7 +289,7 @@ final class NotificationCoordinatorTests: XCTestCase {
         let survivor = "bounty.still-open"
         XCTAssertTrue(coord.shouldFireOnce(survivor, epoch: "e1"), "first sight fires")
 
-        for i in 0..<2000 {
+        for i in 0 ..< 2000 {
             coord.shouldFireOnce("bounty.\(i)", epoch: "\(i)")
             // Every poll re-checks the still-open bounty. A suppressed check must still
             // count as a touch, otherwise a live dedup ages out and re-notifies.
@@ -311,8 +311,8 @@ final class NotificationCoordinatorTests: XCTestCase {
     /// keep the leak on disk forever — and the bound above is measured over the whole
     /// `notifications.` namespace, so it would also be a lie.
     func testUpgradingFromTheUncappedStoresDropsTheirLeftoverRows() {
-        defaults.set((0..<2000).map { "bounty.\($0)" }, forKey: "notifications.latched.v1")
-        defaults.set(Dictionary(uniqueKeysWithValues: (0..<2000).map { ("bounty.\($0)", "\($0)") }),
+        defaults.set((0 ..< 2000).map { "bounty.\($0)" }, forKey: "notifications.latched.v1")
+        defaults.set(Dictionary(uniqueKeysWithValues: (0 ..< 2000).map { ("bounty.\($0)", "\($0)") }),
                      forKey: "notifications.epochs.v1")
 
         _ = NotificationCoordinator(defaults: defaults)
@@ -327,7 +327,7 @@ final class NotificationCoordinatorTests: XCTestCase {
         let coord = NotificationCoordinator(defaults: defaults)
         let survivor = "bounty.still-open"
         coord.shouldFireOnce(survivor, epoch: "e1")
-        for i in 0..<2000 {
+        for i in 0 ..< 2000 {
             coord.shouldFireOnce("bounty.\(i)", epoch: "\(i)")
             if i % 100 == 0 { coord.shouldFireOnce(survivor, epoch: "e1") }
         }
@@ -343,6 +343,7 @@ final class NotificationCoordinatorTests: XCTestCase {
 }
 
 // MARK: - Restart-survival of threshold / cooldown / status alerts (#47)
+
 //
 // The reported bug: `checkNotifications` gates every cooldown, bar-threshold and
 // "Released!" alert on in-memory `previous*` fields. Those start nil on every launch, so
@@ -363,7 +364,6 @@ final class NotificationCoordinatorTests: XCTestCase {
 // not injectable; the predicate is the seam that can be proven headlessly.
 @MainActor
 final class NotificationRestartTests: XCTestCase {
-
     /// Stands in for the on-disk store that outlives a launch. Every `AppState` built over
     /// it is another run of the app on the same machine.
     var installStore: UserDefaults!
@@ -602,6 +602,7 @@ final class NotificationRestartTests: XCTestCase {
     }
 
     // MARK: - Staleness of the persisted edge (#47 follow-up)
+
     //
     // Persisting the latches fixed "the edge fell across a restart", but a latch that
     // carries only its value cannot say *when* it was observed, so a three-week-old
@@ -700,7 +701,7 @@ final class NotificationRestartTests: XCTestCase {
         XCTAssertFalse(app.shouldFireBarThreshold(happyFull, percentage: 40), "seeded below")
 
         // Two days of uninterrupted 30 s polling, happy never reaching the threshold.
-        for _ in 0..<(2 * 24 * 120) {
+        for _ in 0 ..< (2 * 24 * 120) {
             clock.advance(30)
             XCTAssertFalse(app.shouldFireBarThreshold(happyFull, percentage: 40))
         }

@@ -1,5 +1,5 @@
-import Foundation
 import Combine
+import Foundation
 
 extension AppState {
     private static var hiddenNextActionKey: String { "hiddenNextActionCategories" }

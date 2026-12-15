@@ -35,7 +35,7 @@ struct MoneyView: View {
                 TornLinks(links: [
                     TornLinks.Link(title: "Send money", url: TornLink.page("sendcash.php")),
                     TornLinks.Link(title: "Bazaar", url: TornLink.page("bazaar.php")),
-                    TornLinks.Link(title: "Bank", url: TornLink.page("bank.php")),
+                    TornLinks.Link(title: "Bank", url: TornLink.page("bank.php"))
                 ])
                 .padding(.top, Board.Space.s)
             }

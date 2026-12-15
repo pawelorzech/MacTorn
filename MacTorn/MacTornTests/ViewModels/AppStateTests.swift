@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 @MainActor
 final class AppStateTests: XCTestCase {
@@ -446,7 +446,7 @@ final class AppStateTests: XCTestCase {
     /// stay matched to torn.com regardless of Mac↔server clock skew or how long
     /// has passed since the fetch.
     func testFetchData_cooldownEnds_computedFromServerTimestampPlusDuration() async throws {
-        let serverTs = 1_730_000_000  // arbitrary, not "now" — proves we use the API value, not Date()
+        let serverTs = 1_730_000_000 // arbitrary, not "now" — proves we use the API value, not Date()
         appState.apiKey = "valid_key"
         try mockSession.setSuccessResponse(
             json: TornAPIFixtures.responseWithCooldowns(
@@ -495,7 +495,7 @@ final class AppStateTests: XCTestCase {
     /// the legacy `timestamp` key must still anchor on it (dual-key decode), not fall
     /// back to local `Date()`. Guards the fallback path added alongside the server_time fix.
     func testFetchData_cooldownEnds_anchorsOnLegacyTimestamp_whenServerTimeMissing() async throws {
-        let legacyTs = 1_730_000_000  // arbitrary, not "now"
+        let legacyTs = 1_730_000_000 // arbitrary, not "now"
         appState.apiKey = "valid_key"
         var json = TornAPIFixtures.responseWithCooldowns(
             timestamp: 0, drug: 0, booster: 3600, medical: 0
@@ -703,7 +703,7 @@ final class AppStateTests: XCTestCase {
 
         appState.fetchData()
         try await Task.sleep(nanoseconds: 1_000_000_000)
-        appState.fetchData()  // second poll, well within the 60s window
+        appState.fetchData() // second poll, well within the 60s window
         try await Task.sleep(nanoseconds: 1_000_000_000)
 
         let rankedWarCalls = mockSession.requestedURLs.filter { $0.path.contains("rankedwars") }.count
@@ -716,7 +716,8 @@ final class AppStateTests: XCTestCase {
     func testCooldownEndsFrom_normalResponseIsUnchanged() {
         let anchor = 1_786_104_547
         let ends = CooldownEnds.from(
-            cooldowns: Cooldowns(drug: 3600, medical: 0, booster: 120), anchor: anchor)
+            cooldowns: Cooldowns(drug: 3600, medical: 0, booster: 120), anchor: anchor
+        )
 
         XCTAssertEqual(ends.drugEndsAt, anchor + 3600)
         XCTAssertEqual(ends.boosterEndsAt, anchor + 120)
@@ -729,7 +730,8 @@ final class AppStateTests: XCTestCase {
     func testCooldownEndsFrom_hugeDurationDoesNotTrap() {
         let ends = CooldownEnds.from(
             cooldowns: Cooldowns(drug: Int.max, medical: 0, booster: 0),
-            anchor: 1_786_104_547)
+            anchor: 1_786_104_547
+        )
 
         XCTAssertEqual(ends.drugEndsAt, 0, "overflow degrades to the not-active sentinel")
     }
@@ -738,7 +740,8 @@ final class AppStateTests: XCTestCase {
     /// hostile too — and all three cooldowns must be guarded, not just the first.
     func testCooldownEndsFrom_hugeAnchorDoesNotTrap() {
         let ends = CooldownEnds.from(
-            cooldowns: Cooldowns(drug: 60, medical: 60, booster: 60), anchor: Int.max)
+            cooldowns: Cooldowns(drug: 60, medical: 60, booster: 60), anchor: Int.max
+        )
 
         XCTAssertEqual(ends.drugEndsAt, 0)
         XCTAssertEqual(ends.boosterEndsAt, 0)
@@ -748,7 +751,8 @@ final class AppStateTests: XCTestCase {
     /// Underflow is the same defect with the sign flipped.
     func testCooldownEndsFrom_negativeAnchorDoesNotTrap() {
         let ends = CooldownEnds.from(
-            cooldowns: Cooldowns(drug: Int.min, medical: 0, booster: 0), anchor: -1)
+            cooldowns: Cooldowns(drug: Int.min, medical: 0, booster: 0), anchor: -1
+        )
 
         XCTAssertEqual(ends.drugEndsAt, 0, "drug is guarded by duration > 0 before the add")
     }
@@ -757,7 +761,8 @@ final class AppStateTests: XCTestCase {
     func testCooldownEndsFrom_overflowIsIsolatedPerCooldown() {
         let anchor = 1_786_104_547
         let ends = CooldownEnds.from(
-            cooldowns: Cooldowns(drug: Int.max, medical: 300, booster: 600), anchor: anchor)
+            cooldowns: Cooldowns(drug: Int.max, medical: 300, booster: 600), anchor: anchor
+        )
 
         XCTAssertEqual(ends.drugEndsAt, 0, "the bad one degrades")
         XCTAssertEqual(ends.medicalEndsAt, anchor + 300, "the good ones survive")
@@ -769,7 +774,8 @@ final class AppStateTests: XCTestCase {
     func testCooldownEndsFrom_degradedCooldownReadsAsInactive() {
         let ends = CooldownEnds.from(
             cooldowns: Cooldowns(drug: Int.max, medical: 0, booster: 0),
-            anchor: 1_786_104_547)
+            anchor: 1_786_104_547
+        )
         let now = Date(timeIntervalSince1970: 1_786_104_547)
 
         XCTAssertEqual(ends.remainingSeconds(.drug, at: now), 0)
@@ -798,7 +804,7 @@ final class AppStateTests: XCTestCase {
     /// or the menu bar would freeze on a stale `endsAt`.
     func testCooldownEndsMerged_replacesWhenBeyondTolerance() {
         let pinned = CooldownEnds(drugEndsAt: 1000, boosterEndsAt: 2000, medicalEndsAt: 3000)
-        let reset  = CooldownEnds(drugEndsAt: 5000, boosterEndsAt: 2004, medicalEndsAt: 3000)
+        let reset = CooldownEnds(drugEndsAt: 5000, boosterEndsAt: 2004, medicalEndsAt: 3000)
 
         let merged = pinned.merged(with: reset)
 
@@ -811,7 +817,7 @@ final class AppStateTests: XCTestCase {
     /// counting down immediately, not pin to the `0`.
     func testCooldownEndsMerged_zeroToNonzero_takesNew() {
         let inactive = CooldownEnds(drugEndsAt: 0, boosterEndsAt: 0, medicalEndsAt: 0)
-        let started  = CooldownEnds(drugEndsAt: 0, boosterEndsAt: 5400, medicalEndsAt: 0)
+        let started = CooldownEnds(drugEndsAt: 0, boosterEndsAt: 5400, medicalEndsAt: 0)
 
         let merged = inactive.merged(with: started)
 
@@ -821,7 +827,7 @@ final class AppStateTests: XCTestCase {
     /// `nonzero → 0` means the cooldown ended (server stopped reporting it); the
     /// pin must release so we don't keep showing a phantom countdown.
     func testCooldownEndsMerged_nonzeroToZero_takesNew() {
-        let pinned   = CooldownEnds(drugEndsAt: 0, boosterEndsAt: 5400, medicalEndsAt: 0)
+        let pinned = CooldownEnds(drugEndsAt: 0, boosterEndsAt: 5400, medicalEndsAt: 0)
         let inactive = CooldownEnds(drugEndsAt: 0, boosterEndsAt: 0, medicalEndsAt: 0)
 
         let merged = pinned.merged(with: inactive)
@@ -833,7 +839,7 @@ final class AppStateTests: XCTestCase {
     /// turns out to be larger than the 3 s default in practice.
     func testCooldownEndsMerged_respectsCustomTolerance() {
         let pinned = CooldownEnds(drugEndsAt: 0, boosterEndsAt: 2000, medicalEndsAt: 0)
-        let drift  = CooldownEnds(drugEndsAt: 0, boosterEndsAt: 2008, medicalEndsAt: 0)
+        let drift = CooldownEnds(drugEndsAt: 0, boosterEndsAt: 2008, medicalEndsAt: 0)
 
         XCTAssertEqual(pinned.merged(with: drift, toleranceSeconds: 3).boosterEndsAt, 2008,
                        "8 s > 3 s default → replace")
@@ -1055,7 +1061,7 @@ final class AppStateTests: XCTestCase {
         await fulfillment(of: [firstStarted], timeout: 1)
         service.fail(index: 0, error: URLError(.notConnectedToInternet))
 
-        for _ in 0..<50 where app.errorMsg != TornAPIError.offline.userMessage {
+        for _ in 0 ..< 50 where app.errorMsg != TornAPIError.offline.userMessage {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertEqual(app.errorMsg, TornAPIError.offline.userMessage)
@@ -1096,7 +1102,7 @@ final class AppStateTests: XCTestCase {
         await fulfillment(of: [automaticStarted], timeout: 1)
         service.fail(index: 1, error: URLError(.notConnectedToInternet))
 
-        for _ in 0..<50 where app.errorMsg != TornAPIError.offline.userMessage {
+        for _ in 0 ..< 50 where app.errorMsg != TornAPIError.offline.userMessage {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertEqual(app.errorMsg, TornAPIError.offline.userMessage)
@@ -1124,7 +1130,7 @@ final class AppStateTests: XCTestCase {
         app.refreshNow()
 
         XCTAssertEqual(app.pollTimer.startedAt, started,
-                      "manual refresh must not cancel and recreate the automatic timer")
+                       "manual refresh must not cancel and recreate the automatic timer")
         app.stopPolling()
     }
 
@@ -1140,7 +1146,7 @@ final class AppStateTests: XCTestCase {
         app.refreshNow()
 
         XCTAssertTrue(app.pollTimer.isRunning,
-                        "saving a key after polling was stopped must resume automatic polling")
+                      "saving a key after polling was stopped must resume automatic polling")
         app.stopPolling()
     }
 
@@ -1173,7 +1179,7 @@ final class AppStateTests: XCTestCase {
                       "the first poll's delayed cleanup must not hide the second poll's spinner")
 
         service.complete(index: 1)
-        for _ in 0..<100 where app.isLoading {
+        for _ in 0 ..< 100 where app.isLoading {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertFalse(app.isLoading, "the current poll must still clear loading on its error path")
@@ -1289,8 +1295,11 @@ final class AppStateTests: XCTestCase {
         ]
         try await fetch(fixture(travel: TornAPIFixtures.travelTraveling, status: hospital))
 
-        if case .traveling = appState.player.menuBarDisplay { /* ok */ }
-        else { XCTFail("Expected .traveling to win, got \(appState.player.menuBarDisplay)") }
+        if case .traveling = appState.player.menuBarDisplay {
+            /* ok */
+        } else {
+            XCTFail("Expected .traveling to win, got \(appState.player.menuBarDisplay)")
+        }
     }
 
     // MARK: - ISC-15.1: daily-row-limit pauses only the offending row source
@@ -1331,7 +1340,7 @@ final class AppStateTests: XCTestCase {
         try await Task.sleep(nanoseconds: 1_000_000_000)
         XCTAssertTrue(state.requester.isPaused("user.activity"))
 
-        clock.advance(3601)   // just past the 1 h pause window
+        clock.advance(3601) // just past the 1 h pause window
         XCTAssertFalse(state.requester.isPaused("user.activity"), "pause should re-arm after the window")
         state.stopPolling()
     }
@@ -1429,6 +1438,7 @@ private actor SuspendedAccountFailureSession: NetworkSession {
         await withCheckedContinuation { continuation = $0 }
         throw URLError(.timedOut)
     }
+
     func waitForRequest() async { while continuation == nil { await Task.yield() } }
     func finish() { continuation?.resume(); continuation = nil }
 }
@@ -1596,7 +1606,7 @@ private final class FanOutSuccessNetworkSession: NetworkSession, @unchecked Send
             "name": "Test Faction",
             "ID": 123,
             "respect": 456,
-            "chain": ["current": 0, "max": 0, "timeout": 0, "cooldown": 0],
+            "chain": ["current": 0, "max": 0, "timeout": 0, "cooldown": 0]
         ])
         userV2Data = try TornAPIFixtures.toData(TornAPIFixtures.userV2Response())
         rankedWarsData = try TornAPIFixtures.toData(TornAPIFixtures.rankedWarsResponse())
@@ -1628,13 +1638,13 @@ private final class FanOutSuccessNetworkSession: NetworkSession, @unchecked Send
 }
 
 // MARK: - Menu-bar accessibility (audit 2026-08-01, A-01)
+
 //
 // The menu-bar label is the only always-visible surface of this app. `MenuBarDisplay`
 // used to carry presentation glyphs only (flag emoji, cooldown emoji), which left no
 // name for VoiceOver to speak. These tests pin the spoken form of every case.
 
 final class MenuBarAccessibilityTests: XCTestCase {
-
     func testSpokenDurationDropsEmptyLeadingComponents() {
         XCTAssertEqual(MenuBarDisplay.spokenDuration(0), "0 seconds")
         XCTAssertEqual(MenuBarDisplay.spokenDuration(1), "1 second")
@@ -1673,13 +1683,13 @@ final class MenuBarAccessibilityTests: XCTestCase {
     func testSpokenFormsNameTheDestinationAndCooldownKind() {
         XCTAssertEqual(MenuBarDisplay.traveling(destination: "Japan", seconds: 155)
             .accessibilityDescription,
-                       "Traveling to Japan, arriving in 2 minutes 35 seconds")
+            "Traveling to Japan, arriving in 2 minutes 35 seconds")
         XCTAssertEqual(MenuBarDisplay.hospitalAbroad(destination: "Mexico", seconds: 600)
             .accessibilityDescription,
-                       "In hospital in Mexico, 10 minutes remaining")
+            "In hospital in Mexico, 10 minutes remaining")
         XCTAssertEqual(MenuBarDisplay.cooldown(kind: .drug, seconds: 60)
             .accessibilityDescription,
-                       "Drug cooldown, 1 minute remaining")
+            "Drug cooldown, 1 minute remaining")
     }
 
     func testUnknownDestinationStillSpeaksSomethingUseful() {
@@ -1692,13 +1702,13 @@ final class MenuBarAccessibilityTests: XCTestCase {
 }
 
 // MARK: - Browser open policy (audit 2026-08-01, S-01)
+
 //
 // `BrowserManager.open` used to fall through to `NSWorkspace.shared.open` for every
 // non-http scheme, so a remotely-supplied string (GitHub release `html_url`) could
 // reach an arbitrary registered URL handler. Only web URLs may leave this app.
 
 final class BrowserManagerPolicyTests: XCTestCase {
-
     func testAcceptsOnlyWebURLs() {
         XCTAssertTrue(BrowserManager.isWebURL(URL(string: "https://www.torn.com/")!))
         XCTAssertTrue(BrowserManager.isWebURL(URL(string: "http://example.com/x?y=1")!))
@@ -1728,6 +1738,7 @@ final class BrowserManagerPolicyTests: XCTestCase {
 }
 
 // MARK: - Chain alert source of truth (audit 2026-08-01, C-01)
+
 //
 // The chain-expiring alert, the Next Action chain entry and the Status chain card all
 // read `data?.chain` — the *user* snapshot. Torn's v1 `user` endpoint has no `chain`
@@ -1737,7 +1748,6 @@ final class BrowserManagerPolicyTests: XCTestCase {
 
 @MainActor
 final class ChainSourceTests: XCTestCase {
-
     private func makeAppState() -> AppState {
         AppState(session: MockNetworkSession(),
                  connectivity: ControllableConnectivity(connected: true),
@@ -1752,10 +1762,9 @@ final class ChainSourceTests: XCTestCase {
     func testLiveChainMirrorsFactionPayload() throws {
         let app = makeAppState()
         let timeout = Int(Date().timeIntervalSince1970) + 30
-        app.faction.basic = (
+        app.faction.basic =
             FactionData(name: "Test", factionId: 1, respect: 10,
                         chain: FactionChain(current: 25, max: 100, timeout: timeout, cooldown: 0))
-        )
 
         let chain = try XCTUnwrap(app.liveChain, "faction chain must surface as the live chain")
         XCTAssertEqual(chain.current, 25)
@@ -1767,10 +1776,9 @@ final class ChainSourceTests: XCTestCase {
 
     func testChainAlertFiresFromFactionDataInsideDangerWindow() {
         let app = makeAppState()
-        let soon = Int(Date().timeIntervalSince1970) + 30   // < chainWarningThreshold (60)
-        app.faction.basic = (
+        let soon = Int(Date().timeIntervalSince1970) + 30 // < chainWarningThreshold (60)
+        app.faction.basic =
             FactionData(chain: FactionChain(current: 25, max: 100, timeout: soon, cooldown: 0))
-        )
 
         XCTAssertTrue(app.chainExpiringShouldFire(app.liveChain),
                       "a chain sourced from faction data must arm the alert")
@@ -1781,17 +1789,17 @@ final class ChainSourceTests: XCTestCase {
     func testChainAlertStaysSilentOutsideDangerWindow() {
         let app = makeAppState()
         let far = Int(Date().timeIntervalSince1970) + 600
-        app.faction.basic = (
+        app.faction.basic =
             FactionData(chain: FactionChain(current: 25, max: 100, timeout: far, cooldown: 0))
-        )
+
         XCTAssertFalse(app.chainExpiringShouldFire(app.liveChain))
     }
 
     func testInactiveChainNeverFires() {
         let app = makeAppState()
-        app.faction.basic = (
+        app.faction.basic =
             FactionData(chain: FactionChain(current: 0, max: 100, timeout: 0, cooldown: 0))
-        )
+
         let chain = app.liveChain
         XCTAssertEqual(chain?.isActive, false, "current == 0 is not an active chain")
         XCTAssertFalse(app.chainExpiringShouldFire(chain))
@@ -1800,9 +1808,9 @@ final class ChainSourceTests: XCTestCase {
     func testNextActionTimelineTakesChainFromFactionData() {
         let app = makeAppState()
         let timeout = Int(Date().timeIntervalSince1970) + 300
-        app.faction.basic = (
+        app.faction.basic =
             FactionData(chain: FactionChain(current: 25, max: 100, timeout: timeout, cooldown: 0))
-        )
+
         let snapshot = app.makeNextActionSnapshot()
         XCTAssertEqual(snapshot.chainTimeoutAt, timeout,
                        "the Next Action timeline must see the faction-sourced chain")

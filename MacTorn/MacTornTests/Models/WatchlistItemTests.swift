@@ -1,8 +1,7 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class WatchlistItemTests: XCTestCase {
-
     // MARK: - priceDifference Tests
 
     func testPriceDifference_normalCase() {

@@ -1,5 +1,5 @@
-import XCTest
 import AppKit
+import XCTest
 
 /// Deterministic UI tests (Etap G / ISC-20).
 ///
@@ -7,7 +7,6 @@ import AppKit
 /// fixtures + test doubles (see `UITestSupport.swift`) — no real network, Keychain, or
 /// notifications. The MenuBarExtra content is surfaced in a real window the runner drives.
 final class MacTornUITests: XCTestCase {
-
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
@@ -37,7 +36,7 @@ final class MacTornUITests: XCTestCase {
             args += [
                 "-reduceTransparency", "YES",
                 "-AppleReduceMotion", "YES",
-                "-AppleIncreaseContrast", "YES",
+                "-AppleIncreaseContrast", "YES"
             ]
         }
         app.launchArguments = args
@@ -168,7 +167,7 @@ final class MacTornUITests: XCTestCase {
         win.buttons["uitest.tab.Money"].click()
         let moneyScroll = win.scrollViews["uitest.tabContent.Money"]
         let sendMoney = win.buttons["Send money"]
-        for _ in 0..<8 where !sendMoney.isHittable { moneyScroll.swipeUp() }
+        for _ in 0 ..< 8 where !sendMoney.isHittable { moneyScroll.swipeUp() }
         XCTAssertTrue(sendMoney.isHittable, "Money actions must be reachable in a short window")
 
         win.buttons["uitest.tab.Stocks"].click()
@@ -184,7 +183,7 @@ final class MacTornUITests: XCTestCase {
             stockMarket.isHittable,
             "The long fixture should start with its bottom action outside the viewport"
         )
-        for _ in 0..<12 where !stockMarket.isHittable {
+        for _ in 0 ..< 12 where !stockMarket.isHittable {
             stocksScroll.swipeUp()
         }
         XCTAssertTrue(
@@ -269,7 +268,7 @@ final class MacTornUITests: XCTestCase {
             ("modules", "Modules"),
             ("privacy", "Privacy"),
             ("general", "General"),
-            ("diagnostics", "Diagnostics & About"),
+            ("diagnostics", "Diagnostics & About")
         ]
         for section in settingsSections {
             let button = win.buttons["settings.section.\(section.id)"]
@@ -334,6 +333,7 @@ final class MacTornUITests: XCTestCase {
         let win = window(app)
 
         // MARK: Attacks — Battle Stats StatItem grid + Total row.
+
         // The accessibility fixture's fast-user JSON carries no battlestats keys, so
         // every stat decodes to its documented zero default — deterministic across
         // every poll, not just the first.
@@ -350,6 +350,7 @@ final class MacTornUITests: XCTestCase {
         XCTAssertEqual(totalStat.label, "Total: 0")
 
         // MARK: Money — Cash card rows.
+
         win.buttons["uitest.tab.Money"].click()
 
         let cashRow = win.descendants(matching: .any)["uitest.money.cash"]
@@ -370,6 +371,7 @@ final class MacTornUITests: XCTestCase {
         XCTAssertEqual(tokensRow.label, "Tokens: 0")
 
         // MARK: Properties — PropertyCard. The "rented out" badge today is colour
+
         // (orange text) only; the rent countdown's urgency (<=3 days => orange) is
         // also colour-only. Both must be readable from the label text alone.
         win.buttons["uitest.tab.Properties"].click()
@@ -385,6 +387,7 @@ final class MacTornUITests: XCTestCase {
         }
 
         // MARK: Status tab — Chain card, Hospital badge, Events row.
+
         win.buttons["uitest.tab.Status"].click()
 
         let chainCard = win.descendants(matching: .any)["uitest.chain"]
@@ -395,7 +398,7 @@ final class MacTornUITests: XCTestCase {
         XCTAssertTrue(
             chainCard.label.lowercased().contains("warning"),
             "Chain label '\(chainCard.label)' must spell out the urgency the colour alone conveys " +
-            "(fixture times out in ~150s, the orange/warning bucket)"
+                "(fixture times out in ~150s, the orange/warning bucket)"
         )
 
         let hospitalBadge = win.descendants(matching: .any)["uitest.status.hospital"]
@@ -421,6 +424,7 @@ final class MacTornUITests: XCTestCase {
         )
 
         // MARK: Credits — static rows reachable from Settings > Diagnostics & About.
+
         win.buttons["uitest.openSettings"].click()
         win.buttons["settings.section.diagnostics"].click()
         win.buttons["Credits"].click()
@@ -454,7 +458,7 @@ final class MacTornUITests: XCTestCase {
         let element = window.descendants(matching: .any)[identifier]
         if element.waitForExistence(timeout: 3) { return element }
         guard scrollView.waitForExistence(timeout: 5) else { return element }
-        for _ in 0..<maxSwipes {
+        for _ in 0 ..< maxSwipes {
             scrollView.swipeUp()
             if element.exists { return element }
         }
@@ -644,7 +648,7 @@ final class MacTornUITests: XCTestCase {
     }
 
     private static let allModules = [
-        "Status", "Travel", "Attacks", "Money", "Properties", "Stocks", "Faction", "Watchlist", "Forums",
+        "Status", "Travel", "Attacks", "Money", "Properties", "Stocks", "Faction", "Watchlist", "Forums"
     ]
 
     /// All nine modules and Settings are on screen, hittable, inside the window and

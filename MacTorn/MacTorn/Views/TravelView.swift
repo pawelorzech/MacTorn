@@ -46,9 +46,9 @@ struct TravelView: View {
             BoardSection("Open in Torn") {
                 TornLinks(links: [
                     TornLinks.Link(title: "Travel agency", url: TornLink.travelAgency),
-                    TornLinks.Link(title: "Item market", url: TornLink.itemMarket),
+                    TornLinks.Link(title: "Item market", url: TornLink.itemMarket)
                 ], columns: 2)
-                .padding(.top, Board.Space.s)
+                    .padding(.top, Board.Space.s)
             }
         }
     }

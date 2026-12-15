@@ -3,7 +3,6 @@ import Foundation
 
 /// Sample JSON responses for testing
 enum TornAPIFixtures {
-
     // MARK: - Full Response
 
     /// Function (not `static let`) so the top-level `server_time` is captured at

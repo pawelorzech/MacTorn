@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
 private struct ReduceTransparencyKey: EnvironmentKey {
     static let defaultValue: Bool = false

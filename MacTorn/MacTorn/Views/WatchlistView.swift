@@ -74,9 +74,9 @@ struct WatchlistView: View {
             BoardSection("Open in Torn") {
                 TornLinks(links: [
                     TornLinks.Link(title: "Item market", url: TornLink.itemMarket),
-                    TornLinks.Link(title: "Points market", url: TornLink.page("pmarket.php")),
+                    TornLinks.Link(title: "Points market", url: TornLink.page("pmarket.php"))
                 ], columns: 2)
-                .padding(.top, Board.Space.s)
+                    .padding(.top, Board.Space.s)
             }
         }
         .task {

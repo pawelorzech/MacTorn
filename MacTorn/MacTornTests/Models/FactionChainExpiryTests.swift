@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Torn's v1 `faction/?selections=chain` sends `timeout` as **seconds remaining** and
 /// `end` as the absolute expiry (verified live 2026-09-01). The app's consumers compare
@@ -16,7 +16,7 @@ final class FactionChainExpiryTests: XCTestCase {
         "modifier": 1,
         "cooldown": 0,
         "start": 1_788_292_282,
-        "end": 1_788_292_582,
+        "end": 1_788_292_582
     ]
 
     private func decode(_ json: [String: Any]) throws -> FactionChain {
@@ -51,7 +51,7 @@ final class FactionChainExpiryTests: XCTestCase {
     func testResolvingExpiryAnchorsRelativeTimeoutToServerClockWhenEndIsAbsent() throws {
         let chain = try decode(["current": 42, "max": 100, "timeout": 250, "cooldown": 0])
         let fetchedAt = Date(timeIntervalSince1970: 1_700_000_000)
-        let clock = ServerClock(offset: 90)   // Mac is 90 s behind Torn
+        let clock = ServerClock(offset: 90) // Mac is 90 s behind Torn
         let resolved = chain.resolvingExpiry(fetchedAt: fetchedAt, clock: clock)
         XCTAssertEqual(resolved.timeout, 1_700_000_000 + 90 + 250,
                        "seconds remaining are anchored to Torn's now at receipt, not the Mac's")
@@ -81,8 +81,8 @@ final class FactionChainExpiryTests: XCTestCase {
             "respect": 5_056_869,
             "chain": [
                 "current": 1, "max": 10, "timeout": 146, "modifier": 1, "cooldown": 0,
-                "start": now - 154, "end": now + 146,
-            ],
+                "start": now - 154, "end": now + 146
+            ]
         ])
 
         let payload = try await TornAPIClient.loadJSON(from: URL(string: "https://api.torn.com/faction/?selections=basic,chain")!, session: mock, decode: FactionStore.decodeBasic)
@@ -109,8 +109,8 @@ final class FactionChainExpiryTests: XCTestCase {
             "respect": 5_056_869,
             "chain": [
                 "current": 5, "max": 10, "timeout": 120, "cooldown": 0,
-                "start": now - 180, "end": now + 120,
-            ],
+                "start": now - 180, "end": now + 120
+            ]
         ])
 
         let payload = try await TornAPIClient.loadJSON(from: URL(string: "https://api.torn.com/faction/?selections=basic,chain")!, session: mock, decode: FactionStore.decodeBasic)

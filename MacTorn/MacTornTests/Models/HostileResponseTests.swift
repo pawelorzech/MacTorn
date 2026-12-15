@@ -1,6 +1,6 @@
-import XCTest
-import os.log
 @testable import MacTorn
+import os.log
+import XCTest
 
 /// What a compromised or MITM'd Torn response can and cannot do to MacTorn's UI and to the
 /// user's stored data.
@@ -11,7 +11,6 @@ import os.log
 /// straight through and CoreText rendered both as hard line breaks. The item catalog wrote
 /// unbounded server strings into the user's own watchlist.
 final class HostileResponseTests: XCTestCase {
-
     /// Everything CoreText will break a line on. A sanitizer that misses any of these
     /// cannot promise a single-line notification.
     private let lineBreakers: [(name: String, scalar: String)] = [
@@ -19,7 +18,7 @@ final class HostileResponseTests: XCTestCase {
         ("U+000D CARRIAGE RETURN", "\u{000D}"),
         ("U+0085 NEXT LINE", "\u{0085}"),
         ("U+2028 LINE SEPARATOR", "\u{2028}"),
-        ("U+2029 PARAGRAPH SEPARATOR", "\u{2029}"),
+        ("U+2029 PARAGRAPH SEPARATOR", "\u{2029}")
     ]
 
     // MARK: - Notification spoofing
@@ -72,19 +71,19 @@ final class HostileResponseTests: XCTestCase {
 
     // MARK: - Persisted data
 
-    func testCatalogNamesAreCappedAtTheSameLengthAsTypedOnes() {
+    func testCatalogNamesAreCappedAtTheSameLengthAsTypedOnes() throws {
         let logger = Logger(subsystem: "com.mactorn.tests", category: "HostileResponse")
         let hostile = String(repeating: "A", count: 10_000)
-        let data = try! JSONSerialization.data(withJSONObject: ["items": [["id": 1, "name": hostile]]])
+        let data = try JSONSerialization.data(withJSONObject: ["items": [["id": 1, "name": hostile]]])
 
         let parsed = AppState.parseItemCatalog(json: jsonObject(data), logger: logger).mapValues(\.name)
         XCTAssertEqual(parsed[1]?.count, WatchlistItem.maximumNameLength)
     }
 
-    func testCatalogIsBoundedSoOneResponseCannotBloatUserDefaults() {
+    func testCatalogIsBoundedSoOneResponseCannotBloatUserDefaults() throws {
         let logger = Logger(subsystem: "com.mactorn.tests", category: "HostileResponse")
-        let flood = (1...(AppState.itemCatalogMaxEntries + 500)).map { ["id": $0, "name": "Item \($0)"] }
-        let data = try! JSONSerialization.data(withJSONObject: ["items": flood])
+        let flood = (1 ... (AppState.itemCatalogMaxEntries + 500)).map { ["id": $0, "name": "Item \($0)"] }
+        let data = try JSONSerialization.data(withJSONObject: ["items": flood])
 
         XCTAssertEqual(AppState.parseItemCatalog(json: jsonObject(data), logger: logger).mapValues(\.name).count,
                        AppState.itemCatalogMaxEntries)
@@ -142,7 +141,7 @@ final class HostileResponseTests: XCTestCase {
             "file:///etc/passwd",
             "javascript:alert(1)",
             "not a url at all",
-            "",
+            ""
         ] {
             XCTAssertFalse(UpdateManager.isTrustedReleaseURL(hostile), "accepted \(hostile)")
         }

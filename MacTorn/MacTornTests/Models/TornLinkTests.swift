@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class TornLinkTests: XCTestCase {
     func testCreateAPIKey_defaultPrefillsMacTornAndRequiredAccessLevel() {

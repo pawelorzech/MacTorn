@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 @MainActor
 final class FactionServiceTests: XCTestCase {
@@ -11,8 +11,8 @@ final class FactionServiceTests: XCTestCase {
             "current": 42,
             "max": 100,
             "timeout": 250,
-            "cooldown": 0,
-        ],
+            "cooldown": 0
+        ]
     ]
 
     func testLoadsAndPublishesBasicFactionOnlyAfterFacadeDecision() async throws {
@@ -201,14 +201,14 @@ final class FactionServiceTests: XCTestCase {
         )
         let service = state.faction
         state.apiKey = "account-a"
-        service.basic = (
+        service.basic =
             FactionData(
                 name: "Faction A",
                 factionId: 1,
                 respect: 2,
                 chain: FactionChain(current: 3, max: 4, timeout: 5, cooldown: 0)
             )
-        )
+
         service.wars = []
         service.news = []
 

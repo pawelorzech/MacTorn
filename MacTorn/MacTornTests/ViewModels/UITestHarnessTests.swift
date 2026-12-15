@@ -1,6 +1,6 @@
-import XCTest
-import Sentry
 @testable import MacTorn
+import Sentry
+import XCTest
 
 /// Unit coverage for the deterministic UI-test harness (Etap G / ISC-20). The XCUITest
 /// suite proves the harness end-to-end; these pin its pure routing/decoding contract so a
@@ -41,6 +41,7 @@ final class UITestHarnessTests: XCTestCase {
     }
 
     // MARK: - Issue #84 probes: the `.accessibility` activity seed must survive a poll
+
     //
     // `UITestConfiguration.makeAppState()` seeds exactly one activity event for the
     // `.accessibility` scenario and claims it is "never overwritten by fetchActivityData's
@@ -73,7 +74,7 @@ final class UITestHarnessTests: XCTestCase {
 
         XCTAssertNil(payload.events,
                      "An activity response with no \"events\" key must report nil, not [] — " +
-                     "[] passes the `if let events` guard and wipes seeded/known events")
+                         "[] passes the `if let events` guard and wipes seeded/known events")
     }
 
     /// Link 3: `identified(by:)` must win over the timestamp-derived fallback, so the row's
@@ -97,7 +98,7 @@ final class UITestHarnessTests: XCTestCase {
         let appState = AppState(session: FixtureNetworkSession(scenario: .accessibility),
                                 connectivity: ControllableConnectivity(),
                                 defaults: .createMockDefaults())
-        appState.apiKey = "sample-ax-financial-user"   // resets account-scoped state
+        appState.apiKey = "sample-ax-financial-user" // resets account-scoped state
 
         let seeded = try JSONDecoder().decode(
             TornEvent.self,
@@ -119,7 +120,7 @@ final class UITestHarnessTests: XCTestCase {
 
         XCTAssertEqual(appState.player.activityEvents.map(\.id), ["9002"],
                        "The accessibility fixture's seeded event must survive the activity poll — " +
-                       "StatusView hides EventsView entirely when activityEvents is empty")
+                           "StatusView hides EventsView entirely when activityEvents is empty")
     }
 
     func testNilURLDoesNotCrashAndServesEmpty() {
@@ -187,7 +188,7 @@ final class UITestHarnessTests: XCTestCase {
 
         let breadcrumb = Breadcrumb(level: .info, category: "http")
         breadcrumb.data = [
-            "url": "https://api.torn.com/user/?selections=basic&key=TOP_SECRET",
+            "url": "https://api.torn.com/user/?selections=basic&key=TOP_SECRET"
         ]
         let scrubbedBreadcrumb = try XCTUnwrap(options.beforeBreadcrumb?(breadcrumb))
         XCTAssertEqual(
@@ -285,7 +286,6 @@ final class UITestHarnessTests: XCTestCase {
 /// panel somewhere else entirely, not as "the fixture is out of date".
 @MainActor
 final class FixtureKeyInfoTests: XCTestCase {
-
     private func decodedFixture() throws -> TornKeyInfo {
         let data = try JSONSerialization.data(withJSONObject: FixtureNetworkSession.keyInfoResponse())
         return try JSONDecoder().decode(TornKeyInfo.Response.self, from: data).info

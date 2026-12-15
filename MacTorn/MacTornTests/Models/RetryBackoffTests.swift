@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class RetryBackoffTests: XCTestCase {
     func testRetryBackoffLadderCapsAtThirtyMinutesAndClearsOnSuccess() {

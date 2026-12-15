@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Watching a forum category for new threads.
 ///
@@ -16,7 +16,6 @@ import XCTest
 /// announced as new. In an activity-ordered listing that is the steady state.
 @MainActor
 final class ForumCategoryWatchTests: XCTestCase {
-
     private let category = 4
 
     private func makeService(watching categoryID: Int? = 4) -> ForumWatchService {
@@ -85,7 +84,7 @@ final class ForumCategoryWatchTests: XCTestCase {
         apply(service, [1])
         let new = service.applyCategory([
             ForumCategoryThread(id: 1, title: "Thread 1"),
-            ForumCategoryThread(id: 99, title: "Raid tonight"),
+            ForumCategoryThread(id: 99, title: "Raid tonight")
         ], for: category)
         XCTAssertEqual(new.map(\.title), ["Raid tonight"])
     }
@@ -95,10 +94,10 @@ final class ForumCategoryWatchTests: XCTestCase {
     func testTheSeenListIsBoundedAndEvictsTheLeastRecentlySeen() {
         let service = makeService()
         let cap = ForumWatchConfig.maximumSeenThreadIds
-        apply(service, Array(1...20))
+        apply(service, Array(1 ... 20))
         var newest = 0
         for start in stride(from: 21, through: cap + 200, by: 20) {
-            apply(service, Array(start..<(start + 20)))
+            apply(service, Array(start ..< (start + 20)))
             newest = start + 19
         }
 
@@ -165,7 +164,7 @@ final class ForumCategoryWatchTests: XCTestCase {
             "factionForumCategoryId": 4,
             "pollingIntervalSeconds": 300,
             "knownFactionThreadIds": [1, 2, 3],
-            "hasSeededFactionThreads": true,
+            "hasSeededFactionThreads": true
         ]
         let data = try JSONSerialization.data(withJSONObject: legacy)
         let config = try JSONDecoder().decode(ForumWatchConfig.self, from: data)
@@ -189,7 +188,7 @@ final class ForumCategoryWatchTests: XCTestCase {
             "factionForumCategoryId": 4,
             "pollingIntervalSeconds": 180,
             "knownFactionThreadIds": [Int](),
-            "hasSeededFactionThreads": true,
+            "hasSeededFactionThreads": true
         ]
         let data = try JSONSerialization.data(withJSONObject: legacy)
         let config = try JSONDecoder().decode(ForumWatchConfig.self, from: data)
@@ -208,7 +207,7 @@ final class ForumCategoryWatchTests: XCTestCase {
     /// A listing longer than the seen-list cap would make the page and eviction oscillate,
     /// re-announcing the tail every poll forever.
     func testAnOversizedListingIsCappedFarBelowTheSeenListCeiling() async throws {
-        let rows = (1...5_000).map { ["id": $0, "title": "Thread \($0)"] }
+        let rows = (1 ... 5_000).map { ["id": $0, "title": "Thread \($0)"] }
         let session = try respond(["threads": rows])
         guard case .success(let threads, _) = try await TornAPIClient.loadJSON(from: url(), session: session, decode: ForumWatchService.decodeCategoryThreads) else {
             return XCTFail("expected success")
@@ -223,9 +222,9 @@ final class ForumCategoryWatchTests: XCTestCase {
     /// announcements stop instead of cycling.
     func testRepeatedFullSizeListingsStopAnnouncing() {
         let service = makeService()
-        let page = Array(1...ForumWatchService.maximumThreadsPerListing)
+        let page = Array(1 ... ForumWatchService.maximumThreadsPerListing)
         apply(service, page)
-        for poll in 2...6 {
+        for poll in 2 ... 6 {
             XCTAssertTrue(apply(service, page).isEmpty,
                           "poll \(poll) re-announced threads it had already seen")
         }
@@ -237,7 +236,7 @@ final class ForumCategoryWatchTests: XCTestCase {
             "factionForumAutoMonitor": true,
             "factionForumCategoryId": 4,
             "pollingIntervalSeconds": 300,
-            "knownFactionThreadIds": [1, 2],
+            "knownFactionThreadIds": [1, 2]
         ]
         let data = try JSONSerialization.data(withJSONObject: legacy)
         let config = try JSONDecoder().decode(ForumWatchConfig.self, from: data)
@@ -289,7 +288,7 @@ final class ForumCategoryWatchTests: XCTestCase {
     func testDecodesTheSpecShape() async throws {
         let session = try respond(["threads": [
             ["id": 16_532_308, "title": "Raid tonight", "posts": 12],
-            ["id": 16_532_309, "title": "Recruitment", "posts": 3],
+            ["id": 16_532_309, "title": "Recruitment", "posts": 3]
         ]])
         guard case .success(let threads, _) = try await TornAPIClient.loadJSON(from: url(), session: session, decode: ForumWatchService.decodeCategoryThreads) else {
             return XCTFail("expected success")
@@ -302,7 +301,7 @@ final class ForumCategoryWatchTests: XCTestCase {
         let session = try respond(["threads": [
             ["title": "No id"],
             ["id": 5, "title": "Fine"],
-            ["id": 6],
+            ["id": 6]
         ]])
         guard case .success(let threads, _) = try await TornAPIClient.loadJSON(from: url(), session: session, decode: ForumWatchService.decodeCategoryThreads) else {
             return XCTFail("expected success")

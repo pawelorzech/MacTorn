@@ -33,7 +33,7 @@ struct ServerClock: Equatable, Sendable {
     static let jitterToleranceSeconds = 3
 
     init(offset: Int) {
-        self.offset = (-Self.maxPlausibleSkewSeconds...Self.maxPlausibleSkewSeconds).contains(offset) ? offset : 0
+        self.offset = (-Self.maxPlausibleSkewSeconds ... Self.maxPlausibleSkewSeconds).contains(offset) ? offset : 0
     }
 
     /// Derives the skew from a response anchor (`TornResponse.anchorTimestamp`) and the

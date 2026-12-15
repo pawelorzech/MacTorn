@@ -55,8 +55,8 @@ struct PendingUndoBanner<Pending>: View {
         if let pending = controller.pending {
             UndoBanner(message: message(pending), onUndo: onUndo)
                 .transition(reduceMotion
-                            ? .opacity
-                            : .move(edge: .top).combined(with: .opacity))
+                    ? .opacity
+                    : .move(edge: .top).combined(with: .opacity))
         }
     }
 }

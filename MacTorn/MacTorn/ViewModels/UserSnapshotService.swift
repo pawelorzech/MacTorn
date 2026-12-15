@@ -11,8 +11,6 @@ struct UserHTTPResponse {
     let statusCode: Int
 }
 
-
-
 struct UserSnapshotPayload {
     let snapshot: TornResponse
     let money: MoneyData
@@ -291,9 +289,11 @@ private struct RawUserSnapshotEnvelope: Decodable {
         case defenderId = "defender_id"
         case defenderName = "defender_name"
     }
+
     private enum PropertyKeys: String, CodingKey {
         case propertyId = "property_id", property, status, cost, marketprice, happy, rented
     }
+
     private enum RentedKeys: String, CodingKey { case daysLeft = "days_left" }
 
     init(from decoder: Decoder) throws {

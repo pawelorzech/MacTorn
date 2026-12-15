@@ -128,6 +128,7 @@ struct MacTornCommands: Commands {
 }
 
 // MARK: - Menu Bar Label
+
 struct MenuBarLabel: View {
     // @Bindable is the @Observable equivalent of @ObservedObject for views that
     // are passed an instance (vs. reading it from the environment). Plain `var`

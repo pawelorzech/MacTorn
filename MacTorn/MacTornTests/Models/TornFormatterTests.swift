@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class TornFormatterTests: XCTestCase {
     func testFormatMoney_standardAmounts() {

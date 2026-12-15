@@ -1,9 +1,8 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 @MainActor
 final class AppStateStocksMetadataTests: XCTestCase {
-
     private static let cacheKey = "stocksMetadataCache"
 
     var mockSession: MockNetworkSession!
@@ -87,7 +86,7 @@ final class AppStateStocksMetadataTests: XCTestCase {
             if catalog { await app.fetchItemCatalog() } else { await app.fetchStocksMetadata() }
         }
         var sent = false
-        for _ in 0..<200 {
+        for _ in 0 ..< 200 {
             if await session.requestCount > before { sent = true; break }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -104,8 +103,7 @@ final class AppStateStocksMetadataTests: XCTestCase {
                                defaults: .createMockDefaults())
             app.apiKey = "account-a"
             let old = Task {
-                if catalog { await app.fetchItemCatalog() }
-                else { await app.fetchStocksMetadata() }
+                if catalog { await app.fetchItemCatalog() } else { await app.fetchStocksMetadata() }
             }
             await fulfillment(of: [requested], timeout: 2)
             app.apiKey = "account-b"
@@ -182,8 +180,7 @@ final class AppStateStocksMetadataTests: XCTestCase {
                                defaults: .createMockDefaults())
             app.apiKey = "account-a"
             let task = Task {
-                if catalog { await app.fetchItemCatalog() }
-                else { await app.fetchStocksMetadata() }
+                if catalog { await app.fetchItemCatalog() } else { await app.fetchStocksMetadata() }
             }
             await fulfillment(of: [requested], timeout: 2)
             task.cancel()
@@ -209,6 +206,7 @@ private actor HeldMetadataSession: NetworkSession {
             onRequest(index)
         }
     }
+
     func finish(_ data: Data, index: Int = 0) {
         let response = HTTPURLResponse(url: URL(string: "https://api.torn.com")!,
                                        statusCode: 200, httpVersion: nil, headerFields: nil)!

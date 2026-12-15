@@ -1,6 +1,6 @@
 import Foundation
-import Sentry
 import os.log
+import Sentry
 
 private let logger = Logger(subsystem: TornConstants.logSubsystem, category: "SentryManager")
 

@@ -1,8 +1,8 @@
-import XCTest
-import SwiftUI
 import AppKit
-import os.log
 @testable import MacTorn
+import os.log
+import SwiftUI
+import XCTest
 
 /// Exercise the reported API values through parsing, model calculations and native
 /// view evaluation. Ordinary controls retain their values; invalid results are nil.
@@ -81,7 +81,7 @@ final class HostileNumericTests: XCTestCase {
     }
 
     @MainActor
-    func testBarClampAndAllDurationCallers() {
+    func testBarClampAndAllDurationCallers() throws {
         XCTAssertEqual(NumericSafety.progress(current: Int.min, maximum: 1), 0)
         XCTAssertEqual(NumericSafety.progress(current: Int.max, maximum: 1), 1)
         XCTAssertEqual(NumericSafety.progress(current: 1, maximum: 4), 0.25)
@@ -90,17 +90,18 @@ final class HostileNumericTests: XCTestCase {
         let state = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
         defer { state.stopPolling() }
         let json: [String: Any] = ["energy": ["current": 0, "maximum": 1, "fulltime": Int.max],
-            "nerve": ["current": 0, "maximum": 1], "life": ["current": 0, "maximum": 1],
-            "happy": ["current": 0, "maximum": 1],
-            "travel": ["destination": "Mexico", "time_left": Int.max]]
-        state.player.data = try! JSONDecoder().decode(TornResponse.self, from: JSONSerialization.data(withJSONObject: json))
+                                   "nerve": ["current": 0, "maximum": 1], "life": ["current": 0, "maximum": 1],
+                                   "happy": ["current": 0, "maximum": 1],
+                                   "travel": ["destination": "Mexico", "time_left": Int.max]]
+        state.player.data = try JSONDecoder().decode(TornResponse.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertNil(state.makeNextActionSnapshot().energyFullAt)
         XCTAssertNil(state.makeNextActionSnapshot().travelArrivalAt)
     }
 
     func testDecodedBountyAndPropertyTotals() throws {
         let bounties = try JSONDecoder().decode([Bounty].self, from: JSONSerialization.data(withJSONObject: [
-            ["target_id": 1, "reward": Int.max], ["target_id": 1, "reward": 1]]))
+            ["target_id": 1, "reward": Int.max], ["target_id": 1, "reward": 1]
+        ]))
         XCTAssertNil(NumericSafety.total(bounties.map(\.reward)))
         let properties = [PropertyInfo(marketprice: Int.max), PropertyInfo(marketprice: 1)]
         XCTAssertNil(NumericSafety.total(properties.map(\.marketprice)))
@@ -119,7 +120,8 @@ final class HostileNumericTests: XCTestCase {
     func testOCAndActivityTimesRejectInvalidDomains() throws {
         let now = 1_700_000_000
         let oc = try JSONDecoder().decode(OrganizedCrime2.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 1, "name": "Fixture", "ready_at": Int.min]))
+            "id": 1, "name": "Fixture", "ready_at": Int.min
+        ]))
         XCTAssertNil(NumericSafety.remaining(until: oc.readyAt, now: now))
         XCTAssertNil(NumericSafety.elapsed(since: Int.min, now: now))
         XCTAssertEqual(NumericSafety.remaining(until: now + 300, now: now), 300)
@@ -127,7 +129,8 @@ final class HostileNumericTests: XCTestCase {
         XCTAssertEqual(NumericSafety.elapsed(since: now - 60, now: now), 60)
         XCTAssertEqual(NumericSafety.elapsed(since: now + 60, now: now), 0)
         let attack = try XCTUnwrap(UserSnapshotService.parseAttacks(
-            ["attacks": ["1": ["code": "fixture", "timestamp_ended": Int.min]]])?.first)
+            ["attacks": ["1": ["code": "fixture", "timestamp_ended": Int.min]]]
+        )?.first)
         XCTAssertEqual(attack.timeAgo(at: Date(timeIntervalSince1970: Double(now))), "")
     }
 
@@ -138,7 +141,8 @@ final class HostileNumericTests: XCTestCase {
         state.player.moneyData = MoneyData(cash: Int.max, vault: 1)
         state.player.propertiesData = [PropertyInfo(id: 1, marketprice: Int.max), PropertyInfo(id: 2, marketprice: 1)]
         state.player.bountiesOnMe = try JSONDecoder().decode([Bounty].self, from: JSONSerialization.data(withJSONObject: [
-            ["target_id": 1, "reward": Int.max], ["target_id": 1, "reward": 1]]))
+            ["target_id": 1, "reward": Int.max], ["target_id": 1, "reward": 1]
+        ]))
         state.player.stocksData = [StockHolding(stockId: 1, totalShares: 2, transactions: nil)]
         state.stocksMetadata = [1: StockMetadata(id: 1, name: "Fixture", acronym: "F", currentPrice: 1e300)]
         render(MoneyView().environment(state))
@@ -149,13 +153,15 @@ final class HostileNumericTests: XCTestCase {
         render(OC2StatusView(oc: oc, playerId: 1))
         let war = try JSONDecoder().decode(RankedWar.self, from: JSONSerialization.data(withJSONObject: [
             "id": 1, "start": 1, "end": 0, "target": 1, "factions": [
-                ["id": 1, "name": "A", "score": 0], ["id": 2, "name": "B", "score": Int.min]]]))
+                ["id": 1, "name": "A", "score": 0], ["id": 2, "name": "B", "score": Int.min]
+            ]
+        ]))
         render(RankedWarView(war: war, myFactionId: 1))
         let event = try JSONDecoder().decode(TornEvent.self, from: JSONSerialization.data(withJSONObject: [
-            "timestamp": Int.min, "event": "fixture"]))
+            "timestamp": Int.min, "event": "fixture"
+        ]))
         render(EventsView(events: [event]))
     }
-
 
     @MainActor
     func testNegativeChainDurationIsDiscardedAndSafeToRender() throws {
@@ -166,9 +172,9 @@ final class HostileNumericTests: XCTestCase {
         let resolved = faction.resolvingChainExpiry(fetchedAt: Date(), clock: .synchronized)
         XCTAssertEqual(resolved.chain.timeout, 0)
         XCTAssertNil(resolved.chain.end)
-        state.faction.basic = (faction)
+        state.faction.basic = faction
         render(FactionView().environment(state))
-        state.faction.basic = (resolved)
+        state.faction.basic = resolved
         render(FactionView().environment(state))
     }
 

@@ -94,6 +94,7 @@ struct StockHolding: Codable, Identifiable {
 }
 
 // MARK: - Stock Metadata (global lookup from torn/?selections=stocks)
+
 struct StockMetadata: Codable, Identifiable, Equatable {
     static func isValidPrice(_ value: Double) -> Bool {
         NumericSafety.integerAmount(value) != nil
@@ -150,11 +151,5 @@ struct StockTransaction: Codable {
         case shares
         case boughtPrice = "bought_price"
         case timeBought = "time_bought"
-    }
-
-    init(shares: Int, boughtPrice: Int, timeBought: Int) {
-        self.shares = shares
-        self.boughtPrice = boughtPrice
-        self.timeBought = timeBought
     }
 }

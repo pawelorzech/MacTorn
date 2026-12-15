@@ -1,8 +1,7 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class WatchlistPriceAlertTests: XCTestCase {
-
     // MARK: - Encode / Decode
 
     func testWatchlistItem_withThreshold_encodesAndDecodes() throws {
@@ -29,7 +28,7 @@ final class WatchlistPriceAlertTests: XCTestCase {
 
     func testWatchlistItem_withoutThreshold_decodesFromLegacy() throws {
         // JSON without the new fields (legacy data)
-        let legacyJSON = """
+        let legacyJSON = Data("""
         {
             "id": 456,
             "name": "Vicodin",
@@ -37,7 +36,7 @@ final class WatchlistPriceAlertTests: XCTestCase {
             "lowestPriceQuantity": 3,
             "secondLowestPrice": 850
         }
-        """.data(using: .utf8)!
+        """.utf8)
 
         let decoded = try JSONDecoder().decode(WatchlistItem.self, from: legacyJSON)
 

@@ -1,12 +1,11 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// The two v2 additions: the free notification counters, and virus programming.
 ///
 /// Both wire shapes are pinned to Torn's OpenAPI document (`UserNotificationsResponse`,
 /// `UserVirusResponse`, spec 6.13.1) rather than to whatever the app happens to accept.
 final class UserV2AdditionsTests: XCTestCase {
-
     private func decode<T: Decodable>(_ type: T.Type, _ json: Any) throws -> T {
         try JSONDecoder().decode(type, from: JSONSerialization.data(withJSONObject: json))
     }
@@ -40,7 +39,7 @@ final class UserV2AdditionsTests: XCTestCase {
 
     private let virusJSON: [String: Any] = [
         "item": ["id": 226, "name": "Nock Virus"],
-        "until": 1_700_086_400,
+        "until": 1_700_086_400
     ]
 
     func testDecodesTheNestedItemShape() throws {

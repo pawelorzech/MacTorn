@@ -99,5 +99,4 @@ struct StocksView: View {
     private var totalCostBasis: Int? {
         NumericSafety.optionalTotal(appState.player.stocksData.map(\.totalCostBasis))
     }
-
 }

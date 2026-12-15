@@ -267,8 +267,8 @@ struct ShopPricesPanel: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             "\(item.name), \(shown.shop), \(shown.country). "
-            + (buy.map { "Buy $\(TornFormatter.formatNumber($0))" } ?? "Not sold here")
-            + ", \(watchedPrice == nil ? "catalog market value" : "last known market price") $\(TornFormatter.formatNumber(market))"
+                + (buy.map { "Buy $\(TornFormatter.formatNumber($0))" } ?? "Not sold here")
+                + ", \(watchedPrice == nil ? "catalog market value" : "last known market price") $\(TornFormatter.formatNumber(market))"
         )
     }
 }
@@ -365,7 +365,7 @@ struct StockBonusPanel: View {
                                 bonusState(stock, reference: reference)
                             }
                             Text("\(TornFormatter.formatNumber(stock.shares)) shares, cost \(money(stock.costBasis))"
-                                 + (reference.map { ", value \(money(Double(stock.shares) * $0.market.price))" } ?? ""))
+                                + (reference.map { ", value \(money(Double(stock.shares) * $0.market.price))" } ?? ""))
                                 .font(.boardDetail)
                                 .foregroundStyle(Board.inkSecondary)
                                 .fixedSize(horizontal: false, vertical: true)

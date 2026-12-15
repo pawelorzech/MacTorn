@@ -46,15 +46,18 @@ final class CompanionStore {
             stockReferenceByID = Dictionary(stockReferences.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         }
     }
+
     private(set) var stockReferenceByID: [Int: StockReferenceV2] = [:]
     var competition: CompetitionV2?
     var teams: [EliminationTeam] = []
     var calendarActivities: [(activity: CalendarActivity, isCompetition: Bool)] = [] {
         didSet { rebuildCalendarEntries() }
     }
+
     var calendarStartTime: String? {
         didSet { rebuildCalendarEntries() }
     }
+
     /// Calendar activities with trustworthy dates and the user's personal start applied.
     /// Cached and rebuilt only when activities or start time change, not on every view render.
     private(set) var calendarEntries: [CalendarEntry] = []
@@ -72,6 +75,7 @@ final class CompanionStore {
             shopCountries = unique.sorted()
         }
     }
+
     /// Sorted unique countries present in `shops`, cached to avoid scanning all items per keystroke.
     private(set) var shopCountries: [String] = []
     var tradeDetails: [Int: [TradeDetailItem]] = [:]

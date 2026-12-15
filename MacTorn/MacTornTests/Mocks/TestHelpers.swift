@@ -1,6 +1,6 @@
 import Foundation
-import XCTest
 @testable import MacTorn
+import XCTest
 
 // MARK: - Test Helpers
 
@@ -118,9 +118,11 @@ final class RecordingNotifier: Notifying {
     func send(title: String, body: String, type: NotificationType, url: URL?) {
         sent.append(Sent(title: title, body: body, type: type, url: url))
     }
+
     func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String) {
         scheduled.append(identifier)
     }
+
     func cancelPending(identifiers: [String]) { cancelled.append(identifiers) }
     func play(_ sound: NotificationSound) { sounds.append(sound) }
 }

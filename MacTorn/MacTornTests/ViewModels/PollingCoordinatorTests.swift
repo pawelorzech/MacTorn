@@ -1,10 +1,9 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Etap D — the request/record budget accounting, driven by a fake clock.
 @MainActor
 final class PollingCoordinatorTests: XCTestCase {
-
     private var clock: MutableTimeSource!
     private var coord: PollingCoordinator!
 
@@ -21,20 +20,20 @@ final class PollingCoordinatorTests: XCTestCase {
     // MARK: Request counting
 
     func testRecordsCountRequestsInLastMinute() {
-        for _ in 0..<5 { coord.record(endpoint("user.fast")) }
+        for _ in 0 ..< 5 { coord.record(endpoint("user.fast")) }
         XCTAssertEqual(coord.requestsInLastMinute, 5)
         XCTAssertEqual(coord.requestsInLastDay, 5)
     }
 
     func testRequestsRollOffAfterAMinute() {
-        for _ in 0..<3 { coord.record(endpoint("user.fast")) }
+        for _ in 0 ..< 3 { coord.record(endpoint("user.fast")) }
         clock.advance(61)
         XCTAssertEqual(coord.requestsInLastMinute, 0, "older than 60s should roll off the minute window")
         XCTAssertEqual(coord.requestsInLastDay, 3, "but still within the day window")
     }
 
     func testRequestsRollOffAfterADay() {
-        for _ in 0..<3 { coord.record(endpoint("user.fast")) }
+        for _ in 0 ..< 3 { coord.record(endpoint("user.fast")) }
         clock.advance(24 * 60 * 60 + 1)
         XCTAssertEqual(coord.requestsInLastDay, 0)
     }
@@ -42,7 +41,7 @@ final class PollingCoordinatorTests: XCTestCase {
     // MARK: Hard cap gate
 
     func testCanMakeRequestUntilHardCap() {
-        for _ in 0..<59 { coord.record(endpoint("user.fast")) }
+        for _ in 0 ..< 59 { coord.record(endpoint("user.fast")) }
         XCTAssertTrue(coord.canMakeRequest(), "59 < 60 cap")
         coord.record(endpoint("user.fast")) // 60th within the minute
         XCTAssertFalse(coord.canMakeRequest(), "at the cap, no more requests this minute")
@@ -65,8 +64,8 @@ final class PollingCoordinatorTests: XCTestCase {
     }
 
     func testRecordsAreKeyedByCategory() {
-        coord.record(endpoint("user.activity"))   // activity, 25
-        coord.record(endpoint("faction.news"))    // faction, 25
+        coord.record(endpoint("user.activity")) // activity, 25
+        coord.record(endpoint("faction.news")) // faction, 25
         XCTAssertEqual(coord.recordsInLastDay(.activity), 25)
         XCTAssertEqual(coord.recordsInLastDay(.faction), 25)
         XCTAssertEqual(coord.recordsInLastDay(.forum), 0)
@@ -124,7 +123,7 @@ final class PollingCoordinatorTests: XCTestCase {
     /// Bucketing must not merge counts across adjacent seconds, or a burst would be
     /// under-reported. Ten requests spread over ten seconds all count.
     func testRequestsAcrossAdjacentSecondsAllCount() {
-        for _ in 0..<10 {
+        for _ in 0 ..< 10 {
             coord.record(endpoint("user.fast"))
             clock.advance(1)
         }
@@ -142,7 +141,7 @@ final class PollingCoordinatorTests: XCTestCase {
 
     func testSlidingWindowCompactsAndHandlesBackwardClockAfterCompaction() {
         // Push >128 distinct seconds through the minute window to trigger head compaction.
-        for _ in 0..<200 {
+        for _ in 0 ..< 200 {
             coord.record(endpoint("user.fast"))
             _ = coord.requestsInLastMinute
             clock.advance(1)

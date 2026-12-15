@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Etap F — the health tracker and the PII-safety of the sanitized report.
 @MainActor
@@ -72,7 +72,7 @@ final class DiagnosticsTests: XCTestCase {
         let app = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
         app.apiKey = "account-a"
         app.requester.health.record(endpointID: "faction.basic", outcome: .error,
-                                  latencyMs: 1, responseBytes: 0, errorClass: .insufficientPermissions)
+                                    latencyMs: 1, responseBytes: 0, errorClass: .insufficientPermissions)
         app.apiKey = "account-b"
         XCTAssertTrue(app.requester.health.all.isEmpty)
         XCTAssertEqual(app.presentationState(endpointIDs: ["faction.basic"], hasContent: false,
@@ -166,7 +166,8 @@ final class DiagnosticsTests: XCTestCase {
         defer { appState.stopPolling() }
         appState.apiKey = secretKey
         appState.player.data = try JSONDecoder().decode(
-            TornResponse.self, from: TornAPIFixtures.toData(TornAPIFixtures.validFullResponse()))
+            TornResponse.self, from: TornAPIFixtures.toData(TornAPIFixtures.validFullResponse())
+        )
         appState.player.moneyData = MoneyData(cash: 987_654_321)
         let playerName = try XCTUnwrap(appState.player.data?.name)
 
@@ -317,7 +318,7 @@ final class DiagnosticsTests: XCTestCase {
             TornErrorClass.offline.rawValue,
             TornErrorClass.transport.rawValue,
             TornErrorClass.malformedResponse.rawValue,
-            TornErrorClass.cancelled.rawValue,
+            TornErrorClass.cancelled.rawValue
         ]
         if let summary = report.lastErrorSummary {
             XCTAssertTrue(

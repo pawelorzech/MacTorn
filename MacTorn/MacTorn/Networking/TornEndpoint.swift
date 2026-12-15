@@ -39,12 +39,12 @@ enum TornDataShape: String, Equatable, Sendable {
 /// Groups endpoints for request accounting and the Diagnostics screen. Row-based budgets are
 /// tracked per category because the 50k/day cap is itself per-category.
 enum TornBudgetCategory: String, Equatable, Sendable, CaseIterable {
-    case core       // user fast poll + combined v2 user
-    case activity   // events / messages / attacks (row-based)
-    case faction    // faction basic/chain, ranked wars, news
-    case market     // watchlist item listings
-    case forum      // watched threads / category threads (row-based)
-    case metadata   // slow-changing global lookups (stock names)
+    case core // user fast poll + combined v2 user
+    case activity // events / messages / attacks (row-based)
+    case faction // faction basic/chain, ranked wars, news
+    case market // watchlist item listings
+    case forum // watched threads / category threads (row-based)
+    case metadata // slow-changing global lookups (stock names)
 }
 
 /// Torn API key access tiers. A key is issued at one of these levels and each selection requires a
@@ -336,7 +336,7 @@ enum TornEndpointRegistry {
             cadence: "On demand (Test Connection / key change)",
             budget: .core,
             critical: false
-        ),
+        )
     ] + companion
 
     static func endpoint(id: String) -> TornEndpoint? {

@@ -1,0 +1,40 @@
+# MacTorn SwiftFormat configuration
+# Enforces consistent indentation, import sorting, and Swift 5 formatting across all Swift sources.
+
+--swiftversion 5.0
+
+--exclude DerivedData,build,.build,TestResults,MacTorn/.build
+
+# Indentation & whitespace
+--indent 4
+--ifdef no-indent
+--trimwhitespace always
+--semicolons inline
+--elseposition same-line
+--commas inline
+--importgrouping alpha
+--wraparguments preserve
+--wrapcollections preserve
+--wrapparameters preserve
+
+# Disable semantic/type-sensitive rewrites to avoid altering Swift 5.0 / SwiftUI / XCTest behavior.
+--disable andOperator
+--disable contentBuilder
+--disable docComments
+--disable hoistPatternLet
+--disable hoistTry
+--disable nestedIf
+--disable noForceTryInTests
+--disable noForceUnwrapInTests
+--disable numberFormatting
+--disable redundantAsync
+--disable redundantEmptyView
+--disable redundantMemberwiseInit
+--disable redundantRawValues
+--disable redundantSelf
+--disable redundantThrows
+--disable redundantType
+--disable redundantVariable
+--disable repeatedGuard
+--disable unusedArguments
+--disable wrapMultilineStatementBraces

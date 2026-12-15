@@ -20,6 +20,7 @@ struct WidgetSnapshot: Codable, Equatable {
                 case .life: .blue
                 }
             }
+
             var icon: String {
                 switch self {
                 case .energy: "bolt.fill"
@@ -47,6 +48,7 @@ struct WidgetSnapshot: Codable, Equatable {
             self.init(name: kind.name, current: current, maximum: maximum)
         }
     }
+
     struct Event: Codable, Equatable, Identifiable {
         let id: String
         let title: String
@@ -55,6 +57,7 @@ struct WidgetSnapshot: Codable, Equatable {
         /// Stays in the list after `date` has passed (a ready refill is still worth showing).
         var persistsPastDate = false
     }
+
     let updatedAt: Date
     let meters: [Meter]
     let status: String
@@ -70,17 +73,18 @@ struct WidgetSnapshot: Codable, Equatable {
     func upcoming(at now: Date) -> [Event] {
         events.filter { $0.date > now || $0.persistsPastDate }.sorted { $0.date < $1.date }
     }
+
     static let preview = WidgetSnapshot(updatedAt: Date(), meters: [
         .init(.energy, current: 110, maximum: 150),
         .init(.nerve, current: 32, maximum: 60),
         .init(.happy, current: 4200, maximum: 5000),
         .init(.life, current: 3500, maximum: 4000)
     ], status: "Traveling", destination: "Japan", departure: Date().addingTimeInterval(-3600),
-        arrival: Date().addingTimeInterval(1800), events: [
-            .init(id: "travel", title: "Landing", symbol: "airplane.arrival", date: Date().addingTimeInterval(1800)),
-            .init(id: "energy", title: "Energy full", symbol: "bolt.fill", date: Date().addingTimeInterval(2400)),
-            .init(id: "drug", title: "Drug ready", symbol: "pills.fill", date: Date().addingTimeInterval(5400))
-        ])
+    arrival: Date().addingTimeInterval(1800), events: [
+        .init(id: "travel", title: "Landing", symbol: "airplane.arrival", date: Date().addingTimeInterval(1800)),
+        .init(id: "energy", title: "Energy full", symbol: "bolt.fill", date: Date().addingTimeInterval(2400)),
+        .init(id: "drug", title: "Drug ready", symbol: "pills.fill", date: Date().addingTimeInterval(5400))
+    ])
 }
 
 /// In an extension so `Event` keeps its memberwise initializer. Snapshots written before
@@ -103,20 +107,24 @@ struct WidgetSnapshotStore {
               !value.hasPrefix("."), !value.contains("$("), !value.isEmpty else { return nil }
         return value
     }
+
     let directory: URL?
     init(directory: URL?) { self.directory = directory }
     static var shared: Self {
         Self(directory: groupID.flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) })
     }
+
     private var file: URL? { directory?.appendingPathComponent("widget-snapshot.json") }
     func read() -> WidgetSnapshot? {
         guard let file, let data = try? Data(contentsOf: file) else { return nil }
         return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
     }
+
     func write(_ snapshot: WidgetSnapshot) throws {
         guard let file else { throw CocoaError(.fileNoSuchFile) }
         try JSONEncoder().encode(snapshot).write(to: file, options: .atomic)
     }
+
     func clear() throws {
         guard let file else { return }
         if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }

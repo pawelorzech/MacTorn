@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class UserSnapshotServiceTests: XCTestCase {
     func testAllOptionalUserSourcesRejectHTTPErrorBodies() async throws {
@@ -26,10 +26,10 @@ final class UserSnapshotServiceTests: XCTestCase {
     func testNon200WithATornEnvelopeIsClassifiedAsTheTornError() async throws {
         let url = URL(string: "https://api.torn.com/v2/key/info")!
         let cases: [(status: Int, body: String, expected: TornErrorClass)] = [
-            (401, #"{"error":{"code":2,"error":"Incorrect key"}}"#, .permanentKey),    // literal live body
+            (401, #"{"error":{"code":2,"error":"Incorrect key"}}"#, .permanentKey), // literal live body
             (429, #"{"error":{"code":5,"error":"Too many requests"}}"#, .rateLimit),
-            (404, #"{"code":33,"error":"No competition"}"#, .notAvailable),          // v2 top-level shape
-            (403, #"{"error":{"code":16,"error":"Access level of this key is not high enough"}}"#, .insufficientPermissions),
+            (404, #"{"code":33,"error":"No competition"}"#, .notAvailable), // v2 top-level shape
+            (403, #"{"error":{"code":16,"error":"Access level of this key is not high enough"}}"#, .insufficientPermissions)
         ]
         for testCase in cases {
             let mock = MockNetworkSession()
@@ -62,7 +62,7 @@ final class UserSnapshotServiceTests: XCTestCase {
             #"{"error":{}}"#,
             #"{"code":true,"error":"x"}"#,
             #"{"error":{"code":2,"error":42}}"#,
-            "",
+            ""
         ]
         for body in bodies {
             let mock = MockNetworkSession()
@@ -75,7 +75,8 @@ final class UserSnapshotServiceTests: XCTestCase {
         }
         let nonHTTP = MockNetworkSession(
             mockData: Data(#"{"error":{"code":2,"error":"Incorrect key"}}"#.utf8),
-            mockResponse: URLResponse(url: url, mimeType: nil, expectedContentLength: 0, textEncodingName: nil))
+            mockResponse: URLResponse(url: url, mimeType: nil, expectedContentLength: 0, textEncodingName: nil)
+        )
         guard case .httpError(0, _) = try await TornAPIClient.loadJSON(from: url, session: nonHTTP, decode: { _, _ in true }) else {
             return XCTFail("a non-HTTP response stays a boundary failure")
         }
@@ -248,7 +249,7 @@ final class UserSnapshotServiceTests: XCTestCase {
         let mock = MockNetworkSession()
         mock.mockData = try TornAPIFixtures.toData([
             "bounties": [["id": "not-an-integer"]],
-            "notifications": ["messages": 2, "events": 3, "awards": 0, "competition": 0],
+            "notifications": ["messages": 2, "events": 3, "awards": 0, "competition": 0]
         ])
         let service = UserSnapshotService(session: mock)
         let url = URL(string: "https://api.torn.com/v2/user?selections=bounties,notifications")!

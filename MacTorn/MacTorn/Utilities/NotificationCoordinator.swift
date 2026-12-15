@@ -233,7 +233,7 @@ private struct BoundedRecencyStore {
             } else {
                 // Value keeps any interior separators it somehow acquired; the trailing
                 // field is the instant.
-                let value = fields[1..<(fields.count - 1)].joined(separator: String(Self.separator))
+                let value = fields[1 ..< (fields.count - 1)].joined(separator: String(Self.separator))
                 // NaN, ±inf, `1e400` and absurd magnitudes parse as Doubles but would
                 // read as "fresh" forever (every comparison against NaN is false). Nil
                 // means "age unknown", which is treated as stale: the safe direction.

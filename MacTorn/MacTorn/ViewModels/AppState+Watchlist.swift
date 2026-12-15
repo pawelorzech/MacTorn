@@ -1,5 +1,5 @@
-import Foundation
 import Combine
+import Foundation
 
 /// Price alerts latched during one watchlist refresh run, announced together when it ends.
 @MainActor

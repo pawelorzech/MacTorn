@@ -1,9 +1,9 @@
-import Foundation
 import Combine
-import SwiftUI
+import Foundation
 import Observation
-import WidgetKit
 import os.log
+import SwiftUI
+import WidgetKit
 
 /// Runs an async operation over a snapshot of inputs without ever having more than
 /// `limit` child tasks in flight. Cancellation prevents queued inputs from starting and
@@ -20,7 +20,7 @@ enum BoundedTaskQueue {
         await withTaskGroup(of: Void.self) { group in
             var iterator = elements.makeIterator()
 
-            for _ in 0..<min(limit, elements.count) {
+            for _ in 0 ..< min(limit, elements.count) {
                 guard !Task.isCancelled, let element = iterator.next() else { break }
                 group.addTask {
                     guard !Task.isCancelled else { return }
@@ -53,6 +53,7 @@ class AppState {
     var player = PlayerState()
 
     // MARK: - Persisted
+
     var apiKey: String {
         get { accountSession.apiKey }
         set {
@@ -83,6 +84,7 @@ class AppState {
     var canTalkToTorn: Bool { !apiKey.isEmpty && !keyHalted && connectivity.isConnected }
 
     // MARK: - Key validation
+
     /// Onboarding "Test Connection" state. Drives the SettingsView result panel.
     var keyValidation: KeyValidationState = .idle {
         didSet {
@@ -90,6 +92,7 @@ class AppState {
             if keyValidation == .idle { keyValidationGeneration &+= 1 }
         }
     }
+
     @ObservationIgnored var keyValidationGeneration: UInt = 0
 
     // A stored property with a `didSet` write-through to UserDefaults (not `@AppStorage`), so
@@ -112,6 +115,7 @@ class AppState {
     }
 
     // MARK: - Observable State
+
     var widgetStore: WidgetSnapshotStore?
     @ObservationIgnored var widgetPublicationTask: Task<Void, Never>?
     @ObservationIgnored var reloadWidgetTimelines: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
@@ -121,6 +125,7 @@ class AppState {
     var travelNotificationSettings: [TravelNotificationSetting] = []
 
     // MARK: - New Data Sources
+
     // Row-based, display-only data pulled on a slow cadence (see fetchActivityData). Kept off `data`
     // so the fast poll, which does not request events/messages, never clobbers it.
     var factionData: FactionData? {
@@ -139,6 +144,7 @@ class AppState {
                      timeout: chain.timeout,
                      cooldown: chain.cooldown)
     }
+
     var stocksMetadata: [Int: StockMetadata] = [:]
     /// Torn's global item catalogue, id → name. Empty until the first successful fetch;
     /// everything that reads it degrades to `Item #id` rather than waiting on it.
@@ -148,20 +154,22 @@ class AppState {
             rebuildItemSearchIndex()
         }
     }
+
     /// Pre-sorted lowercased mirror of `itemCatalog`, used by `searchItems`. Rebuilt only when the
     /// catalogue changes, not on every keystroke.
     @ObservationIgnored var itemSearchIndex: [(id: Int, name: String, lowered: String, isASCII: Bool)] = []
 
     // MARK: - Update State
+
     var updateAvailable: GitHubRelease?
 
     // MARK: - Feedback State
+
     var feedbackState: AppFeedbackState?
     var showFeedbackPrompt: Bool = false
     static let feedbackThresholds: [TimeInterval] = [3600, 7 * 86400, 30 * 86400]
 
     // MARK: - Fetch Time (for live countdown calculations)
-
 
     /// "Now" on Torn's clock. The only `now` any countdown should compare against.
     var serverNow: Date { player.serverClock.serverNow(time.now) }
@@ -171,8 +179,8 @@ class AppState {
     /// `bar.fulltime`) so the elapsed time is a same-clock subtraction.
     var serverFetchTime: Date { player.serverClock.serverNow(player.lastFetchTime) }
 
-
     // MARK: - Next Action
+
     /// Categories the user has hidden from the Next Action timeline. Persisted.
     var hiddenNextActionCategories: Set<NextActionCategory> = [] {
         didSet {
@@ -182,9 +190,11 @@ class AppState {
     }
 
     // MARK: - Live Travel Countdown
+
     @ObservationIgnored let liveTimer = RepeatingTimer()
 
     // MARK: - Managers
+
     @ObservationIgnored let updateManager: UpdateManager
     /// Handle for the in-flight (if any) update-check `Task` started by `checkForAppUpdates()`.
     /// Cancelled alongside polling teardown so an in-flight GitHub request doesn't outlive the `AppState`
@@ -192,6 +202,7 @@ class AppState {
     @ObservationIgnored var updateCheckTask: Task<Void, Never>?
 
     // MARK: - Networking
+
     @ObservationIgnored let requester: TornRequester
     @ObservationIgnored let notifier: Notifying
     @ObservationIgnored let connectivity: NetworkConnectivity
@@ -202,6 +213,7 @@ class AppState {
     @ObservationIgnored let forumWatch: ForumWatchService
 
     // MARK: - Timer
+
     @ObservationIgnored let pollTimer = RepeatingTimer()
     @ObservationIgnored let forumTimer = RepeatingTimer()
     /// Runs only while polling does and at least one watchlist item has a threshold.
@@ -373,5 +385,4 @@ class AppState {
         keyResumeTask = nil
         liveTimer.stop()
     }
-
 }

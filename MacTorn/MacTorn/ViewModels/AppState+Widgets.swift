@@ -24,22 +24,30 @@ extension AppState {
                                         date: localDate($0.fireAt),
                                         persistsPastDate: $0.category == .refills) }
         let status: String
-        if data.status?.isInHospital == true { status = "Hospital" }
-        else if data.status?.isInJail == true { status = "Jail" }
-        else if data.travel?.isTraveling == true { status = "Traveling" }
-        else { status = data.travel?.destination ?? "Torn" }
+        if data.status?.isInHospital == true {
+            status = "Hospital"
+        } else if data.status?.isInJail == true {
+            status = "Jail"
+        } else if data.travel?.isTraveling == true {
+            status = "Traveling"
+        } else {
+            status = data.travel?.destination ?? "Torn"
+        }
         return WidgetSnapshot(updatedAt: player.lastFetchTime, meters: meters, status: status,
-            destination: data.travel?.destination,
-            departure: data.travel?.departed.flatMap { $0 > 0 ? localDate($0) : nil },
-            arrival: next.travelArrivalAt.map(localDate), events: events)
+                              destination: data.travel?.destination,
+                              departure: data.travel?.departed.flatMap { $0 > 0 ? localDate($0) : nil },
+                              arrival: next.travelArrivalAt.map(localDate), events: events)
     }
 
     func publishWidgets() {
         guard widgetStore != nil, player.data != nil, widgetPublicationTask == nil else { return }
         // Batch a burst of endpoint completions without waiting for slower siblings.
         widgetPublicationTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 100_000_000) }
-            catch { return }
+            do {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            } catch {
+                return
+            }
             guard !Task.isCancelled, let self else { return }
             self.widgetPublicationTask = nil
             self.writeWidgetSnapshot()
@@ -58,8 +66,11 @@ extension AppState {
         widgetPublicationTask?.cancel()
         widgetPublicationTask = nil
         guard let widgetStore else { return }
-        do { try widgetStore.clear() }
-        catch { logger.error("Could not clear widget display data") }
+        do {
+            try widgetStore.clear()
+        } catch {
+            logger.error("Could not clear widget display data")
+        }
         reloadWidgetTimelines()
     }
 }

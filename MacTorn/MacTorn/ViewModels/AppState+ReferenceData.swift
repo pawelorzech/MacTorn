@@ -2,6 +2,7 @@ import Foundation
 import os.log
 
 // MARK: - Item catalog (v2 /torn/items)
+
 //
 // Torn publishes the name of every item in the game. The catalog is slow-changing reference data, so
 // it follows the shape `stocksMetadata` established: fetch once, cache in UserDefaults, back off on
@@ -59,8 +60,8 @@ extension AppState {
 
     func fetchStocksMetadata() async {
         _ = await fetchReferenceData("torn.stocks", cacheKey: Self.stocksMetadataCacheKey,
-                                 parse: { Self.parseStocksMetadata(json: $0, logger: $1) },
-                                 onFailure: { stocksBackoff.fail(at: time.now) }) { parsed in
+                                     parse: { Self.parseStocksMetadata(json: $0, logger: $1) },
+                                     onFailure: { stocksBackoff.fail(at: time.now) }) { parsed in
             stocksMetadata = parsed
             stocksBackoff.succeed()
         }
@@ -94,7 +95,7 @@ extension AppState {
         }
     }
 
-    nonisolated private static let appReferenceLogger =
+    private nonisolated static let appReferenceLogger =
         Logger(subsystem: TornConstants.logSubsystem, category: "ReferenceData")
 
     nonisolated static func parseStocksMetadata(json: [String: Any], logger: Logger) -> [Int: StockMetadata] {
@@ -355,7 +356,7 @@ extension AppState {
         return copy.withUTF8 { buf in
             let m = prefix.count
             guard buf.count >= m else { return false }
-            for i in 0..<m where buf[i] != prefix[i] { return false }
+            for i in 0 ..< m where buf[i] != prefix[i] { return false }
             return true
         }
     }

@@ -27,6 +27,7 @@ extension View {
 }
 
 // MARK: - UI-test harness
+
 //
 // Active only when the process is launched with `--uitesting`. Everything that fabricates data or
 // bypasses real I/O is compiled only in DEBUG so no fixture surface ships in Release; the
@@ -61,9 +62,9 @@ enum FixtureScenario: String {
 
 enum UITestConfiguration {
     static let launchArgument = "--uitesting"
-    static let fixtureKey = "-uitest-fixture"   // value: FixtureScenario.rawValue
-    static let apiKeyKey = "-uitest-apikey"     // value: seeded key ("" / absent ⇒ onboarding)
-    static let onlineKey = "-uitest-online"     // value: "1" (default) / "0"
+    static let fixtureKey = "-uitest-fixture" // value: FixtureScenario.rawValue
+    static let apiKeyKey = "-uitest-apikey" // value: seeded key ("" / absent ⇒ onboarding)
+    static let onlineKey = "-uitest-online" // value: "1" (default) / "0"
     static let windowHeightKey = "-uitest-window-height"
 
     /// True only when the process was launched with `--uitesting`.
@@ -95,6 +96,7 @@ enum UITestConfiguration {
                         connectivity: UITestConnectivity(connected: false), defaults: defaults,
                         accountSession: account)
     }
+
     static var windowHeight: CGFloat {
         let requested = argValue(windowHeightKey).flatMap(Double.init) ?? 640
         return CGFloat(min(max(requested, 360), 1_000))
@@ -201,7 +203,7 @@ enum UITestConfiguration {
                     lastKnownPostCount: 8,
                     lastChecked: Date(),
                     error: nil
-                ),
+                )
             ]
         }
 
@@ -331,13 +333,13 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
                         [
                             "position": "Muscle",
                             "checkpoint_pass_rate": 80,
-                            "user": ["id": 123_456, "progress": 62, "joined_at": now - 600],
+                            "user": ["id": 123_456, "progress": 62, "joined_at": now - 600]
                         ]
-                    ],
+                    ]
                 ],
                 "refills": ["energy": true, "nerve": true, "token": true, "special_count": 0],
                 "education": ["complete": [], "current": NSNull()],
-                "bounties": [],
+                "bounties": []
             ]
         }
 
@@ -352,8 +354,8 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
                         "winner": NSNull(),
                         "factions": [
                             ["id": 6_789, "name": "Fixture Faction", "score": 1_250, "chain": 10],
-                            ["id": 9_876, "name": "Fixture Rivals", "score": 750, "chain": 5],
-                        ],
+                            ["id": 9_876, "name": "Fixture Rivals", "score": 750, "chain": 5]
+                        ]
                     ]
                 ]
             ]
@@ -368,7 +370,7 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
                 // a11y test can pin the chain-card label without racing the red (<60s) edge. Wire shape: `timeout`
                 // is seconds remaining, `end` the absolute expiry; the app resolves the two at the fetch boundary.
                 "chain": ["current": 5, "max": 10, "timeout": 150, "cooldown": 0,
-                          "start": now - 150, "end": now + 150],
+                          "start": now - 150, "end": now + 150]
             ]
         }
 
@@ -416,8 +418,8 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
                 "access": ["level": 4, "type": "Full Access", "faction": true, "company": false,
                            "log": ["custom_permissions": false, "available": []]],
                 "user": ["id": 123456, "faction_id": 6789, "company_id": NSNull()],
-                "selections": granted,
-            ],
+                "selections": granted
+            ]
         ]
     }
 
@@ -436,41 +438,41 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
                                  hospitalized: Bool = false) -> [String: Any] {
         let now = Int(Date().timeIntervalSince1970)
         return [
-        "name": name,
-        "player_id": playerID,
-        "server_time": now,
-        "energy": ["current": 100, "maximum": 150, "increment": 5, "interval": 300, "ticktime": 60, "fulltime": 600],
-        "nerve": ["current": 50, "maximum": 60, "increment": 1, "interval": 300, "ticktime": 120, "fulltime": 1800],
-        "life": ["current": 7500, "maximum": 7500, "increment": 100, "interval": 300, "ticktime": 0, "fulltime": 0],
-        "happy": ["current": 5000, "maximum": 10000, "increment": 50, "interval": 300, "ticktime": 100, "fulltime": 30000],
-        "cooldowns": ["drug": 0, "medical": 0, "booster": 0],
-        "travel": traveling
-            ? ["destination": "Japan", "timestamp": now + 300, "departed": now - 300, "time_left": 300]
-            : ["destination": "Torn", "timestamp": 0, "departed": 0, "time_left": 0],
-        // `until` is regenerated relative to "now" on every poll (not anchored to a
-        // fixed wall-clock moment), so the ~2-minute remaining window stays roughly
-        // stable across repeated polls instead of counting down to zero mid-test.
-        "status": hospitalized
-            ? ["description": "In hospital", "details": "Hospitalized by Fixture Attacker",
-               "state": "Hospital", "until": now + 125]
-            : ["description": "Okay", "details": "", "state": "Okay", "until": 0],
-        // No "chain" key on purpose: Torn's v1 `user` endpoint does not return one. Chain lives on the
-        // faction fixture, like the real API.
-        "money_onhand": 1_000_000,
-        "points": 10,
-        // Deliberately long: compact-window UI tests use this list to prove the
-        // module scrolls to its bottom instead of expanding beyond the footer.
-        "stocks": Dictionary(
-            uniqueKeysWithValues: (1...24).map { stockID in
-                (
-                    String(stockID),
-                    [
-                        "stock_id": stockID,
-                        "total_shares": stockID * 100_000,
-                    ]
-                )
-            }
-        ),
+            "name": name,
+            "player_id": playerID,
+            "server_time": now,
+            "energy": ["current": 100, "maximum": 150, "increment": 5, "interval": 300, "ticktime": 60, "fulltime": 600],
+            "nerve": ["current": 50, "maximum": 60, "increment": 1, "interval": 300, "ticktime": 120, "fulltime": 1800],
+            "life": ["current": 7500, "maximum": 7500, "increment": 100, "interval": 300, "ticktime": 0, "fulltime": 0],
+            "happy": ["current": 5000, "maximum": 10000, "increment": 50, "interval": 300, "ticktime": 100, "fulltime": 30000],
+            "cooldowns": ["drug": 0, "medical": 0, "booster": 0],
+            "travel": traveling
+                ? ["destination": "Japan", "timestamp": now + 300, "departed": now - 300, "time_left": 300]
+                : ["destination": "Torn", "timestamp": 0, "departed": 0, "time_left": 0],
+            // `until` is regenerated relative to "now" on every poll (not anchored to a
+            // fixed wall-clock moment), so the ~2-minute remaining window stays roughly
+            // stable across repeated polls instead of counting down to zero mid-test.
+            "status": hospitalized
+                ? ["description": "In hospital", "details": "Hospitalized by Fixture Attacker",
+                   "state": "Hospital", "until": now + 125]
+                : ["description": "Okay", "details": "", "state": "Okay", "until": 0],
+            // No "chain" key on purpose: Torn's v1 `user` endpoint does not return one. Chain lives on the
+            // faction fixture, like the real API.
+            "money_onhand": 1_000_000,
+            "points": 10,
+            // Deliberately long: compact-window UI tests use this list to prove the
+            // module scrolls to its bottom instead of expanding beyond the footer.
+            "stocks": Dictionary(
+                uniqueKeysWithValues: (1 ... 24).map { stockID in
+                    (
+                        String(stockID),
+                        [
+                            "stock_id": stockID,
+                            "total_shares": stockID * 100_000
+                        ]
+                    )
+                }
+            )
         ]
     }
 }

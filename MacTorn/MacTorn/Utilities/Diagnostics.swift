@@ -1,9 +1,8 @@
-
-
 import Foundation
 import Observation
 
 // MARK: - Diagnostics
+
 //
 // A local, read-only health snapshot the user can inspect and copy when reporting an issue.
 // Everything here is PII-safe by construction: it carries endpoint slugs, outcomes, latencies,

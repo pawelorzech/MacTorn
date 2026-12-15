@@ -34,7 +34,7 @@ struct TornResponse: Codable {
         case serverTimestamp = "server_time"
         case legacyTimestamp = "timestamp"
     }
-    
+
     var bars: Bars? {
         guard let energy = energy,
               let nerve = nerve,
@@ -42,8 +42,7 @@ struct TornResponse: Codable {
               let happy = happy else { return nil }
         return Bars(energy: energy, nerve: nerve, life: life, happy: happy)
     }
-    
-    
+
     var recentEvents: [TornEvent] {
         guard let events = events else { return [] }
         return events
@@ -59,7 +58,7 @@ struct Bar: Codable, Equatable {
     let interval: Int?
     let ticktime: Int?
     let fulltime: Int?
-    
+
     init(current: Int, maximum: Int, increment: Double? = nil, interval: Int? = nil, ticktime: Int? = nil, fulltime: Int? = nil) {
         self.current = current
         self.maximum = maximum
@@ -68,7 +67,7 @@ struct Bar: Codable, Equatable {
         self.ticktime = ticktime
         self.fulltime = fulltime
     }
-    
+
     var percentage: Double {
         guard maximum > 0 else { return 0 }
         return Double(current) / Double(maximum) * 100
@@ -93,7 +92,7 @@ enum CooldownKind: CaseIterable {
 
     var emoji: String {
         switch self {
-        case .drug:    return "💊"
+        case .drug: return "💊"
         case .booster: return "🧪"
         case .medical: return "🩹"
         }
@@ -103,7 +102,7 @@ enum CooldownKind: CaseIterable {
     /// meaning, and it is what VoiceOver and any text fallback must use.
     var displayName: String {
         switch self {
-        case .drug:    return "Drug"
+        case .drug: return "Drug"
         case .booster: return "Booster"
         case .medical: return "Medical"
         }
@@ -140,7 +139,7 @@ struct CooldownEnds: Equatable {
 
     func endsAt(_ kind: CooldownKind) -> Int {
         switch kind {
-        case .drug:    return drugEndsAt
+        case .drug: return drugEndsAt
         case .booster: return boosterEndsAt
         case .medical: return medicalEndsAt
         }
@@ -178,7 +177,7 @@ struct CooldownEnds: Equatable {
             return abs(new - old) <= toleranceSeconds ? old : new
         }
         return CooldownEnds(
-            drugEndsAt:    pick(drugEndsAt,    other.drugEndsAt),
+            drugEndsAt: pick(drugEndsAt, other.drugEndsAt),
             boosterEndsAt: pick(boosterEndsAt, other.boosterEndsAt),
             medicalEndsAt: pick(medicalEndsAt, other.medicalEndsAt)
         )
@@ -190,19 +189,19 @@ struct Status: Codable, Equatable {
     let details: String?
     let state: String?
     let until: Int?
-    
+
     var isInHospital: Bool {
         state == "Hospital"
     }
-    
+
     var isInJail: Bool {
         state == "Jail"
     }
-    
+
     var isOkay: Bool {
         state == "Okay" || state == nil
     }
-    
+
     /// Seconds until release. `until` is an absolute **server** timestamp, so `now` must
     /// be Torn's now (`AppState.serverNow`).
     func timeRemaining(at now: Date) -> Int {
@@ -229,11 +228,11 @@ struct TornEvent: Codable, Identifiable {
         copy.apiID = apiID
         return copy
     }
-    
+
     var date: Date {
         Date(timeIntervalSince1970: TimeInterval(timestamp))
     }
-    
+
     /// Event text with HTML tags removed, then run through the shared display sanitiser. Bodies carry
     /// names and messages supplied by other players, so control characters and bidi overrides must go
     /// too. Tags come off first so the length cap applies to what the user sees, not to markup.
@@ -243,4 +242,3 @@ struct TornEvent: Codable, Identifiable {
             .sanitizedForDisplay()
     }
 }
-

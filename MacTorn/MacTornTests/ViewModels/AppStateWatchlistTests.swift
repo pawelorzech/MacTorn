@@ -1,9 +1,8 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 @MainActor
 final class AppStateWatchlistTests: XCTestCase {
-
     var mockSession: MockNetworkSession!
     var appState: AppState!
     var testDefaults: UserDefaults!
@@ -93,7 +92,7 @@ final class AppStateWatchlistTests: XCTestCase {
             defaults: .createMockDefaults()
         )
         state.apiKey = "valid_key"
-        state.watchlist.items = (1...12).map {
+        state.watchlist.items = (1 ... 12).map {
             WatchlistItem(
                 id: $0,
                 name: "Item \($0)",
@@ -123,7 +122,7 @@ final class AppStateWatchlistTests: XCTestCase {
             defaults: .createMockDefaults()
         )
         state.apiKey = "account_a"
-        state.watchlist.items = (1...20).map {
+        state.watchlist.items = (1 ... 20).map {
             WatchlistItem(
                 id: $0,
                 name: "Item \($0)",
@@ -166,7 +165,7 @@ final class AppStateWatchlistTests: XCTestCase {
         state.apiKey = "valid_key"
         // Five items at a 1,000 threshold; the fixture's lowest price is 950. With the
         // queue limit at four, the first wave lands at ~300 ms and item 5 at ~600 ms.
-        state.watchlist.items = (1...5).map {
+        state.watchlist.items = (1 ... 5).map {
             WatchlistItem(id: $0, name: "Item \($0)", lowestPrice: 0,
                           lowestPriceQuantity: 0, secondLowestPrice: 0,
                           lastUpdated: nil, error: nil, priceThreshold: 1_000)

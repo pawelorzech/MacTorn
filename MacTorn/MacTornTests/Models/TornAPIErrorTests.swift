@@ -1,10 +1,9 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Etap B — the error taxonomy must classify Torn codes correctly and the backoff
 /// ladder must obey its bounds.
 final class TornAPIErrorTests: XCTestCase {
-
     // MARK: - Code classification
 
     func testIncorrectKeyIsPermanent() {
@@ -14,8 +13,8 @@ final class TornAPIErrorTests: XCTestCase {
     /// Only the codes a user has to *act* on are permanent: an empty key, a wrong key,
     /// and a key its owner deliberately paused.
     func testOnlyUserActionableKeyCodesArePermanent() {
-        XCTAssertEqual(TornAPIError.classify(code: 1, message: "").classification, .permanentKey)  // empty key
-        XCTAssertEqual(TornAPIError.classify(code: 2, message: "").classification, .permanentKey)  // incorrect key
+        XCTAssertEqual(TornAPIError.classify(code: 1, message: "").classification, .permanentKey) // empty key
+        XCTAssertEqual(TornAPIError.classify(code: 2, message: "").classification, .permanentKey) // incorrect key
         XCTAssertEqual(TornAPIError.classify(code: 18, message: "").classification, .permanentKey) // paused by owner
     }
 
@@ -114,7 +113,7 @@ final class TornAPIErrorTests: XCTestCase {
             .rateLimit(code: 5, message: ""),
             .dailyRowLimit(code: 14, message: ""),
             .temporaryBackend(code: 17, message: ""),
-            .offline, .transport(detail: "x"), .malformedResponse(detail: "x"), .cancelled,
+            .offline, .transport(detail: "x"), .malformedResponse(detail: "x"), .cancelled
         ]
         for error in cases {
             XCTAssertFalse(error.userMessage.isEmpty, "\(error) has empty user message")

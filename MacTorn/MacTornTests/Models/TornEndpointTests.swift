@@ -1,10 +1,9 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// The typed registry is the single source of truth for every URL and its metadata must
 /// be internally consistent.
 final class TornEndpointTests: XCTestCase {
-
     private let key = "exampleKey123456"
     private let sampleId = 4242
 
@@ -66,7 +65,7 @@ final class TornEndpointTests: XCTestCase {
         XCTAssertEqual(trades.dataShape, .pointInTime)
         XCTAssertNil(trades.recordLimit)
         let coordinator = PollingCoordinator()
-        for _ in 0..<1_000 { coordinator.record(trades) }
+        for _ in 0 ..< 1_000 { coordinator.record(trades) }
         XCTAssertEqual(coordinator.recordsInLastDay(.activity), 0)
     }
 
@@ -101,10 +100,10 @@ final class TornEndpointTests: XCTestCase {
     /// enough: cadence, row limits and purposes drift silently. This compares the text.
     func testREADMETableIsExactlyWhatTheRegistryGenerates() throws {
         let readmeURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // Models
-            .deletingLastPathComponent()   // MacTornTests
-            .deletingLastPathComponent()   // MacTorn
-            .deletingLastPathComponent()   // repo root
+            .deletingLastPathComponent() // Models
+            .deletingLastPathComponent() // MacTornTests
+            .deletingLastPathComponent() // MacTorn
+            .deletingLastPathComponent() // repo root
             .appendingPathComponent("README.md")
         let readme = try String(contentsOf: readmeURL, encoding: .utf8)
 

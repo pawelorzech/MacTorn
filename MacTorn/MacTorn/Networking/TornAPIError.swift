@@ -128,13 +128,13 @@ enum TornAPIError: Error, Equatable, Sendable {
             // short enough that fixing the key or the id recovers within a sitting.
             return 3600
         case .temporaryKey:
-            return 600      // 10 min — federal jail / key cooldown outlive a poll tick.
+            return 600 // 10 min — federal jail / key cooldown outlive a poll tick.
         case .ipBlocked:
-            return 3600     // 1 h — retrying an IP block is what caused it.
+            return 3600 // 1 h — retrying an IP block is what caused it.
         case .dailyRowLimit:
-            return 3600     // 1 h — the cap is daily; re-probe hourly, cheaply.
+            return 3600 // 1 h — the cap is daily; re-probe hourly, cheaply.
         case .rateLimit:
-            return 60       // 1 min — the per-minute window has to roll over.
+            return 60 // 1 min — the per-minute window has to roll over.
         case .permanentKey, .insufficientPermissions, .notAvailable, .temporaryBackend, .offline, .transport,
              .malformedResponse, .cancelled:
             return nil

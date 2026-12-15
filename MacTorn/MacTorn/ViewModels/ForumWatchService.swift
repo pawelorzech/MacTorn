@@ -27,6 +27,7 @@ final class ForumWatchService {
     var config = ForumWatchConfig() {
         didSet { onConfigChanged() }
     }
+
     /// AppState re-times the forum poll through this when the cadence changes.
     @ObservationIgnored var onConfigChanged: () -> Void = {}
 
@@ -256,15 +257,15 @@ final class ForumWatchService {
         if let count = thread["posts"] as? Int {
             postCount = count
         } else if let text = thread["posts"] as? String, let count = Int(text) {
-            postCount = count   // tolerate a stringified number
+            postCount = count // tolerate a stringified number
         } else {
             return nil
         }
         // Likewise, never overwrite a good title with a placeholder.
         let title = ForumWatchService.boundedTitle(thread["title"])
         return ForumThreadSnapshot(
-                title: title ?? "Unknown",
-                postCount: postCount
+            title: title ?? "Unknown",
+            postCount: postCount
         )
     }
 }

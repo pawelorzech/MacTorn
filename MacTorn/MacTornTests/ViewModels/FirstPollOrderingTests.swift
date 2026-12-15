@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// The first poll of a session must not go out before MacTorn knows what the key can read.
 ///
@@ -14,7 +14,6 @@ import XCTest
 /// poll goes out while the wait is on, and the wait always ends.
 @MainActor
 final class FirstPollOrderingTests: XCTestCase {
-
     private func makeApp(_ session: NetworkSession = MockNetworkSession()) -> AppState {
         AppState(
             session: session,
@@ -206,9 +205,9 @@ private final class FirstPollRoutingSession: NetworkSession, @unchecked Sendable
                                  "notifications", "events", "attacks"],
                         "faction": [], "market": ["itemmarket"], "property": [],
                         "torn": ["stocks", "items"], "racing": [], "forum": [],
-                        "key": ["info"], "company": [],
-                    ],
-                ],
+                        "key": ["info"], "company": []
+                    ]
+                ]
             ]
         } else {
             json = TornAPIFixtures.validFullResponse()
@@ -244,11 +243,15 @@ extension TornKeyInfo {
                     "racing": [],
                     "forum": [],
                     "key": ["info"],
-                    "company": [],
-                ],
-            ],
+                    "company": []
+                ]
+            ]
         ]
-        let data = try! JSONSerialization.data(withJSONObject: json)
-        return try! JSONDecoder().decode(TornKeyInfo.Response.self, from: data).info
+        do {
+            let data = try JSONSerialization.data(withJSONObject: json)
+            return try JSONDecoder().decode(TornKeyInfo.Response.self, from: data).info
+        } catch {
+            preconditionFailure("Invalid TornKeyInfo test fixture: \(error)")
+        }
     }
 }

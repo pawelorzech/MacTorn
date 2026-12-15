@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Money as the user snapshot parser reads it from the v1 `money` selection.
 final class MoneyDataTests: XCTestCase {
@@ -33,7 +33,7 @@ final class MoneyDataTests: XCTestCase {
             "vault_amount": 9999999999999,
             "points": 100000,
             "donator": 50000,
-            "cayman_bank": 99999999999999,
+            "cayman_bank": 99999999999999
         ])
         XCTAssertEqual(money.cash, 999999999999)
         XCTAssertEqual(money.vault, 9999999999999)

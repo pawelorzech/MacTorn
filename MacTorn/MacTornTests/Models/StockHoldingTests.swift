@@ -1,8 +1,7 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class StockHoldingTests: XCTestCase {
-
     // Real Torn API shape: transactions is a dict keyed by transaction_id, NOT an array.
     // Previously the decoder accepted only arrays, silently swallowed the failure via try?,
     // and totalCostBasis returned $0 for every holding in production.

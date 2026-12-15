@@ -1,8 +1,7 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class ChainTests: XCTestCase {
-
     // MARK: - isActive Tests
 
     func testIsActive_inactive() throws {

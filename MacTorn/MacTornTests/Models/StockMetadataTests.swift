@@ -1,9 +1,8 @@
-import XCTest
-import os.log
 @testable import MacTorn
+import os.log
+import XCTest
 
 final class StockMetadataTests: XCTestCase {
-
     private let logger = Logger(subsystem: "com.mactorn.tests", category: "StockMetadataTests")
 
     // Real torn/?selections=stocks shape: dict keyed by stock_id, each entry has
@@ -58,7 +57,7 @@ final class StockMetadataTests: XCTestCase {
     func testParseStocksMetadata_handlesIntegerCurrentPrice() throws {
         let json: [String: Any] = [
             "stocks": [
-                "5": ["name": "X", "acronym": "X", "current_price": 100]  // Int, not Double
+                "5": ["name": "X", "acronym": "X", "current_price": 100] // Int, not Double
             ]
         ]
         let data = try JSONSerialization.data(withJSONObject: json)

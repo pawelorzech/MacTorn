@@ -4,17 +4,20 @@ struct CreditsView: View {
     @Binding var showCredits: Bool
 
     // MARK: - Developer
+
     private let developer = TornContributor(name: "bombel", tornID: TornConstants.developerID)
 
     // MARK: - Special Thanks
+
     private let specialThanks: [TornContributor] = [
         TornContributor(name: "Greeney", tornID: nil),
         TornContributor(name: "kaszmir", tornID: 3913934),
         TornContributor(name: "dylanwishop", tornID: 3918903),
-        TornContributor(name: "constanziagatta", tornID: 3961012),
+        TornContributor(name: "constanziagatta", tornID: 3961012)
     ]
 
     // MARK: - Faction
+
     private let factionName = "The Masters"
     private let factionID = 11559
 
@@ -46,6 +49,7 @@ struct CreditsView: View {
     }
 
     // MARK: - Developer Section
+
     private var developerSection: some View {
         BoardSection("Created by") {
             Button {
@@ -63,6 +67,7 @@ struct CreditsView: View {
     }
 
     // MARK: - Faction Section
+
     private var factionSection: some View {
         BoardSection("Faction") {
             Button {
@@ -78,6 +83,7 @@ struct CreditsView: View {
     }
 
     // MARK: - Contributors Section
+
     @ViewBuilder
     private func contributorSection(title: String, contributors: [TornContributor]) -> some View {
         BoardSection(title) {
@@ -88,6 +94,7 @@ struct CreditsView: View {
     }
 
     // MARK: - Contributor Row
+
     @ViewBuilder
     private func contributorRow(_ contributor: TornContributor) -> some View {
         if let tornID = contributor.tornID {
@@ -130,6 +137,7 @@ struct CreditsView: View {
     }
 
     // MARK: - URL Helpers
+
     private func openTornProfile(_ tornID: Int) {
         BrowserManager.shared.open(TornLink.profile(tornID))
     }
@@ -137,10 +145,10 @@ struct CreditsView: View {
     private func openFaction(_ factionID: Int) {
         BrowserManager.shared.open(TornLink.factionProfile(factionID))
     }
-
 }
 
 // MARK: - Contributor Model
+
 struct TornContributor: Identifiable {
     let id = UUID()
     let name: String

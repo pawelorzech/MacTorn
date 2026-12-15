@@ -1,6 +1,6 @@
-import XCTest
-import os.log
 @testable import MacTorn
+import os.log
+import XCTest
 
 @MainActor
 final class CompanionStoreTests: XCTestCase {
@@ -33,11 +33,13 @@ final class CompanionStoreTests: XCTestCase {
         AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults,
                  accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore()))
     }
+
     func testStockWireKeepsFractionalTransactionPricesAndBonus() throws {
         let response = try JSONDecoder().decode(StocksV2Response.self, from: Data(#"{"stocks":[{"id":1,"shares":10,"bonus":{"available":true,"increment":1,"progress":7,"frequency":7},"transactions":[{"id":3,"shares":10,"price":12.75,"timestamp":100}]}]}"#.utf8))
         XCTAssertEqual(response.stocks[0].costBasis, 127.5)
         XCTAssertTrue(response.stocks[0].bonus.available)
     }
+
     func testRecruitingFiltersOccupiedSlotsAndCPRWithoutDeprecatedNumber() throws {
         let response = try JSONDecoder().decode(RecruitingResponse.self, from: Data(#"{"organizedcrimes":[{"id":1,"name":"Test crime","status":"Recruiting","slots":[{"position":"Muscle","position_info":{"id":"P1","label":"Muscle #1"},"checkpoint_pass_rate":90,"user":null},{"position":"Driver","position_info":{"id":"P2","label":"Driver"},"checkpoint_pass_rate":40,"user":null},{"position":"Thief","position_info":{"id":"P3","label":"Thief"},"checkpoint_pass_rate":99,"user":{"id":2}}]}]}"#.utf8))
         let store = CompanionStore(defaults: .createMockDefaults(), notifier: SilentNotifier())
@@ -46,6 +48,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(store.eligibleSlots.count, 1)
         XCTAssertEqual(store.eligibleSlots[0].slot.positionInfo.label, "Muscle #1")
     }
+
     func testEliminationNewFieldsDecodeAndOtherEventDoesNotActivateIt() throws {
         let data = Data(#"{"elimination":[{"id":2,"name":"Team","participants_left":23,"position":1,"score":8,"lives":10,"eliminated":false,"attacking_summary":[{"team_id":3,"attacks":12}]}]}"#.utf8)
         let teams = try JSONDecoder().decode(EliminationResponse.self, from: data).elimination
@@ -54,6 +57,7 @@ final class CompanionStoreTests: XCTestCase {
         let other = try JSONDecoder().decode(CompetitionResponse.self, from: Data(#"{"competition":{"name":"Halloween"}}"#.utf8))
         XCTAssertFalse(try XCTUnwrap(other.competition).isElimination)
     }
+
     func testShopsUseNewArrayWithNullablePrices() throws {
         let catalog = AppState.parseItemCatalog(json: jsonObject(Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flower shop","buy_price":50,"sell_price":null}]}}]}"#.utf8)),
                                                 logger: Logger(subsystem: "tests", category: "shops"))
@@ -61,6 +65,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(shop.buyPrice, 50)
         XCTAssertNil(shop.sellPrice)
     }
+
     func testShopModuleReusesFreshItemCatalogRequestAndCache() async throws {
         let defaults = UserDefaults.createMockDefaults()
         let payload = Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flower shop","buy_price":50,"sell_price":null}]}},{"id":3,"name":"Name only"}]}"#.utf8)
@@ -100,6 +105,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(app.cachedShopItems().count, 1)
         XCTAssertEqual(app.itemCatalog[2], "Flower")
     }
+
     func testShopEnableCoalescesWithCatalogRequestAlreadyInFlight() async {
         let payload = Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flowers","buy_price":50,"sell_price":null}]}}]}"#.utf8)
         let session = CompanionSuspendedSession(responseData: payload)
@@ -122,6 +128,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(app.companion.shops.map(\.id), [2])
         XCTAssertFalse(app.requester.isInFlight("torn.items"))
     }
+
     func testShopGateDenialIsNotRecordedAsWeekLongSuccess() async throws {
         let session = MockNetworkSession(mockData: Data(#"{"items":[]}"#.utf8))
         let app = makeApp(session)
@@ -152,6 +159,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNotNil(app.companion.errors["torn.items"])
         XCTAssertNil(app.companion.fetchedAt["torn.items"])
     }
+
     func testAlertBaselinesAndResetAreAccountScoped() {
         let store = CompanionStore(defaults: .createMockDefaults(), notifier: SilentNotifier())
         XCTAssertTrue(store.newlyAvailable(["1"], feature: .stocks).isEmpty)
@@ -192,6 +200,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(store.stockReferenceByID.isEmpty)
         XCTAssertTrue(store.calendarEntries.isEmpty)
     }
+
     func testNoRequestsUntilOptedInAndNoDuplicatePollWithinCadence() async throws {
         let session = MockNetworkSession(mockData: Data(#"{"trades":[]}"#.utf8))
         let app = makeApp(session)
@@ -206,6 +215,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(session.requestedURLs.count, 1)
         app.companion.reset()
     }
+
     func testCompetitionOutsideEliminationDoesNotFetchTeams() async {
         let session = MockNetworkSession(mockData: Data(#"{"competition":{"name":"Halloween"}}"#.utf8))
         let app = makeApp(session)
@@ -215,11 +225,13 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(session.requestedURLs.map(\.path), ["/v2/user/competition", "/v2/torn/calendar", "/v2/user/calendar"])
         app.companion.reset()
     }
+
     // MARK: - Competition variants, error codes 32/33, calendar
 
     private func decodeCompetition(_ json: String) throws -> CompetitionV2? {
         try JSONDecoder().decode(CompetitionResponse.self, from: Data(json.utf8)).competition
     }
+
     func testAllFourCompetitionVariantsAndNullDecode() throws {
         let rps = try XCTUnwrap(decodeCompetition(#"{"competition":{"name":"Rock, Paper, Scissors","status":"scissors","hp":{"current":669,"maximum":671}}}"#))
         XCTAssertEqual(rps.status, "scissors")
@@ -237,11 +249,13 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(elimination.teamId, 4)
         XCTAssertNil(try decodeCompetition(#"{"competition":null}"#))
     }
+
     private let eliminationJSON = #"{"competition":{"name":"Elimination","score":5,"attacks":2,"team":"Red","team_id":4}}"#
     private func seedElimination(_ app: AppState) throws {
         app.companion.competition = try decodeCompetition(eliminationJSON)
         app.companion.teams = try JSONDecoder().decode(EliminationResponse.self, from: Data(#"{"elimination":[{"id":4,"name":"Red","participants_left":23,"position":1,"score":8,"lives":10,"eliminated":false,"attacking_summary":[]}]}"#.utf8)).elimination
     }
+
     func testNoCompetitionCodeClearsStateWithoutErrorOrHealthFailure() async throws {
         let session = MockNetworkSession(mockData: Data(#"{"error":{"code":33,"error":"No competition available"}}"#.utf8))
         let app = makeApp(session)
@@ -257,6 +271,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNil(app.errorMsg)
         app.companion.reset()
     }
+
     func testClosedEliminationCodeKeepsTeamsAndRecordsNoFailure() async throws {
         let session = MockNetworkSession(mockData: Data(#"{"error":{"code":32,"error":"Closed"}}"#.utf8))
         let app = makeApp(session)
@@ -271,6 +286,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(app.requester.health.latest(for: "torn.elimination")?.outcome, .ok)
         app.companion.reset()
     }
+
     func testNullCompetitionClearsStateThroughRefresh() async throws {
         let session = MockNetworkSession(mockData: Data(#"{"competition":null}"#.utf8))
         let app = makeApp(session)
@@ -292,6 +308,7 @@ final class CompanionStoreTests: XCTestCase {
         """#
         return try JSONDecoder().decode(TornCalendarResponse.self, from: Data(json.utf8))
     }
+
     func testCalendarEndBeforeStartQuirkUsesNextOccurrence() throws {
         let cal = try liveCalendar().calendar
         let elimination = CalendarEntry(cal.competitions[0], isCompetition: true, personalOffset: nil)
@@ -303,6 +320,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(trip.end.timeIntervalSince(trip.start), 1770033599 - (1801396800 - 365 * 86_400), accuracy: 0)
         XCTAssertTrue(trip.end > trip.start)
     }
+
     func testNonFixedActivitiesShiftByPersonalStartTimeAndFixedDoNot() throws {
         let cal = try liveCalendar().calendar
         let offset = CalendarEntry.offset(from: "10:30 TCT")
@@ -313,6 +331,7 @@ final class CompanionStoreTests: XCTestCase {
         let fixed = CalendarEntry(cal.events[0], isCompetition: false, personalOffset: offset)
         XCTAssertEqual(fixed.start, Date(timeIntervalSince1970: 1801396800))
     }
+
     func testMalformedStartTimeMeansNoShift() throws {
         for bad in [nil, "", "10:30", "25:00 TCT", "10:61 TCT", "ab:cd TCT", "10:30 UTC", "10:30:00 TCT"] as [String?] {
             XCTAssertNil(CalendarEntry.offset(from: bad), "\(bad ?? "nil")")
@@ -321,10 +340,12 @@ final class CompanionStoreTests: XCTestCase {
                                   personalOffset: CalendarEntry.offset(from: "garbage"))
         XCTAssertEqual(entry.start, Date(timeIntervalSince1970: 1771027200))
     }
+
     func testUserCalendarStartTimeDecodes() throws {
         let value = try JSONDecoder().decode(UserCalendarResponse.self, from: Data(#"{"calendar":{"start_time":"10:30 TCT"}}"#.utf8))
         XCTAssertEqual(value.calendar.startTime, "10:30 TCT")
     }
+
     func testCalendarSelectsActiveAndNextThreeUpcomingAtFixedNow() {
         func entry(_ title: String, _ start: Int, _ end: Int) -> CalendarEntry {
             CalendarEntry(CalendarActivity(title: title, description: "", start: start, end: end, fixedStartTime: true),
@@ -334,15 +355,17 @@ final class CompanionStoreTests: XCTestCase {
         let entries = [
             entry("Past", 100, 200), entry("Later", 1_400_000, 1_500_000), entry("Active B", 900_000, 1_200_000),
             entry("Soon", 1_100_000, 1_150_000), entry("Active A", 950_000, 1_050_000),
-            entry("Mid", 1_300_000, 1_350_000), entry("Far", 1_900_000, 2_000_000),
+            entry("Mid", 1_300_000, 1_350_000), entry("Far", 1_900_000, 2_000_000)
         ]
         let (active, upcoming) = CalendarEntry.select(entries, now: now)
         XCTAssertEqual(active.map(\.title), ["Active A", "Active B"])
         XCTAssertEqual(upcoming.map(\.title), ["Soon", "Mid", "Later"])
     }
+
     func testCalendarEndpointsLoadIntoStoreAndUserCalendarIsOptional() async throws {
         let session = MockNetworkSession(mockData: try JSONEncoder().encode(
-            ["calendar": ["competitions": [String](), "events": [String]()]]))
+            ["calendar": ["competitions": [String](), "events": [String]()]]
+        ))
         let app = makeApp(session)
         app.companion.setEnabled(.competition, true, app: app)
         app.companion.start(app: app)
@@ -352,6 +375,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(app.companion.calendarEntries.isEmpty)
         app.companion.reset()
     }
+
     func testMalformedResponsePreservesLastGoodDataAndShowsError() async throws {
         let session = MockNetworkSession(mockData: Data(#"{"trades":[{"id":1,"user":{"id":1},"trader":{"id":2},"description":"Exchange","completed_at":null,"expires_at":500,"modified_at":100}]}"#.utf8))
         let app = makeApp(session)
@@ -366,6 +390,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNotNil(app.companion.errors["user.trades"])
         app.companion.reset()
     }
+
     func testEnablingV2StocksStillPopulatesStocksDataFromFastPoll() async throws {
         let session = MockNetworkSession()
         let app = makeApp(session)
@@ -380,15 +405,17 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertFalse(app.player.stocksData.isEmpty,
                        "Money Total Tracked must keep counting stocks with Stock bonuses on")
     }
+
     func testWarfareUsesOnlyTimestampFromNextLinkAndCompletedChainCategory() throws {
         let page = WarfarePage.parse(["warfarechains": [["id": 12, "chain": 100, "start": 200, "end": 300, "faction": ["name": "Team"]]],
-                                     "_metadata": ["links": ["next": "https://untrusted.invalid/?key=secret&to=199"]]], category: .chains)
+                                      "_metadata": ["links": ["next": "https://untrusted.invalid/?key=secret&to=199"]]], category: .chains)
         XCTAssertEqual(page?.nextTo, 199)
         XCTAssertEqual(page?.entries.first?.detail, "100 hits")
         let url = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "faction.warfarechains")?.url(key: "test"))
         XCTAssertEqual(url.host, "api.torn.com")
         XCTAssertTrue(url.query!.contains("cat=complete"))
     }
+
     func testGlobalWarfareIsAllowedForFactionlessKey() throws {
         let data = try JSONSerialization.data(withJSONObject: [
             "info": [
@@ -403,9 +430,10 @@ final class CompanionStoreTests: XCTestCase {
         let info = try JSONDecoder().decode(TornKeyInfo.Response.self, from: data).info
         let app = makeApp(MockNetworkSession())
         XCTAssertNil(app.requester.gate.denial(for: "faction.warfareranked", keyInfo: info,
-                                              coordinator: app.requester.budget))
+                                               coordinator: app.requester.budget))
         XCTAssertFalse(try XCTUnwrap(TornEndpointRegistry.endpoint(id: "faction.warfareranked")).requiresFaction)
     }
+
     func testShopDisableDuringFetchCannotRepublishSuccess() async {
         let session = CompanionSuspendedSession(responseData: Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":100,"shops":[{"country":"Mexico","shop":"Shop","buy_price":50,"sell_price":null}]}}]}"#.utf8))
         let app = makeApp(session)
@@ -449,6 +477,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNil(app.companion.fetchedAt["user.trades"])
         XCTAssertTrue(app.requester.inFlight.isEmpty)
     }
+
     func testDisableFeatureDiscardsInFlightResponse() async {
         let session = CompanionSuspendedSession()
         let app = makeApp(session)
@@ -462,11 +491,13 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNil(app.companion.fetchedAt["user.trades"])
     }
 }
+
 private final class CompanionTestKeyStore: APIKeyStoring, @unchecked Sendable {
     private var key = "companion-test-key"
     func get() -> String? { key }
     @discardableResult func set(_ value: String) -> Bool { key = value; return true }
 }
+
 private actor CompanionSuspendedSession: NetworkSession {
     private var waiting: CheckedContinuation<Void, Never>?
     private var requested = false
@@ -479,6 +510,7 @@ private actor CompanionSuspendedSession: NetworkSession {
         await withCheckedContinuation { waiting = $0 }
         return (responseData, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
+
     func waitForRequest() async { while !requested { await Task.yield() } }
     func finish() { waiting?.resume(); waiting = nil }
 }

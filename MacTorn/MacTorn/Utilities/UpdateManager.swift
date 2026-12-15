@@ -7,7 +7,7 @@ struct GitHubRelease: Codable {
     let tagName: String
     let htmlUrl: String
     let body: String
-    
+
     enum CodingKeys: String, CodingKey {
         case tagName = "tag_name"
         case htmlUrl = "html_url"
@@ -74,7 +74,7 @@ class UpdateManager {
 
         return nil
     }
-    
+
     /// The leading run of digits in a dot-separated component, e.g. "3-victory" -> 3.
     /// A component that starts with a non-digit (or is empty) contributes 0 rather
     /// than being dropped, so a trailing suffix (build metadata, a named release)
@@ -88,18 +88,18 @@ class UpdateManager {
         let currentComponents = currentVersion.split(separator: ".").map(leadingNumericPrefix)
 
         let maxLength = max(newComponents.count, currentComponents.count)
-        
-        for i in 0..<maxLength {
+
+        for i in 0 ..< maxLength {
             let new = i < newComponents.count ? newComponents[i] : 0
             let current = i < currentComponents.count ? currentComponents[i] : 0
-            
+
             if new > current {
                 return true
             } else if new < current {
                 return false
             }
         }
-        
+
         return false
     }
 }

@@ -1,7 +1,7 @@
-import Foundation
 import AppKit
-import UserNotifications
+import Foundation
 import os.log
+import UserNotifications
 
 private let logger = Logger(subsystem: TornConstants.logSubsystem, category: "NotificationManager")
 
@@ -70,7 +70,7 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
     static let notificationTitleMaxLength = 80
     static let notificationBodyMaxLength = 200
 
-    private override init() {
+    override private init() {
         super.init()
         UNUserNotificationCenter.current().delegate = self
     }

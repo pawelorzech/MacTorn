@@ -1,12 +1,11 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// The gate is the only thing standing between MacTorn and a request it already knows
 /// cannot produce data. These tests pin the two directions that matter: it must refuse on
 /// facts it has, and it must never refuse on a fact it lacks.
 @MainActor
 final class TornEndpointGateTests: XCTestCase {
-
     private var clock: MutableTimeSource!
     private var gate: TornEndpointGate!
     private var coordinator: PollingCoordinator!
@@ -22,17 +21,19 @@ final class TornEndpointGateTests: XCTestCase {
 
     /// A spec-accurate `/key/info` payload, decoded through the real decoder so these
     /// tests exercise the same shape production does.
-    private func keyInfo(userSelections: [String] = [
-                            "basic", "bars", "cooldowns", "travel", "profile", "money",
-                            "battlestats", "properties", "stocks", "organizedcrime",
-                            "refills", "education", "bounties", "events", "messages", "attacks",
-                         ],
-                         factionID: Int? = 100,
-                         accessLevel: Int = 3,
-                         factionAccess: Bool = true,
-                         accessType: String = "Limited Access",
-                         marketSelections: [String] = ["itemmarket", "bazaar"],
-                         forumSelections: [String] = []) throws -> TornKeyInfo {
+    private func keyInfo(
+        userSelections: [String] = [
+            "basic", "bars", "cooldowns", "travel", "profile", "money",
+            "battlestats", "properties", "stocks", "organizedcrime",
+            "refills", "education", "bounties", "events", "messages", "attacks"
+        ],
+        factionID: Int? = 100,
+        accessLevel: Int = 3,
+        factionAccess: Bool = true,
+        accessType: String = "Limited Access",
+        marketSelections: [String] = ["itemmarket", "bazaar"],
+        forumSelections: [String] = []
+    ) throws -> TornKeyInfo {
         let json: [String: Any] = [
             "info": [
                 "access": ["level": accessLevel, "type": accessType,
@@ -50,9 +51,9 @@ final class TornEndpointGateTests: XCTestCase {
                     "racing": [],
                     "forum": forumSelections,
                     "key": ["info"],
-                    "company": [],
-                ],
-            ],
+                    "company": []
+                ]
+            ]
         ]
         let data = try JSONSerialization.data(withJSONObject: json)
         return try JSONDecoder().decode(TornKeyInfo.Response.self, from: data).info
@@ -156,8 +157,8 @@ final class TornEndpointGateTests: XCTestCase {
     }
 
     func testShorterCoolOffNeverShortensALongerOne() {
-        gate.note(TornAPIError.classify(code: 8, message: ""), for: "user.fast")   // 1 h IP block
-        gate.note(TornAPIError.classify(code: 5, message: ""), for: "user.fast")   // 1 min rate limit
+        gate.note(TornAPIError.classify(code: 8, message: ""), for: "user.fast") // 1 h IP block
+        gate.note(TornAPIError.classify(code: 5, message: ""), for: "user.fast") // 1 min rate limit
 
         clock.advance(120)
         XCTAssertTrue(isPaused("user.fast"),
@@ -219,7 +220,7 @@ final class TornEndpointGateTests: XCTestCase {
     func testRowBudgetIsEnforcedAndNotMerelyMeasured() {
         let activity = TornEndpointRegistry.endpoint(id: "user.activity")!
         let callsToExhaust = coordinator.recordBudgetPerDayPerCategory / activity.recordsPerCall + 1
-        for _ in 0..<callsToExhaust {
+        for _ in 0 ..< callsToExhaust {
             coordinator.record(activity)
             clock.advance(60) // stay clear of the per-minute cap
         }
@@ -230,7 +231,7 @@ final class TornEndpointGateTests: XCTestCase {
 
     func testPerMinuteCapIsTheLastGate() {
         let fast = TornEndpointRegistry.endpoint(id: "user.fast")!
-        for _ in 0..<coordinator.hardCapPerMinute { coordinator.record(fast) }
+        for _ in 0 ..< coordinator.hardCapPerMinute { coordinator.record(fast) }
         XCTAssertEqual(denial("user.fast"), .perMinuteCapReached)
     }
 
@@ -247,7 +248,7 @@ final class TornEndpointGateTests: XCTestCase {
             .notInFaction,
             .rowBudgetExhausted(.activity),
             .perMinuteCapReached,
-            .unknownEndpoint,
+            .unknownEndpoint
         ]
         for denial in denials {
             let explanation = denial.userExplanation
@@ -262,7 +263,7 @@ final class TornEndpointGateTests: XCTestCase {
             try XCTUnwrap(denial("user.fast", keyInfo: try keyInfo(userSelections: []))).label,
             TornEndpointDenial.notInFaction.label,
             TornEndpointDenial.perMinuteCapReached.label,
-            TornEndpointDenial.rowBudgetExhausted(.activity).label,
+            TornEndpointDenial.rowBudgetExhausted(.activity).label
         ]
         for label in labels {
             XCTAssertFalse(label.contains("\n"), "denial labels go straight into os_log")

@@ -299,7 +299,7 @@ struct ForumThreadRow: View {
         .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(thread.lastKnownPostCount > 0
-                            ? "\(thread.lastKnownPostCount) posts"
-                            : "Post count unknown")
+            ? "\(thread.lastKnownPostCount) posts"
+            : "Post count unknown")
     }
 }

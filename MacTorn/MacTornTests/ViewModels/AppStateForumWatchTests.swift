@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 @MainActor
 final class AppStateForumWatchTests: XCTestCase {
@@ -137,7 +137,7 @@ final class ForumWatchKeyHaltTests: XCTestCase {
         app.handlePermanentKeyError(.permanentKey(code: 2, message: "Incorrect key"))
 
         XCTAssertFalse(app.forumTimer.isRunning,
-                     "a rejected key must not keep polling threads every few minutes")
+                       "a rejected key must not keep polling threads every few minutes")
     }
 
     func testHaltedKeyIssuesNoForumThreadRequests() async throws {

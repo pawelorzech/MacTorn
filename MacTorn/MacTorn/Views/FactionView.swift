@@ -46,7 +46,7 @@ struct FactionView: View {
                 TornLinks(links: [
                     TornLinks.Link(title: "Faction", url: TornLink.faction),
                     TornLinks.Link(title: "Wars", url: TornLink.factionWars),
-                    TornLinks.Link(title: "OC", url: TornLink.factionCrimes),
+                    TornLinks.Link(title: "OC", url: TornLink.factionCrimes)
                 ])
                 .padding(.top, Board.Space.s)
             }

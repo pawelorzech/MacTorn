@@ -1,8 +1,7 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class StatusTests: XCTestCase {
-
     // MARK: - isOkay Tests
 
     func testIsOkay_stateOkay() throws {

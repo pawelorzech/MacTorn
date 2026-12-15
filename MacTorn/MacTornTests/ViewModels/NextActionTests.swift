@@ -1,9 +1,8 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Etap J — the Next Action engine: correct ordering, future-only, hide config.
 final class NextActionTests: XCTestCase {
-
     private let engine = NextActionEngine()
     private let now = 1_700_000_000
 
@@ -34,9 +33,9 @@ final class NextActionTests: XCTestCase {
 
     func testPastAndPresentTimedEventsAreDropped() {
         let s = snapshot {
-            $0.drugReadyAt = now - 10   // cooldown already ended
-            $0.energyFullAt = now       // exactly now
-            $0.nerveFullAt = now + 30   // future
+            $0.drugReadyAt = now - 10 // cooldown already ended
+            $0.energyFullAt = now // exactly now
+            $0.nerveFullAt = now + 30 // future
         }
         XCTAssertEqual(engine.events(from: s).map(\.category), [.nerve])
     }
@@ -83,7 +82,7 @@ final class NextActionTests: XCTestCase {
     func testAppStateMakeNextActionSnapshot_barFulltimeCountsDownAsTimeAdvances() throws {
         let mockSession = MockNetworkSession()
         let appState = AppState(session: mockSession)
-        
+
         let fetchTime = Date(timeIntervalSince1970: 1_700_000_000)
         appState.player.lastFetchTime = fetchTime
         let dict: [String: Any] = [

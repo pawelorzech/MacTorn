@@ -1,8 +1,7 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class TornResponseTests: XCTestCase {
-
     // MARK: - Full Decoding Tests
 
     func testDecoding_validFullResponse() throws {
@@ -180,8 +179,8 @@ final class TornResponseTests: XCTestCase {
     /// sequence. Stripping it decomposes one grapheme into several, which is corruption of
     /// legitimate content rather than defence against spoofing.
     func testTornEvent_cleanEvent_preservesEmojiZWJSequences() throws {
-        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"      // 👨‍👩‍👧
-        let flag = "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}"                 // 🏳️‍🌈
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}" // 👨‍👩‍👧
+        let flag = "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}" // 🏳️‍🌈
         XCTAssertEqual(try event("Gift from \(family)").cleanEvent, "Gift from \(family)")
         XCTAssertEqual(try event("Joined \(flag)").cleanEvent, "Joined \(flag)")
         XCTAssertEqual(try event(family).cleanEvent.count, 1, "stays one grapheme")
@@ -198,8 +197,8 @@ final class TornResponseTests: XCTestCase {
     /// Variation selectors and keycap marks are neither Cc nor Cf, so they were never at
     /// risk — pinned so a future widening of the filter cannot quietly break them.
     func testTornEvent_cleanEvent_preservesVariationSelectorsAndKeycaps() throws {
-        let keycap = "1\u{FE0F}\u{20E3}"                                 // 1️⃣
-        let thumbsUpToned = "\u{1F44D}\u{1F3FD}"                         // 👍🏽
+        let keycap = "1\u{FE0F}\u{20E3}" // 1️⃣
+        let thumbsUpToned = "\u{1F44D}\u{1F3FD}" // 👍🏽
         XCTAssertEqual(try event(keycap).cleanEvent, keycap)
         XCTAssertEqual(try event(thumbsUpToned).cleanEvent, thumbsUpToned)
     }
@@ -320,7 +319,6 @@ final class KeychainStoreTests: XCTestCase {
 /// official OpenAPI spec at https://api.torn.com/v2). Mocks mirror the documented
 /// schema exactly — `code` (int) + `error` (string), siblings in v2, nested in v1.
 final class TornAPIErrorEnvelopeTests: XCTestCase {
-
     func testV2Envelope_topLevelCodeAndErrorString() {
         // Per spec ErrorTooManyRequests: {"code":5,"error":"Too many requests"}
         let json: [String: Any] = ["code": 5, "error": "Too many requests"]
@@ -366,7 +364,7 @@ final class TornAPIErrorEnvelopeTests: XCTestCase {
 final class UserSnapshotContractTests: XCTestCase {
     private let requested = [
         "basic", "bars", "cooldowns", "travel", "profile", "money",
-        "battlestats", "properties", "stocks",
+        "battlestats", "properties", "stocks"
     ]
 
     func testFullCapabilitiesAcceptARealSnapshot() {
@@ -380,7 +378,7 @@ final class UserSnapshotContractTests: XCTestCase {
     func testCustomProfileCapabilityDoesNotArbitrarilyRequireBars() {
         let profileOnly: [String: Any] = [
             "name": "CustomKeyPlayer",
-            "player_id": 42,
+            "player_id": 42
         ]
 
         XCTAssertTrue(UserSnapshotContract.isSatisfied(

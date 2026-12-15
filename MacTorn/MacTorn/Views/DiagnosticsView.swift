@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
 /// Local, read-only diagnostics. Shows environment, network/permission state,
 /// the API budget and per-endpoint health, and copies a PII-safe report to the clipboard.

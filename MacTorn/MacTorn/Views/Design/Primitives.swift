@@ -265,7 +265,7 @@ struct MeterGrid: View {
 
     private func reading(_ meter: MeterReading) -> some View {
         (Text(TornFormatter.formatNumber(meter.current)).font(.figureValue).foregroundStyle(Board.ink)
-         + Text(" / \(TornFormatter.formatNumber(meter.maximum))").font(.figure(16, weight: .regular))
+            + Text(" / \(TornFormatter.formatNumber(meter.maximum))").font(.figure(16, weight: .regular))
             .foregroundStyle(Board.inkSecondary))
             .lineLimit(1)
             .fixedSize()

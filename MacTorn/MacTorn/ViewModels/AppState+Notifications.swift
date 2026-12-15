@@ -58,6 +58,7 @@ extension AppState {
     }
 
     // MARK: - Persistent alert predicates
+
     //
     // Each is a pure function of (persisted latch, this poll's value), which keeps notification
     // behaviour provable without delivering anything.

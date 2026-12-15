@@ -1,10 +1,9 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// `UpdateManager` goes through an injectable `NetworkSession`, compares versions correctly
 /// (only a leading "v" is stripped) and its in-flight check dies with polling teardown.
 final class UpdateManagerTests: XCTestCase {
-
     private func makeRelease(tag: String) -> [String: Any] {
         ["tag_name": tag, "html_url": "https://github.com/pawelorzech/MacTorn/releases/tag/\(tag)", "body": "notes"]
     }
@@ -19,7 +18,7 @@ final class UpdateManagerTests: XCTestCase {
         _ = await manager.checkForUpdates(currentVersion: "1.0.0")
 
         XCTAssertFalse(mock.requestedURLs.isEmpty,
-                        "UpdateManager must issue its GitHub request through the injected session")
+                       "UpdateManager must issue its GitHub request through the injected session")
         XCTAssertEqual(mock.requestedURLs.first?.host, "api.github.com")
     }
 
@@ -107,7 +106,7 @@ private struct SlowReleaseSession: NetworkSession {
         body = try JSONSerialization.data(withJSONObject: [
             "tag_name": "v9.9.9",
             "html_url": "https://github.com/pawelorzech/MacTorn/releases/tag/v9.9.9",
-            "body": "notes",
+            "body": "notes"
         ])
     }
 

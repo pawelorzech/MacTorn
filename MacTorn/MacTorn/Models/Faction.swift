@@ -5,17 +5,17 @@ struct Chain: Codable, Equatable {
     let maximum: Int?
     let timeout: Int?
     let cooldown: Int?
-    
+
     var isActive: Bool {
         guard let current = current, let timeout = timeout else { return false }
         return current > 0 && timeout > 0
     }
-    
+
     var isOnCooldown: Bool {
         guard let cooldown = cooldown else { return false }
         return cooldown > 0
     }
-    
+
     /// Seconds until the chain lapses. `timeout` is an absolute **server** timestamp, so
     /// `now` must be Torn's now (`AppState.serverNow`).
     func timeoutRemaining(at now: Date) -> Int {
@@ -54,21 +54,21 @@ struct FactionData: Codable {
     let factionId: Int
     let respect: Int
     let chain: FactionChain
-    
+
     enum CodingKeys: String, CodingKey {
         case name
         case factionId = "ID"
         case respect
         case chain
     }
-    
+
     init(name: String = "", factionId: Int = 0, respect: Int = 0, chain: FactionChain = FactionChain()) {
         self.name = name
         self.factionId = factionId
         self.respect = respect
         self.chain = chain
     }
-    
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = (try? container.decode(String.self, forKey: .name)) ?? ""
@@ -144,6 +144,7 @@ struct FactionChain: Codable {
 }
 
 // MARK: - Faction Ranked War (v2 /faction/rankedwars)
+
 struct RankedWar: Codable, Equatable, Identifiable {
     let id: Int
     let start: Int
@@ -167,6 +168,7 @@ struct RankedWarFaction: Codable, Equatable, Identifiable {
 }
 
 // MARK: - Faction News (v2 /faction/news?cat=main)
+
 struct FactionNews: Codable, Equatable, Identifiable {
     let id: String
     let text: String

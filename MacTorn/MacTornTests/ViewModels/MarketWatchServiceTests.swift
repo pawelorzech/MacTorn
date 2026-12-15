@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 @MainActor
 final class MarketWatchServiceTests: XCTestCase {
@@ -136,7 +136,7 @@ final class MarketWatchServiceTests: XCTestCase {
                     ["price": 1_200, "amount": 5],
                     ["price": 900, "amount": 3],
                     ["price": 900, "amount": 9],
-                    ["price": 1_000, "amount": 2],
+                    ["price": 1_000, "amount": 2]
                 ]
             ]
         ]
@@ -157,7 +157,7 @@ final class MarketWatchServiceTests: XCTestCase {
             "itemmarket": [
                 ["cost": 700, "quantity": 2],
                 ["cost": 550, "quantity": 6],
-                ["cost": 600, "quantity": 1],
+                ["cost": 600, "quantity": 1]
             ]
         ]
         let legacy = try XCTUnwrap(MarketWatchService.decodePrice(Data(), legacyJSON) ?? nil)
@@ -355,6 +355,7 @@ final class MarketWatchServiceTests: XCTestCase {
 }
 
 // MARK: - Corrupted-store protection (audit 2026-08-01, D-01)
+
 //
 // An unreadable blob used to be indistinguishable from "no data yet": `load()` bailed
 // silently leaving an empty list, and the first background price refresh called `save()`
@@ -363,7 +364,6 @@ final class MarketWatchServiceTests: XCTestCase {
 
 @MainActor
 final class MarketWatchCorruptStoreTests: XCTestCase {
-
     private func makeService(_ defaults: UserDefaults) -> MarketWatchService {
         MarketWatchService(defaults: defaults)
     }
@@ -377,7 +377,7 @@ final class MarketWatchCorruptStoreTests: XCTestCase {
         service.load()
         XCTAssertTrue(service.items.isEmpty, "nothing could be decoded")
 
-        service.save()   // this is what the price-refresh loop does on its own schedule
+        service.save() // this is what the price-refresh loop does on its own schedule
 
         XCTAssertEqual(defaults.data(forKey: "watchlist"), corrupt,
                        "the recoverable blob must survive — overwriting it destroys the list")
@@ -397,7 +397,7 @@ final class MarketWatchCorruptStoreTests: XCTestCase {
     func testFirstRunWithNoStoredBlobStillPersists() {
         let defaults = UserDefaults.createMockDefaults()
         let service = makeService(defaults)
-        service.load()   // no key at all — a legitimate first run, not a failure
+        service.load() // no key at all — a legitimate first run, not a failure
 
         XCTAssertTrue(service.add(itemID: 206, name: "Xanax"))
         XCTAssertNotNil(defaults.data(forKey: "watchlist"),

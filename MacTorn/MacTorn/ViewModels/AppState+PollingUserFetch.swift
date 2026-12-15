@@ -1,5 +1,5 @@
-import Foundation
 import Combine
+import Foundation
 
 extension AppState {
     // MARK: - Polling
@@ -68,18 +68,18 @@ extension AppState {
 
     func installPollingTimer() {
         pollTimer.start(every: Double(refreshInterval)) { [weak self] in
-                guard let self else { return }
-                // A tick during the first key-capabilities load would send exactly the
-                // un-narrowed request that load exists to prevent.
-                guard !self.awaitingFirstKeyInfo else { return }
-                if self.requester.keyInfo == nil {
-                    self.startFirstFetch()
-                    return
-                }
-                self.refreshKeyInfoIfNeeded()
-                self.fetchData()
-                self.triggerReferenceDataFetchIfNeeded()
+            guard let self else { return }
+            // A tick during the first key-capabilities load would send exactly the
+            // un-narrowed request that load exists to prevent.
+            guard !self.awaitingFirstKeyInfo else { return }
+            if self.requester.keyInfo == nil {
+                self.startFirstFetch()
+                return
             }
+            self.refreshKeyInfoIfNeeded()
+            self.fetchData()
+            self.triggerReferenceDataFetchIfNeeded()
+        }
         // Every path that starts polling comes through here, so the price-alert timer is
         // started alongside in one place.
         syncPriceAlertPolling()
@@ -339,7 +339,7 @@ extension AppState {
             var receivedAt = self.time.now
             let requested = TornEndpointRegistry.endpoint(id: "user.fast")?.selections ?? []
             let granted = self.requester.keyInfo?.selections.user
-            let result = await self.requester.send(request) { (url) async throws -> TornServiceResult<UserSnapshotPayload> in
+            let result = await self.requester.send(request) { url async throws -> TornServiceResult<UserSnapshotPayload> in
                 let response = try await self.userSnapshotService.load(url)
                 receivedAt = self.time.now
                 guard response.statusCode == 200 else {
@@ -389,7 +389,7 @@ extension AppState {
             async let factionV2: Void = self.fetchFactionV2Data()
             async let activity: Void = self.fetchActivityData()
             async let virusRead: Void = self.fetchVirusIfNeeded()
-            _ = await (faction, userV2, factionV2, activity, virusRead)
+            _ = await(faction, userV2, factionV2, activity, virusRead)
 
             guard !Task.isCancelled, self.accountSession.isCurrent(identity) else { return }
             if case .loaded = result { self.triggerReferenceDataFetchIfNeeded() }

@@ -173,7 +173,7 @@ extension String {
                     if j < n {
                         if j > i + 1 {
                             if chunkStart < i {
-                                out.append(contentsOf: buf[chunkStart..<i])
+                                out.append(contentsOf: buf[chunkStart ..< i])
                             }
                             i = j + 1
                             chunkStart = i
@@ -193,7 +193,7 @@ extension String {
                 return input
             }
             if chunkStart < n {
-                out.append(contentsOf: buf[chunkStart..<n])
+                out.append(contentsOf: buf[chunkStart ..< n])
             }
             return String(decoding: out, as: UTF8.self)
         }
@@ -214,8 +214,8 @@ extension String {
                 let len = target.utf8CodeUnitCount
                 guard index + len <= n else { return false }
                 let ptr = target.utf8Start
-                for k in 0..<len {
-                    if buf[index + k] != ptr[k] { return false }
+                for k in 0 ..< len where buf[index + k] != ptr[k] {
+                    return false
                 }
                 return true
             }
@@ -226,8 +226,8 @@ extension String {
                 if match(index, "#039;") { return (0x27, 5) } // '
                 if match(index, "apos;") { return (0x27, 5) } // '
                 if match(index, "quot;") { return (0x22, 5) } // "
-                if match(index, "lt;")   { return (0x3C, 3) } // <
-                if match(index, "gt;")   { return (0x3E, 3) } // >
+                if match(index, "lt;") { return (0x3C, 3) } // <
+                if match(index, "gt;") { return (0x3E, 3) } // >
                 return nil
             }
 
@@ -235,7 +235,7 @@ extension String {
                 if buf[i] == 0x26 { // '&'
                     let next = i + 1
                     if match(next, "amp;") {
-                        if chunkStart < i { out.append(contentsOf: buf[chunkStart..<i]) }
+                        if chunkStart < i { out.append(contentsOf: buf[chunkStart ..< i]) }
                         let afterAmp = i + 5
                         if let chained = secondaryReplacement(afterAmp: afterAmp) {
                             out.append(chained.byte)
@@ -247,7 +247,7 @@ extension String {
                         chunkStart = i
                         continue
                     } else if let rep = secondaryReplacement(afterAmp: next) {
-                        if chunkStart < i { out.append(contentsOf: buf[chunkStart..<i]) }
+                        if chunkStart < i { out.append(contentsOf: buf[chunkStart ..< i]) }
                         out.append(rep.byte)
                         i = next + rep.advance
                         chunkStart = i
@@ -261,7 +261,7 @@ extension String {
                 return input
             }
             if chunkStart < n {
-                out.append(contentsOf: buf[chunkStart..<n])
+                out.append(contentsOf: buf[chunkStart ..< n])
             }
             return String(decoding: out, as: UTF8.self)
         }

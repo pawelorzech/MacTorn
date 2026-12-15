@@ -69,17 +69,17 @@ extension TravelNotificationSetting {
 struct NotificationRule: Codable, Identifiable, Equatable {
     let id: String
     var barType: BarType
-    var threshold: Int  // Percentage 0-100
+    var threshold: Int // Percentage 0-100
     var enabled: Bool
     var soundName: String
-    
+
     enum BarType: String, Codable, CaseIterable {
         case energy = "Energy"
         case nerve = "Nerve"
         case happy = "Happy"
         case life = "Life"
     }
-    
+
     static let defaults: [NotificationRule] = [
         NotificationRule(id: "energy_full", barType: .energy, threshold: 100, enabled: true, soundName: "default"),
         NotificationRule(id: "energy_high", barType: .energy, threshold: 80, enabled: false, soundName: "default"),
@@ -87,7 +87,6 @@ struct NotificationRule: Codable, Identifiable, Equatable {
         NotificationRule(id: "happy_full", barType: .happy, threshold: 100, enabled: false, soundName: "default"),
         NotificationRule(id: "life_low", barType: .life, threshold: 20, enabled: false, soundName: "default")
     ]
-
 }
 
 /// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
@@ -123,7 +122,7 @@ enum NotificationSound: String, CaseIterable {
     case pop = "Pop"
     case submarine = "Submarine"
     case none = "None"
-    
+
     var displayName: String {
         switch self {
         case .default: return "Default"
@@ -162,10 +161,10 @@ struct WatchedThread: Codable, Identifiable {
         self.error = error
         self.isFactionThread = isFactionThread
     }
-
 }
 
 // MARK: - Tolerant decoding for persisted preferences
+
 //
 // Swift's synthesized `init(from:)` throws on a missing key instead of falling back to a default,
 // so adding a field to a persisted type would make every existing user's stored blob fail to
@@ -291,7 +290,7 @@ struct ForumWatchConfig: Codable {
         // silently and swallow the first thread posted to that quiet category.
         seededCategoryId =
             try container.decodeIfPresent(Int.self, forKey: .seededCategoryId)
-            ?? (seeded ? factionForumCategoryId : nil)
+                ?? (seeded ? factionForumCategoryId : nil)
     }
 }
 
@@ -313,7 +312,7 @@ struct KeyboardShortcut: Identifiable, Codable, Equatable {
     var url: String
     var keyEquivalent: String
     var modifiers: [String]
-    
+
     static let defaults: [KeyboardShortcut] = [
         KeyboardShortcut(id: "home", name: "Home", url: TornLink.home.absoluteString, keyEquivalent: "h", modifiers: ["command", "shift"]),
         KeyboardShortcut(id: "items", name: "Items", url: TornLink.items.absoluteString, keyEquivalent: "i", modifiers: ["command", "shift"]),

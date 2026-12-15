@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Issue #46 — every countdown, not just cooldowns, must be computed against Torn's
 /// clock.
@@ -26,7 +26,6 @@ import XCTest
 /// populated by the real API.
 @MainActor
 final class ServerClockOffsetTests: XCTestCase {
-
     /// Torn's clock runs this many seconds ahead of the Mac's in most of these tests.
     /// Matches the issue's worked example (a Mac 90 s slow).
     private let skew = 90
@@ -155,11 +154,11 @@ final class ServerClockOffsetTests: XCTestCase {
 
         XCTAssertEqual(try fireAt(.travel), serverNow + 300,
                        "time_left must be turned into an absolute time by adding it to "
-                       + "server_time; adding it to lastFetchTime lands 90 s early")
+                           + "server_time; adding it to lastFetchTime lands 90 s early")
         XCTAssertEqual(try eta(.travel), 300)
         XCTAssertEqual(app.player.travelSecondsRemaining, 300,
                        "an off-by-a-second miss here means the countdown still reads Date() "
-                       + "instead of the injected AppState.time")
+                           + "instead of the injected AppState.time")
     }
 
     // MARK: - Hospital / jail
@@ -192,11 +191,10 @@ final class ServerClockOffsetTests: XCTestCase {
         let serverNow = localNow + skew
         try await poll(serverTime: serverNow)
 
-        app.faction.basic = (
+        app.faction.basic =
             FactionData(name: "Test", factionId: 1, respect: 10,
                         chain: FactionChain(current: 25, max: 100,
                                             timeout: serverNow + 180, cooldown: 0))
-        )
 
         XCTAssertEqual(try eta(.chain), 180,
                        "a 90 s slow Mac must not claim three extra minutes of chain")
@@ -209,8 +207,8 @@ final class ServerClockOffsetTests: XCTestCase {
         try await poll(serverTime: serverNow)
 
         app.player.organizedCrime = OrganizedCrime2(id: 1, name: "Clinical Precision",
-                                             status: "Planning",
-                                             readyAt: serverNow + 240)
+                                                    status: "Planning",
+                                                    readyAt: serverNow + 240)
 
         XCTAssertEqual(try eta(.organizedCrime), 240,
                        "OC ready_at is an absolute server timestamp — compare it against server now")
@@ -330,6 +328,7 @@ final class ServerClockOffsetTests: XCTestCase {
     }
 
     // MARK: - The offset must not itself be jittery (issue #46, review finding)
+
     //
     // `server_time` is whole seconds and the response takes real time to arrive, so the
     // quantity `server_time - Int(localReceiptTime)` wobbles by a second or three between
@@ -361,10 +360,10 @@ final class ServerClockOffsetTests: XCTestCase {
 
         XCTAssertEqual(app.player.serverClock.offset, 0,
                        "2 s of request latency is jitter, not a clock correction — "
-                       + "re-deriving the offset from scratch reads it as -2")
+                           + "re-deriving the offset from scratch reads it as -2")
         XCTAssertEqual(try eta(.medical), 240,
                        "the menu bar counted 300…241 over that minute; 242 is a visible "
-                       + "jump backwards on the app's only always-visible surface")
+                           + "jump backwards on the app's only always-visible surface")
         XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .medical, seconds: 240))
     }
 
@@ -425,7 +424,7 @@ final class ServerClockOffsetTests: XCTestCase {
         try await poll(serverTime: localNow)
         publishChain(timeout: chainTimeout)
         app.player.organizedCrime = OrganizedCrime2(id: 1, name: "Clinical Precision",
-                                             status: "Planning", readyAt: ocReadyAt)
+                                                    status: "Planning", readyAt: ocReadyAt)
         XCTAssertEqual(try eta(.chain), 180)
         XCTAssertEqual(try eta(.organizedCrime), 240)
 
@@ -433,7 +432,7 @@ final class ServerClockOffsetTests: XCTestCase {
         try await poll(serverTime: localNow + 58)
         publishChain(timeout: chainTimeout)
         app.player.organizedCrime = OrganizedCrime2(id: 1, name: "Clinical Precision",
-                                             status: "Planning", readyAt: ocReadyAt)
+                                                    status: "Planning", readyAt: ocReadyAt)
 
         XCTAssertEqual(try eta(.chain), 120,
                        "the chain lapses at a fixed server instant — 122 is a jump backwards")
@@ -483,17 +482,16 @@ final class ServerClockOffsetTests: XCTestCase {
                        "the decode took 5 s of wall time; that is not clock skew")
         XCTAssertEqual(try eta(.hospital), 295,
                        "5 s really did elapse, so 5 s came off the countdown — reading the "
-                       + "receipt after the decode reports a frozen 300")
+                           + "receipt after the decode reports a frozen 300")
     }
 
     // MARK: - Helpers for the jitter suite
 
     private func publishChain(timeout: Int) {
-        app.faction.basic = (
+        app.faction.basic =
             FactionData(name: "Test", factionId: 1, respect: 10,
                         chain: FactionChain(current: 25, max: 100,
                                             timeout: timeout, cooldown: 0))
-        )
     }
 }
 
@@ -536,7 +534,6 @@ private final class ClockBurningSnapshotService: UserSnapshotServicing, @uncheck
 /// depends on it — a local alert fires on the Mac's clock, so a server-absolute landing
 /// time has to be converted back).
 final class ServerClockTests: XCTestCase {
-
     private let localNow = Date(timeIntervalSince1970: 1_700_000_000)
 
     // MARK: - Deriving the offset
@@ -594,7 +591,7 @@ final class ServerClockTests: XCTestCase {
     /// Torn's clock is 300 s away on the Mac's too — the skew must not shorten the wait.
     func testLocalDateForServerTimestampInvertsTheOffset() {
         let clock = ServerClock(offset: 90)
-        let landsAt = clock.serverUnix(localNow) + 300      // server-absolute
+        let landsAt = clock.serverUnix(localNow) + 300 // server-absolute
 
         let localLanding = clock.localDate(forServerTimestamp: landsAt)
 
@@ -675,7 +672,7 @@ final class ServerClockTests: XCTestCase {
     /// tolerance and a correction always lands.
     func testSlowDriftEventuallyCrossesTheToleranceAndIsAdopted() {
         var pinned = ServerClock(offset: 0)
-        for derived in 1...ServerClock.jitterToleranceSeconds {
+        for derived in 1 ... ServerClock.jitterToleranceSeconds {
             pinned = pinned.merged(with: ServerClock(offset: derived))
             XCTAssertEqual(pinned.offset, 0, "still inside the window")
         }

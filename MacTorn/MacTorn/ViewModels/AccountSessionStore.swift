@@ -1,7 +1,7 @@
 import Foundation
 import Observation
-import Security
 import os.log
+import Security
 
 private let accountLogger = Logger(
     subsystem: TornConstants.logSubsystem,
@@ -131,7 +131,7 @@ enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecMatchLimit as String: kSecMatchLimitOne
         ]
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
@@ -152,7 +152,7 @@ enum KeychainStore {
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: account
         ]
         // `kSecAttrAccessibleAfterFirstUnlock` is DELIBERATE, not an oversight.
         // MacTorn must keep polling the Torn API, running countdown timers and posting
@@ -165,7 +165,7 @@ enum KeychainStore {
         // stay device-local and never sync to iCloud Keychain.
         let updateAttributes: [String: Any] = [
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
         let updateStatus = SecItemUpdate(
             baseQuery as CFDictionary,
@@ -190,7 +190,7 @@ enum KeychainStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: account
         ]
         let status = SecItemDelete(query as CFDictionary)
         if status != errSecSuccess && status != errSecItemNotFound {

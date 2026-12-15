@@ -19,7 +19,7 @@ struct AttacksView: View {
                 TornLinks(links: [
                     TornLinks.Link(title: "Attack", url: TornLink.page("loader.php?sid=attack&user2ID=")),
                     TornLinks.Link(title: "Hospital", url: TornLink.hospital),
-                    TornLinks.Link(title: "Bounties", url: TornLink.bounties),
+                    TornLinks.Link(title: "Bounties", url: TornLink.bounties)
                 ])
                 .padding(.top, Board.Space.s)
             }

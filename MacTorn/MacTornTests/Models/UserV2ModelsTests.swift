@@ -1,10 +1,9 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Models decoded from the combined v2 `/user` call: refills, education, bounties.
 /// JSON shapes mirror live API responses captured 2026-07-03.
 final class UserV2ModelsTests: XCTestCase {
-
     // MARK: - Refills
 
     func testRefills_decodesLiveShape() throws {
@@ -69,7 +68,7 @@ final class UserV2ModelsTests: XCTestCase {
     // MARK: - Ranked War
 
     private func decodeRankedWars() throws -> [RankedWar] {
-        let arr = TornAPIFixtures.rankedWarsResponse()["rankedwars"] as! [[String: Any]]
+        let arr = try XCTUnwrap(TornAPIFixtures.rankedWarsResponse()["rankedwars"] as? [[String: Any]])
         let data = try JSONSerialization.data(withJSONObject: arr)
         return try JSONDecoder().decode([RankedWar].self, from: data)
     }

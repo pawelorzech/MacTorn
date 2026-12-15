@@ -14,8 +14,8 @@ private struct AppRootModifier: ViewModifier {
             .environment(appState)
             .environment(navigation)
             .environment(\.reduceTransparency,
-                          TransparencyPolicy.effective(system: systemAccessibility.reduceTransparency,
-                                                       userOverride: reduceTransparencyOverride))
+                         TransparencyPolicy.effective(system: systemAccessibility.reduceTransparency,
+                                                      userOverride: reduceTransparencyOverride))
             .onAppear { apply(appearanceMode) }
             .onChange(of: appearanceMode) { _, mode in apply(mode) }
     }

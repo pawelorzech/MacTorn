@@ -1,8 +1,7 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class WatchedThreadTests: XCTestCase {
-
     // MARK: - Encoding/Decoding Tests
 
     func testEncoding_roundTrip() throws {
@@ -53,7 +52,6 @@ final class WatchedThreadTests: XCTestCase {
 /// Housed in this file because a new test file needs an Xcode project entry; they are
 /// self-contained if you would rather move them to `CodableMigrationTests.swift`.
 final class PersistedPreferenceDecodingTests: XCTestCase {
-
     private func blob(_ object: Any) throws -> Data {
         try JSONSerialization.data(withJSONObject: object)
     }
@@ -64,7 +62,7 @@ final class PersistedPreferenceDecodingTests: XCTestCase {
         // Exactly what a build before 1.8.0 wrote.
         let legacy = try blob([[
             "id": 42, "title": "Raid tonight",
-            "notificationsEnabled": true, "lastKnownPostCount": 12,
+            "notificationsEnabled": true, "lastKnownPostCount": 12
         ]])
         let decoded = try JSONDecoder().decode([WatchedThread].self, from: legacy)
 
@@ -77,7 +75,7 @@ final class PersistedPreferenceDecodingTests: XCTestCase {
 
     func testNotificationRuleWithoutSoundNameStillLoads() throws {
         let legacy = try blob([[
-            "id": "energy_full", "barType": "Energy", "threshold": 90, "enabled": false,
+            "id": "energy_full", "barType": "Energy", "threshold": 90, "enabled": false
         ]])
         let decoded = try JSONDecoder().decode([NotificationRule].self, from: legacy)
 
@@ -99,7 +97,7 @@ final class PersistedPreferenceDecodingTests: XCTestCase {
     func testKeyboardShortcutWithoutModifiersStillLoads() throws {
         let legacy = try blob([[
             "id": "home", "name": "Home",
-            "url": "https://www.torn.com/", "keyEquivalent": "h",
+            "url": "https://www.torn.com/", "keyEquivalent": "h"
         ]])
         let decoded = try JSONDecoder().decode([KeyboardShortcut].self, from: legacy)
 
@@ -114,7 +112,7 @@ final class PersistedPreferenceDecodingTests: XCTestCase {
         // `energy_full` ships as threshold 100 / enabled true / Energy / "default".
         let stored = try blob([[
             "id": "energy_full", "barType": "Nerve", "threshold": 55,
-            "enabled": false, "soundName": "Glass",
+            "enabled": false, "soundName": "Glass"
         ]])
         let decoded = try JSONDecoder().decode([NotificationRule].self, from: stored)[0]
 
@@ -133,7 +131,7 @@ final class PersistedPreferenceDecodingTests: XCTestCase {
             ["id": "energy_full", "barType": "Energy", "threshold": 100,
              "enabled": true, "soundName": "default"],
             ["id": "life_low", "barType": "Stamina", "threshold": 20,
-             "enabled": true, "soundName": "Ping"],
+             "enabled": true, "soundName": "Ping"]
         ])
         let decoded = try JSONDecoder().decode([NotificationRule].self, from: stored)
 

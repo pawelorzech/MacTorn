@@ -67,7 +67,7 @@ struct AttackResult: Identifiable {
     func wasAttacker(userId: Int) -> Bool {
         return attackerId == userId
     }
-    
+
     /// `timestampEnded` is Torn's clock, so `now` should be too (`AppState.serverNow`).
     func timeAgo(at now: Date) -> String {
         guard let ts = timestampEnded else { return "" }

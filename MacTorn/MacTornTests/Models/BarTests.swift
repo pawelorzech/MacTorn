@@ -1,8 +1,7 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class BarTests: XCTestCase {
-
     // MARK: - Percentage Calculation Tests
 
     func testPercentageCalculation_fullBar() {

@@ -156,7 +156,7 @@ extension Color {
     init(light: UInt32, dark: UInt32, lightHC: UInt32? = nil, darkHC: UInt32? = nil) {
         self.init(nsColor: NSColor(name: nil) { appearance in
             let match = appearance.bestMatch(from: [
-                .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+                .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua
             ])
             switch match {
             case .darkAqua: return NSColor(hex: dark)

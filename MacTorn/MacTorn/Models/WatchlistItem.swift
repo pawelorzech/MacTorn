@@ -66,18 +66,18 @@ struct WatchlistItem: Codable, Identifiable {
                 .prefix(WatchlistItem.maximumNameLength)
         )
         return WatchlistItem(id: id,
-                      name: cleaned.isEmpty ? name : cleaned,
-                      lowestPrice: lowestPrice,
-                      lowestPriceQuantity: lowestPriceQuantity,
-                      secondLowestPrice: secondLowestPrice,
-                      lastUpdated: lastUpdated,
-                      error: error,
-                      priceThreshold: priceThreshold,
-                      lastAlertedPrice: lastAlertedPrice,
-                      lastFetchedAt: lastFetchedAt,
-                      dataTimestamp: dataTimestamp,
-                      cacheDelay: cacheDelay,
-                      refreshNotBefore: refreshNotBefore)
+                             name: cleaned.isEmpty ? name : cleaned,
+                             lowestPrice: lowestPrice,
+                             lowestPriceQuantity: lowestPriceQuantity,
+                             secondLowestPrice: secondLowestPrice,
+                             lastUpdated: lastUpdated,
+                             error: error,
+                             priceThreshold: priceThreshold,
+                             lastAlertedPrice: lastAlertedPrice,
+                             lastFetchedAt: lastFetchedAt,
+                             dataTimestamp: dataTimestamp,
+                             cacheDelay: cacheDelay,
+                             refreshNotBefore: refreshNotBefore)
     }
 
     var priceDifference: Int {

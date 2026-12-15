@@ -1,13 +1,12 @@
-import XCTest
-import os.log
 @testable import MacTorn
+import os.log
+import XCTest
 
 /// The item catalog turns "Item #206" into "Xanax" and lets the watchlist be searched by
 /// name. These tests cover the parse, the search ranking, and the one rule that keeps the
 /// backfill safe: it may only overwrite the app's own placeholders.
 @MainActor
 final class ItemCatalogTests: XCTestCase {
-
     private let logger = Logger(subsystem: "com.mactorn.tests", category: "ItemCatalog")
 
     private func makeState() -> AppState {
@@ -16,7 +15,11 @@ final class ItemCatalogTests: XCTestCase {
     }
 
     private func json(_ object: Any) -> Data {
-        try! JSONSerialization.data(withJSONObject: object)
+        do {
+            return try JSONSerialization.data(withJSONObject: object)
+        } catch {
+            preconditionFailure("Invalid JSON test fixture: \(error)")
+        }
     }
 
     private func parseCatalog(_ data: Data) -> [Int: String] {
@@ -29,7 +32,7 @@ final class ItemCatalogTests: XCTestCase {
     func testParsesTheSpecShapeDownToIdAndName() {
         let data = json(["items": [
             ["id": 206, "name": "Xanax", "type": "Drug", "circulation": 500_000],
-            ["id": 180, "name": "Erotic DVD", "type": "Special"],
+            ["id": 180, "name": "Erotic DVD", "type": "Special"]
         ]])
         let parsed = parseCatalog(data)
         XCTAssertEqual(parsed, [206: "Xanax", 180: "Erotic DVD"])
@@ -41,7 +44,7 @@ final class ItemCatalogTests: XCTestCase {
             ["name": "No id here"],
             ["id": 999],
             ["id": 500, "name": "   "],
-            ["id": 261, "name": "Energy Drink"],
+            ["id": 261, "name": "Energy Drink"]
         ]])
         let parsed = parseCatalog(data)
         XCTAssertEqual(parsed, [206: "Xanax", 261: "Energy Drink"],
@@ -116,7 +119,7 @@ final class ItemCatalogTests: XCTestCase {
     /// hundreds of rows, so the limit is part of the contract, not an optimisation.
     func testSearchIsCappedSoThePopoverStaysRenderable() {
         let state = makeState()
-        state.itemCatalog = Dictionary(uniqueKeysWithValues: (1...200).map { ($0, "Item \($0) alpha") })
+        state.itemCatalog = Dictionary(uniqueKeysWithValues: (1 ... 200).map { ($0, "Item \($0) alpha") })
         XCTAssertEqual(state.searchItems("alpha").count, 12)
         XCTAssertEqual(state.searchItems("alpha", limit: 3).count, 3)
     }

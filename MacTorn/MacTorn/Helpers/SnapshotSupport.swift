@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 
 // MARK: - Offscreen snapshots
+
 //
 // `--uitesting -uitest-snapshots <dir>` renders every screen of the panel to PNG files from
 // the fixture world and quits. Nothing is shown on screen and nothing is activated, so it is
@@ -208,7 +209,7 @@ enum SnapshotFixtures {
                              defenderName: "TestPlayer", result: "Hospitalized", respect: 1.25),
                 AttackResult(code: "snap-3", timestampStarted: now - 86_000, timestampEnded: now - 85_990,
                              attackerId: 123_456, attackerName: "TestPlayer", defenderId: 222_333,
-                             defenderName: "Scrooge", result: "Attacked", respect: 3.1),
+                             defenderName: "Scrooge", result: "Attacked", respect: 3.1)
             ]
         }
         if player.propertiesData == nil {
@@ -216,14 +217,14 @@ enum SnapshotFixtures {
                 PropertyInfo(id: 9101, propertyType: "Private Island", status: "Owned by you", cost: 500_000_000,
                              marketprice: 750_000_000, happy: 4_225, rented: false, rentDaysLeft: 0),
                 PropertyInfo(id: 9102, propertyType: "Castle", status: "Rented from Duke", cost: 25_000_000,
-                             marketprice: 40_000_000, happy: 2_000, rented: true, rentDaysLeft: 2),
+                             marketprice: 40_000_000, happy: 2_000, rented: true, rentDaysLeft: 2)
             ]
         }
         if player.activityEvents.isEmpty {
             let events = [
                 (9001, now - 90, "You were mugged by <a href=\\\"#\\\">Leslie</a> for $500."),
                 (9002, now - 3_700, "Your item <b>Xanax</b> was bought from your bazaar for $835,000."),
-                (9003, now - 40_000, "You have been awarded the <b>Globetrotter</b> honor bar."),
+                (9003, now - 40_000, "You have been awarded the <b>Globetrotter</b> honor bar.")
             ]
             player.activityEvents = events.compactMap { id, timestamp, text in
                 decode(TornEvent.self, #"{"timestamp": \#(timestamp), "event": "\#(text)"}"#)?.identified(by: String(id))
@@ -239,7 +240,7 @@ enum SnapshotFixtures {
                 WatchlistItem(id: 367, name: "Feathery Hotel Coupon", lowestPrice: 13_950_000, lowestPriceQuantity: 1,
                               secondLowestPrice: 14_100_000, lastUpdated: Date().addingTimeInterval(-1_900), error: nil),
                 WatchlistItem(id: 283, name: "Donator Pack", lowestPrice: 0, lowestPriceQuantity: 0,
-                              secondLowestPrice: 0, lastUpdated: nil, error: "Item market unavailable."),
+                              secondLowestPrice: 0, lastUpdated: nil, error: "Item market unavailable.")
             ]
         }
         do {
@@ -249,7 +250,7 @@ enum SnapshotFixtures {
                 WatchedThread(id: 102, title: "API changes: November", notificationsEnabled: false,
                               lastKnownPostCount: 37, lastChecked: Date().addingTimeInterval(-700), error: nil),
                 WatchedThread(id: 103, title: "A thread that was removed", notificationsEnabled: true,
-                              lastKnownPostCount: 3, lastChecked: Date(), error: "Thread unavailable."),
+                              lastKnownPostCount: 3, lastChecked: Date(), error: "Thread unavailable.")
             ]
         }
 
@@ -260,12 +261,12 @@ enum SnapshotFixtures {
             companion.fetchedAt[id] = Date().addingTimeInterval(-26)
         }
         companion.competition = decode(CompetitionV2.self,
-            #"{"name": "Rock, Paper, Scissors", "status": "scissors", "hp": {"current": 890, "maximum": 890}}"#)
+                                       #"{"name": "Rock, Paper, Scissors", "status": "scissors", "hp": {"current": 890, "maximum": 890}}"#)
         let day = 86_400
         let calendar = [
             ("World Diabetes Day", now + 3 * day, now + 4 * day, false),
             ("Torn Anniversary", now + 3 * day + 3_600, now + 4 * day, false),
-            ("Black Friday", now + 16 * day, now + 17 * day, false),
+            ("Black Friday", now + 16 * day, now + 17 * day, false)
         ]
         companion.calendarActivities = calendar.compactMap { title, start, end, isCompetition in
             decode(CalendarActivity.self,

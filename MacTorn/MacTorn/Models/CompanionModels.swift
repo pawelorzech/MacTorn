@@ -18,6 +18,7 @@ struct RecruitingCrime: Decodable, Identifiable {
         }
     }
 }
+
 struct Participant: Decodable { let id: Int; let name: String? }
 struct StockV2: Decodable, Identifiable {
     let id: Int
@@ -28,6 +29,7 @@ struct StockV2: Decodable, Identifiable {
     struct Transaction: Decodable { let id: Int; let shares: Int; let price: Double; let timestamp: Int }
     var costBasis: Double { transactions.reduce(0) { $0 + Double($1.shares) * $1.price } }
 }
+
 struct StockReferenceV2: Decodable, Identifiable {
     let id: Int
     let name: String
@@ -37,27 +39,30 @@ struct StockReferenceV2: Decodable, Identifiable {
     struct Market: Decodable { let price: Double }
     struct Bonus: Decodable { let passive: Bool; let frequency: Int; let requirement: Int; let description: String }
 }
+
 /// One struct for all four `UserCompetitionResponse` variants (discriminated by `name`);
 /// each variant fills only its own optionals.
 struct CompetitionV2: Decodable {
     let name: String
-    let score: Int?          // Elimination, Easter Egg Hunt
+    let score: Int? // Elimination, Easter Egg Hunt
     let attacks: Int?
     let team: String?
     let teamId: Int?
-    let status: String?      // Rock, Paper, Scissors: rock | paper | scissors
+    let status: String? // Rock, Paper, Scissors: rock | paper | scissors
     let hp: HP?
     let treatsCollected: Int? // Halloween
     let basket: Basket?
-    let total: Int?          // Easter Egg Hunt
+    let total: Int? // Easter Egg Hunt
     struct HP: Decodable { let current: Int; let maximum: Int }
     struct Basket: Decodable { let id: Int; let name: String }
     enum CodingKeys: String, CodingKey {
         case name, score, attacks, team, status, hp, basket, total
         case teamId = "team_id", treatsCollected = "treats_collected"
     }
+
     var isElimination: Bool { name == "Elimination" }
 }
+
 struct EliminationTeam: Decodable, Identifiable {
     let id: Int
     let name: String
@@ -72,11 +77,13 @@ struct EliminationTeam: Decodable, Identifiable {
         let attacks: Int
         enum CodingKeys: String, CodingKey { case attacks; case teamId = "team_id" }
     }
+
     enum CodingKeys: String, CodingKey {
         case id, name, position, score, lives, eliminated
         case participantsLeft = "participants_left", attackingSummary = "attacking_summary"
     }
 }
+
 struct TradeV2: Decodable, Identifiable {
     let id: Int
     let user: Participant
@@ -89,8 +96,10 @@ struct TradeV2: Decodable, Identifiable {
         case id, user, trader, description
         case completedAt = "completed_at", expiresAt = "expires_at", modifiedAt = "modified_at"
     }
+
     var signature: String { "\(modifiedAt ?? 0):\(completedAt ?? 0):\(expiresAt ?? 0):\(description)" }
 }
+
 struct ShopItem: Decodable, Identifiable {
     let id: Int
     let name: String
@@ -100,6 +109,7 @@ struct ShopItem: Decodable, Identifiable {
         let shops: [Shop]
         enum CodingKeys: String, CodingKey { case shops; case marketPrice = "market_price" }
     }
+
     struct Shop: Decodable {
         let country: String
         let shop: String
@@ -137,12 +147,14 @@ enum WarfareCategory: String, CaseIterable, Identifiable {
 
     var pageSize: Int? { self == .bombs ? nil : 20 }
 }
+
 struct WarfareEntry: Identifiable, Equatable {
     let id: Int
     let title: String
     let detail: String
     let timestamp: Int
 }
+
 struct WarfarePage {
     let entries: [WarfareEntry]
     let nextTo: Int?
@@ -183,10 +195,12 @@ struct TornCalendarResponse: Decodable {
     let calendar: Calendar
     struct Calendar: Decodable { let competitions: [CalendarActivity]; let events: [CalendarActivity] }
 }
+
 struct UserCalendarResponse: Decodable {
     let calendar: Calendar
     struct Calendar: Decodable { let startTime: String?; enum CodingKeys: String, CodingKey { case startTime = "start_time" } }
 }
+
 struct CalendarActivity: Decodable {
     let title: String
     let description: String
@@ -195,6 +209,7 @@ struct CalendarActivity: Decodable {
     let fixedStartTime: Bool?
     enum CodingKeys: String, CodingKey { case title, description, start, end; case fixedStartTime = "fixed_start_time" }
 }
+
 /// An activity with trustworthy dates. Torn reports activities already past this year with
 /// `start` moved to NEXT year's occurrence while `end` stays in this year (`end < start`);
 /// the duration then is `end - (start shifted back a year)` and the occurrence ends at
@@ -232,7 +247,7 @@ struct CalendarEntry: Equatable {
         guard parts.count == 2, parts[1] == "TCT" else { return nil }
         let clock = parts[0].split(separator: ":")
         guard clock.count == 2, let hours = Int(clock[0]), let minutes = Int(clock[1]),
-              (0..<24).contains(hours), (0..<60).contains(minutes) else { return nil }
+              (0 ..< 24).contains(hours), (0 ..< 60).contains(minutes) else { return nil }
         return TimeInterval(hours * 3600 + minutes * 60)
     }
 
@@ -243,6 +258,7 @@ struct CalendarEntry: Equatable {
         return (active, Array(upcoming))
     }
 }
+
 struct EliminationResponse: Decodable { let elimination: [EliminationTeam] }
 struct TradesResponse: Decodable { let trades: [TradeV2] }
 
@@ -250,6 +266,7 @@ struct TradeDetailResponse: Decodable {
     let trade: Detail
     struct Detail: Decodable { let id: Int; let items: [TradeDetailItem] }
 }
+
 struct TradeDetailItem: Decodable {
     let userId: Int
     let type: String
@@ -260,6 +277,7 @@ struct TradeDetailItem: Decodable {
         let amount: Int?
         let days: Int?
     }
+
     enum CodingKeys: String, CodingKey { case type, details; case userId = "user_id" }
     var summary: String {
         let label = details.name ?? details.id.map { "#\($0)" } ?? ""

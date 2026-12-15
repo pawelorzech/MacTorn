@@ -39,7 +39,7 @@ struct PropertiesView: View {
                 TornLinks(
                     links: [
                         TornLinks.Link(title: "Properties", url: TornLink.page("properties.php")),
-                        TornLinks.Link(title: "Estate agents", url: TornLink.page("estateagents.php")),
+                        TornLinks.Link(title: "Estate agents", url: TornLink.page("estateagents.php"))
                     ],
                     columns: 2
                 )

@@ -1,0 +1,39 @@
+# MacTorn SwiftLint configuration
+# Covers all five Swift source directories with strict enforcement in CI and pre-commit hooks.
+
+included:
+  - MacTorn/MacTorn
+  - MacTorn/MacTornTests
+  - MacTorn/MacTornUITests
+  - MacTorn/MacTornWidgets
+  - MacTorn/WidgetShared
+
+excluded:
+  - DerivedData
+  - build
+  - .build
+  - TestResults
+  - MacTorn/.build
+
+disabled_rules:
+  # Size and complexity metrics are noisy for SwiftUI views and comprehensive test suites.
+  - cyclomatic_complexity
+  - file_length
+  - function_body_length
+  - function_parameter_count
+  - large_tuple
+  - line_length
+  - nesting
+  - type_body_length
+  # Domain models and math loops legitimately use short names (hp, HP, ts, oc, ok, id, i, j, n).
+  - identifier_name
+  - type_name
+  # Idiomatic SwiftUI APIs frequently pass multiple closures with trailing closure syntax.
+  - multiple_closures_with_trailing_closure
+  # Explicit `= nil` on optionals is kept where it improves readability in views/state.
+  - implicit_optional_initialization
+  # Non-optional `String(decoding:as:)` is intentionally used on `[UInt8]` buffers.
+  - optional_data_string_conversion
+
+trailing_comma:
+  mandatory_comma: false

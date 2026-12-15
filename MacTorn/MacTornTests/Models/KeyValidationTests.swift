@@ -1,15 +1,14 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Etap C / ISC-16 — key-info decoding, the pure availability validator, and
 /// `AppState.validateKey` over a mock session. The wire shape is pinned to the verified
 /// Torn v2 `/key/info` schema.
 final class KeyValidationTests: XCTestCase {
-
     private let fullUserSelections = [
         "basic", "bars", "cooldowns", "travel", "profile", "money", "battlestats",
         "properties", "stocks", "organizedcrime", "refills", "education", "bounties",
-        "notifications", "events", "attacks",
+        "notifications", "events", "attacks"
     ]
 
     /// Builds a spec-accurate `/key/info` payload.
@@ -39,9 +38,9 @@ final class KeyValidationTests: XCTestCase {
                     "racing": [],
                     "forum": forumSelections,
                     "key": ["info"],
-                    "company": [],
-                ],
-            ],
+                    "company": []
+                ]
+            ]
         ]
     }
 

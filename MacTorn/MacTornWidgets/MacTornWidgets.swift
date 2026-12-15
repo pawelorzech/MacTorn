@@ -5,11 +5,13 @@ struct TornEntry: TimelineEntry {
     let date: Date
     let snapshot: WidgetSnapshot?
 }
+
 struct TornProvider: TimelineProvider {
     func placeholder(in context: Context) -> TornEntry { .init(date: Date(), snapshot: .preview) }
     func getSnapshot(in context: Context, completion: @escaping (TornEntry) -> Void) {
         completion(.init(date: Date(), snapshot: context.isPreview ? .preview : WidgetSnapshotStore.shared.read()))
     }
+
     func getTimeline(in context: Context, completion: @escaping (Timeline<TornEntry>) -> Void) {
         let now = Date()
         let snapshot = WidgetSnapshotStore.shared.read()
@@ -28,12 +30,22 @@ struct TornProvider: TimelineProvider {
 enum TornWidgetKind: String {
     case status, next, travel
     var title: String {
-        switch self { case .status: "Player Status"; case .next: "What's Next?"; case .travel: "Travel" }
+        switch self {
+        case .status: "Player Status"
+        case .next: "What's Next?"
+        case .travel: "Travel"
+        }
     }
+
     var symbol: String {
-        switch self { case .status: "chart.bar.fill"; case .next: "clock.fill"; case .travel: "airplane" }
+        switch self {
+        case .status: "chart.bar.fill"
+        case .next: "clock.fill"
+        case .travel: "airplane"
+        }
     }
 }
+
 struct TornWidgetView: View {
     let entry: TornEntry
     let kind: TornWidgetKind
@@ -49,8 +61,12 @@ struct TornWidgetView: View {
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 3) {
-                    if snapshot.isStale(at: entry.date) { Image(systemName: "exclamationmark.triangle"); Text("Out of date") }
-                    else { Text("Updated") }
+                    if snapshot.isStale(at: entry.date) {
+                        Image(systemName: "exclamationmark.triangle")
+                        Text("Out of date")
+                    } else {
+                        Text("Updated")
+                    }
                     Text(snapshot.updatedAt, style: .time)
                 }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             } else {
@@ -62,6 +78,7 @@ struct TornWidgetView: View {
         .containerBackground(.background, for: .widget)
         .widgetURL(URL(string: "mactorn://\(kind == .travel ? "travel" : "status")"))
     }
+
     private func status(_ s: WidgetSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(s.status).font(.caption).foregroundStyle(.secondary)
@@ -92,6 +109,7 @@ struct TornWidgetView: View {
             }
         }
     }
+
     private func next(_ s: WidgetSnapshot) -> some View {
         VStack(alignment: .leading, spacing: family == .systemLarge ? 16 : 8) {
             let events = Array(s.upcoming(at: entry.date).prefix(family == .systemLarge ? 5 : 3))
@@ -100,20 +118,24 @@ struct TornWidgetView: View {
                 HStack {
                     Label(event.title, systemImage: event.symbol).lineLimit(1)
                     Spacer(minLength: 4)
-                    if event.date <= entry.date { Text("Ready") }
-                    else { Text(timerInterval: entry.date...event.date, countsDown: true).monospacedDigit().multilineTextAlignment(.trailing).frame(width: 85) }
+                    if event.date <= entry.date {
+                        Text("Ready")
+                    } else {
+                        Text(timerInterval: entry.date ... event.date, countsDown: true).monospacedDigit().multilineTextAlignment(.trailing).frame(width: 85)
+                    }
                 }.font(.caption)
             }
         }
     }
+
     private func travel(_ s: WidgetSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(s.destination ?? "Location unavailable").font(.title3.bold()).lineLimit(1)
             if let arrival = s.arrival {
                 if arrival > entry.date {
-                    Text(timerInterval: entry.date...arrival, countsDown: true).font(.title2.monospacedDigit())
+                    Text(timerInterval: entry.date ... arrival, countsDown: true).font(.title2.monospacedDigit())
                     if let departure = s.departure, departure < arrival {
-                        ProgressView(timerInterval: departure...arrival, countsDown: false)
+                        ProgressView(timerInterval: departure ... arrival, countsDown: false)
                             .progressViewStyle(.linear).labelsHidden().tint(.blue)
                     }
                     HStack { Text("Arrival"); Text(arrival, style: .time) }.font(.caption)
@@ -122,6 +144,7 @@ struct TornWidgetView: View {
         }
     }
 }
+
 struct PlayerStatusWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "MacTorn.status", provider: TornProvider()) { TornWidgetView(entry: $0, kind: .status) }
@@ -129,6 +152,7 @@ struct PlayerStatusWidget: Widget {
             .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
+
 struct NextActionWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "MacTorn.next", provider: TornProvider()) { TornWidgetView(entry: $0, kind: .next) }
@@ -136,6 +160,7 @@ struct NextActionWidget: Widget {
             .supportedFamilies([.systemMedium, .systemLarge])
     }
 }
+
 struct TravelWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "MacTorn.travel", provider: TornProvider()) { TornWidgetView(entry: $0, kind: .travel) }
@@ -143,6 +168,7 @@ struct TravelWidget: Widget {
             .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
+
 @main
 struct MacTornWidgetBundle: WidgetBundle {
     var body: some Widget { PlayerStatusWidget(); NextActionWidget(); TravelWidget() }

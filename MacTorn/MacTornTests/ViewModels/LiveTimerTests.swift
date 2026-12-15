@@ -1,9 +1,8 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// The 1 s live countdown runs only while something is counting down.
 final class LiveTimerTests: XCTestCase {
-
     @MainActor
     func testLiveTimerStopsAtDeadlineAndRestartsForNewCooldown() throws {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))

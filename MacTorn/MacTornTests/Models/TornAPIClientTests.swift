@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// How MacTorn identifies itself to Torn and where it puts the key.
 ///
@@ -8,7 +8,6 @@ import XCTest
 /// `comment` is only noticed by a user squinting at their key log; a key that stays in the
 /// query string is only noticed after it has been logged somewhere it should not be.
 final class TornAPIClientTests: XCTestCase {
-
     private let key = "exampleKey123456"
 
     private func queryItems(_ url: URL) -> [String: String] {

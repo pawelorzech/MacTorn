@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class TravelTests: XCTestCase {
     func testMalformedExtremeDepartureDoesNotOverflowFlightProgress() {
@@ -37,7 +37,7 @@ final class TravelTests: XCTestCase {
             "departed": now - 900,
             // Deliberately inconsistent with the timestamps. The timestamp remains
             // authoritative while present; static Quick Travel tables are not involved.
-            "time_left": 12,
+            "time_left": 12
         ]
         let travel = try decode(Travel.self, from: json)
         let refDate = Date(timeIntervalSince1970: TimeInterval(now))

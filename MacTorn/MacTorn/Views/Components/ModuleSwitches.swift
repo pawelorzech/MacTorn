@@ -101,7 +101,7 @@ struct ModuleSwitchList: View {
                             Stepper(value: Binding(
                                 get: { app.companion.minimumCPR },
                                 set: { app.companion.minimumCPR = $0 }
-                            ), in: 0...100, step: 5) {
+                            ), in: 0 ... 100, step: 5) {
                                 Text("Minimum pass rate: \(app.companion.minimumCPR)%")
                                     .font(.boardBody)
                                     .foregroundStyle(Board.ink)

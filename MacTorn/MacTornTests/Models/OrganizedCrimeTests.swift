@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 /// Tests the Organized Crime 2.0 model (`OrganizedCrime2`), the player's own current
 /// OC read from v2 `/user?selections=organizedcrime`. The legacy v1 `faction/crimes`
@@ -7,7 +7,6 @@ import XCTest
 /// `initiated` field flipped Bool→Int, so the old parser silently dropped everything.
 /// JSON below mirrors a live API response captured 2026-07-03.
 final class OrganizedCrimeTests: XCTestCase {
-
     /// A trimmed but faithful copy of the live `organizedCrime` object.
     private func liveOCJSON(readyAt: Int, executedAt: Int? = nil) -> [String: Any] {
         var json: [String: Any] = [

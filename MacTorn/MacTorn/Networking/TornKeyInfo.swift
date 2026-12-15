@@ -122,7 +122,6 @@ enum KeyValidationState: Equatable, Sendable {
 /// Pure mapping from a decoded `TornKeyInfo` to per-endpoint availability, using the
 /// endpoint registry as the source of truth for what each feature needs.
 enum KeyValidator {
-
     /// Availability of a single endpoint under a validated key. Endpoints that take no
     /// `selections` parameter are checked against their documented access tier and any
     /// dedicated permission bit exposed by `/key/info`.

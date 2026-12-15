@@ -1,6 +1,6 @@
 import Foundation
-import ServiceManagement
 import os.log
+import ServiceManagement
 
 private let logger = Logger(subsystem: TornConstants.logSubsystem, category: "LaunchAtLoginManager")
 
@@ -10,15 +10,15 @@ class LaunchAtLoginManager: ObservableObject {
     @Published var errorMessage: String?
 
     private let service = SMAppService.mainApp
-    
+
     init() {
         updateStatus()
     }
-    
+
     func updateStatus() {
         isEnabled = service.status == .enabled
     }
-    
+
     func toggle() {
         do {
             if isEnabled {

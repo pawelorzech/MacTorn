@@ -19,7 +19,7 @@ extension TornEndpointRegistry {
         companionEndpoint("user.trades", path: "user/trades", capability: "trades", level: .limited,
                           title: "Active trades", purpose: "Ongoing exchanges and change alerts.", seconds: 120, query: ["cat": "ongoing"]),
         companionEndpoint("user.trade", path: "user/{param}/trade", capability: "trade", level: .limited,
-                          title: "Trade details", purpose: "Items offered by each participant in a trade; loaded on demand.", seconds: 30),
+                          title: "Trade details", purpose: "Items offered by each participant in a trade; loaded on demand.", seconds: 30)
     ] + WarfareCategory.allCases.map { category in
         companionEndpoint(category.endpointID, path: "faction/\(category.rawValue)", capability: category.rawValue,
                           level: .publicOnly, title: category.title, purpose: "Conflict history, loaded on demand with bounded pages.",
@@ -27,9 +27,9 @@ extension TornEndpointRegistry {
     }
 
     private static func companionEndpoint(_ id: String, path: String, capability: String,
-        level: TornKeyAccessLevel, title: String, purpose: String, seconds: TimeInterval?,
-        query: [String: String] = [:], rows: Int? = nil, budget: TornBudgetCategory = .core,
-        faction: Bool = false) -> TornEndpoint {
+                                          level: TornKeyAccessLevel, title: String, purpose: String, seconds: TimeInterval?,
+                                          query: [String: String] = [:], rows: Int? = nil, budget: TornBudgetCategory = .core,
+                                          faction: Bool = false) -> TornEndpoint {
         TornEndpoint(id: id, name: title, version: .v2, path: "https://api.torn.com/v2/\(path)",
                      extraQuery: query, minimumAccessLevel: level, purpose: purpose,
                      cadence: seconds.map { "Opt-in; at least \(Int($0))s between background reads" } ?? "On demand",

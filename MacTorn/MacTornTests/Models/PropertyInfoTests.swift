@@ -1,8 +1,7 @@
-import XCTest
 @testable import MacTorn
+import XCTest
 
 final class PropertyInfoTests: XCTestCase {
-
     // Real Torn API shape for user/?selections=properties (verified 2026-04-18 against
     // bombel's Private Island). `status` indicates residency, `cost`/`marketprice` are
     // unconditional, `rented` is null OR an object with days_left when rented OUT to
@@ -16,7 +15,7 @@ final class PropertyInfoTests: XCTestCase {
             "cost": 500_000_000,
             "marketprice": 1_057_788_000,
             "happy": 4525,
-            "upkeep": 100_000,        // present in API; we deliberately don't surface it
+            "upkeep": 100_000, // present in API; we deliberately don't surface it
             "staff_cost": 252_500,
             "rented": NSNull()
         ]

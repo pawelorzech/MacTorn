@@ -5,4 +5,3 @@ protocol NetworkSession: Sendable {
 }
 
 extension URLSession: NetworkSession {}
-
