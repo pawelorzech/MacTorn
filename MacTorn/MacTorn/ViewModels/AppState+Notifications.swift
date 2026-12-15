@@ -160,15 +160,16 @@ extension AppState {
                     : "Life \(rule.threshold)%! ❤️"
                 notificationType = .life
             }
-            sendAlert(title: title, body: "\(barType.rawValue) is now at \(bar.current)/\(bar.maximum)", type: notificationType)
+            sendAlert(title: title, body: "\(barType.rawValue) is now at \(bar.current)/\(bar.maximum)", type: notificationType,
+                      sound: rule.soundOverride)
         }
     }
 
     /// Single delivery seam for immediate alerts: honours the master mute switch and applies
-    /// the shared alert sound without duplicating `NSSound` playback.
-    func sendAlert(title: String, body: String, type: NotificationType, url: URL? = nil) {
+    /// the shared alert sound (or a per-rule `sound` override) without duplicating `NSSound` playback.
+    func sendAlert(title: String, body: String, type: NotificationType, url: URL? = nil, sound: NotificationSound? = nil) {
         guard alertPreferences.masterEnabled else { return }
-        notifier.send(title: title, body: body, type: type, url: url, sound: alertPreferences.sound)
+        notifier.send(title: title, body: body, type: type, url: url, sound: sound ?? alertPreferences.sound)
     }
 }
 

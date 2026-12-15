@@ -184,7 +184,7 @@ final class CompanionStore {
             recruiting = value.organizedcrimes
             let fresh = newlyAvailable(Set(eligibleSlots.map { "\($0.crime.id):\($0.slot.positionInfo.id)" }), feature: .recruiting)
             if alerts.contains(.recruiting), !fresh.isEmpty {
-                notifier.send(title: "Open OC slots", body: "\(fresh.count) new slots meet your CPR filter.", type: .ocOpportunity)
+                app.sendAlert(title: "Open OC slots", body: "\(fresh.count) new slots meet your CPR filter.", type: .ocOpportunity)
             }
         }
         if active(.stocks) {
@@ -197,7 +197,7 @@ final class CompanionStore {
                 stocks = value.stocks
                 let fresh = newlyAvailable(Set(stocks.filter { $0.bonus.available }.map { String($0.id) }), feature: .stocks)
                 if alerts.contains(.stocks), !fresh.isEmpty {
-                    notifier.send(title: "Stock bonus ready", body: "\(fresh.count) stock bonuses can be collected in Torn.", type: .stockBonus)
+                    app.sendAlert(title: "Stock bonus ready", body: "\(fresh.count) stock bonuses can be collected in Torn.", type: .stockBonus)
                 }
             }
         }
@@ -233,7 +233,7 @@ final class CompanionStore {
            let value: TradesResponse = await request("user.trades", app: app) {
             let current = Dictionary(value.trades.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, new in new })
             if let previousTrades, alerts.contains(.trades), previousTrades != current {
-                notifier.send(title: "Trades changed", body: "Your active trades have changed. Open Torn to review them.", type: .tradeChanged)
+                app.sendAlert(title: "Trades changed", body: "Your active trades have changed. Open Torn to review them.", type: .tradeChanged)
             }
             previousTrades = current
             trades = value.trades

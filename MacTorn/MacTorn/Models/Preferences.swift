@@ -90,6 +90,12 @@ struct NotificationRule: Codable, Identifiable, Equatable {
         id == "life_low"
     }
 
+    /// The rule's own sound, or nil to use the global alert sound ("default" or an unknown name).
+    var soundOverride: NotificationSound? {
+        guard let sound = NotificationSound(rawValue: soundName), sound != .default else { return nil }
+        return sound
+    }
+
     var displayTitle: String {
         switch id {
         case "energy_full": return "Energy full"

@@ -152,6 +152,34 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNotNil(app.companion.errors["torn.items"])
         XCTAssertNil(app.companion.fetchedAt["torn.items"])
     }
+    private static let recruitingJSON = Data(#"{"organizedcrimes":[{"id":1,"name":"Test crime","status":"Recruiting","slots":[{"position":"Muscle","position_info":{"id":"P1","label":"Muscle #1"},"checkpoint_pass_rate":90,"user":null}]}]}"#.utf8)
+
+    /// Runs one recruiting refresh whose single eligible slot is new against an empty baseline.
+    private func recruitingAlerts(master: Bool) async -> [RecordingNotifier.Sent] {
+        let notifier = RecordingNotifier()
+        let defaults = UserDefaults.createMockDefaults()
+        let app = AppState(session: MockNetworkSession(mockData: Self.recruitingJSON), connectivity: ControllableConnectivity(),
+                           defaults: defaults,
+                           accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore()),
+                           notifier: notifier)
+        app.alertPreferences.masterEnabled = master
+        app.companion.minimumCPR = 70
+        app.companion.setAlerts(.recruiting, true)
+        _ = app.companion.newlyAvailable([], feature: .recruiting)
+        app.companion.setEnabled(.recruiting, true, app: app)
+        app.companion.start(app: app)
+        await app.companion.task?.value
+        app.companion.reset()
+        return notifier.sent
+    }
+    func testCompanionAlertsAreDeliveredWhenAlertsAreOn() async {
+        let sent = await recruitingAlerts(master: true)
+        XCTAssertEqual(sent.map(\.type), [.ocOpportunity])
+    }
+    func testMasterMuteSilencesCompanionAlerts() async {
+        let sent = await recruitingAlerts(master: false)
+        XCTAssertTrue(sent.isEmpty, "Enable alerts off must cover module alerts too")
+    }
     func testAlertBaselinesAndResetAreAccountScoped() {
         let store = CompanionStore(defaults: .createMockDefaults(), notifier: SilentNotifier())
         XCTAssertTrue(store.newlyAvailable(["1"], feature: .stocks).isEmpty)

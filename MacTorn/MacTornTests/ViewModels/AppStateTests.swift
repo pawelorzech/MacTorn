@@ -2125,6 +2125,21 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
 
     // MARK: - Sound propagation & non-overlapping banner sound
 
+    func testPerRuleSoundOverridesGlobalSoundAndDefaultFallsBackToIt() {
+        let (app, notifier, _) = makeApp()
+        app.alertPreferences.sound = .glass
+        app.notificationRules = [
+            NotificationRule(id: "energy_full", barType: .energy, threshold: 100, enabled: true, soundName: "Hero"),
+            NotificationRule(id: "nerve_full", barType: .nerve, threshold: 100, enabled: true, soundName: "default")
+        ]
+        app.checkNotifications(newData: makeSnapshot(energy: Bar(current: 50, maximum: 100), nerve: Bar(current: 50, maximum: 100)))
+        app.checkNotifications(newData: makeSnapshot(energy: Bar(current: 100, maximum: 100), nerve: Bar(current: 100, maximum: 100)))
+
+        XCTAssertEqual(notifier.sent.first { $0.type == .energy }?.sound, .hero, "per-rule sound wins")
+        XCTAssertEqual(notifier.sent.first { $0.type == .nerve }?.sound, .glass, "\"default\" uses the global sound")
+    }
+
+
     func testSharedSoundPropagatesToNotifierWithoutDuplicatePlayCall() {
         let (app, notifier, _) = makeApp()
         app.alertPreferences.sound = .glass
