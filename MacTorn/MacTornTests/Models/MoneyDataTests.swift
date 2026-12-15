@@ -3,8 +3,30 @@ import XCTest
 
 /// Money as the user snapshot parser reads it from the v1 `money` selection.
 final class MoneyDataTests: XCTestCase {
-    func testReadsEveryBalance() {
-        let money = UserSnapshotService.parseMoney(TornAPIFixtures.moneyData)
+    private func decodeMoney(
+        _ json: [String: Any],
+        requestedSelections: [String] = ["money"],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws -> MoneyData {
+        let service = UserSnapshotService(session: MockNetworkSession())
+        let data = try TornAPIFixtures.toData(json)
+        let result = await service.parseSnapshot(
+            data: data,
+            requestedSelections: requestedSelections,
+            grantedSelections: nil
+        )
+        let payload: UserSnapshotPayload?
+        if case .success(let decoded, _) = result {
+            payload = decoded
+        } else {
+            payload = nil
+        }
+        return try XCTUnwrap(payload, "Expected snapshot payload, got \(result)", file: file, line: line).money
+    }
+
+    func testReadsEveryBalance() async throws {
+        let money = try await decodeMoney(TornAPIFixtures.moneyData)
         XCTAssertEqual(money.cash, 1000000)
         XCTAssertEqual(money.vault, 50000000)
         XCTAssertEqual(money.points, 5000)
@@ -12,8 +34,8 @@ final class MoneyDataTests: XCTestCase {
         XCTAssertEqual(money.cayman, 100000000)
     }
 
-    func testMissingBalancesReadAsZero() {
-        let money = UserSnapshotService.parseMoney(["money_onhand": 500000])
+    func testMissingBalancesReadAsZero() async throws {
+        let money = try await decodeMoney(["money_onhand": 500000])
         XCTAssertEqual(money.cash, 500000)
         XCTAssertEqual(money.vault, 0)
         XCTAssertEqual(money.points, 0)
@@ -21,14 +43,22 @@ final class MoneyDataTests: XCTestCase {
         XCTAssertEqual(money.cayman, 0)
     }
 
-    func testVaultFallsBackToPropertyVaultThenNestedMoneyVault() {
-        XCTAssertEqual(UserSnapshotService.parseMoney(["property_vault": 7]).vault, 7)
-        XCTAssertEqual(UserSnapshotService.parseMoney(["money": ["vault": 9]]).vault, 9)
-        XCTAssertEqual(UserSnapshotService.parseMoney(["vault_amount": 3, "property_vault": 7]).vault, 3)
+    func testVaultFallsBackToPropertyVaultThenNestedMoneyVault() async throws {
+        let propertyVault = try await decodeMoney(["property_vault": 7])
+        XCTAssertEqual(propertyVault.vault, 7)
+
+        let nestedVault = try await decodeMoney(
+            ["name": "VaultFixture", "money": ["vault": 9]],
+            requestedSelections: ["basic"]
+        )
+        XCTAssertEqual(nestedVault.vault, 9)
+
+        let preferredVault = try await decodeMoney(["vault_amount": 3, "property_vault": 7])
+        XCTAssertEqual(preferredVault.vault, 3)
     }
 
-    func testLargeNumbers() {
-        let money = UserSnapshotService.parseMoney([
+    func testLargeNumbers() async throws {
+        let money = try await decodeMoney([
             "money_onhand": 999999999999,
             "vault_amount": 9999999999999,
             "points": 100000,

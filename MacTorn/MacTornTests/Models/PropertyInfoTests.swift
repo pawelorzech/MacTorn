@@ -2,13 +2,34 @@ import XCTest
 @testable import MacTorn
 
 final class PropertyInfoTests: XCTestCase {
+    private func decodeFirstProperty(
+        _ json: [String: Any],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws -> PropertyInfo {
+        let service = UserSnapshotService(session: MockNetworkSession())
+        let data = try TornAPIFixtures.toData(["properties": ["1": json]])
+        let result = await service.parseSnapshot(
+            data: data,
+            requestedSelections: ["properties"],
+            grantedSelections: nil
+        )
+        let payload: UserSnapshotPayload?
+        if case .success(let decoded, _) = result {
+            payload = decoded
+        } else {
+            payload = nil
+        }
+        let unwrapped = try XCTUnwrap(payload, "Expected snapshot payload, got \(result)", file: file, line: line)
+        return try XCTUnwrap(unwrapped.properties?.first, file: file, line: line)
+    }
 
     // Real Torn API shape for user/?selections=properties (verified 2026-04-18 against
     // bombel's Private Island). `status` indicates residency, `cost`/`marketprice` are
     // unconditional, `rented` is null OR an object with days_left when rented OUT to
     // another player. We deliberately ignore `upkeep`/`staff_cost` because they're
     // per-day rates only paid when residing — too easy to mistake for current debt.
-    func testPropertyInfo_decodesStatusCostMarketpriceHappy() throws {
+    func testPropertyInfo_decodesStatusCostMarketpriceHappy() async throws {
         let json: [String: Any] = [
             "property_id": 5678137,
             "property": "Private Island",
@@ -21,7 +42,7 @@ final class PropertyInfoTests: XCTestCase {
             "rented": NSNull()
         ]
 
-        let property = try XCTUnwrap(UserSnapshotService.parseProperties(["properties": ["1": json]])?.first)
+        let property = try await decodeFirstProperty(json)
 
         XCTAssertEqual(property.id, 5678137)
         XCTAssertEqual(property.propertyType, "Private Island")
@@ -33,7 +54,7 @@ final class PropertyInfoTests: XCTestCase {
         XCTAssertNil(property.rentDaysLeft)
     }
 
-    func testPropertyInfo_decodesRentedObjectWithDaysLeft() throws {
+    func testPropertyInfo_decodesRentedObjectWithDaysLeft() async throws {
         let json: [String: Any] = [
             "property_id": 67890,
             "property": "Mansion",
@@ -47,19 +68,19 @@ final class PropertyInfoTests: XCTestCase {
             ]
         ]
 
-        let property = try XCTUnwrap(UserSnapshotService.parseProperties(["properties": ["1": json]])?.first)
+        let property = try await decodeFirstProperty(json)
 
         XCTAssertTrue(property.rented)
         XCTAssertEqual(property.rentDaysLeft, 14)
     }
 
-    func testPropertyInfo_missingFieldsDefaultToZero() throws {
+    func testPropertyInfo_missingFieldsDefaultToZero() async throws {
         let json: [String: Any] = [
             "property_id": 1,
             "property": "House"
         ]
 
-        let property = try XCTUnwrap(UserSnapshotService.parseProperties(["properties": ["1": json]])?.first)
+        let property = try await decodeFirstProperty(json)
 
         XCTAssertEqual(property.cost, 0)
         XCTAssertEqual(property.marketprice, 0)
