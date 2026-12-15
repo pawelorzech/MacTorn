@@ -119,7 +119,10 @@ enum ForeignStockFeedParser {
     }
 
     private nonisolated static func parseInt(_ raw: Any?) -> Int? {
-        guard let raw, !(raw is Bool) else { return nil }
+        guard let raw else { return nil }
+        // JSONSerialization bridges 0 and 1 to NSNumber, which `is Bool` also matches;
+        // only reject real JSON booleans.
+        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
         if let intValue = raw as? Int { return intValue }
         if let doubleValue = raw as? Double {
             guard doubleValue.isFinite,
