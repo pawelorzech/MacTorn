@@ -17,6 +17,9 @@ enum TornAPIClient {
     /// Header name Torn documents for key auth.
     static let authorizationHeader = "Authorization"
 
+    /// Header that makes API v2 answer errors with their real HTTP status.
+    static let statusCodesHeader = "X-Http-Status-Codes"
+
     /// True for the `/v2/...` paths, the only ones where header auth is documented.
     static func usesHeaderAuth(_ url: URL) -> Bool {
         url.path.hasPrefix("/v2/") || url.path == "/v2"
@@ -25,21 +28,29 @@ enum TornAPIClient {
     /// Builds the request for `url`, relocating the key into the Authorization header
     /// where Torn supports it. Returns the URL unchanged when it carries no `key` item.
     static func request(for url: URL) -> URLRequest {
+        var request = keyedRequest(for: url)
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        if usesHeaderAuth(url) {
+            // Ask v2 for real HTTP statuses on errors (429, 401, 5xx) instead of 200 with an
+            // error body. Torn makes this the default on 2027-06-01; sending it now keeps the
+            // non-200 path (`tornAPIError(inNon200Body:)`) exercised before the switch.
+            request.setValue("true", forHTTPHeaderField: statusCodesHeader)
+        }
+        return request
+    }
+
+    /// The request with the key moved into the Authorization header where Torn supports it.
+    private static func keyedRequest(for url: URL) -> URLRequest {
         guard usesHeaderAuth(url),
               var comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let items = comps.queryItems,
               let key = items.first(where: { $0.name == "key" })?.value,
               !key.isEmpty
-        else {
-            var request = URLRequest(url: url)
-            request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            return request
-        }
+        else { return URLRequest(url: url) }
 
         let remaining = items.filter { $0.name != "key" }
         comps.queryItems = remaining.isEmpty ? nil : remaining
         var request = URLRequest(url: comps.url ?? url)
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.setValue("ApiKey \(key)", forHTTPHeaderField: authorizationHeader)
         return request
     }

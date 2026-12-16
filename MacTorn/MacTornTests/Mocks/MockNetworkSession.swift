@@ -7,6 +7,7 @@ final class MockNetworkSession: NetworkSession, @unchecked Sendable {
     var mockResponse: URLResponse?
     var mockError: Error?
     var requestedURLs: [URL] = []
+    var requestedRequests: [URLRequest] = []
 
     /// `AppState.fetchData` fans out several `session.data(for:)` calls concurrently
     /// (user v1 + faction + v2-user), each landing on a background thread. Guard all
@@ -24,6 +25,7 @@ final class MockNetworkSession: NetworkSession, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
+        requestedRequests.append(request)
         if let url = request.url {
             requestedURLs.append(url)
         }
@@ -46,6 +48,9 @@ final class MockNetworkSession: NetworkSession, @unchecked Sendable {
 
     /// A snapshot of every URL requested so far, safe to read while requests are in flight.
     var seenURLs: [URL] { lock.withLock { requestedURLs } }
+
+    /// Every request sent so far (headers included), safe to read while requests are in flight.
+    var seenRequests: [URLRequest] { lock.withLock { requestedRequests } }
 
     /// How many requests went to `path` (e.g. "/v2/key/info").
     func requests(to path: String) -> Int { seenURLs.filter { $0.path == path }.count }

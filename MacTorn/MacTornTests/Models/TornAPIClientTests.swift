@@ -42,6 +42,14 @@ final class TornAPIClientTests: XCTestCase {
         }
     }
 
+    func testV2RequestsAskForRealStatusCodesAndV1DoesNot() throws {
+        for endpoint in TornEndpointRegistry.all {
+            let url = try XCTUnwrap(endpoint.url(key: key, parameter: 1), endpoint.id)
+            let value = TornAPIClient.request(for: url).value(forHTTPHeaderField: "X-Http-Status-Codes")
+            XCTAssertEqual(value, endpoint.version == .v2 ? "true" : nil, endpoint.id)
+        }
+    }
+
     func testV1RequestsKeepTheQueryKeyBecauseHeaderAuthIsUndocumentedThere() throws {
         let v1 = TornEndpointRegistry.all.filter { $0.version == .v1 }
         XCTAssertFalse(v1.isEmpty)

@@ -922,6 +922,35 @@ final class AppStateTests: XCTestCase {
                       "Torn's per-user rate limit must pause independent forum polling too")
     }
 
+    /// With `X-Http-Status-Codes: true` Torn answers a rate limit as HTTP 429 plus the envelope.
+    /// The whole path must end in a 60 s pause on the account, and the header must have gone out.
+    func testHTTP429WithCode5PausesTheAccountForAMinute() async throws {
+        appState.apiKey = "valid_key"
+        appState.requester.testKeyInfo = TornKeyInfo.testFixture()
+        try mockSession.setTornAPIError(code: 5, message: "Too many requests", statusCode: 429)
+
+        appState.fetchData()
+        let paused = await eventually { appState.requester.isPaused("forum.thread") }
+
+        XCTAssertTrue(paused)
+        XCTAssertEqual(appState.errorMsg, "Too many requests — backing off.")
+        guard case .paused(let until, let reason)? = appState.requester.denial("forum.thread") else {
+            return XCTFail("forum.thread should be paused")
+        }
+        XCTAssertEqual(reason, .rateLimit)
+        XCTAssertEqual(until.timeIntervalSinceNow, 60, accuracy: 5)
+    }
+
+    func testRequesterSendsTheStatusCodesHeaderOnV2Fetches() async throws {
+        appState.apiKey = "valid_key"
+        try mockSession.setTornAPIErrorV2(code: 5, message: "Too many requests")
+
+        _ = await appState.requester.fetch("market.item", parameter: 1) { _, _ in 1 }
+
+        let sent = try XCTUnwrap(mockSession.seenRequests.first { $0.url?.path.hasPrefix("/v2/") == true })
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "X-Http-Status-Codes"), "true")
+    }
+
     func testFetchData_permissionErrorRefreshesCapabilitiesWithoutInvalidatingKey() async throws {
         appState.apiKey = "valid_but_limited_key"
         try mockSession.setTornAPIError(code: 16, message: "Access level too low")
