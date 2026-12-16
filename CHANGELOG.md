@@ -5,6 +5,19 @@ All notable changes to MacTorn will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Crash reports.** MacTorn now sends crash reports through Firebase Crashlytics so bugs get fixed
+  faster. They are on by default and switch off in Settings › Send crash reports. A report holds the
+  crash details, Mac model and app version, never your Torn API key or player data.
+
+### Fixed
+- Watchlist items nobody is selling are no longer asked about on every refresh tick.
+- Diagnostics now shows a failing watchlist item or forum thread instead of letting the next one
+  hide it.
+- MacTorn asks Torn for real HTTP status codes on every v2 request ahead of the 1 June 2027 default.
+
 ## [2.0.2] - 2026-12-08
 
 Ready for Torn's December API changes. What MacTorn reads from Torn, and how often, is unchanged.
