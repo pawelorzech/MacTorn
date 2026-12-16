@@ -200,6 +200,9 @@ jobs:
             | tee TestResults/codesign.txt
           grep -q '^Signature=adhoc$' TestResults/codesign.txt
 
+      - name: Verify entitlements
+        run: bash scripts/verify-entitlements.sh DerivedData/Release/Build/Products/Release/MacTorn.app
+
       - name: Upload analyze and Release xcresults
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

@@ -107,6 +107,7 @@ verify-release:
 		printf '%s\n' "$$archs" | grep -qw arm64; \
 		printf '%s\n' "$$archs" | grep -qw x86_64
 	codesign --verify --deep --strict --verbose=2 '$(RELEASE_APP)'
+	bash scripts/verify-entitlements.sh '$(RELEASE_APP)'
 	@codesign -dv --verbose=4 '$(RELEASE_APP)' 2>&1 | grep -q '^Signature=adhoc$$'
 	@echo "Release verification passed: universal and strict ad-hoc signed."
 

@@ -18,7 +18,7 @@ THRESHOLD="${2:-80}"
 TARGET="MacTorn.app"
 
 # Reliability-critical modules gated at >= THRESHOLD. Matched by basename so the check is
-# path-agnostic. Add the key-validation module here when Etap C (ISC-16) lands.
+# path-agnostic.
 CRITICAL_FILES=(
   "TornRequester.swift"
   "TornAPIError.swift"
@@ -26,6 +26,7 @@ CRITICAL_FILES=(
   "PollingCoordinator.swift"
   "NotificationCoordinator.swift"
   "NextAction.swift"
+  "TornKeyInfo.swift"
 )
 
 if [[ ! -e "$RESULT_BUNDLE" ]]; then
