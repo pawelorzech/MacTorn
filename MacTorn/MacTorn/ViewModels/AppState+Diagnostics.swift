@@ -2,6 +2,8 @@ import Foundation
 
 extension AppState {
     func makeDiagnosticsReport() async -> DiagnosticsReport {
+        requester.health.retain(endpointID: "market.item", items: Set(watchlist.items.map(\.id)))
+        requester.health.retain(endpointID: "forum.thread", items: Set(forumWatch.threads.map(\.id)))
         let notif = await notifier.authorizationStatusDescription()
         var recordsByCategory: [String: Int] = [:]
         for (category, count) in requester.budget.recordsPerDayByCategory() {

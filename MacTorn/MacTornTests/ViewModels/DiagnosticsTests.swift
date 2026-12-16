@@ -110,6 +110,43 @@ final class DiagnosticsTests: XCTestCase {
         XCTAssertEqual(tracker.latest(for: "user.fast")?.errorClass, .rateLimit)
     }
 
+    func testPerItemEndpointShowsTheFailingItemNotJustTheLastOne() {
+        let clock = MutableTimeSource()
+        let tracker = EndpointHealthTracker(time: clock)
+        tracker.record(endpointID: "market.item", item: 1, outcome: .error, latencyMs: 10, responseBytes: 0, errorClass: .transport)
+        clock.advance(1)
+        tracker.record(endpointID: "market.item", item: 2, outcome: .ok, latencyMs: 10, responseBytes: 100)
+
+        XCTAssertEqual(tracker.latest(for: "market.item")?.outcome, .error,
+                       "item 2 succeeding must not hide item 1 failing")
+        XCTAssertNotNil(tracker.latest(for: "market.item")?.lastSuccessfulAt)
+
+        clock.advance(1)
+        tracker.record(endpointID: "market.item", item: 1, outcome: .ok, latencyMs: 10, responseBytes: 100)
+        XCTAssertEqual(tracker.latest(for: "market.item")?.outcome, .ok)
+    }
+
+    func testRemovedItemsFailureDoesNotLinger() {
+        let tracker = EndpointHealthTracker(time: MutableTimeSource())
+        tracker.record(endpointID: "forum.thread", item: 7, outcome: .error, latencyMs: 1, responseBytes: 0, errorClass: .transport)
+        tracker.record(endpointID: "forum.thread", item: 8, outcome: .ok, latencyMs: 1, responseBytes: 5)
+        tracker.retain(endpointID: "forum.thread", items: [8])
+        XCTAssertEqual(tracker.latest(for: "forum.thread")?.outcome, .ok)
+        tracker.retain(endpointID: "forum.thread", items: [])
+        XCTAssertNil(tracker.latest(for: "forum.thread"))
+    }
+
+    func testPerItemFetchesAreRecordedThroughTheRequester() async throws {
+        let mock = MockNetworkSession()
+        let app = AppState(session: mock, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
+        app.apiKey = "valid_key"
+        try mock.setSuccessResponse(json: TornAPIFixtures.marketItemNoListings)
+        app.addToWatchlist(itemId: 123, name: "Rare Item")
+        let recorded = await eventually { app.requester.health.latest(for: "market.item") != nil }
+        XCTAssertTrue(recorded, "market.item must have a health slot once an item has been read")
+        XCTAssertEqual(app.requester.health.latest(for: "market.item")?.outcome, .ok)
+    }
+
     func testTrackerAllIsRegistryOrdered() {
         let tracker = EndpointHealthTracker(time: MutableTimeSource())
         // Record out of registry order.

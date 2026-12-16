@@ -48,16 +48,23 @@ struct EndpointHealth: Equatable, Sendable {
 final class EndpointHealthTracker {
     @ObservationIgnored private let time: TimeSource
     private(set) var health: [String: EndpointHealth] = [:]
+    @ObservationIgnored private var perItem: [String: [Int: EndpointHealth]] = [:]
 
     init(time: TimeSource = SystemTimeSource()) { self.time = time }
 
+    /// `item` names the thing a per-item endpoint (`market.item`, `forum.thread`) was asked
+    /// about. Those loops share one endpoint id, so each item keeps its own entry and the
+    /// endpoint shows the worst current one: a failing item is not hidden by the next
+    /// item's success.
     func record(endpointID: String,
+                item: Int? = nil,
                 outcome: EndpointOutcome,
                 latencyMs: Int,
                 responseBytes: Int,
                 errorClass: TornErrorClass? = nil) {
-        let successfulAt = outcome == .ok ? time.now : health[endpointID]?.dataUpdatedAt
-        health[endpointID] = EndpointHealth(
+        let previous = item == nil ? health[endpointID] : item.flatMap { perItem[endpointID]?[$0] }
+        let successfulAt = outcome == .ok ? time.now : previous?.dataUpdatedAt
+        let entry = EndpointHealth(
             endpointID: endpointID,
             outcome: outcome,
             latencyMs: latencyMs,
@@ -66,11 +73,37 @@ final class EndpointHealthTracker {
             errorClass: errorClass,
             lastSuccessfulAt: successfulAt
         )
+        guard let item else {
+            health[endpointID] = entry
+            return
+        }
+        perItem[endpointID, default: [:]][item] = entry
+        refreshHeadline(for: endpointID, fallback: entry)
+    }
+
+    /// Forgets items that are no longer watched, so a removed item's failure does not stay on
+    /// the endpoint for good.
+    func retain(endpointID: String, items live: Set<Int>) {
+        guard var entries = perItem[endpointID] else { return }
+        entries = entries.filter { live.contains($0.key) }
+        perItem[endpointID] = entries
+        if entries.isEmpty { health[endpointID] = nil } else { refreshHeadline(for: endpointID, fallback: nil) }
+    }
+
+    private func refreshHeadline(for endpointID: String, fallback: EndpointHealth?) {
+        let entries = Array(perItem[endpointID, default: [:]].values)
+        let failing = entries.filter { $0.outcome == .error }
+        guard var headline = failing.max(by: { $0.at < $1.at }) ?? entries.max(by: { $0.at < $1.at }) ?? fallback else { return }
+        headline.lastSuccessfulAt = entries.compactMap(\.dataUpdatedAt).max()
+        health[endpointID] = headline
     }
 
     func latest(for endpointID: String) -> EndpointHealth? { health[endpointID] }
 
-    func reset() { health.removeAll(keepingCapacity: true) }
+    func reset() {
+        health.removeAll(keepingCapacity: true)
+        perItem.removeAll(keepingCapacity: true)
+    }
 
     /// All tracked endpoints, ordered by the registry's display order.
     var all: [EndpointHealth] {

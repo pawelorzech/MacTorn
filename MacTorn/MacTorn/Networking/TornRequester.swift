@@ -54,6 +54,8 @@ enum TornFetch<Value> {
 /// A request that has been built and charged to the budget, waiting to be sent.
 struct TornPreparedRequest: Sendable {
     let endpointID: String
+    /// The item id of a per-item endpoint (`market.item`, `forum.thread`), or nil.
+    var parameter: Int? = nil
     let url: URL
     let identity: AccountIdentity
     /// The key the URL carries. Account-wide errors only say something about the account
@@ -154,7 +156,7 @@ final class TornRequester {
             url = extended
         }
         guard reserve(endpointID) else { return nil }
-        return TornPreparedRequest(endpointID: endpointID, url: url, identity: identity, key: key)
+        return TornPreparedRequest(endpointID: endpointID, parameter: parameter, url: url, identity: identity, key: key)
     }
 
     func fetch<Value>(_ endpointID: String, parameter: Int? = nil, query: [URLQueryItem] = [],
@@ -190,11 +192,11 @@ final class TornRequester {
         } catch {
             guard account.isCurrent(request.identity) else { return .superseded }
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
-                record(id, .cancelled, since: start, bytes: 0)
+                record(request, .cancelled, since: start, bytes: 0)
                 return .superseded
             }
             let mapped = (error as? URLError).map(TornAPIError.from(urlError:))
-            record(id, mapped?.classification == .offline ? .offline : .error, since: start, bytes: 0,
+            record(request, mapped?.classification == .offline ? .offline : .error, since: start, bytes: 0,
                    errorClass: mapped?.classification ?? .transport)
             return .failed(.transport(mapped))
         }
@@ -208,20 +210,20 @@ final class TornRequester {
         switch result {
         case .success(let value, let bytes):
             gate.noteSuccess(for: id)
-            record(id, .ok, since: start, bytes: bytes)
+            record(request, .ok, since: start, bytes: bytes)
             return .loaded(value)
         case .apiError(let error, let bytes) where error.classification == .notAvailable:
             gate.noteSuccess(for: id)
-            record(id, .ok, since: start, bytes: bytes)
+            record(request, .ok, since: start, bytes: bytes)
             return .nothingToServe(code: error.tornCode ?? 0)
         case .apiError(let error, let bytes):
             if error.isAccountWide, request.key == account.apiKey {
                 // Handled before recording: a permanent-key halt resets account state, and
                 // the failure that caused it must still be in the health readout afterwards.
                 onAccountError(error, id)
-                record(id, .error, since: start, bytes: bytes, errorClass: error.classification)
+                record(request, .error, since: start, bytes: bytes, errorClass: error.classification)
             } else {
-                record(id, .error, since: start, bytes: bytes, errorClass: error.classification)
+                record(request, .error, since: start, bytes: bytes, errorClass: error.classification)
                 gate.note(error, for: id)
                 if let pause = error.pauseDuration {
                     requesterLogger.warning(
@@ -231,12 +233,20 @@ final class TornRequester {
             }
             return .failed(.api(error))
         case .httpError(let status, let bytes):
-            record(id, .error, since: start, bytes: bytes, errorClass: .temporaryBackend)
+            record(request, .error, since: start, bytes: bytes, errorClass: .temporaryBackend)
             return .failed(.http(status))
         case .malformed(let bytes):
-            record(id, .error, since: start, bytes: bytes, errorClass: .malformedResponse)
+            record(request, .error, since: start, bytes: bytes, errorClass: .malformedResponse)
             return .failed(.malformed)
         }
+    }
+
+    /// Records against the request, so a per-item endpoint keeps one entry per item.
+    private func record(_ request: TornPreparedRequest, _ outcome: EndpointOutcome, since start: Date, bytes: Int,
+                        errorClass: TornErrorClass? = nil) {
+        health.record(endpointID: request.endpointID, item: request.parameter, outcome: outcome,
+                      latencyMs: Int(Date().timeIntervalSince(start) * 1000),
+                      responseBytes: bytes, errorClass: errorClass)
     }
 
     func record(_ endpointID: String, _ outcome: EndpointOutcome, since start: Date, bytes: Int,
