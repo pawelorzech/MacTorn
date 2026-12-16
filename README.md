@@ -300,6 +300,14 @@ Code signing is disabled for normal local builds and tests. `make release` delib
 uses strict ad-hoc signing; `make release-signed DEVELOPER_ID="…"` is available for a
 Developer ID workflow.
 
+### Crash reports in your own build
+
+Crash reporting uses Firebase Crashlytics and needs a `GoogleService-Info.plist` from a Firebase
+project. That file is not in this repository. Put it at `~/.config/mactorn/GoogleService-Info.plist`
+(or point `MACTORN_FIREBASE_PLIST` at it) and the build copies it into the app; without it the build
+still passes and no crash report is ever sent. Debug builds never report either way. `make verify-release`
+also checks that the app carries only the sandbox and outgoing-network entitlements.
+
 ### Architecture
 
 ```text
