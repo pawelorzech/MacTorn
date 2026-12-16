@@ -10,7 +10,6 @@
 		02A3FC3E6EE159E363A6148F /* LiveTimerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B06B534EF520C2F8C8298DC3 /* LiveTimerTests.swift */; };
 		06B327C288325DD558EBC0D7 /* TornConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B26B9A530C0C2FBE1A8BECF /* TornConstants.swift */; };
 		0B1525E92794A5931934A964 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 9D32C7372CF21C5A6D2443EC /* Sentry */; };
-		FB0000000000000000000002 /* FirebaseCrashlytics in Frameworks */ = {isa = PBXBuildFile; productRef = FB0000000000000000000003 /* FirebaseCrashlytics */; };
 		1BC7BCBF3367632E2AB8F6BE /* UndoController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B859D8B0B95B7196280CA2E1 /* UndoController.swift */; };
 		1C25264D9730B46222A98CC9 /* AppState+Notifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7EF41C5F1C79C16B30EC304 /* AppState+Notifications.swift */; };
 		204146F97184B5CA1A32E486 /* Travel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B617259087CA076C0EB4A2F /* Travel.swift */; };
@@ -72,8 +71,6 @@
 		AAA0006E /* ForeignStockStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006E /* ForeignStockStore.swift */; };
 		AAA0006F /* ForeignStockPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006F /* ForeignStockPanel.swift */; };
 		AAA00070 /* ForeignStockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10070 /* ForeignStockTests.swift */; };
-		AAA00071 /* CrashReporting.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10071 /* CrashReporting.swift */; };
-		AAA00072 /* CrashReportsPreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10072 /* CrashReportsPreferenceTests.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -266,8 +263,6 @@
 		AAA1006E /* ForeignStockStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockStore.swift"; sourceTree = "<group>"; };
 		AAA1006F /* ForeignStockPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockPanel.swift"; sourceTree = "<group>"; };
 		AAA10070 /* ForeignStockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockTests.swift"; sourceTree = "<group>"; };
-		AAA10071 /* CrashReporting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CrashReporting.swift"; sourceTree = "<group>"; };
-		AAA10072 /* CrashReportsPreferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CrashReportsPreferenceTests.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -385,7 +380,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				0B1525E92794A5931934A964 /* Sentry in Frameworks */,
-				FB0000000000000000000002 /* FirebaseCrashlytics in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -557,7 +551,6 @@
 		AAA30007 /* Utilities */ = {
 			isa = PBXGroup;
 			children = (
-				AAA10071 /* CrashReporting.swift */,
 				AAA10009 /* NotificationManager.swift */,
 				AAA10027 /* BrowserManager.swift */,
 				AAA10011 /* LaunchAtLoginManager.swift */,
@@ -648,7 +641,6 @@
 		BBB30003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
-				AAA10072 /* CrashReportsPreferenceTests.swift */,
 				AAA10060 /* HostileNumericTests.swift */,
 				AAA1005A /* HostileResponseTests.swift */,
 				AAA10056 /* UserV2AdditionsTests.swift */,
@@ -763,8 +755,6 @@
 				AAA20001 /* Frameworks */,
 				AAA50001 /* Resources */,
 				381DFE04EF112FD74EA500BD /* Embed Widget Extension */,
-				FB0000000000000000000004 /* Copy Firebase config */,
-				FB0000000000000000000005 /* Upload Crashlytics dSYMs */,
 			);
 			buildRules = (
 			);
@@ -774,7 +764,6 @@
 			name = MacTorn;
 			packageProductDependencies = (
 				9D32C7372CF21C5A6D2443EC /* Sentry */,
-				FB0000000000000000000003 /* FirebaseCrashlytics */,
 			);
 			productName = MacTorn;
 			productReference = AAA10000 /* MacTorn.app */;
@@ -850,7 +839,6 @@
 			mainGroup = AAA30000;
 			packageReferences = (
 				D6BD24E861DA2E39CE8AD5DC /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
-				FB0000000000000000000001 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 			);
 			productRefGroup = AAA30002 /* Products */;
 			projectDirPath = "";
@@ -896,53 +884,11 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
-/* Begin PBXShellScriptBuildPhase section */
-		FB0000000000000000000004 /* Copy Firebase config */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Copy Firebase config";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/bash;
-			shellScript = "bash \"${SRCROOT}/../scripts/xcode-firebase-config.sh\"\n";
-		};
-		FB0000000000000000000005 /* Upload Crashlytics dSYMs */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Upload Crashlytics dSYMs";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/bash;
-			shellScript = "bash \"${SRCROOT}/../scripts/xcode-crashlytics-dsym.sh\"\n";
-		};
-/* End PBXShellScriptBuildPhase section */
-
 /* Begin PBXSourcesBuildPhase section */
 		AAA50000 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AAA00071 /* CrashReporting.swift in Sources */,
 				AAA0006F /* ForeignStockPanel.swift in Sources */,
 				AAA0006E /* ForeignStockStore.swift in Sources */,
 				AAA0006D /* ForeignStockService.swift in Sources */,
@@ -1047,7 +993,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AAA00072 /* CrashReportsPreferenceTests.swift in Sources */,
 				AAA00070 /* ForeignStockTests.swift in Sources */,
 				AAA00065 /* CompanionStoreTests.swift in Sources */,
 				AAA00060 /* HostileNumericTests.swift in Sources */,
@@ -1316,7 +1261,6 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "MacTorn/MacTorn$(MACTORN_ENTITLEMENTS_SUFFIX).entitlements";
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -1344,7 +1288,6 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "MacTorn/MacTorn$(MACTORN_ENTITLEMENTS_SUFFIX).entitlements";
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -1495,14 +1438,6 @@
 				minimumVersion = 9.31.0;
 			};
 		};
-		FB0000000000000000000001 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 12.0.0;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1510,11 +1445,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = D6BD24E861DA2E39CE8AD5DC /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
 			productName = Sentry;
-		};
-		FB0000000000000000000003 /* FirebaseCrashlytics */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = FB0000000000000000000001 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
-			productName = FirebaseCrashlytics;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

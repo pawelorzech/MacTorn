@@ -99,6 +99,3 @@ ExportOptions.plist
 
 # Riptide artifacts (cloud-synced)
 .humanlayer/tasks/
-
-# Firebase config stays out of the public repo; the build copies it from ~/.config/mactorn/
-GoogleService-Info.plist

@@ -24,7 +24,6 @@ struct MacTornApp: App {
             return
         }
         #endif
-        CrashReporting.startIfPossible()
         SentryManager.startIfEnabled()
         let state = AppState(
             accountSession: AccountSessionStore(defaults: .standard, credentialStore: KeychainAPIKeyStore()),

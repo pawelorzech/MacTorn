@@ -66,7 +66,6 @@ struct SettingsView: View {
     @AppStorage(StoredPreference.boosterCooldownTarget) private var boosterCooldownTarget: BoosterCooldownTarget = .boosters
     @AppStorage(StoredPreference.privateIsland) private var privateIsland: Bool = false
     @AppStorage(SentryManager.enabledKey) private var sentryEnabled: Bool = false
-    @AppStorage(CrashReportsPreference.key) private var crashReportsEnabled: Bool = true
     @StateObject private var launchAtLogin = LaunchAtLoginManager()
     @State private var inputKey: String = ""
     @State private var showCredits = false
@@ -618,24 +617,13 @@ struct SettingsView: View {
         }
     }
 
-    private var crashReportsCopy: CrashReportsCopy { .forLanguages() }
-
     private var privacySection: some View {
         VStack(alignment: .leading, spacing: 0) {
             apiUsageDisclosure
 
             SwitchRow(
-                title: crashReportsCopy.title,
-                detail: crashReportsCopy.detail,
-                isOn: $crashReportsEnabled
-            )
-            .onChange(of: crashReportsEnabled) { _, enabled in
-                CrashReporting.apply(enabled: enabled)
-            }
-
-            SwitchRow(
-                title: "Also send reports to Sentry",
-                detail: "Opt-in and off by default. Anonymous crash and error reports; API keys and player data are never sent.",
+                title: "Send crash reports",
+                detail: "Anonymous crash and error reports help fix bugs. API keys and player data are never sent.",
                 isOn: $sentryEnabled
             )
             .onChange(of: sentryEnabled) { _, _ in
@@ -970,7 +958,7 @@ struct SettingsView: View {
                     )
                     disclosureLine(
                         "exclamationmark.shield",
-                        "Crash reports go to Firebase Crashlytics and are **on by default**; switch them off in Settings. They hold crash details, Mac model and app version, never your Torn key or data. Sentry is opt-in."
+                        "Crash reporting is **opt-in** and off by default; no Torn data is sent."
                     )
                     disclosureLine(
                         "globe",

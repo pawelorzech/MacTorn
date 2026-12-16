@@ -34,7 +34,7 @@ forum updates without keeping the game open.
 - **Read-only by design:** MacTorn displays Torn data and opens Torn pages; it never
   performs game actions through the API.
 - **Local-first security:** the API key lives in macOS Keychain, the app is sandboxed,
-  logs and diagnostics are redacted, and crash reports can be switched off in Settings.
+  logs and diagnostics are redacted, and crash reporting is opt-in.
 
 ## Features
 
@@ -147,12 +147,7 @@ or corrupted artifact; it does not replace Apple notarization.
 - The App Sandbox grants only outbound network access, and Hardened Runtime is enabled.
 - Request URLs, logs, notifications, and copied diagnostics are sanitized to avoid
   exposing keys or Torn PII.
-- **Crash reports** (Firebase Crashlytics, Google) are **on by default** and can be switched off in
-  Settings › "Send crash reports". They exist only to catch bugs: a report holds the crash
-  details (stack trace), Mac model, macOS and app version, and a Crashlytics installation
-  identifier. It never holds your Torn API key, player data or anything you type. Last
-  updated 2026-12-16.
-- Sentry crash reporting is a separate opt-in and **off by default**. If enabled, performance tracing,
+- Sentry crash reporting is **off by default**. If enabled, performance tracing,
   session replay, default PII, network breadcrumbs, and failed-request capture remain
   disabled; URLs are redacted before an event can be sent.
 - Update checks contact GitHub Releases, but do not include Torn account data.
@@ -300,14 +295,6 @@ Code signing is disabled for normal local builds and tests. `make release` delib
 uses strict ad-hoc signing; `make release-signed DEVELOPER_ID="…"` is available for a
 Developer ID workflow.
 
-### Crash reports in your own build
-
-Crash reporting uses Firebase Crashlytics and needs a `GoogleService-Info.plist` from a Firebase
-project. That file is not in this repository. Put it at `~/.config/mactorn/GoogleService-Info.plist`
-(or point `MACTORN_FIREBASE_PLIST` at it) and the build copies it into the app; without it the build
-still passes and no crash report is ever sent. Debug builds never report either way. `make verify-release`
-also checks that the app carries only the sandbox and outgoing-network entitlements.
-
 ### Architecture
 
 ```text
@@ -330,9 +317,8 @@ fake networking, and controllable connectivity, so CI never reads a developer's 
 Torn account.
 
 CI runs unit tests and coverage, fixture UI tests, static analysis, and a verified
-universal ad-hoc Release build. Swift Package Manager resolves Sentry Cocoa and
-the Firebase Crashlytics SDK (Crashlytics only, no Analytics) as third-party runtime
-dependencies.
+universal ad-hoc Release build. Swift Package Manager currently resolves Sentry Cocoa as
+the only third-party runtime dependency.
 
 ## Documentation and support
 

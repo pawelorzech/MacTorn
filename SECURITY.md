@@ -56,10 +56,8 @@ These properties are verified by the test suite and CI, and are covered in detai
 - **Untrusted-input handling.** Watchlist input is validated/clamped; server-supplied
   strings are sanitised (control chars stripped, length capped) before they appear in
   notifications; API error envelopes (v1 and v2) are surfaced, not swallowed.
-- **Crash reporting you can switch off.** Firebase Crashlytics is **on by default** and is
-  switched off in Settings › "Send crash reports"; a report holds crash details, Mac model
-  and app versions, never the API key or player data. Sentry is a separate, opt-in
-  mechanism and **off by default**.
+- **Opt-in crash reporting.** Sentry is **off by default** and only enabled if you
+  explicitly opt in. It is a separate, optional mechanism from anything above.
 
 ## Scope
 
@@ -69,6 +67,6 @@ Out of scope: the Torn API itself and Torn's own infrastructure (report those to
 and social-engineering or physical-access attacks. The audit assumes the
 verified-absent attack surface listed in `SECURITY_AUDIT.md` §A (no WebView, XPC,
 IPC, AppleScript, file-open handlers, or third-party runtime dependencies beyond
-Sentry and Firebase Crashlytics). The one URL scheme, `mactorn://`, only switches between two tabs and reads
+Sentry). The one URL scheme, `mactorn://`, only switches between two tabs and reads
 no parameters (re-checked 2026-09-26). Adding any of the absent surfaces, or any
 parameter to the URL scheme, requires a re-audit.
