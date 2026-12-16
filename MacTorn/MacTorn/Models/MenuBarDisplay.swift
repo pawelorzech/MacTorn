@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the menu bar label should render at any given moment.
-/// Priority: traveling > hospital > jail > soonest cooldown > fallback icon.
+/// Priority: traveling > hospital > jail > soonest cooldown > next event (opt-in) > fallback icon.
 ///
 /// The cases carry meaning (destination name, cooldown kind), not presentation; the flag/emoji
 /// glyphs are derived at render time so VoiceOver can speak the name instead of the glyphs.
@@ -11,6 +11,8 @@ enum MenuBarDisplay: Equatable {
     case hospitalAtHome(seconds: Int)
     case jail(seconds: Int)
     case cooldown(kind: CooldownKind, seconds: Int)
+    /// The soonest Next Action event, shown only when nothing above is active and the user turned it on.
+    case nextEvent(category: NextActionCategory, seconds: Int)
     case fallbackIcon
 
     /// Spoken description for the menu-bar label — the app's only always-visible surface.
@@ -28,6 +30,8 @@ enum MenuBarDisplay: Equatable {
             return "In jail, \(Self.spokenDuration(seconds)) remaining"
         case .cooldown(let kind, let seconds):
             return "\(kind.displayName) cooldown, \(Self.spokenDuration(seconds)) remaining"
+        case .nextEvent(let category, let seconds):
+            return "\(category.label) in \(Self.spokenDuration(seconds))"
         case .fallbackIcon:
             return "MacTorn — no active timer"
         }

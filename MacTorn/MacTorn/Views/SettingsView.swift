@@ -65,6 +65,8 @@ struct SettingsView: View {
     @AppStorage(StoredPreference.preferredBrowser) private var preferredBrowser: String = PreferredBrowser.system.rawValue
     @AppStorage(StoredPreference.boosterCooldownTarget) private var boosterCooldownTarget: BoosterCooldownTarget = .boosters
     @AppStorage(StoredPreference.privateIsland) private var privateIsland: Bool = false
+    @AppStorage(StoredPreference.menuBarNextEvent) private var menuBarNextEvent: Bool = false
+    @AppStorage(StoredPreference.menuBarStyle) private var menuBarStyle: MenuBarStyle = .compact
     @AppStorage(SentryManager.enabledKey) private var sentryEnabled: Bool = false
     @StateObject private var launchAtLogin = LaunchAtLoginManager()
     @State private var inputKey: String = ""
@@ -678,6 +680,26 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(maxWidth: .infinity)
+            }
+
+            SwitchRow(
+                title: "Next event in the menu bar",
+                detail: "When no travel, hospital, jail or cooldown timer is running, the menu bar shows the soonest Next up event. Off by default.",
+                isOn: $menuBarNextEvent
+            )
+            .onChange(of: menuBarNextEvent) { _, _ in appState.manageLiveTimer() }
+
+            if menuBarNextEvent {
+                SettingChoiceRow(title: "Menu bar detail") {
+                    Picker("Menu bar detail", selection: $menuBarStyle) {
+                        ForEach(MenuBarStyle.allCases, id: \.self) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                }
             }
 
             SwitchRow(

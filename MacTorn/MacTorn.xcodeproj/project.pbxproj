@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1B2C3D4E5F60718293A4B5C /* MenuBarNextEventTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* MenuBarNextEventTests.swift */; };
 		02A3FC3E6EE159E363A6148F /* LiveTimerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B06B534EF520C2F8C8298DC3 /* LiveTimerTests.swift */; };
 		06B327C288325DD558EBC0D7 /* TornConstants.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B26B9A530C0C2FBE1A8BECF /* TornConstants.swift */; };
 		0B1525E92794A5931934A964 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 9D32C7372CF21C5A6D2443EC /* Sentry */; };
@@ -301,6 +302,7 @@
 		AAA10064 /* CompanionViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionViews.swift; sourceTree = "<group>"; };
 		AAA10065 /* CompanionStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionStoreTests.swift; sourceTree = "<group>"; };
 		ADD85E9523C992FBE1C69B85 /* WidgetSnapshotTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotTests.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5D /* MenuBarNextEventTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MenuBarNextEventTests.swift; sourceTree = "<group>"; };
 		B06B534EF520C2F8C8298DC3 /* LiveTimerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LiveTimerTests.swift; sourceTree = "<group>"; };
 		B3E426F61328CF1462BC13E8 /* Navigation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
 		B78831F93E0CC7049C5D1B2C /* PlayerState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlayerState.swift; sourceTree = "<group>"; };
@@ -698,6 +700,7 @@
 				BBB10038 /* ServerClockOffsetTests.swift */,
 				ADD85E9523C992FBE1C69B85 /* WidgetSnapshotTests.swift */,
 				B06B534EF520C2F8C8298DC3 /* LiveTimerTests.swift */,
+				A1B2C3D4E5F60718293A4B5D /* MenuBarNextEventTests.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -1045,6 +1048,7 @@
 				F2AE96DBDC7C03A0EE0BE4E1 /* WidgetSnapshotTests.swift in Sources */,
 				6566E646EBD1593CB893930B /* RetryBackoffTests.swift in Sources */,
 				02A3FC3E6EE159E363A6148F /* LiveTimerTests.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* MenuBarNextEventTests.swift in Sources */,
 				E1A4C8B29F3D47E6A51B2C3D /* TornLinkTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

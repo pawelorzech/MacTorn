@@ -22,7 +22,14 @@ extension AppState {
             return status.timeRemaining(at: serverNow) > 0
         }
         if let ends = player.cooldownEnds, ends.soonestActive(at: serverNow) != nil { return true }
-        return false
+        return upcomingMenuBarEvent() != nil
+    }
+
+    /// The event the menu bar may show when nothing else is counting down: opt-in, default off.
+    /// Ready-now states (refills, eta 0) are not countdowns, so they never reach the bar.
+    private func upcomingMenuBarEvent() -> NextEvent? {
+        guard defaults.bool(forKey: StoredPreference.menuBarNextEvent) else { return nil }
+        return nextEvents().first { $0.eta > 0 }
     }
 
     func tick() {
@@ -75,6 +82,10 @@ extension AppState {
         if let ends = player.cooldownEnds,
            let soonest = ends.soonestActive(at: now) {
             return .cooldown(kind: soonest.kind, seconds: soonest.seconds)
+        }
+
+        if let event = upcomingMenuBarEvent() {
+            return .nextEvent(category: event.category, seconds: event.eta)
         }
 
         return .fallbackIcon

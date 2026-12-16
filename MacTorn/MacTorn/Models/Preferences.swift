@@ -10,6 +10,16 @@ enum StoredPreference {
     static let privateIsland = "privateIsland"
     static let liveForeignStocksEnabled = "liveForeignStocksEnabled"
     static let travelItemCapacity = "travelItemCapacity"
+    static let menuBarNextEvent = "menuBarNextEvent"
+    static let menuBarStyle = "menuBarStyle"
+}
+
+/// How much the menu-bar label says when it shows the next Next Action event.
+enum MenuBarStyle: String, CaseIterable {
+    case compact
+    case verbose
+
+    var title: String { self == .compact ? "Compact" : "Verbose" }
 }
 
 enum AppearanceMode: String, CaseIterable {

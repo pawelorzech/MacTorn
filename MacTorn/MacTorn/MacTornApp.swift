@@ -135,6 +135,7 @@ struct MenuBarLabel: View {
     // types, but @Bindable keeps the call-site identical to before.
     @Bindable var appState: AppState
     @AppStorage(StoredPreference.privateIsland) private var hasPrivateIsland = false
+    @AppStorage(StoredPreference.menuBarStyle) private var menuBarStyle = MenuBarStyle.compact.rawValue
 
     #if DEBUG
     @Environment(\.openWindow) private var openWindow
@@ -153,6 +154,13 @@ struct MenuBarLabel: View {
                 Text("🚓\(Self.formatShortTime(seconds))")
             case .cooldown(let kind, let seconds):
                 Text("\(kind.emoji)\(Self.formatShortTime(seconds))")
+            case .nextEvent(let category, let seconds):
+                HStack(spacing: 4) {
+                    Image(systemName: category.systemImage)
+                    Text(menuBarStyle == MenuBarStyle.verbose.rawValue
+                         ? "\(category.label) \(Self.formatShortTime(seconds))"
+                         : Self.formatShortTime(seconds))
+                }
             case .fallbackIcon:
                 Image(systemName: idleState.icon)
             }
