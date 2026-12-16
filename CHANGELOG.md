@@ -7,11 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- **Crash reports.** MacTorn now sends crash reports through Firebase Crashlytics so bugs get fixed
-  faster. They are on by default and switch off in Settings › Send crash reports. A report holds the
-  crash details, Mac model and app version, never your Torn API key or player data.
-
 ### Fixed
 - Watchlist items nobody is selling are no longer asked about on every refresh tick.
 - Diagnostics now shows a failing watchlist item or forum thread instead of letting the next one
