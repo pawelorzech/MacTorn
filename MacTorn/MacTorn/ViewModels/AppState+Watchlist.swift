@@ -79,7 +79,7 @@ extension AppState {
                 batch.alerts.append(alert)
             }
         case .loaded(nil):
-            watchlist.setError("No listings", for: itemID)
+            watchlist.setError("No listings", for: itemID, checkedAt: time.now)
         case .failed(let failure):
             watchlist.setError(failure.userMessage, for: itemID)
         case .skipped(let denial?):

@@ -176,9 +176,12 @@ final class MarketWatchService {
         return delay
     }
 
-    func setError(_ error: String, for itemID: Int) {
+    /// `checkedAt` stamps a read that succeeded but found nothing, so the item waits out
+    /// `WatchlistItem.minimumRecheckInterval` instead of being asked again on every tick.
+    func setError(_ error: String, for itemID: Int, checkedAt: Date? = nil) {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[index].error = error
+        if let checkedAt { items[index].lastFetchedAt = checkedAt }
     }
 
     /// The lowest item-market listings, or `.some(nil)` when nobody is selling. `nil` is a

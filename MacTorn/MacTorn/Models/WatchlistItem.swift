@@ -112,8 +112,14 @@ struct WatchlistItem: Codable, Identifiable {
     /// A read dated in the future, or a wait longer than one cache window, cannot come
     /// from Torn; it means the Mac's clock moved, and the item is due rather than frozen.
     func isRefreshDue(at now: Date) -> Bool {
-        guard let dataTimestamp, let cacheDelay else { return true }
         if let lastFetchedAt, lastFetchedAt > now { return true }
+        guard let dataTimestamp, let cacheDelay else {
+            // Never saw a snapshot but did read the item: nobody is selling it. Torn sends no
+            // cache stamp for that, so ask at the alert cadence rather than on every tick. A
+            // snapshot without a cache delay (the old response shape) stays always due.
+            guard self.dataTimestamp == nil, self.cacheDelay == nil, let lastFetchedAt else { return true }
+            return now >= lastFetchedAt.addingTimeInterval(Self.minimumRecheckInterval)
+        }
         var earliest = dataTimestamp.addingTimeInterval(cacheDelay)
         if let refreshNotBefore { earliest = max(earliest, refreshNotBefore) }
         if let lastFetchedAt, error == nil {

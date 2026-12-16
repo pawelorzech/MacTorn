@@ -106,6 +106,22 @@ final class WatchlistItemTests: XCTestCase {
         XCTAssertFalse(item.isLoading)
     }
 
+    func testItemNobodyIsSellingIsNotAskedAgainOnEveryTick() {
+        let checked = Date(timeIntervalSince1970: 1_000_000)
+        let item = WatchlistItem(id: 1, name: "Rare", lowestPrice: 0, lowestPriceQuantity: 0, secondLowestPrice: 0,
+                                 lastUpdated: nil, error: "No listings", lastFetchedAt: checked)
+
+        XCTAssertFalse(item.isRefreshDue(at: checked.addingTimeInterval(30)))
+        XCTAssertFalse(item.isRefreshDue(at: checked.addingTimeInterval(WatchlistItem.minimumRecheckInterval - 1)))
+        XCTAssertTrue(item.isRefreshDue(at: checked.addingTimeInterval(WatchlistItem.minimumRecheckInterval)))
+    }
+
+    func testNeverReadItemIsDue() {
+        let item = WatchlistItem(id: 1, name: "New", lowestPrice: 0, lowestPriceQuantity: 0, secondLowestPrice: 0,
+                                 lastUpdated: nil, error: nil)
+        XCTAssertTrue(item.isRefreshDue(at: Date()))
+    }
+
     // MARK: - Decoding Tests
 
     func testDecoding_fullItem() throws {

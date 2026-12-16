@@ -256,6 +256,8 @@ final class AppStateWatchlistTests: XCTestCase {
 
         let item = appState.watchlist.items.first
         XCTAssertEqual(item?.error, "No listings")
+        XCTAssertNotNil(item?.lastFetchedAt, "an empty read is still a read; it must not be re-asked every tick")
+        XCTAssertFalse(try XCTUnwrap(item).isRefreshDue(at: Date()))
     }
 
     func testPriceFetch_networkError() async throws {
