@@ -214,35 +214,56 @@ struct ForeignStockProfitRow: Identifiable, Equatable, Sendable {
     }
 }
 
+struct ClassifiedForeignStockEntry: Equatable, Sendable {
+    let entry: ForeignStockEntry
+    let itemType: ForeignStockItemType
+}
+
+struct ForeignStockFilterQuery: Equatable, Sendable {
+    var capacity: Int = ForeignStockLimits.defaultCapacity
+    var flightMethod: TornDestination.FlightMethod = .standard
+    var country: TornDestination?
+    var search: String = ""
+    var itemType: ForeignStockItemType = .all
+    var inStockOnly: Bool = false
+    var sort: ForeignStockSort = .profitPerHour
+}
+
 enum ForeignStockCatalog {
-    static func rows(
+    /// Pre-classifies all entries in a snapshot against the current catalog type map so
+    /// filtering and sorting can reuse item types without re-running string classification.
+    static func classifyEntries(
         from snapshot: ForeignStockSnapshot,
+        catalogTypes: [Int: String]
+    ) -> [ClassifiedForeignStockEntry] {
+        snapshot.entries.map { entry in
+            ClassifiedForeignStockEntry(
+                entry: entry,
+                itemType: ForeignStockItemType.classify(
+                    catalogType: catalogTypes[entry.itemId],
+                    itemName: entry.name
+                )
+            )
+        }
+    }
+
+    static func rows(
+        from classifiedEntries: [ClassifiedForeignStockEntry],
         catalogPrices: [Int: Int],
         watchlistPrices: [Int: Int],
-        catalogTypes: [Int: String],
-        capacity: Int,
-        flightMethod: TornDestination.FlightMethod,
-        country: TornDestination? = nil,
-        search: String = "",
-        itemType: ForeignStockItemType = .all,
-        inStockOnly: Bool = false,
-        sort: ForeignStockSort = .profitPerHour
+        query: ForeignStockFilterQuery
     ) -> [ForeignStockProfitRow] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSearch = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let built: [ForeignStockProfitRow] = snapshot.entries.compactMap { entry in
-            if let country, entry.country != country { return nil }
-            if inStockOnly && entry.quantity <= 0 { return nil }
+        let built: [ForeignStockProfitRow] = classifiedEntries.compactMap { classified in
+            let entry = classified.entry
+            if let country = query.country, entry.country != country { return nil }
+            if query.inStockOnly && entry.quantity <= 0 { return nil }
+            if query.itemType != .all && classified.itemType != query.itemType { return nil }
 
-            let classified = ForeignStockItemType.classify(
-                catalogType: catalogTypes[entry.itemId],
-                itemName: entry.name
-            )
-            if itemType != .all && classified != itemType { return nil }
-
-            if !query.isEmpty {
-                let matchesName = entry.name.localizedCaseInsensitiveContains(query)
-                let matchesCountry = entry.country.rawValue.localizedCaseInsensitiveContains(query)
+            if !trimmedSearch.isEmpty {
+                let matchesName = entry.name.localizedCaseInsensitiveContains(trimmedSearch)
+                let matchesCountry = entry.country.rawValue.localizedCaseInsensitiveContains(trimmedSearch)
                 guard matchesName || matchesCountry else { return nil }
             }
 
@@ -261,16 +282,16 @@ enum ForeignStockCatalog {
 
             return ForeignStockProfitRow(
                 entry: entry,
-                itemType: classified,
+                itemType: classified.itemType,
                 marketPrice: marketPrice,
                 marketPriceSource: source,
-                capacity: capacity,
-                flightMethod: flightMethod
+                capacity: query.capacity,
+                flightMethod: query.flightMethod
             )
         }
 
         return built.sorted { lhs, rhs in
-            switch sort {
+            switch query.sort {
             case .profitPerHour:
                 if lhs.profitPerHour != rhs.profitPerHour {
                     return compareOptionalDescending(lhs.profitPerHour, rhs.profitPerHour)
@@ -292,6 +313,37 @@ enum ForeignStockCatalog {
             if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
             return lhs.entry.country.rawValue < rhs.entry.country.rawValue
         }
+    }
+
+    static func rows(
+        from snapshot: ForeignStockSnapshot,
+        catalogPrices: [Int: Int],
+        watchlistPrices: [Int: Int],
+        catalogTypes: [Int: String],
+        capacity: Int,
+        flightMethod: TornDestination.FlightMethod,
+        country: TornDestination? = nil,
+        search: String = "",
+        itemType: ForeignStockItemType = .all,
+        inStockOnly: Bool = false,
+        sort: ForeignStockSort = .profitPerHour
+    ) -> [ForeignStockProfitRow] {
+        let classified = classifyEntries(from: snapshot, catalogTypes: catalogTypes)
+        let query = ForeignStockFilterQuery(
+            capacity: capacity,
+            flightMethod: flightMethod,
+            country: country,
+            search: search,
+            itemType: itemType,
+            inStockOnly: inStockOnly,
+            sort: sort
+        )
+        return rows(
+            from: classified,
+            catalogPrices: catalogPrices,
+            watchlistPrices: watchlistPrices,
+            query: query
+        )
     }
 
     private static func compareOptionalDescending(_ lhs: Int?, _ rhs: Int?) -> Bool {

@@ -132,16 +132,35 @@ final class CompanionStore {
     var shops: [ShopItem] = [] {
         didSet {
             var unique = Set<String>()
+            var prices: [Int: Int] = [:]
+            var types: [Int: String] = [:]
+            prices.reserveCapacity(shops.count)
+            types.reserveCapacity(shops.count)
             for item in shops {
                 for shop in item.value.shops {
                     unique.insert(shop.country)
                 }
+                if item.value.marketPrice > 0 {
+                    prices[item.id] = item.value.marketPrice
+                }
+                if let type = item.type, !type.isEmpty {
+                    types[item.id] = type
+                }
             }
             shopCountries = unique.sorted()
+            let updatedLookups = ItemCatalogLookups(prices: prices, types: types)
+            if updatedLookups != shopLookups {
+                shopLookups = updatedLookups
+                shopLookupsVersion &+= 1
+            }
         }
     }
     /// Sorted unique countries present in `shops`, cached to avoid scanning all items per keystroke.
     private(set) var shopCountries: [String] = []
+    /// Cached market prices and item types extracted from `shops`, rebuilt only when `shops` changes.
+    private(set) var shopLookups: ItemCatalogLookups = .empty
+    /// Monotonic version bumped whenever `shopLookups` changes.
+    private(set) var shopLookupsVersion: UInt = 0
     var tradeDetails: [Int: [TradeDetailItem]] = [:]
     var warfare: [WarfareCategory: [WarfareEntry]] = [:]
     var nextWarPage: [WarfareCategory: Int] = [:]
