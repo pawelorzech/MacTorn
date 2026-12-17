@@ -119,9 +119,8 @@ final class UserSnapshotService: UserSnapshotServicing, @unchecked Sendable {
     }
 
     static func decodeActivity(_ data: Data, _ json: [String: Any]) -> UserActivityPayload? {
-        // `TornResponse.recentEvents` collapses a *missing* key to `[]`. The payload keeps absent apart from
-        // empty, the way `parseAttacks(_:)` does, so a 200 body that omits `events` leaves the user's event
-        // list alone instead of emptying it.
+        // Keep a *missing* `events` key distinct from an empty one, the way `parseAttacks(_:)` does,
+        // so a 200 body that omits `events` leaves the user's event list alone instead of emptying it.
         let events: [TornEvent]?
         if isPresent(json["events"]) {
             struct EventsEnvelope: Decodable {

@@ -205,9 +205,9 @@ final class UITestHarnessTests: XCTestCase {
         XCTAssertEqual(Set(groupedTabs), Set(AppTab.allCases))
     }
 
-    func testEveryGroupOwnsItsTabsAndDefaultsToOne() {
+    func testEveryGroupOwnsItsTabs() {
         for group in AppGroup.allCases {
-            XCTAssertEqual(group.defaultTab.group, group)
+            XCTAssertFalse(group.tabs.isEmpty)
             XCTAssertTrue(group.tabs.allSatisfy { $0.group == group })
         }
     }

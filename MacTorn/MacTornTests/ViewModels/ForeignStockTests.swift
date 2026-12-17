@@ -455,3 +455,12 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertEqual(byUpdated.last?.entry.country, .southAfrica)
     }
 }
+
+private extension ForeignStockProvider {
+    var hostLabel: String {
+        switch self {
+        case .yata: return "yata.yt"
+        case .prometheus: return "prombot.co.uk"
+        }
+    }
+}

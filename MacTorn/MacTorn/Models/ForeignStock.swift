@@ -47,13 +47,6 @@ enum ForeignStockProvider: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var hostLabel: String {
-        switch self {
-        case .yata: return "yata.yt"
-        case .prometheus: return "prombot.co.uk"
-        }
-    }
-
     var url: URL {
         switch self {
         case .yata: return URL(string: "https://yata.yt/api/v1/travel/export/")!

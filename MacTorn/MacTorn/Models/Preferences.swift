@@ -34,7 +34,6 @@ enum BoosterCooldownTarget: String, CaseIterable {
     case alcohol
 
     var title: String { rawValue.capitalized }
-    var actionLabel: String { self == .alcohol ? "Use Alcohol →" : "Use Booster →" }
     var itemsURL: URL { TornLink.page("item.php#\(rawValue)-items") }
 }
 
