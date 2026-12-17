@@ -177,6 +177,32 @@ final class TornRequester {
         }
     }
 
+    func fetchDecodable<Value: Decodable>(
+        _ endpointID: String,
+        as type: Value.Type = Value.self,
+        parameter: Int? = nil,
+        query: [URLQueryItem] = [],
+        key: String? = nil,
+        makeDecoder: @escaping @Sendable () -> JSONDecoder = { JSONDecoder() }
+    ) async -> TornFetch<Value> {
+        guard !Task.isCancelled else { return .superseded }
+        guard let request = prepare(endpointID, parameter: parameter, query: query, key: key) else {
+            return .skipped(denial(endpointID))
+        }
+        return await sendDecodable(request, as: type, makeDecoder: makeDecoder)
+    }
+
+    func sendDecodable<Value: Decodable>(
+        _ request: TornPreparedRequest,
+        as type: Value.Type = Value.self,
+        makeDecoder: @escaping @Sendable () -> JSONDecoder = { JSONDecoder() }
+    ) async -> TornFetch<Value> {
+        let session = self.session
+        return await send(request) { url in
+            try await TornAPIClient.loadDecodable(type, from: url, session: session, makeDecoder: makeDecoder)
+        }
+    }
+
     /// `transport` turns the URL into a classified response; the user snapshot uses its own
     /// so it can stamp receipt before decoding off the main actor.
     func send<Value>(_ request: TornPreparedRequest,

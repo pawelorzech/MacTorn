@@ -142,4 +142,58 @@ final class TornAPIErrorTests: XCTestCase {
     func testNonEnvelopeReturnsNil() {
         XCTAssertNil(tornAPIError(in: ["player_id": 123, "name": "Someone", "money": 5000]))
     }
+
+    // MARK: - Single-pass Decodable envelope classification
+
+    private struct AllOptionalPayload: Decodable, Equatable {
+        let name: String?
+        let count: Int?
+    }
+
+    func testDecodableEnvelopeClassifiesV1AndV2ErrorsEvenForAllOptionalModels() throws {
+        let v1Data = Data(#"{"error":{"code":16,"error":"Access level too low"}}"#.utf8)
+        let v1Envelope = try JSONDecoder().decode(TornDecodableEnvelope<AllOptionalPayload>.self, from: v1Data)
+        guard case .apiError(let v1Error) = v1Envelope else {
+            return XCTFail("Expected v1 nested error envelope to classify as .apiError, got \(v1Envelope)")
+        }
+        XCTAssertEqual(v1Error.classification, .insufficientPermissions)
+        XCTAssertEqual(v1Error.tornCode, 16)
+
+        let v2Data = Data(#"{"code":2,"error":"Incorrect key"}"#.utf8)
+        let v2Envelope = try JSONDecoder().decode(TornDecodableEnvelope<AllOptionalPayload>.self, from: v2Data)
+        guard case .apiError(let v2Error) = v2Envelope else {
+            return XCTFail("Expected v2 top-level error envelope to classify as .apiError, got \(v2Envelope)")
+        }
+        XCTAssertEqual(v2Error.classification, .permanentKey)
+        XCTAssertEqual(v2Error.tornCode, 2)
+    }
+
+    func testDecodableEnvelopeDecodesPayloadWhenNoErrorIsPresent() throws {
+        let data = Data(#"{"name":"TestPlayer","count":7}"#.utf8)
+        let envelope = try JSONDecoder().decode(TornDecodableEnvelope<AllOptionalPayload>.self, from: data)
+        guard case .value(let payload) = envelope else {
+            return XCTFail("Expected payload value, got \(envelope)")
+        }
+        XCTAssertEqual(payload, AllOptionalPayload(name: "TestPlayer", count: 7))
+    }
+
+    func testLoadDecodableClassifiesHTTP200V1AndV2EnvelopesForAllOptionalModel() async throws {
+        let url = URL(string: "https://api.torn.com/v2/user")!
+        let cases: [(body: String, expected: TornErrorClass, code: Int)] = [
+            (#"{"error":{"code":2,"error":"Incorrect key"}}"#, .permanentKey, 2),
+            (#"{"code":5,"error":"Too many requests"}"#, .rateLimit, 5),
+            (#"{"code":14,"error":"Daily read limit reached"}"#, .dailyRowLimit, 14),
+            (#"{"error":{"code":33,"error":"No competition"}}"#, .notAvailable, 33),
+        ]
+        for testCase in cases {
+            let mock = MockNetworkSession(mockData: Data(testCase.body.utf8))
+            let result = try await TornAPIClient.loadDecodable(AllOptionalPayload.self, from: url, session: mock)
+            guard case .apiError(let error, let bytes) = result else {
+                return XCTFail("Expected .apiError for \(testCase.body), got \(result)")
+            }
+            XCTAssertEqual(error.classification, testCase.expected)
+            XCTAssertEqual(error.tornCode, testCase.code)
+            XCTAssertEqual(bytes, testCase.body.utf8.count)
+        }
+    }
 }

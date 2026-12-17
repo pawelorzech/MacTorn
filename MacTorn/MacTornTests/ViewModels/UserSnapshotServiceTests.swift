@@ -487,4 +487,471 @@ final class UserSnapshotServiceTests: XCTestCase {
         let badData = try TornAPIFixtures.toData(badJSON)
         XCTAssertNil(UserSnapshotService.decodeVirus(badData, badJSON))
     }
+
+    // MARK: - Single-pass Decodable transport (TornAPIClient.loadDecodable & TornRequester)
+
+    private struct AllOptionalProbe: Decodable {
+        let name: String?
+    }
+
+    private struct OffMainThreadProbe: Decodable {
+        let decodedOffMainThread: Bool
+
+        init(from decoder: Decoder) throws {
+            _ = try decoder.container(keyedBy: CodingKeys.self)
+            decodedOffMainThread = !Thread.isMainThread
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case unused
+        }
+    }
+
+    private final class DecodeCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        func increment() {
+            lock.lock()
+            count += 1
+            lock.unlock()
+        }
+
+        var value: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return count
+        }
+    }
+
+    private static let decodeCounterKey = CodingUserInfoKey(rawValue: "testDecodeCounter")!
+
+    private struct SinglePassProbe: Decodable {
+        let id: Int
+
+        private enum CodingKeys: String, CodingKey {
+            case id
+        }
+
+        init(from decoder: Decoder) throws {
+            (decoder.userInfo[UserSnapshotServiceTests.decodeCounterKey] as? DecodeCounter)?.increment()
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(Int.self, forKey: .id)
+        }
+    }
+
+    func testLoadDecodableClassifiesV1AndV2HTTP200ErrorsForAllOptionalAndLenientModels() async throws {
+        let url = URL(string: "https://api.torn.com/v2/user?selections=refills,bounties")!
+        let envelopes: [(body: String, expected: TornErrorClass)] = [
+            (#"{"error":{"code":2,"error":"Incorrect key"}}"#, .permanentKey),
+            (#"{"code":5,"error":"Too many requests"}"#, .rateLimit),
+        ]
+
+        for envelope in envelopes {
+            let data = Data(envelope.body.utf8)
+
+            let optionalMock = MockNetworkSession(mockData: data)
+            let optionalResult = try await TornAPIClient.loadDecodable(AllOptionalProbe.self, from: url, session: optionalMock)
+            guard case .apiError(let optionalErr, _) = optionalResult else {
+                return XCTFail("All-optional model must not swallow \(envelope.body)")
+            }
+            XCTAssertEqual(optionalErr.classification, envelope.expected)
+
+            let activityMock = MockNetworkSession(mockData: data)
+            let activityResult = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: url, session: activityMock)
+            guard case .apiError(let activityErr, _) = activityResult else {
+                return XCTFail("UserActivityPayload must not swallow \(envelope.body)")
+            }
+            XCTAssertEqual(activityErr.classification, envelope.expected)
+
+            let userV2Mock = MockNetworkSession(mockData: data)
+            let userV2Result = try await TornAPIClient.loadDecodable(
+                UserV2Payload.self,
+                from: url,
+                session: userV2Mock,
+                makeDecoder: UserSnapshotService.makeUserV2Decoder(requested: ["refills", "bounties"])
+            )
+            guard case .apiError(let userV2Err, _) = userV2Result else {
+                return XCTFail("UserV2Payload must not swallow \(envelope.body)")
+            }
+            XCTAssertEqual(userV2Err.classification, envelope.expected)
+        }
+    }
+
+    func testLoadDecodableHandlesNon200EnvelopesEdgeBodiesNonHTTPAndMalformedJSON() async throws {
+        let url = URL(string: "https://api.torn.com/v2/user")!
+
+        // Non-200 Torn envelopes
+        let errorCases: [(status: Int, body: String, expected: TornErrorClass)] = [
+            (401, #"{"error":{"code":2,"error":"Incorrect key"}}"#, .permanentKey),
+            (429, #"{"error":{"code":5,"error":"Too many requests"}}"#, .rateLimit),
+            (404, #"{"code":33,"error":"No competition"}"#, .notAvailable),
+            (403, #"{"error":{"code":16,"error":"Access level of this key is not high enough"}}"#, .insufficientPermissions),
+        ]
+        for testCase in errorCases {
+            let mock = MockNetworkSession()
+            mock.setHTTPError(statusCode: testCase.status)
+            mock.mockData = Data(testCase.body.utf8)
+            let result = try await TornAPIClient.loadDecodable(AllOptionalProbe.self, from: url, session: mock)
+            guard case .apiError(let error, let bytes) = result else {
+                return XCTFail("HTTP \(testCase.status) with envelope must return .apiError, got \(result)")
+            }
+            XCTAssertEqual(error.classification, testCase.expected)
+            XCTAssertEqual(bytes, testCase.body.utf8.count)
+        }
+
+        // Non-200 edge HTML & non-envelope JSON bodies stay .httpError
+        let edgeBodies = [
+            "<!DOCTYPE html><html><title>Just a moment...</title></html>",
+            #"{"error":"Forbidden"}"#,
+            #"{"code":"2","error":"Incorrect key"}"#,
+            #"{"code":true,"error":"x"}"#,
+            "",
+        ]
+        for body in edgeBodies {
+            let mock = MockNetworkSession()
+            mock.setHTTPError(statusCode: 403)
+            mock.mockData = Data(body.utf8)
+            let result = try await TornAPIClient.loadDecodable(AllOptionalProbe.self, from: url, session: mock)
+            guard case .httpError(403, _) = result else {
+                return XCTFail("Edge body \(body.prefix(30)) must stay .httpError(403), got \(result)")
+            }
+        }
+
+        // Non-HTTP response
+        let nonHTTP = MockNetworkSession(
+            mockData: Data("{}".utf8),
+            mockResponse: URLResponse(url: url, mimeType: nil, expectedContentLength: 2, textEncodingName: nil)
+        )
+        guard case .httpError(0, 2) = try await TornAPIClient.loadDecodable(AllOptionalProbe.self, from: url, session: nonHTTP) else {
+            return XCTFail("Non-HTTP response must return .httpError(0)")
+        }
+
+        // Malformed JSON and non-object JSON
+        for badBody in ["broken", "[1,2,3]"] {
+            let malformedMock = MockNetworkSession(mockData: Data(badBody.utf8))
+            let result = try await TornAPIClient.loadDecodable(AllOptionalProbe.self, from: url, session: malformedMock)
+            guard case .malformed(let bytes) = result else {
+                return XCTFail("Expected .malformed for \(badBody), got \(result)")
+            }
+            XCTAssertEqual(bytes, badBody.utf8.count)
+        }
+    }
+
+    func testLoadDecodableRespectsTaskCancellation() async {
+        let mock = MockNetworkSession(mockData: Data(#"{"name":"Ok"}"#.utf8))
+        let url = URL(string: "https://api.torn.com/v2/user")!
+        let task = Task {
+            try await TornAPIClient.loadDecodable(AllOptionalProbe.self, from: url, session: mock)
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected CancellationError for cancelled loadDecodable task")
+        } catch is CancellationError {
+            // Expected
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+    }
+
+    @MainActor
+    func testLoadDecodableDecodesOutsideMainThread() async throws {
+        let mock = MockNetworkSession(mockData: Data("{}".utf8))
+        let result = try await TornAPIClient.loadDecodable(
+            OffMainThreadProbe.self,
+            from: URL(string: "https://api.torn.com/v2/user")!,
+            session: mock
+        )
+        guard case .success(let probe, let bytes) = result else {
+            return XCTFail("Expected decoded probe")
+        }
+        XCTAssertTrue(probe.decodedOffMainThread)
+        XCTAssertEqual(bytes, 2)
+    }
+
+    func testUserActivityPayloadSinglePassDecodesEventsNilNullEmptyAndSortedAttacks() async throws {
+        let url = URL(string: "https://api.torn.com/user")!
+
+        // Missing events & attacks -> both nil
+        let missingMock = MockNetworkSession(mockData: Data("{}".utf8))
+        guard case .success(let missing, _) = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: url, session: missingMock) else {
+            return XCTFail("Expected success for empty object")
+        }
+        XCTAssertNil(missing.events)
+        XCTAssertNil(missing.recentAttacks)
+
+        // Explicit null events & attacks -> both nil
+        let nullMock = MockNetworkSession(mockData: Data(#"{"events":null,"attacks":null}"#.utf8))
+        guard case .success(let explicitNull, _) = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: url, session: nullMock) else {
+            return XCTFail("Expected success for explicit nulls")
+        }
+        XCTAssertNil(explicitNull.events)
+        XCTAssertNil(explicitNull.recentAttacks)
+
+        // Empty objects -> empty arrays (distinct from nil)
+        let emptyMock = MockNetworkSession(mockData: Data(#"{"events":{},"attacks":{}}"#.utf8))
+        guard case .success(let empty, _) = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: url, session: emptyMock) else {
+            return XCTFail("Expected success for empty objects")
+        }
+        XCTAssertEqual(empty.events?.isEmpty, true)
+        XCTAssertEqual(empty.recentAttacks?.isEmpty, true)
+
+        // Populated events (preserves apiID & descending timestamp) & attacks (sorted by timestampEnded)
+        let richData = try TornAPIFixtures.toData([
+            "events": [
+                "100": ["timestamp": 1_700_000_100, "event": "Older event", "seen": 1],
+                "200": ["timestamp": 1_700_000_200, "event": "Newer event", "seen": 0],
+            ],
+            "attacks": [
+                "1": ["code": "atk-old", "timestamp_started": 90, "timestamp_ended": 100, "attacker_id": 1, "defender_id": 2, "result": "Attacked", "respect": 2.5],
+                "2": ["code": "atk-new", "timestamp_started": 190, "timestamp_ended": 200, "attacker_id": 2, "defender_id": 1, "result": "Mugged", "respect": 1.25],
+                "3": ["timestamp_ended": 300], // missing code -> skipped
+            ],
+        ])
+        let richMock = MockNetworkSession(mockData: richData)
+        guard case .success(let rich, let bytes) = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: url, session: richMock) else {
+            return XCTFail("Expected success for populated activity payload")
+        }
+        XCTAssertEqual(bytes, richData.count)
+        XCTAssertEqual(rich.events?.map(\.id), ["200", "100"])
+        XCTAssertEqual(rich.recentAttacks?.map(\.code), ["atk-new", "atk-old"])
+    }
+
+    func testLoadDecodableParsesPayloadInSinglePassAndDecodesUserV2AndCompanionModels() async throws {
+        // Verify single-pass decoding invokes makeDecoder and Value.init(from:) exactly once on 200,
+        // and never invokes Value.init(from:) on an error envelope.
+        let decoderCount = DecodeCounter()
+        let valueCount = DecodeCounter()
+        let url = URL(string: "https://api.torn.com/v2/user")!
+        let makeDecoder: @Sendable () -> JSONDecoder = {
+            decoderCount.increment()
+            let decoder = JSONDecoder()
+            decoder.userInfo[UserSnapshotServiceTests.decodeCounterKey] = valueCount
+            return decoder
+        }
+
+        let okMock = MockNetworkSession(mockData: Data(#"{"id":42}"#.utf8))
+        guard case .success(let probe, _) = try await TornAPIClient.loadDecodable(
+            SinglePassProbe.self, from: url, session: okMock, makeDecoder: makeDecoder
+        ) else {
+            return XCTFail("Expected probe decode success")
+        }
+        XCTAssertEqual(probe.id, 42)
+        XCTAssertEqual(decoderCount.value, 1, "loadDecodable must construct one JSONDecoder per HTTP 200")
+        XCTAssertEqual(valueCount.value, 1, "loadDecodable must decode Value in a single pass")
+
+        let errMock = MockNetworkSession(mockData: Data(#"{"code":5,"error":"Too many requests"}"#.utf8))
+        guard case .apiError(let err, _) = try await TornAPIClient.loadDecodable(
+            SinglePassProbe.self, from: url, session: errMock, makeDecoder: makeDecoder
+        ) else {
+            return XCTFail("Expected .apiError on error envelope")
+        }
+        XCTAssertEqual(err.classification, .rateLimit)
+        XCTAssertEqual(valueCount.value, 1, "Value.init(from:) must not run on error envelopes")
+
+        // Verify UserSnapshotService.makeUserV2Decoder through loadDecodable
+        let v2Data = try TornAPIFixtures.toData(TornAPIFixtures.userV2Response(bounties: [TornAPIFixtures.bountyOnMe()]))
+        let v2Mock = MockNetworkSession(mockData: v2Data)
+        let v2URL = URL(string: "https://api.torn.com/v2/user")!
+        let v2Result = try await TornAPIClient.loadDecodable(
+            UserV2Payload.self,
+            from: v2URL,
+            session: v2Mock,
+            makeDecoder: UserSnapshotService.makeUserV2Decoder(requested: userV2Selections(v2URL))
+        )
+        guard case .success(let v2Payload, _) = v2Result,
+              case .replace(let bounties) = v2Payload.bounties else {
+            return XCTFail("Expected UserV2Payload via loadDecodable")
+        }
+        XCTAssertEqual(bounties.count, 1)
+
+        // Verify CompanionStore model through loadDecodable
+        let tradesData = Data(#"{"trades":[{"id":77,"user":{"id":1,"name":"Alice"},"trader":{"id":2,"name":"Bob"},"description":"Xanax","completed_at":null,"expires_at":1700001000,"modified_at":1700000500}]}"#.utf8)
+        let tradesMock = MockNetworkSession(mockData: tradesData)
+        let tradesResult = try await TornAPIClient.loadDecodable(
+            TradesResponse.self,
+            from: URL(string: "https://api.torn.com/v2/user/trades")!,
+            session: tradesMock
+        )
+        guard case .success(let trades, _) = tradesResult else {
+            return XCTFail("Expected TradesResponse via loadDecodable")
+        }
+        XCTAssertEqual(trades.trades.map(\.id), [77])
+    }
+
+    private final class TestAPIKeyStore: APIKeyStoring, @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: String?
+
+        init(_ value: String? = nil) {
+            self.value = value
+        }
+
+        func get() -> String? {
+            lock.withLock { value }
+        }
+
+        @discardableResult func set(_ value: String) -> Bool {
+            lock.withLock {
+                self.value = value.isEmpty ? nil : value
+            }
+            return true
+        }
+    }
+
+    @MainActor
+    func testTornRequesterFetchDecodableAndSendDecodablePreserveGatingAndErrors() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let account = AccountSessionStore(defaults: defaults, credentialStore: TestAPIKeyStore("test-key-123456"))
+        let mock = MockNetworkSession(mockData: Data(#"{"trades":[{"id":9,"user":{"id":1,"name":"A"},"trader":{"id":2,"name":"B"},"description":"Test","completed_at":null,"expires_at":100,"modified_at":50}]}"#.utf8))
+        let requester = TornRequester(session: mock, time: SystemTimeSource(), account: account)
+
+        // Loaded via fetchDecodable
+        let loaded = await requester.fetchDecodable("user.trades", as: TradesResponse.self)
+        XCTAssertEqual(loaded.value?.trades.map(\.id), [9])
+
+        // API error via sendDecodable
+        mock.mockData = Data(#"{"code":5,"error":"Too many requests"}"#.utf8)
+        guard let prepared = requester.prepare("key.info") else {
+            return XCTFail("Expected prepared key.info request")
+        }
+        let failed = await requester.sendDecodable(prepared, as: TornKeyInfo.Response.self)
+        guard case .failed(.api(let apiError)) = failed else {
+            return XCTFail("Expected .failed(.api) from sendDecodable, got \(failed)")
+        }
+        XCTAssertEqual(apiError.classification, .rateLimit)
+
+        // Skipped when account has no key
+        _ = account.updateAPIKey("")
+        let skipped = await requester.fetchDecodable("user.trades", as: TradesResponse.self)
+        guard case .skipped = skipped else {
+            return XCTFail("Expected .skipped when key is empty, got \(skipped)")
+        }
+
+        // Cancelled task returns .superseded
+        _ = account.updateAPIKey("test-key-123456")
+        let cancelledTask = Task { @MainActor in
+            await requester.fetchDecodable("user.trades", as: TradesResponse.self)
+        }
+        cancelledTask.cancel()
+        let superseded = await cancelledTask.value
+        guard case .superseded = superseded else {
+            return XCTFail("Expected .superseded on cancelled fetchDecodable, got \(superseded)")
+        }
+    }
+
+    // MARK: - Single-pass vs double-pass decode benchmarks
+
+    private static func makeLargeBenchmarkFixtures() throws -> (userV2: Data, activity: Data, stocksV2: Data) {
+        let bounties = (1...60).map { idx -> [String: Any] in
+            var bounty = TornAPIFixtures.bountyOnMe()
+            bounty["id"] = idx
+            bounty["reward"] = idx * 100_000
+            return bounty
+        }
+        let userV2 = try TornAPIFixtures.toData(TornAPIFixtures.userV2Response(bounties: bounties))
+
+        var events: [String: Any] = [:]
+        var attacks: [String: Any] = [:]
+        for idx in 1...100 {
+            events["\(idx)"] = [
+                "timestamp": 1_700_000_000 + idx,
+                "event": "Player\(idx) attacked you and lost.",
+                "seen": idx % 2,
+            ]
+            attacks["\(idx)"] = [
+                "code": "atk-\(idx)",
+                "timestamp_started": 1_700_000_000 + idx,
+                "timestamp_ended": 1_700_000_010 + idx,
+                "attacker_id": idx,
+                "attacker_name": "Attacker\(idx)",
+                "defender_id": 999,
+                "defender_name": "Defender",
+                "result": "Attacked",
+                "respect": 2.15,
+            ]
+        }
+        let activity = try TornAPIFixtures.toData(["events": events, "attacks": attacks])
+
+        let stocks = (1...40).map { idx -> [String: Any] in
+            [
+                "id": idx,
+                "name": "Torn Stock \(idx)",
+                "acronym": "TS\(idx)",
+                "market": ["price": Double(idx) * 123.45],
+                "bonus": [
+                    "passive": idx % 2 == 0,
+                    "frequency": 7,
+                    "requirement": idx * 100_000,
+                    "description": "Bonus description for stock \(idx)",
+                ],
+            ]
+        }
+        let stocksV2 = try TornAPIFixtures.toData(["stocks": stocks])
+
+        return (userV2, activity, stocksV2)
+    }
+
+    func testBenchmarkDoublePassLoadJSONWithJSONDecoder() throws {
+        let fixtures = try Self.makeLargeBenchmarkFixtures()
+        let v2URL = URL(string: "https://api.torn.com/v2/user")!
+        let activityURL = URL(string: "https://api.torn.com/user")!
+        let stocksURL = URL(string: "https://api.torn.com/v2/torn/stocks")!
+        let requested = userV2Selections(v2URL)
+
+        let v2Session = MockNetworkSession(mockData: fixtures.userV2)
+        let activitySession = MockNetworkSession(mockData: fixtures.activity)
+        let stocksSession = MockNetworkSession(mockData: fixtures.stocksV2)
+
+        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()]) {
+            let semaphore = DispatchSemaphore(value: 0)
+            Task.detached {
+                for _ in 0..<500 {
+                    _ = try? await TornAPIClient.loadJSON(
+                        from: v2URL, session: v2Session, decode: UserSnapshotService.decodeUserV2(requested: requested)
+                    )
+                    _ = try? await TornAPIClient.loadJSON(
+                        from: activityURL, session: activitySession, decode: UserSnapshotService.decodeActivity
+                    )
+                    _ = try? await TornAPIClient.loadJSON(from: stocksURL, session: stocksSession) { data, _ in
+                        try? JSONDecoder().decode(StockReferencesResponse.self, from: data)
+                    }
+                }
+                semaphore.signal()
+            }
+            semaphore.wait()
+        }
+    }
+
+    func testBenchmarkSinglePassLoadDecodable() throws {
+        let fixtures = try Self.makeLargeBenchmarkFixtures()
+        let v2URL = URL(string: "https://api.torn.com/v2/user")!
+        let activityURL = URL(string: "https://api.torn.com/user")!
+        let stocksURL = URL(string: "https://api.torn.com/v2/torn/stocks")!
+        let makeV2Decoder = UserSnapshotService.makeUserV2Decoder(requested: userV2Selections(v2URL))
+
+        let v2Session = MockNetworkSession(mockData: fixtures.userV2)
+        let activitySession = MockNetworkSession(mockData: fixtures.activity)
+        let stocksSession = MockNetworkSession(mockData: fixtures.stocksV2)
+
+        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()]) {
+            let semaphore = DispatchSemaphore(value: 0)
+            Task.detached {
+                for _ in 0..<500 {
+                    _ = try? await TornAPIClient.loadDecodable(
+                        UserV2Payload.self, from: v2URL, session: v2Session, makeDecoder: makeV2Decoder
+                    )
+                    _ = try? await TornAPIClient.loadDecodable(
+                        UserActivityPayload.self, from: activityURL, session: activitySession
+                    )
+                    _ = try? await TornAPIClient.loadDecodable(
+                        StockReferencesResponse.self, from: stocksURL, session: stocksSession
+                    )
+                }
+                semaphore.signal()
+            }
+            semaphore.wait()
+        }
+    }
 }
