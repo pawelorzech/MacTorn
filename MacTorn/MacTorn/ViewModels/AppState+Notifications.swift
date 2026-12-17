@@ -112,30 +112,86 @@ extension AppState {
         )
     }
 
-    /// Fires the chain-expiring alert. Called from the faction fetch right after a fresh chain payload
-    /// is published, since chain data enters the system there. Safe to call on every faction poll: the
-    /// persistent edge latch inside `chainExpiringShouldFire` collapses repeats.
-    func checkChainNotification() {
-        guard let chain = liveChain, chainExpiringShouldFire(chain) else { return }
+    /// Evaluates stepped chain-expiring thresholds against `serverNow`. Called both from
+    /// `fetchFactionData()` (`fromPoll: true`) and every second from `tick()` (`fromPoll: false`).
+    ///
+    /// Steady-state `tick()` calls check the in-memory `chainThresholdDangerState` map first so
+    /// `notificationCoordinator.shouldFireOnEdge` (and its `UserDefaults` flush) is only invoked
+    /// when a threshold enters or leaves danger, or during a faction poll.
+    func checkChainNotification(fromPoll: Bool = true) {
         guard alertPreferences.chainExpiringEnabled else { return }
-        sendAlert(
-            title: "Chain Expiring! ⚠️",
-            body: "Chain timeout in \(chain.timeoutRemaining(at: serverNow)) seconds!",
-            type: .chainExpiring
-        )
+        let thresholds = alertPreferences.enabledChainThresholds
+        guard !thresholds.isEmpty else { return }
+        let chain = liveChain
+        let remaining = chain?.timeoutRemaining(at: serverNow) ?? 0
+        let isActive = chain?.isActive == true
+
+        let needsCoordinatorUpdate = fromPoll || thresholds.contains { setting in
+            let inDanger = isActive && remaining > 0 && remaining <= setting.secondsRemaining
+            let previous = chainThresholdDangerState[setting.secondsRemaining]
+            if previous == inDanger {
+                return false
+            }
+            if previous == nil && !inDanger {
+                chainThresholdDangerState[setting.secondsRemaining] = false
+                return false
+            }
+            return true
+        }
+        guard needsCoordinatorUpdate else { return }
+
+        var firedThresholds: [Int] = []
+        notificationCoordinator.batched {
+            for setting in thresholds {
+                if chainExpiringShouldFire(chain, threshold: setting.secondsRemaining, fromPoll: fromPoll) {
+                    firedThresholds.append(setting.secondsRemaining)
+                }
+            }
+        }
+
+        guard !firedThresholds.isEmpty else { return }
+        let soundOverride = alertPreferences.effectiveChainSound
+        for _ in firedThresholds {
+            sendAlert(
+                title: "Chain Expiring! ⚠️",
+                body: "Chain timeout in \(remaining) seconds!",
+                type: .chainExpiring,
+                sound: soundOverride
+            )
+        }
     }
 
-    /// Decides whether the "Chain Expiring!" alert should fire on this poll. It fires exactly once when
-    /// the chain enters the danger window (0 < timeout < `chainWarningThreshold`) and re-arms once the
-    /// chain leaves it (a hit raises the timeout, or the chain ends or drops), so a fresh window alerts
-    /// again. The latch is persisted, so a relaunch mid-window is silent. `timeout` is an absolute
-    /// server timestamp, so the window is measured on Torn's clock. `internal` for `@testable` coverage.
-    func chainExpiringShouldFire(_ chain: Chain?) -> Bool {
+    /// Decides whether the "Chain Expiring!" alert should fire for `threshold` seconds remaining.
+    /// Fires once when the chain enters the danger window (`0 < remaining <= threshold`) and re-arms
+    /// once the chain leaves it (a hit raises the timeout, or the chain ends or drops). Persisted per
+    /// threshold via `AlertKey.chainExpiring(seconds:)` so relaunches mid-window stay silent.
+    /// `internal` for `@testable` coverage.
+    func chainExpiringShouldFire(
+        _ chain: Chain?,
+        threshold: Int = AppState.chainWarningThreshold,
+        fromPoll: Bool = true
+    ) -> Bool {
         let remaining = chain?.timeoutRemaining(at: serverNow) ?? 0
         let inDanger = (chain?.isActive == true)
             && remaining > 0
-            && remaining < Self.chainWarningThreshold
-        return notificationCoordinator.shouldFireOnEdge(AlertKey.chainExpiring, active: inDanger)
+            && remaining <= threshold
+
+        let previous = chainThresholdDangerState[threshold]
+        if !fromPoll {
+            if previous == inDanger {
+                return false
+            }
+            if previous == nil && !inDanger {
+                chainThresholdDangerState[threshold] = false
+                return false
+            }
+        }
+
+        chainThresholdDangerState[threshold] = inDanger
+        return notificationCoordinator.shouldFireOnEdge(
+            AlertKey.chainExpiring(seconds: threshold),
+            active: inDanger
+        )
     }
 
     private func checkBarNotifications(bar: Bar, barType: NotificationRule.BarType) {
@@ -186,6 +242,11 @@ extension AppState {
 
     func saveAlertPreferences() {
         defaults.setEncoded(alertPreferences, forKey: Self.alertPreferencesKey)
+    }
+
+    func updateChainThreshold(id: String, enabled: Bool) {
+        guard let index = alertPreferences.chainThresholds.firstIndex(where: { $0.id == id }) else { return }
+        alertPreferences.chainThresholds[index].enabled = enabled
     }
 
     func updateNotificationRule(id: String, enabled: Bool? = nil, threshold: Int? = nil) {
