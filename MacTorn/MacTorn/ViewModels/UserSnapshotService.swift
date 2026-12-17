@@ -119,44 +119,23 @@ final class UserSnapshotService: UserSnapshotServicing, @unchecked Sendable {
     }
 
     static func decodeActivity(_ data: Data, _ json: [String: Any]) -> UserActivityPayload? {
-        // `TornResponse.recentEvents` collapses a *missing* key to `[]`. The payload keeps absent apart from
-        // empty, the way `parseAttacks(_:)` does, so a 200 body that omits `events` leaves the user's event
-        // list alone instead of emptying it.
-        let events: [TornEvent]?
-        if isPresent(json["events"]) {
-            struct EventsEnvelope: Decodable {
-                let events: [String: TornEvent]?
-            }
-            if let decoded = try? JSONDecoder().decode(EventsEnvelope.self, from: data) {
-                events = decoded.events.map {
-                    $0.map { apiID, event in event.identified(by: apiID) }
-                        .sorted { $0.timestamp > $1.timestamp }
-                } ?? []
-            } else {
-                events = nil
-            }
-        } else {
-            events = nil
-        }
-        return UserActivityPayload(
-            events: events,
-            recentAttacks: parseAttacks(json)
-        )
-    }
-
-    /// True when a top-level JSON key is present and not `null`.
-    private static func isPresent(_ value: Any?) -> Bool {
-        guard let value else { return false }
-        return !(value is NSNull)
+        try? JSONDecoder().decode(UserActivityPayload.self, from: data)
     }
 
     /// `requested` is the selection set the request actually carried; a selection that was
     /// narrowed away is "unchanged", not "missing".
-    static func decodeUserV2(requested: Set<String>) -> @Sendable (Data, [String: Any]) -> UserV2Payload? {
-        { data, _ in
+    static func makeUserV2Decoder(requested: Set<String>) -> @Sendable () -> JSONDecoder {
+        {
             let decoder = JSONDecoder()
             decoder.userInfo[requestedUserSelectionsKey] = requested
-            return try? decoder.decode(UserV2Payload.self, from: data)
+            return decoder
+        }
+    }
+
+    static func decodeUserV2(requested: Set<String>) -> @Sendable (Data, [String: Any]) -> UserV2Payload? {
+        let makeDecoder = makeUserV2Decoder(requested: requested)
+        return { data, _ in
+            try? makeDecoder().decode(UserV2Payload.self, from: data)
         }
     }
 
@@ -431,6 +410,67 @@ private struct RawUserSnapshotEnvelope: Decodable {
             }
         }
         return results.sorted { $0.stockId < $1.stockId }
+    }
+}
+
+extension UserActivityPayload: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case events, attacks
+    }
+
+    private enum AttackKeys: String, CodingKey {
+        case code, result, respect
+        case timestampStarted = "timestamp_started"
+        case timestampEnded = "timestamp_ended"
+        case attackerId = "attacker_id"
+        case attackerName = "attacker_name"
+        case defenderId = "defender_id"
+        case defenderName = "defender_name"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+
+        // Keep absent or explicit `null` `events` distinct from an empty object `{}` so a
+        // partial 200 response never wipes the user's existing event list.
+        if container.contains(.events), (try? container.decodeNil(forKey: .events)) != true,
+           let rawEvents = try? container.decode([String: TornEvent].self, forKey: .events) {
+            events = rawEvents
+                .map { apiID, event in event.identified(by: apiID) }
+                .sorted { $0.timestamp > $1.timestamp }
+        } else {
+            events = nil
+        }
+
+        recentAttacks = Self.decodeAttacks(from: container)
+    }
+
+    private static func decodeAttacks(from container: KeyedDecodingContainer<CodingKeys>) -> [AttackResult]? {
+        guard let map = try? container.nestedContainer(keyedBy: AnyCodingKey.self, forKey: .attacks) else {
+            return nil
+        }
+        var results: [AttackResult] = []
+        results.reserveCapacity(map.allKeys.count)
+        for key in map.allKeys {
+            guard let attack = try? map.nestedContainer(keyedBy: AttackKeys.self, forKey: key) else {
+                return nil
+            }
+            guard let code = try? attack.decode(String.self, forKey: .code) else { continue }
+            results.append(
+                AttackResult(
+                    code: code,
+                    timestampStarted: try? attack.decode(Int.self, forKey: .timestampStarted),
+                    timestampEnded: try? attack.decode(Int.self, forKey: .timestampEnded),
+                    attackerId: try? attack.decode(Int.self, forKey: .attackerId),
+                    attackerName: try? attack.decode(String.self, forKey: .attackerName),
+                    defenderId: try? attack.decode(Int.self, forKey: .defenderId),
+                    defenderName: try? attack.decode(String.self, forKey: .defenderName),
+                    result: try? attack.decode(String.self, forKey: .result),
+                    respect: try? attack.decode(Double.self, forKey: .respect)
+                )
+            )
+        }
+        return results.sorted { ($0.timestampEnded ?? 0) > ($1.timestampEnded ?? 0) }
     }
 }
 

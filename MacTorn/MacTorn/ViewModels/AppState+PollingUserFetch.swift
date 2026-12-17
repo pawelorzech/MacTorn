@@ -195,10 +195,6 @@ extension AppState {
 
     // MARK: - Key capabilities
 
-    nonisolated static func decodeKeyInfo(_ data: Data, _ json: [String: Any]) -> TornKeyInfo? {
-        (try? JSONDecoder().decode(TornKeyInfo.Response.self, from: data))?.info
-    }
-
     /// Re-reads `/key/info` when the cached answer is missing or older than an hour —
     /// the gate refuses requests on the strength of it, so a stale one keeps a working
     /// endpoint switched off. Runs on every timer tick, so the fresh case returns before
@@ -227,7 +223,8 @@ extension AppState {
 
         let task = Task { [weak self] in
             guard let self,
-                  let info = await self.requester.send(request, decode: Self.decodeKeyInfo).value else { return }
+                  let info = await self.requester.sendDecodable(request, as: TornKeyInfo.Response.self).value?.info
+            else { return }
             self.requester.adopt(info, at: self.time.now)
             self.logger.info("Key capabilities loaded: access level \(info.access.level)")
         }
@@ -263,11 +260,12 @@ extension AppState {
         }
         logger.info("Validating key via key-info: \(tornRedactedURL(request.url))")
 
-        let result = await requester.send(request, decode: Self.decodeKeyInfo)
+        let result = await requester.sendDecodable(request, as: TornKeyInfo.Response.self)
         guard keyValidationGeneration == validationGeneration,
               accountSession.isCurrent(identity) else { return }
         switch result {
-        case .loaded(let info):
+        case .loaded(let response):
+            let info = response.info
             if trimmed == apiKey.trimmingCharacters(in: .whitespacesAndNewlines) {
                 requester.adopt(info, at: time.now)
             }
@@ -445,7 +443,7 @@ extension AppState {
 
     private func fetchActivityData() async {
         guard requester.isDue("user.activity"),
-              let payload = await requester.fetch("user.activity", decode: UserSnapshotService.decodeActivity).value
+              let payload = await requester.fetchDecodable("user.activity", as: UserActivityPayload.self).value
         else { return }
         if let events = payload.events { player.activityEvents = events }
         if let attacks = payload.recentAttacks { player.recentAttacks = attacks }
@@ -473,8 +471,10 @@ extension AppState {
     private func fetchUserV2Data() async {
         guard let endpoint = TornEndpointRegistry.endpoint(id: "user.v2") else { return }
         let requested = Set(endpoint.resolvedSelections(granted: requester.keyInfo?.grantedNames(for: endpoint)))
-        guard let payload = await requester.fetch(
-            "user.v2", decode: UserSnapshotService.decodeUserV2(requested: requested)
+        guard let payload = await requester.fetchDecodable(
+            "user.v2",
+            as: UserV2Payload.self,
+            makeDecoder: UserSnapshotService.makeUserV2Decoder(requested: requested)
         ).value else { return }
         applyUserV2Payload(payload)
         if !payload.malformedSelections.isEmpty {
