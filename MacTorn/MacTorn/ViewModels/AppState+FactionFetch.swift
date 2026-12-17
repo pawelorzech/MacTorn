@@ -9,7 +9,8 @@ extension AppState {
         // absolute server-clock expiry here, at the boundary, so every consumer downstream
         // compares it against `serverNow` — see `FactionChain.resolvingExpiry`.
         faction.basic = payload.resolvingChainExpiry(fetchedAt: time.now, clock: player.serverClock)
-        checkChainNotification()
+        checkChainNotification(fromPoll: true)
+        manageLiveTimer()
     }
 
     /// Ranked wars and news are heavy and slow-changing, and news is row-based, so both

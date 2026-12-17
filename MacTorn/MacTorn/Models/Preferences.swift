@@ -176,6 +176,40 @@ enum NotificationSound: String, Codable, CaseIterable {
     }
 }
 
+struct ChainAlertSetting: Codable, Identifiable, Equatable {
+    let id: String
+    let secondsRemaining: Int
+    var enabled: Bool
+
+    /// Compact chip label ("180s", "60s", "30s").
+    var shortDisplayName: String { "\(secondsRemaining)s" }
+
+    /// Spoken label for VoiceOver ("180 seconds remaining").
+    var displayName: String { "\(secondsRemaining) seconds remaining" }
+
+    static let defaults: [ChainAlertSetting] = [
+        ChainAlertSetting(id: "chain_180s", secondsRemaining: 180, enabled: false),
+        ChainAlertSetting(id: "chain_120s", secondsRemaining: 120, enabled: false),
+        ChainAlertSetting(id: "chain_90s", secondsRemaining: 90, enabled: false),
+        ChainAlertSetting(id: "chain_60s", secondsRemaining: 60, enabled: true),
+        ChainAlertSetting(id: "chain_30s", secondsRemaining: 30, enabled: false)
+    ]
+}
+
+/// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
+extension ChainAlertSetting {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try container.decode(String.self, forKey: .id)
+        let shipped = Self.defaults.first { $0.id == id }
+        self.id = id
+        secondsRemaining = try container.decodeIfPresent(Int.self, forKey: .secondsRemaining)
+            ?? shipped?.secondsRemaining ?? 0
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled)
+            ?? shipped?.enabled ?? false
+    }
+}
+
 struct AlertPreferences: Codable, Equatable {
     var masterEnabled: Bool = true
     var sound: NotificationSound = .default
@@ -185,9 +219,25 @@ struct AlertPreferences: Codable, Equatable {
     var releasedEnabled: Bool = true
     var landedEnabled: Bool = true
     var chainExpiringEnabled: Bool = true
+    var chainThresholds: [ChainAlertSetting] = ChainAlertSetting.defaults
+    var chainSound: NotificationSound? = nil
     var ocReadyEnabled: Bool = true
     var virusReadyEnabled: Bool = true
     var bountyOnMeEnabled: Bool = true
+
+    /// Enabled chain thresholds sorted descending (e.g. 180, 120, 60, 30) so higher
+    /// stepped warnings are evaluated in chronological countdown order.
+    var enabledChainThresholds: [ChainAlertSetting] {
+        chainThresholds
+            .filter { $0.enabled && $0.secondsRemaining > 0 }
+            .sorted { $0.secondsRemaining > $1.secondsRemaining }
+    }
+
+    /// The chain-specific sound override, or `nil` to inherit the global alert sound.
+    var effectiveChainSound: NotificationSound? {
+        guard let chainSound, chainSound != .default else { return nil }
+        return chainSound
+    }
 }
 
 /// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
@@ -205,6 +255,10 @@ extension AlertPreferences {
         releasedEnabled = try container.decodeIfPresent(Bool.self, forKey: .releasedEnabled) ?? true
         landedEnabled = try container.decodeIfPresent(Bool.self, forKey: .landedEnabled) ?? true
         chainExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .chainExpiringEnabled) ?? true
+        chainThresholds = try container.decodeIfPresent([ChainAlertSetting].self, forKey: .chainThresholds)
+            ?? ChainAlertSetting.defaults
+        let rawChainSound = try container.decodeIfPresent(String.self, forKey: .chainSound)
+        chainSound = rawChainSound.flatMap(NotificationSound.init(rawValue:))
         ocReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocReadyEnabled) ?? true
         virusReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .virusReadyEnabled) ?? true
         bountyOnMeEnabled = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMeEnabled) ?? true

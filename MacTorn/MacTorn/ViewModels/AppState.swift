@@ -128,6 +128,12 @@ class AppState {
                 || alertPreferences.sound != oldValue.sound {
                 syncScheduledTravelNotifications()
             }
+            if (alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.chainExpiringEnabled != oldValue.chainExpiringEnabled
+                || alertPreferences.chainThresholds != oldValue.chainThresholds),
+               liveChain?.isActive == true || liveTimer.isRunning {
+                manageLiveTimer()
+            }
         }
     }
 
@@ -306,8 +312,13 @@ class AppState {
     /// block). Held so a newer error, or an account change, can cancel the old wake-up.
     @ObservationIgnored var keyResumeTask: Task<Void, Never>?
 
-    /// Chain timeout (seconds remaining) below which the "Chain Expiring!" alert arms.
+    /// Default chain timeout threshold (seconds remaining) used when callers omit an explicit step.
     static let chainWarningThreshold = 60
+
+    /// In-memory mirror of each chain threshold's last danger state (`thresholdSeconds -> inDanger`).
+    /// Gates per-second `tick()` checks so steady-state ticks perform zero `UserDefaults` writes and
+    /// only touch `notificationCoordinator` when a threshold transitions or during `fetchFactionData()`.
+    @ObservationIgnored var chainThresholdDangerState: [Int: Bool] = [:]
 
     init(session: NetworkSession = URLSession.shared,
          connectivity: NetworkConnectivity? = nil,
@@ -410,6 +421,7 @@ class AppState {
         keyResumeTask?.cancel()
         keyResumeTask = nil
         liveTimer.stop()
+        chainThresholdDangerState.removeAll()
     }
 
 }

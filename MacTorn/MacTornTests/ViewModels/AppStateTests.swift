@@ -2232,3 +2232,255 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertNil(scheduledSilent.sound, "Scheduled alerts must stay silent when sound is None")
     }
 }
+
+// MARK: - Stepped Chain Alert Thresholds, Live Timer & Sound Override
+
+private final class WriteCountingUserDefaults: UserDefaults {
+    private(set) var writeCount = 0
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        writeCount += 1
+        super.set(value, forKey: defaultName)
+    }
+
+    func resetWriteCount() {
+        writeCount = 0
+    }
+}
+
+@MainActor
+final class SteppedChainAlertTests: XCTestCase {
+    private func makeApp(
+        defaults: UserDefaults = .createMockDefaults(),
+        clock: TimeSource = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000)),
+        notifier: RecordingNotifier = RecordingNotifier()
+    ) -> (AppState, RecordingNotifier, UserDefaults) {
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier
+        )
+        return (app, notifier, defaults)
+    }
+
+    private func setChain(on app: AppState, timeout: Int, current: Int = 25, max: Int = 100) {
+        app.faction.basic = FactionData(
+            name: "Test Faction",
+            factionId: 1,
+            respect: 1000,
+            chain: FactionChain(current: current, max: max, timeout: timeout, cooldown: 0)
+        )
+    }
+
+    private func configureThresholds(on app: AppState, enabledSeconds: Set<Int>) {
+        app.alertPreferences.chainThresholds = ChainAlertSetting.defaults.map { setting in
+            ChainAlertSetting(
+                id: setting.id,
+                secondsRemaining: setting.secondsRemaining,
+                enabled: enabledSeconds.contains(setting.secondsRemaining)
+            )
+        }
+    }
+
+    func testLegacyAlertPreferencesDecodeChainDefaultsAndUnknownChainSoundFallsBackToNil() throws {
+        let legacy = Data("""
+        {
+            "masterEnabled": true,
+            "sound": "Glass",
+            "chainExpiringEnabled": true
+        }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacy)
+        XCTAssertEqual(decoded.chainThresholds, ChainAlertSetting.defaults)
+        XCTAssertEqual(decoded.enabledChainThresholds.map(\.secondsRemaining), [60])
+        XCTAssertNil(decoded.chainSound)
+        XCTAssertNil(decoded.effectiveChainSound)
+
+        let unknownSound = Data("""
+        {
+            "chainSound": "UnknownFutureSiren"
+        }
+        """.utf8)
+        let decodedUnknown = try JSONDecoder().decode(AlertPreferences.self, from: unknownSound)
+        XCTAssertNil(decodedUnknown.chainSound, "unknown chain sound raw value must fall back to nil")
+    }
+
+    func testChainAlertSettingTolerantDecodingFallsBackToShippedDefaults() throws {
+        let partial = Data(#"[{"id":"chain_60s"},{"id":"chain_30s","enabled":true}]"#.utf8)
+        let decoded = try JSONDecoder().decode([ChainAlertSetting].self, from: partial)
+        XCTAssertEqual(decoded.count, 2)
+        XCTAssertEqual(decoded[0], ChainAlertSetting(id: "chain_60s", secondsRemaining: 60, enabled: true))
+        XCTAssertEqual(decoded[1], ChainAlertSetting(id: "chain_30s", secondsRemaining: 30, enabled: true))
+    }
+
+    func testChainThresholdsAndSoundOverridePersistAcrossRelaunch() {
+        let store = UserDefaults.createMockDefaults()
+        let (firstLaunch, _, _) = makeApp(defaults: store)
+        firstLaunch.updateChainThreshold(id: "chain_120s", enabled: true)
+        firstLaunch.updateChainThreshold(id: "chain_60s", enabled: false)
+        firstLaunch.updateChainThreshold(id: "chain_30s", enabled: true)
+        firstLaunch.alertPreferences.chainSound = .hero
+
+        let (secondLaunch, _, _) = makeApp(defaults: store)
+        XCTAssertEqual(secondLaunch.alertPreferences.enabledChainThresholds.map(\.secondsRemaining), [120, 30])
+        XCTAssertEqual(secondLaunch.alertPreferences.chainSound, .hero)
+        XCTAssertEqual(secondLaunch.alertPreferences.effectiveChainSound, .hero)
+    }
+
+    func testSteppedCountdownFrom130sTo20sFiresExactlyAt120sAnd30sWithSoundOverride() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        app.alertPreferences.sound = .glass
+        app.alertPreferences.chainSound = .hero
+        configureThresholds(on: app, enabledSeconds: [120, 30])
+        setChain(on: app, timeout: baseUnix + 130)
+
+        var firedAtRemaining: [Int] = []
+        for step in 0...110 {
+            if step > 0 { clock.advance(1) }
+            let before = notifier.sent.count
+            app.tick()
+            if notifier.sent.count > before {
+                firedAtRemaining.append(130 - step)
+            }
+        }
+
+        XCTAssertEqual(firedAtRemaining, [120, 30], "alerts must fire at 120s and 30s without waiting for a poll")
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent.map(\.type), [.chainExpiring, .chainExpiring])
+        XCTAssertEqual(notifier.sent.map(\.sound), [.hero, .hero])
+        app.liveTimer.stop()
+    }
+
+    func testChainAlertFallsBackToGlobalSoundWhenNoOverrideIsSet() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        app.alertPreferences.sound = .ping
+        app.alertPreferences.chainSound = nil
+        configureThresholds(on: app, enabledSeconds: [60])
+        setChain(on: app, timeout: baseUnix + 60)
+
+        app.tick()
+
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].sound, .ping)
+    }
+
+    func testSteppedChainEvaluationUsesServerNowRatherThanLocalWallClock() {
+        let localUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(localUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        // Mac clock is 90s behind Torn's server clock.
+        app.player.serverClock = ServerClock(offset: 90)
+        configureThresholds(on: app, enabledSeconds: [60])
+
+        // On Torn's clock (localUnix + 90), remaining is 65s; on local wall clock it would look like 155s.
+        setChain(on: app, timeout: localUnix + 90 + 65)
+        app.tick()
+        XCTAssertTrue(notifier.sent.isEmpty, "65s remaining on server clock must not alert yet")
+
+        clock.advance(5) // server remaining == 60s
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 1, "must fire at 60s remaining on serverNow")
+    }
+
+    func testRelaunchMidDangerWindowDoesNotRepeatAlreadyFiredThreshold() {
+        let store = UserDefaults.createMockDefaults()
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+
+        let (firstLaunch, firstNotifier, _) = makeApp(defaults: store, clock: clock)
+        configureThresholds(on: firstLaunch, enabledSeconds: [120, 30])
+        setChain(on: firstLaunch, timeout: baseUnix + 120)
+        firstLaunch.tick()
+        XCTAssertEqual(firstNotifier.sent.count, 1, "120s threshold fires on first launch")
+
+        // Relaunch 20 seconds later while still below 120s (100s remaining) and above 30s.
+        clock.advance(20)
+        let (secondLaunch, secondNotifier, _) = makeApp(defaults: store, clock: clock)
+        setChain(on: secondLaunch, timeout: baseUnix + 120)
+        secondLaunch.checkChainNotification(fromPoll: true)
+        secondLaunch.tick()
+        XCTAssertTrue(secondNotifier.sent.isEmpty, "already-fired 120s threshold must not repeat after relaunch")
+
+        // Counting down to 30s still fires the 30s threshold once.
+        clock.advance(70) // remaining == 30s
+        secondLaunch.tick()
+        XCTAssertEqual(secondNotifier.sent.count, 1, "unfired 30s threshold must still fire after relaunch")
+    }
+
+    func testResettingChainTimeoutAboveThresholdsRearmsForNextDrop() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        configureThresholds(on: app, enabledSeconds: [120, 30])
+        setChain(on: app, timeout: baseUnix + 125)
+
+        // Drop through 120s and 30s.
+        clock.advance(5)  // 120s
+        app.tick()
+        clock.advance(90) // 30s
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 2)
+
+        // Teammate saves the chain back to 300s on the next faction poll.
+        setChain(on: app, timeout: Int(clock.now.timeIntervalSince1970) + 300)
+        app.checkChainNotification(fromPoll: true)
+        XCTAssertEqual(notifier.sent.count, 2, "re-arming above thresholds must stay silent")
+
+        // Drop again through 120s and 30s.
+        clock.advance(180) // 120s
+        app.tick()
+        clock.advance(90)  // 30s
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 4, "both thresholds must re-arm and fire on the next drop")
+    }
+
+    func testSteadyTickCallsPerformZeroUserDefaultsWrites() {
+        let suiteName = "com.mactorn.tests.chainwrites.\(UUID().uuidString)"
+        let countingDefaults = WriteCountingUserDefaults(suiteName: suiteName)!
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(defaults: countingDefaults, clock: clock)
+        configureThresholds(on: app, enabledSeconds: [120, 30])
+        setChain(on: app, timeout: baseUnix + 130)
+
+        // Initial poll seeds latches once.
+        app.checkChainNotification(fromPoll: true)
+        countingDefaults.resetWriteCount()
+
+        // 9 steady ticks above 120s (129s down to 121s): zero UserDefaults writes.
+        for _ in 0..<9 {
+            clock.advance(1)
+            app.tick()
+        }
+        XCTAssertEqual(countingDefaults.writeCount, 0, "steady ticks above thresholds must perform zero UserDefaults writes")
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Crossing 120s writes the latch transition once and fires the alert.
+        clock.advance(1) // 120s
+        app.tick()
+        XCTAssertEqual(countingDefaults.writeCount, 1, "crossing a threshold must persist the latch transition")
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Steady ticks remaining inside 120s danger window (119s down to 31s): zero UserDefaults writes.
+        countingDefaults.resetWriteCount()
+        for _ in 0..<89 {
+            clock.advance(1)
+            app.tick()
+        }
+        XCTAssertEqual(countingDefaults.writeCount, 0, "steady ticks inside an already-latched window must perform zero UserDefaults writes")
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Crossing 30s writes once and fires the second alert.
+        clock.advance(1) // 30s
+        app.tick()
+        XCTAssertEqual(countingDefaults.writeCount, 1)
+        XCTAssertEqual(notifier.sent.count, 2)
+        app.liveTimer.stop()
+    }
+}

@@ -295,6 +295,7 @@ enum AlertKey {
     static let virusReady = "virus.ready"
     static let ocReady = "oc.ready"
 
+    static func chainExpiring(seconds: Int) -> String { "\(chainExpiring).\(seconds)" }
     static func cooldownReady(_ kind: CooldownKind) -> String { cooldownPrefix + kind.displayName }
     static func bar(_ rule: NotificationRule) -> String { "bar.\(rule.barType.rawValue).\(rule.id).\(rule.threshold)" }
     static func bounty(_ id: String) -> String { "bounty.\(id)" }
