@@ -1,5 +1,4 @@
 import Foundation
-import Combine
 
 extension AppState {
     // MARK: - Polling

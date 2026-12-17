@@ -189,12 +189,12 @@ final class AppStateTests: XCTestCase {
                            connectivity: ControllableConnectivity(),
                            defaults: .createMockDefaults())
         app.apiKey = "account_a"
-        app.player.data = try JSONDecoder().decode(
-            TornResponse.self,
-            from: TornAPIFixtures.toData(TornAPIFixtures.validFullResponse())
-        )
+        let fullJSON = TornAPIFixtures.validFullResponse()
+        let fullData = try TornAPIFixtures.toData(fullJSON)
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: fullData)
         app.player.moneyData = MoneyData(cash: 1_000, vault: 2_000)
-        app.player.activityEvents = try XCTUnwrap(app.player.data?.recentEvents)
+        app.player.activityEvents = try XCTUnwrap(UserSnapshotService.decodeActivity(fullData, fullJSON)?.events)
+        XCTAssertFalse(app.player.activityEvents.isEmpty)
         app.player.lastUpdated = Date()
 
         app.apiKey = "account_b"

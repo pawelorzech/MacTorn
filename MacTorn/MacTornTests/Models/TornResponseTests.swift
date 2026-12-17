@@ -49,53 +49,6 @@ final class TornResponseTests: XCTestCase {
         XCTAssertNil(response.bars) // Should be nil because not all bars present
     }
 
-    // MARK: - Recent Events Tests
-
-    func testRecentEvents_noEvents() throws {
-        let json: [String: Any] = [
-            "name": "TestPlayer"
-        ]
-        let data = try TornAPIFixtures.toData(json)
-        let response = try JSONDecoder().decode(TornResponse.self, from: data)
-
-        XCTAssertTrue(response.recentEvents.isEmpty)
-    }
-
-    func testRecentEvents_sortedByTimestamp() throws {
-        let json: [String: Any] = [
-            "name": "TestPlayer",
-            "events": [
-                "1": ["timestamp": 1000, "event": "Old event", "seen": 1],
-                "2": ["timestamp": 3000, "event": "Newest event", "seen": 0],
-                "3": ["timestamp": 2000, "event": "Middle event", "seen": 0]
-            ]
-        ]
-        let data = try TornAPIFixtures.toData(json)
-        let response = try JSONDecoder().decode(TornResponse.self, from: data)
-
-        let events = response.recentEvents
-        XCTAssertEqual(events.count, 3)
-        XCTAssertEqual(events[0].timestamp, 3000) // Newest first
-        XCTAssertEqual(events[1].timestamp, 2000)
-        XCTAssertEqual(events[2].timestamp, 1000) // Oldest last
-    }
-
-    func testRecentEvents_sameTimestampRetainDistinctStableIds() throws {
-        let json: [String: Any] = [
-            "events": [
-                "event-a": ["timestamp": 3000, "event": "First", "seen": 0],
-                "event-b": ["timestamp": 3000, "event": "Second", "seen": 0]
-            ]
-        ]
-        let response = try JSONDecoder().decode(
-            TornResponse.self,
-            from: TornAPIFixtures.toData(json)
-        )
-
-        let ids = response.recentEvents.map(\.id)
-        XCTAssertEqual(Set(ids), Set(["event-a", "event-b"]))
-    }
-
     // MARK: - Error Response Tests
 
     func testDecoding_errorResponse() throws {
