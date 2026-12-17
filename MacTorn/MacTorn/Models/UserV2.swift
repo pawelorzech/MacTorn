@@ -186,14 +186,6 @@ struct EducationStatus: Codable, Equatable {
     init(complete: [Int] = [], current: CurrentEducation? = nil) {
         self.complete = complete; self.current = current
     }
-
-    var isStudying: Bool { current?.until != nil }
-
-    /// When the in-progress course finishes; nil if not studying.
-    var endsDate: Date? {
-        guard let until = current?.until, until > 0 else { return nil }
-        return Date(timeIntervalSince1970: TimeInterval(until))
-    }
 }
 
 struct CurrentEducation: Codable, Equatable {

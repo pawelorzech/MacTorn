@@ -1,5 +1,4 @@
 import Foundation
-import Combine
 import SwiftUI
 import Observation
 import WidgetKit
@@ -402,7 +401,7 @@ class AppState {
         firstFetchTask = nil
         awaitingFirstKeyInfo = false
         // The old account's timer must not keep polling under the new account's key. Cancelling it is also
-        // what lets `startPolling` run again: its early-return guard reads `timerCancellable` and
+        // what lets `startPolling` run again: its early-return guard reads `pollTimer.isRunning` and
         // `lastFetchTime`, which an account change would otherwise leave untouched.
         pollTimer.stop()
         stopPriceAlertPolling()
