@@ -1666,10 +1666,12 @@ final class MenuBarAccessibilityTests: XCTestCase {
 
     func testSpokenDurationDropsEmptyLeadingComponents() {
         XCTAssertEqual(MenuBarDisplay.spokenDuration(0), "0 seconds")
-        XCTAssertEqual(MenuBarDisplay.spokenDuration(1), "1 second")
-        XCTAssertEqual(MenuBarDisplay.spokenDuration(45), "45 seconds")
+        XCTAssertEqual(MenuBarDisplay.spokenDuration(1), "less than 1 minute")
+        XCTAssertEqual(MenuBarDisplay.spokenDuration(45), "less than 1 minute")
+        XCTAssertEqual(MenuBarDisplay.spokenDuration(59), "less than 1 minute")
         XCTAssertEqual(MenuBarDisplay.spokenDuration(60), "1 minute")
-        XCTAssertEqual(MenuBarDisplay.spokenDuration(155), "2 minutes 35 seconds")
+        XCTAssertEqual(MenuBarDisplay.spokenDuration(155), "2 minutes")
+        XCTAssertEqual(MenuBarDisplay.spokenDuration(3599), "59 minutes")
         XCTAssertEqual(MenuBarDisplay.spokenDuration(3600), "1 hour")
         XCTAssertEqual(MenuBarDisplay.spokenDuration(3840), "1 hour 4 minutes")
     }
@@ -1685,6 +1687,7 @@ final class MenuBarAccessibilityTests: XCTestCase {
             .hospitalAtHome(seconds: 300),
             .jail(seconds: 90),
             .cooldown(kind: .medical, seconds: 60),
+            .nextEvent(category: .energy, seconds: 245),
             .fallbackIcon
         ]
 
@@ -1702,19 +1705,25 @@ final class MenuBarAccessibilityTests: XCTestCase {
     func testSpokenFormsNameTheDestinationAndCooldownKind() {
         XCTAssertEqual(MenuBarDisplay.traveling(destination: "Japan", seconds: 155)
             .accessibilityDescription,
-                       "Traveling to Japan, arriving in 2 minutes 35 seconds")
+                       "Traveling to Japan, arriving in 2 minutes")
         XCTAssertEqual(MenuBarDisplay.hospitalAbroad(destination: "Mexico", seconds: 600)
             .accessibilityDescription,
                        "In hospital in Mexico, 10 minutes remaining")
         XCTAssertEqual(MenuBarDisplay.cooldown(kind: .drug, seconds: 60)
             .accessibilityDescription,
                        "Drug cooldown, 1 minute remaining")
+        XCTAssertEqual(MenuBarDisplay.nextEvent(category: .energy, seconds: 245)
+            .accessibilityDescription,
+                       "Energy full in 4 minutes")
+        // Consecutive seconds in the same minute bucket stay identical so VoiceOver stays quiet.
+        XCTAssertEqual(MenuBarDisplay.traveling(destination: "Japan", seconds: 155).accessibilityDescription,
+                       MenuBarDisplay.traveling(destination: "Japan", seconds: 154).accessibilityDescription)
     }
 
     func testUnknownDestinationStillSpeaksSomethingUseful() {
         let spoken = MenuBarDisplay.traveling(destination: nil, seconds: 30)
             .accessibilityDescription
-        XCTAssertEqual(spoken, "Traveling, arriving in 30 seconds")
+        XCTAssertEqual(spoken, "Traveling, arriving in less than 1 minute")
         XCTAssertFalse(spoken.contains("Unknown"))
         XCTAssertFalse(spoken.contains("nil"))
     }

@@ -122,7 +122,7 @@ struct NextUpSection: View {
             progress: progress(for: event)
         )
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(event.title), in \(TornFormatter.compactETA(event.eta))")
+        .accessibilityLabel("\(event.title), in \(TornFormatter.spokenDuration(event.eta))")
     }
 
     private func tone(for event: NextEvent) -> Board.Tone {

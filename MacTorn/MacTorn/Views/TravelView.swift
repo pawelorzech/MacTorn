@@ -185,6 +185,14 @@ struct FlightBoard: View {
                               remainingSeconds: secondsRemaining)
     }
 
+    private var spokenCountdown: String {
+        let destinationPhrase = travel.destination.map { "Flying to \($0)" } ?? "Flying, destination pending"
+        guard secondsRemaining > 0 else {
+            return "\(destinationPhrase), Landed"
+        }
+        return "\(destinationPhrase), arriving in \(TornFormatter.spokenDuration(secondsRemaining))"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .lastTextBaseline, spacing: Board.Space.m) {
@@ -205,6 +213,8 @@ struct FlightBoard: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spokenCountdown)
 
             ProgressLine(progress: progress, color: Board.Tone.counting.fill, height: 4)
                 .accessibilityHidden(false)

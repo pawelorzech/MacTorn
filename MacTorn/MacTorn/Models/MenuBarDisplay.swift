@@ -37,28 +37,9 @@ enum MenuBarDisplay: Equatable {
         }
     }
 
-    /// "1 hour 4 minutes", "2 minutes 35 seconds", "12 seconds". Zero-valued leading
-    /// components are dropped so the phrase stays short enough to be useful in speech.
+    /// Quantized spoken duration routed through `TornFormatter.spokenDuration` so the
+    /// always-visible menu-bar label does not churn VoiceOver speech at 1 Hz.
     static func spokenDuration(_ seconds: Int) -> String {
-        guard seconds > 0 else { return "0 seconds" }
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        let secs = seconds % 60
-
-        func unit(_ value: Int, _ name: String) -> String {
-            "\(value) \(name)\(value == 1 ? "" : "s")"
-        }
-
-        if hours > 0 {
-            return minutes > 0
-                ? "\(unit(hours, "hour")) \(unit(minutes, "minute"))"
-                : unit(hours, "hour")
-        }
-        if minutes > 0 {
-            return secs > 0
-                ? "\(unit(minutes, "minute")) \(unit(secs, "second"))"
-                : unit(minutes, "minute")
-        }
-        return unit(secs, "second")
+        TornFormatter.spokenDuration(seconds)
     }
 }

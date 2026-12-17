@@ -59,7 +59,7 @@ struct ChainView: View {
             )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
-                "Chain \(hits), \(urgency.spokenDescription), \(TornFormatter.minutesSeconds(remaining)) remaining"
+                "Chain \(hits), \(urgency.spokenDescription), \(TornFormatter.spokenDuration(remaining, cadence: .urgent)) remaining"
             )
             .uiTestID("uitest.chain")
         }
