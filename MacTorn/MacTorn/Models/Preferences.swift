@@ -35,7 +35,12 @@ enum BoosterCooldownTarget: String, CaseIterable {
 
     var title: String { rawValue.capitalized }
     var actionLabel: String { self == .alcohol ? "Use Alcohol →" : "Use Booster →" }
-    var itemsURL: URL { TornLink.page("item.php#\(rawValue)-items") }
+    var itemsURL: URL {
+        switch self {
+        case .boosters: return TornLink.boosterItems
+        case .alcohol: return TornLink.alcoholItems
+        }
+    }
 }
 
 struct TravelNotificationSetting: Codable, Identifiable, Equatable {
