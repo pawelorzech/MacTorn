@@ -43,14 +43,6 @@ final class TornLinkTests: XCTestCase {
         }
     }
 
-    func testAPIKeyPreferences_remainsGenericAPITab() {
-        XCTAssertEqual(
-            TornLink.apiKeyPreferences.absoluteString,
-            "https://www.torn.com/preferences.php#tab=api"
-        )
-        XCTAssertTrue(BrowserManager.isWebURL(TornLink.apiKeyPreferences))
-    }
-
     func testReadyActionLinks_matchExpectedTornPages() {
         XCTAssertEqual(TornLink.points.absoluteString, "https://www.torn.com/page.php?sid=points")
         XCTAssertEqual(TornLink.drugItems.absoluteString, "https://www.torn.com/item.php#drugs-items")

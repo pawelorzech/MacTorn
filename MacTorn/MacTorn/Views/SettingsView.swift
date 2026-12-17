@@ -275,15 +275,7 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 SecureField("Torn API Key", text: $inputKey)
-                    .textFieldStyle(.plain)
-                    .font(.boardBody)
-                    .padding(.horizontal, 9)
-                    .frame(minHeight: 28)
-                    .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: Board.Radius.control)
-                            .strokeBorder(Board.outline, lineWidth: 1)
-                    }
+                    .textFieldStyle(.board)
                     .focused($settingsFocus, equals: .apiKey)
                     .accessibilityLabel("Torn API Key")
                     .uiTestID("uitest.apiKeyField")
@@ -467,19 +459,7 @@ struct SettingsView: View {
                     title: "Before landing",
                     detail: "Scheduled reminders while flying."
                 ) {
-                    HStack(spacing: 6) {
-                        ForEach(appState.travelNotificationSettings) { setting in
-                            ToggleChip(title: setting.shortDisplayName, isOn: Binding(
-                                get: { setting.enabled },
-                                set: { newValue in
-                                    var updated = setting
-                                    updated.enabled = newValue
-                                    appState.updateTravelNotificationSetting(updated)
-                                }
-                            ))
-                            .accessibilityLabel(setting.displayName)
-                        }
-                    }
+                    LandingAlertChips()
                 }
             }
             .disabled(!appState.alertPreferences.masterEnabled)

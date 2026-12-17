@@ -23,7 +23,6 @@ enum TornLink {
     static let factionWars = factionTab("wars")
     static let factionCrimes = factionTab("crimes")
     static let factionArmoury = factionTab("armoury")
-    static let apiKeyPreferences = page("preferences.php#tab=api")
 
     private static let fragmentQueryValueAllowed = CharacterSet(
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"

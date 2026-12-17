@@ -184,14 +184,6 @@ extension AppState {
     private static var travelSettingsKey: String { "travelNotificationSettings" }
     static var alertPreferencesKey: String { "alertPreferences" }
 
-    func loadAlertPreferences() {
-        if let saved = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
-            alertPreferences = saved
-        } else {
-            alertPreferences = AlertPreferences()
-        }
-    }
-
     func saveAlertPreferences() {
         defaults.setEncoded(alertPreferences, forKey: Self.alertPreferencesKey)
     }

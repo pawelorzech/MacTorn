@@ -33,18 +33,18 @@ final class UserV2ModelsTests: XCTestCase {
         let edu = try JSONDecoder().decode(EducationStatus.self, from: data)
 
         XCTAssertEqual(edu.complete, [1, 2, 3])
-        XCTAssertFalse(edu.isStudying)
-        XCTAssertNil(edu.endsDate)
+        XCTAssertNil(edu.current)
     }
 
-    func testEducation_studying_exposesEndDate() throws {
+    func testEducation_studying_decodesCurrentCourse() throws {
         let until = 1_790_000_000
         let json: [String: Any] = ["complete": [1, 2], "current": ["id": 12, "until": until]]
         let data = try JSONSerialization.data(withJSONObject: json)
         let edu = try JSONDecoder().decode(EducationStatus.self, from: data)
 
-        XCTAssertTrue(edu.isStudying)
-        XCTAssertEqual(edu.endsDate, Date(timeIntervalSince1970: TimeInterval(until)))
+        XCTAssertEqual(edu.complete, [1, 2])
+        XCTAssertEqual(edu.current?.id, 12)
+        XCTAssertEqual(edu.current?.until, until)
     }
 
     // MARK: - Bounty
