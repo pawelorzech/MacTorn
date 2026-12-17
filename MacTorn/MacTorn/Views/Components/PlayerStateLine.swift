@@ -37,7 +37,7 @@ struct PlayerStateLine: View {
             }
             .transaction { $0.animation = nil }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(spoken), \(clock) remaining")
+            .accessibilityLabel("\(spoken), \(TornFormatter.spokenDuration(remaining)) remaining")
             .uiTestID(id)
         }
     }

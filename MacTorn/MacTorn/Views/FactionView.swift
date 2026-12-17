@@ -137,6 +137,17 @@ struct OC2StatusView: View {
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
+    private func spokenStatus(remaining: Int?) -> String {
+        let prefix = detail.map { "\(oc.name), \($0)" } ?? oc.name
+        if remaining == 0 {
+            return "\(prefix), Ready"
+        } else if let remaining, remaining > 0 {
+            return "\(prefix), \(TornFormatter.spokenDuration(remaining)) remaining"
+        } else {
+            return "\(prefix), Unavailable"
+        }
+    }
+
     var body: some View {
         BoardSection("Organized crime", note: oc.difficulty.map { "Level \($0)" } ?? "") {
             // Name + ready countdown. `readyAt` is an absolute Unix timestamp, so we tick
@@ -145,13 +156,17 @@ struct OC2StatusView: View {
                 let now = serverClock.serverUnix(context.date)
                 let remaining = NumericSafety.remaining(until: oc.readyAt, now: now)
 
-                if remaining == 0 {
-                    CountdownRow(tone: .ready, title: oc.name, detail: detail, value: "Ready")
-                } else if let remaining, remaining > 0 {
-                    CountdownRow(tone: .counting, title: oc.name, detail: detail, value: TornFormatter.clock(remaining))
-                } else {
-                    CountdownRow(tone: .idle, title: oc.name, detail: detail, value: "Unavailable")
+                Group {
+                    if remaining == 0 {
+                        CountdownRow(tone: .ready, title: oc.name, detail: detail, value: "Ready")
+                    } else if let remaining, remaining > 0 {
+                        CountdownRow(tone: .counting, title: oc.name, detail: detail, value: TornFormatter.clock(remaining))
+                    } else {
+                        CountdownRow(tone: .idle, title: oc.name, detail: detail, value: "Unavailable")
+                    }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenStatus(remaining: remaining))
             }
 
             // Your own progress in your slot, if you hold one.
