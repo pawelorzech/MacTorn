@@ -74,20 +74,8 @@ struct TravelView: View {
 
     private var alertsSection: some View {
         BoardSection("Alert me before landing") {
-            HStack(spacing: 6) {
-                ForEach(appState.travelNotificationSettings) { setting in
-                    ToggleChip(title: setting.shortDisplayName, isOn: Binding(
-                        get: { setting.enabled },
-                        set: { newValue in
-                            var updated = setting
-                            updated.enabled = newValue
-                            appState.updateTravelNotificationSetting(updated)
-                        }
-                    ))
-                    .accessibilityLabel(setting.displayName)
-                }
-            }
-            .padding(.top, Board.Space.s)
+            LandingAlertChips()
+                .padding(.top, Board.Space.s)
         }
     }
 
@@ -230,5 +218,26 @@ struct FlightBoard: View {
 
     private static func time(_ unix: Int) -> String {
         Date(timeIntervalSince1970: TimeInterval(unix)).formatted(date: .omitted, time: .shortened)
+    }
+}
+
+/// Row of pre-landing reminder chips shared between Travel and Settings.
+struct LandingAlertChips: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(appState.travelNotificationSettings) { setting in
+                ToggleChip(title: setting.shortDisplayName, isOn: Binding(
+                    get: { setting.enabled },
+                    set: { newValue in
+                        var updated = setting
+                        updated.enabled = newValue
+                        appState.updateTravelNotificationSetting(updated)
+                    }
+                ))
+                .accessibilityLabel(setting.displayName)
+            }
+        }
     }
 }
