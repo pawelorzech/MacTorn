@@ -53,8 +53,22 @@ struct MarketPriceAlert: Equatable {
 @Observable
 final class MarketWatchService {
     var items: [WatchlistItem] = [] {
-        didSet { onItemsChanged() }
+        didSet {
+            let updatedPrices = Dictionary(
+                items.compactMap { $0.lowestPrice > 0 ? ($0.id, $0.lowestPrice) : nil },
+                uniquingKeysWith: { first, _ in first }
+            )
+            if updatedPrices != lowestPricesByItemID {
+                lowestPricesByItemID = updatedPrices
+                lowestPricesVersion &+= 1
+            }
+            onItemsChanged()
+        }
     }
+    /// Cached map of `itemID -> lowestPrice (> 0)` for watched items, rebuilt only when `items` changes.
+    private(set) var lowestPricesByItemID: [Int: Int] = [:]
+    /// Monotonic version bumped only when `lowestPricesByItemID` actually changes.
+    private(set) var lowestPricesVersion: UInt = 0
     /// AppState keeps the price-alert timer in step with the thresholds through this.
     @ObservationIgnored var onItemsChanged: () -> Void = {}
 

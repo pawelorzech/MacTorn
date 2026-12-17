@@ -454,4 +454,498 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertEqual(byUpdated.first?.entry.country, .uae)
         XCTAssertEqual(byUpdated.last?.entry.country, .southAfrica)
     }
+
+    // MARK: - Off-MainActor Classification, Sorting, Debounce & Cold-Cache Hydration
+
+    func testCoordinatorMatchesDirectRowsAcrossAllFiltersSortsAndPriceSources() async throws {
+        let entries: [ForeignStockEntry] = [
+            ForeignStockEntry(itemId: 258, name: "Jaguar Plushie", country: .mexico, quantity: 120, buyPrice: 10_000, updatedAt: 1_700_000_000),
+            ForeignStockEntry(itemId: 260, name: "Dahlia", country: .mexico, quantity: 0, buyPrice: 300, updatedAt: 1_700_000_000),
+            ForeignStockEntry(itemId: 384, name: "Camel Plushie", country: .uae, quantity: 45, buyPrice: 14_000, updatedAt: 1_700_000_060),
+            ForeignStockEntry(itemId: 206, name: "Xanax", country: .southAfrica, quantity: 18, buyPrice: 750_000, updatedAt: 1_699_999_900),
+            ForeignStockEntry(itemId: 500, name: "Katana", country: .japan, quantity: 18, buyPrice: 50_000, updatedAt: 1_700_000_060),
+            ForeignStockEntry(itemId: 501, name: "Kevlar Vest", country: .switzerland, quantity: 10, buyPrice: 40_000, updatedAt: 1_700_000_030),
+            ForeignStockEntry(itemId: 502, name: "Unpriced Souvenir", country: .canada, quantity: 10, buyPrice: 1_000, updatedAt: 1_700_000_030),
+        ]
+        let snapshot = ForeignStockSnapshot(
+            provider: .yata,
+            fetchedAt: Date(timeIntervalSince1970: 1_700_000_200),
+            entries: entries,
+            countryUpdatedAt: [.mexico: 1_700_000_000, .uae: 1_700_000_060, .southAfrica: 1_699_999_900]
+        )
+        let catalogPrices = [258: 18_000, 260: 3_000, 384: 64_000, 206: 830_000, 500: 75_000, 501: 60_000]
+        let watchlistPrices = [258: 22_000, 500: 80_000]
+        let catalogTypes = [258: "Plushie", 260: "Flower", 384: "Plushie", 206: "Drug", 500: "Melee", 501: "Defensive"]
+        let lookups = ItemCatalogLookups(prices: catalogPrices, types: catalogTypes)
+
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero)
+
+        let queries: [ForeignStockFilterQuery] = [
+            ForeignStockFilterQuery(capacity: 10, flightMethod: .standard, country: nil, search: "", itemType: .all, inStockOnly: false, sort: .profitPerHour),
+            ForeignStockFilterQuery(capacity: 20, flightMethod: .airstrip, country: nil, search: "", itemType: .all, inStockOnly: true, sort: .profitPerTrip),
+            ForeignStockFilterQuery(capacity: 15, flightMethod: .standard, country: .mexico, search: "jag", itemType: .plushie, inStockOnly: false, sort: .quantity),
+            ForeignStockFilterQuery(capacity: 10, flightMethod: .airstrip, country: nil, search: "japan", itemType: .weapon, inStockOnly: true, sort: .updateAge),
+            ForeignStockFilterQuery(capacity: 10, flightMethod: .standard, country: nil, search: "", itemType: .armor, inStockOnly: false, sort: .profitPerHour),
+            ForeignStockFilterQuery(capacity: 10, flightMethod: .airstrip, country: nil, search: "", itemType: .other, inStockOnly: false, sort: .profitPerHour),
+        ]
+
+        for query in queries {
+            let expected = ForeignStockCatalog.rows(
+                from: snapshot,
+                catalogPrices: catalogPrices,
+                watchlistPrices: watchlistPrices,
+                catalogTypes: catalogTypes,
+                capacity: query.capacity,
+                flightMethod: query.flightMethod,
+                country: query.country,
+                search: query.search,
+                itemType: query.itemType,
+                inStockOnly: query.inStockOnly,
+                sort: query.sort
+            )
+
+            coordinator.schedule(
+                snapshot: snapshot,
+                catalogLookups: lookups,
+                watchlistPrices: watchlistPrices,
+                query: query,
+                debounced: false
+            )
+            await coordinator.computeTask?.value
+
+            XCTAssertEqual(coordinator.rows, expected, "Coordinator rows must match direct rows for query \(query)")
+        }
+    }
+
+    func testCoordinatorPreClassifiesOncePerSnapshotAndCatalogTypesUpdate() async throws {
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        let recorder = ComputationRecorder()
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero) { input in
+            await recorder.record(hadPreclassified: input.preclassifiedEntries != nil, search: input.query.search)
+            return await ForeignStockRowCoordinator.defaultWorker(input)
+        }
+
+        let lookups = ItemCatalogLookups(
+            prices: [258: 20_000, 384: 64_000],
+            types: [258: "Plushie", 384: "Plushie"]
+        )
+
+        // Initial compute classifies entries once.
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            query: ForeignStockFilterQuery(search: ""),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+
+        // Subsequent search, filter, sort, and watchlist updates reuse pre-classified entries.
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [258: 25_000],
+            query: ForeignStockFilterQuery(capacity: 20, search: "plushie", inStockOnly: true, sort: .profitPerTrip),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [258: 25_000],
+            query: ForeignStockFilterQuery(capacity: 20, search: "camel", inStockOnly: true, sort: .quantity),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+
+        // Updating catalog types invalidates classification once.
+        let updatedLookups = ItemCatalogLookups(
+            prices: lookups.prices,
+            types: [258: "Plushie", 384: "Plushie", 206: "Drug"]
+        )
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: updatedLookups,
+            watchlistPrices: [258: 25_000],
+            query: ForeignStockFilterQuery(capacity: 20, search: "", inStockOnly: false, sort: .profitPerHour),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+
+        let events = await recorder.events
+        XCTAssertEqual(events.map(\.hadPreclassified), [false, true, true, false])
+    }
+
+    func testRapidSearchDebouncesAndNeverPublishesStaleOutOfOrderResults() async throws {
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        let lookups = ItemCatalogLookups(
+            prices: [258: 20_000, 384: 64_000],
+            types: [258: "Plushie", 384: "Plushie"]
+        )
+
+        // 1. Rapid debounced keystrokes coalesce into a single background computation.
+        let debounceRecorder = ComputationRecorder()
+        let debouncedCoordinator = ForeignStockRowCoordinator(searchDebounceDuration: .milliseconds(60)) { input in
+            await debounceRecorder.record(hadPreclassified: input.preclassifiedEntries != nil, search: input.query.search)
+            return await ForeignStockRowCoordinator.defaultWorker(input)
+        }
+
+        debouncedCoordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            query: ForeignStockFilterQuery(search: "j"),
+            debounced: true
+        )
+        debouncedCoordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            query: ForeignStockFilterQuery(search: "ja"),
+            debounced: true
+        )
+        debouncedCoordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            query: ForeignStockFilterQuery(search: "jag"),
+            debounced: true
+        )
+        await debouncedCoordinator.computeTask?.value
+
+        let debouncedEvents = await debounceRecorder.events
+        XCTAssertEqual(debouncedEvents.map(\.search), ["jag"])
+        XCTAssertEqual(debouncedCoordinator.rows.map(\.entry.itemId), [258])
+
+        // 2. Out-of-order completion from an older generation must never overwrite newer rows.
+        let gate = SuspendedWorkerGate()
+        let orderedCoordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero) { input in
+            if input.query.search == "jag" {
+                await gate.waitForRelease()
+            }
+            return await ForeignStockRowCoordinator.defaultWorker(input)
+        }
+
+        orderedCoordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            query: ForeignStockFilterQuery(search: "jag"),
+            debounced: false
+        )
+        let staleTask = orderedCoordinator.computeTask
+        await gate.waitUntilEntered()
+
+        orderedCoordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            query: ForeignStockFilterQuery(search: "camel"),
+            debounced: false
+        )
+        await orderedCoordinator.computeTask?.value
+        XCTAssertEqual(orderedCoordinator.rows.map(\.entry.itemId), [384])
+
+        // Allow the superseded "jag" worker to finish and confirm it cannot overwrite "camel".
+        await gate.release()
+        await staleTask?.value
+        XCTAssertEqual(orderedCoordinator.rows.map(\.entry.itemId), [384])
+    }
+
+    func testColdCatalogCacheHydratesOffMainActorWithoutSyncDecodeAndRefreshesProfits() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: defaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertTrue(app.companion.shops.isEmpty)
+        XCTAssertTrue(app.addToWatchlist(itemId: 258, name: "Jaguar Plushie"))
+        app.watchlist.items[0].lowestPrice = 22_000
+
+        // Seed a cold itemCatalogCache after init and hold the off-MainActor decoder open.
+        let coldCatalog: [Int: CachedCatalogItem] = [
+            258: CachedCatalogItem(name: "Jaguar Plushie", marketPrice: 18_000, shops: [], type: "Plushie"),
+            384: CachedCatalogItem(name: "Camel Plushie", marketPrice: 64_000, shops: [], type: "Plushie"),
+            206: CachedCatalogItem(name: "Xanax", marketPrice: 830_000, shops: [], type: "Drug"),
+        ]
+        defaults.set(try JSONEncoder().encode(coldCatalog), forKey: "itemCatalogCache")
+        defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
+
+        let decodeGate = SuspendedCatalogHydrationGate()
+        app.itemCatalogCacheDecoder = { data in
+            await decodeGate.decode(data)
+        }
+
+        // Opening ForeignStockPanel triggers background hydration with zero synchronous decode.
+        app.ensureItemCatalogCacheHydratedIfNeeded()
+        XCTAssertTrue(app.isHydratingItemCatalogCache)
+        XCTAssertTrue(app.itemCatalogLookups.isEmpty)
+        XCTAssertNil(app.cachedShopCatalog, "cold open must never synchronously build cachedShopCatalog")
+        await decodeGate.waitUntilStarted()
+
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero)
+        let query = ForeignStockFilterQuery(capacity: 10, flightMethod: .standard, sort: .profitPerTrip)
+
+        // Immediate render uses watchlist prices and name-based types while catalog hydrates.
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: app.itemCatalogLookups,
+            watchlistPrices: app.watchlist.lowestPricesByItemID,
+            query: query,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+
+        let initialJaguar = try XCTUnwrap(coordinator.rows.first { $0.entry.itemId == 258 })
+        XCTAssertEqual(initialJaguar.marketPrice, 22_000)
+        XCTAssertEqual(initialJaguar.marketPriceSource, .watchlist)
+        XCTAssertEqual(initialJaguar.itemType, .plushie)
+        let initialCamel = try XCTUnwrap(coordinator.rows.first { $0.entry.itemId == 384 })
+        XCTAssertNil(initialCamel.marketPrice)
+        XCTAssertEqual(initialCamel.marketPriceSource, .unavailable)
+
+        // Complete background hydration and confirm profits refresh automatically without building shops.
+        await decodeGate.resume()
+        await app.itemCatalogHydrationTask?.value
+        XCTAssertFalse(app.isHydratingItemCatalogCache)
+        XCTAssertNil(app.cachedShopCatalog)
+        XCTAssertEqual(app.itemCatalogLookups.prices[384], 64_000)
+        XCTAssertEqual(app.itemCatalogLookups.types[206], "Drug")
+
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: app.itemCatalogLookups,
+            watchlistPrices: app.watchlist.lowestPricesByItemID,
+            query: query,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+
+        let hydratedCamel = try XCTUnwrap(coordinator.rows.first { $0.entry.itemId == 384 })
+        XCTAssertEqual(hydratedCamel.marketPrice, 64_000)
+        XCTAssertEqual(hydratedCamel.marketPriceSource, .catalog)
+        XCTAssertEqual(hydratedCamel.profitPerTrip, 500_000)
+    }
+
+    func testUnrelatedTimeAndAppStateUpdatesDoNotTriggerRecomputation() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: clock
+        )
+        XCTAssertTrue(app.addToWatchlist(itemId: 258, name: "Jaguar Plushie"))
+        app.watchlist.items[0].lowestPrice = 22_000
+
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: clock.now)
+        )
+        let recorder = ComputationRecorder()
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero) { input in
+            await recorder.record(hadPreclassified: input.preclassifiedEntries != nil, search: input.query.search)
+            return await ForeignStockRowCoordinator.defaultWorker(input)
+        }
+        let query = ForeignStockFilterQuery()
+
+        func currentTokens() -> ForeignStockRowCoordinator.VersionTokens {
+            ForeignStockRowCoordinator.VersionTokens(
+                snapshotVersion: app.foreignStocks.snapshotVersion,
+                usingCompanionShops: !app.companion.shops.isEmpty,
+                catalogLookupsVersion: app.itemCatalogLookupsVersion,
+                watchlistPricesVersion: app.watchlist.lowestPricesVersion
+            )
+        }
+
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: app.itemCatalogLookups,
+            watchlistPrices: app.watchlist.lowestPricesByItemID,
+            query: query,
+            versionTokens: currentTokens(),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        let initialCount = await recorder.events.count
+        XCTAssertEqual(initialCount, 1)
+
+        // Simulate time.now ticks and unrelated AppState/watchlist metadata updates.
+        let initialWatchlistVersion = app.watchlist.lowestPricesVersion
+        let initialCatalogVersion = app.itemCatalogLookupsVersion
+        for _ in 0..<5 {
+            clock.advance(1)
+            app.errorMsg = "tick-\(clock.now.timeIntervalSince1970)"
+            app.watchlist.items[0].lastFetchedAt = clock.now
+            coordinator.schedule(
+                snapshot: snapshot,
+                catalogLookups: app.itemCatalogLookups,
+                watchlistPrices: app.watchlist.lowestPricesByItemID,
+                query: query,
+                versionTokens: currentTokens(),
+                debounced: false
+            )
+        }
+        await coordinator.computeTask?.value
+
+        XCTAssertEqual(app.watchlist.lowestPricesVersion, initialWatchlistVersion)
+        XCTAssertEqual(app.itemCatalogLookupsVersion, initialCatalogVersion)
+        let finalCount = await recorder.events.count
+        XCTAssertEqual(finalCount, 1, "Unrelated time ticks and state updates must not recompute rows")
+    }
+
+    func testTwoThousandEntryPrecomputedReadBenchmarkOutperformsSynchronousRebuild() async throws {
+        let count = ForeignStockLimits.maxEntries
+        let destinations = TornDestination.allCases
+        var entries: [ForeignStockEntry] = []
+        entries.reserveCapacity(count)
+        var catalogPrices: [Int: Int] = [:]
+        var catalogTypes: [Int: String] = [:]
+        catalogPrices.reserveCapacity(count)
+        catalogTypes.reserveCapacity(count)
+
+        let typeCycle = ["Plushie", "Flower", "Drug", "Melee", "Defensive", "Other"]
+        for i in 1...count {
+            let country = destinations[i % destinations.count]
+            entries.append(ForeignStockEntry(
+                itemId: i,
+                name: "Foreign Item \(count - i + 1)",
+                country: country,
+                quantity: (i * 17) % 500,
+                buyPrice: 1_000 + (i % 50) * 500,
+                updatedAt: 1_700_000_000 + (i % 1_000)
+            ))
+            catalogPrices[i] = 5_000 + (i % 100) * 1_000
+            catalogTypes[i] = typeCycle[i % typeCycle.count]
+        }
+
+        let snapshot = ForeignStockSnapshot(
+            provider: .yata,
+            fetchedAt: Date(timeIntervalSince1970: 1_700_000_500),
+            entries: entries,
+            countryUpdatedAt: [:]
+        )
+        let lookups = ItemCatalogLookups(prices: catalogPrices, types: catalogTypes)
+        let query = ForeignStockFilterQuery(capacity: 20, flightMethod: .airstrip, sort: .profitPerHour)
+
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero)
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [1: 99_000],
+            query: query,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertEqual(coordinator.rows.count, count)
+
+        // Compare synchronous MainActor rebuild (old render path) vs reading precomputed coordinator.rows.
+        let clock = ContinuousClock()
+        let syncStart = clock.now
+        let syncRows = ForeignStockCatalog.rows(
+            from: snapshot,
+            catalogPrices: catalogPrices,
+            watchlistPrices: [1: 99_000],
+            catalogTypes: catalogTypes,
+            capacity: query.capacity,
+            flightMethod: query.flightMethod,
+            sort: query.sort
+        )
+        let syncDuration = clock.now - syncStart
+
+        let precomputedStart = clock.now
+        let precomputedRows = coordinator.rows
+        let precomputedDuration = clock.now - precomputedStart
+
+        XCTAssertEqual(precomputedRows, syncRows)
+        XCTAssertLessThan(
+            precomputedDuration,
+            syncDuration,
+            "Reading precomputed rows (\(precomputedDuration)) must be faster than synchronous 2,000-entry sort (\(syncDuration))"
+        )
+    }
+}
+
+private actor ComputationRecorder {
+    struct Event: Sendable {
+        let hadPreclassified: Bool
+        let search: String
+    }
+
+    private(set) var events: [Event] = []
+
+    func record(hadPreclassified: Bool, search: String) {
+        events.append(Event(hadPreclassified: hadPreclassified, search: search))
+    }
+}
+
+private actor SuspendedWorkerGate {
+    private var entered = false
+    private var released = false
+    private var enterWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { continuation in
+            enterWaiter = continuation
+        }
+    }
+
+    func waitForRelease() async {
+        entered = true
+        enterWaiter?.resume()
+        enterWaiter = nil
+        if released { return }
+        await withCheckedContinuation { continuation in
+            releaseWaiter = continuation
+        }
+    }
+
+    func release() {
+        released = true
+        releaseWaiter?.resume()
+        releaseWaiter = nil
+    }
+}
+
+private actor SuspendedCatalogHydrationGate {
+    private var started = false
+    private var resumed = false
+    private var startWaiter: CheckedContinuation<Void, Never>?
+    private var resumeContinuation: CheckedContinuation<Void, Never>?
+
+    func waitUntilStarted() async {
+        if started { return }
+        await withCheckedContinuation { continuation in
+            startWaiter = continuation
+        }
+    }
+
+    func decode(_ data: Data) async -> DecodedItemCatalogCache? {
+        started = true
+        startWaiter?.resume()
+        startWaiter = nil
+        if !resumed {
+            await withCheckedContinuation { continuation in
+                resumeContinuation = continuation
+            }
+        }
+        return AppState.decodeItemCatalogCache(from: data)
+    }
+
+    func resume() {
+        resumed = true
+        resumeContinuation?.resume()
+        resumeContinuation = nil
+    }
 }
