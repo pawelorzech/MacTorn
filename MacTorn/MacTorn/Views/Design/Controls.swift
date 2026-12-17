@@ -87,9 +87,15 @@ extension ButtonStyle where Self == BoardButtonStyle {
 /// A row of "open this page in Torn" buttons that wraps as needed.
 struct TornLinks: View {
     struct Link: Identifiable {
+        let id: String
         let title: String
         let url: URL
-        var id: String { title }
+
+        init(id: String = UUID().uuidString, title: String, url: URL) {
+            self.id = id
+            self.title = title
+            self.url = url
+        }
     }
 
     let links: [Link]
@@ -116,6 +122,8 @@ struct IconButton: View {
     var tone: Board.Tone = .idle
     let action: () -> Void
 
+    @Environment(\.isEnabled) private var isEnabled
+
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
@@ -125,6 +133,7 @@ struct IconButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.35)
         .accessibilityLabel(label)
         .help(label)
     }

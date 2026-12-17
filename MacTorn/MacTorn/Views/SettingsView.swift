@@ -717,6 +717,9 @@ struct SettingsView: View {
                   + "Turn this on to use solid backgrounds even when that system setting is off.")
             .accessibilityHint("Forces solid backgrounds regardless of the system "
                                + "Reduce transparency setting")
+
+            QuickLinksEditorView()
+                .padding(.top, Board.Space.l)
         }
     }
 
