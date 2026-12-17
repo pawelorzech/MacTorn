@@ -1,11 +1,153 @@
 import SwiftUI
 
+/// Pure schedule calculator for `NextUpSection` and its upcoming countdown rows.
+///
+/// The outer board only needs to wake up on discrete state transitions (an event reaching zero,
+/// an event crossing the 24-hour coarse-to-clock threshold, a hidden cooldown finishing, the
+/// stock bonus freshness window expiring, or local midnight rolling day buckets). Individual
+/// row leaves own their own ticking cadence matching their displayed precision.
+enum NextUpSchedule {
+    static let coarseThresholdSeconds = 86_400
+    static let stockBonusFreshnessSeconds: TimeInterval = 600
+
+    enum RowCadence: Equatable, Sendable {
+        case perSecond
+        case coarse
+    }
+
+    static func rowCadence(remainingSeconds: Int) -> RowCadence {
+        remainingSeconds < coarseThresholdSeconds ? .perSecond : .coarse
+    }
+
+    /// Future transition dates (`> now`), sorted ascending and deduplicated, at which the
+    /// outer `NextUpSection` board must re-evaluate `readySection`, `upcoming`, or wall-clock
+    /// day-bucket labels.
+    static func boardTransitionDates(
+        events: [NextEvent],
+        cooldownEnds: CooldownEnds?,
+        serverClock: ServerClock,
+        stockBonusCheckedAt: Date?,
+        stockBonusFreshnessSeconds: TimeInterval = NextUpSchedule.stockBonusFreshnessSeconds,
+        now: Date,
+        calendar: Calendar = .current
+    ) -> [Date] {
+        var dates: [Date] = []
+        let nowUnix = serverClock.serverUnix(now)
+
+        func addIfFuture(_ date: Date) {
+            if date > now {
+                dates.append(date)
+            }
+        }
+
+        for event in events where !event.isReady && event.category != .chain {
+            addIfFuture(serverClock.localDate(forServerTimestamp: event.fireAt))
+            if event.fireAt - nowUnix >= coarseThresholdSeconds {
+                // First second where remaining time drops below 86,400 (23:59:59) and the row
+                // transitions from coarse hourly formatting + `.idle` to 1Hz clock + `.counting`.
+                addIfFuture(serverClock.localDate(forServerTimestamp: event.fireAt - coarseThresholdSeconds + 1))
+            }
+        }
+
+        // Hidden cooldowns are omitted from `events` but still surface in `Ready now` on expiry.
+        if let ends = cooldownEnds {
+            for endsAt in [ends.drugEndsAt, ends.medicalEndsAt, ends.boosterEndsAt] where endsAt > 0 {
+                addIfFuture(serverClock.localDate(forServerTimestamp: endsAt))
+            }
+        }
+
+        if let checked = stockBonusCheckedAt {
+            addIfFuture(checked.addingTimeInterval(stockBonusFreshnessSeconds))
+        }
+
+        let todayStart = calendar.startOfDay(for: now)
+        let tomorrowStart = calendar.date(byAdding: .day, value: 1, to: todayStart)
+            ?? todayStart.addingTimeInterval(TimeInterval(coarseThresholdSeconds))
+        addIfFuture(tomorrowStart)
+
+        dates.sort()
+        var unique: [Date] = []
+        unique.reserveCapacity(dates.count)
+        for date in dates where unique.last != date {
+            unique.append(date)
+        }
+        return unique
+    }
+
+    /// Full explicit schedule for the outer board, anchored at `now` followed by future boundaries.
+    static func boardScheduleDates(
+        events: [NextEvent],
+        cooldownEnds: CooldownEnds?,
+        serverClock: ServerClock,
+        stockBonusCheckedAt: Date?,
+        stockBonusFreshnessSeconds: TimeInterval = NextUpSchedule.stockBonusFreshnessSeconds,
+        now: Date,
+        calendar: Calendar = .current
+    ) -> [Date] {
+        [now] + boardTransitionDates(
+            events: events,
+            cooldownEnds: cooldownEnds,
+            serverClock: serverClock,
+            stockBonusCheckedAt: stockBonusCheckedAt,
+            stockBonusFreshnessSeconds: stockBonusFreshnessSeconds,
+            now: now,
+            calendar: calendar
+        )
+    }
+
+    /// Future hour-boundary dates (`> now`) at which `TornFormatter.coarseDuration` changes
+    /// while remaining time is `>= 86_400` seconds. Bounded by `maxEntries` because local
+    /// midnight and API polls refresh the board before the window is exhausted.
+    static func coarseRowTransitionDates(
+        fireAt: Int,
+        serverClock: ServerClock,
+        now: Date,
+        maxEntries: Int = 25
+    ) -> [Date] {
+        let nowUnix = serverClock.serverUnix(now)
+        let remaining = fireAt - nowUnix
+        guard remaining >= coarseThresholdSeconds, maxEntries > 0 else { return [] }
+
+        let currentHours = remaining / 3600
+        let minHours = max(24, currentHours - maxEntries + 1)
+        var dates: [Date] = []
+        dates.reserveCapacity(currentHours - minHours + 1)
+
+        var hours = currentHours
+        while hours >= minHours {
+            let transitionUnix = fireAt - (hours * 3600 - 1)
+            let date = serverClock.localDate(forServerTimestamp: transitionUnix)
+            if date > now {
+                dates.append(date)
+            }
+            hours -= 1
+        }
+        return dates
+    }
+
+    /// Full explicit schedule for a multi-day (`>= 86_400s`) upcoming row leaf.
+    static func coarseRowScheduleDates(
+        fireAt: Int,
+        serverClock: ServerClock,
+        now: Date,
+        maxEntries: Int = 25
+    ) -> [Date] {
+        [now] + coarseRowTransitionDates(
+            fireAt: fireAt,
+            serverClock: serverClock,
+            now: now,
+            maxEntries: maxEntries
+        )
+    }
+}
+
 /// The board itself: what can be done right now, then everything that is counting down,
-/// soonest first. One timeline for bars, cooldowns, flights, hospital, education, OCs and
-/// the chain, ticking once a second against Torn's clock.
+/// soonest first. The outer board wakes only at discrete transition boundaries; each
+/// countdown row leaf (and `ChainView`) owns its own precision-matched timeline.
 struct NextUpSection: View {
     @Environment(AppState.self) private var appState
     @AppStorage(StoredPreference.boosterCooldownTarget) private var boosterTarget: BoosterCooldownTarget = .boosters
+    @State private var timeZoneRevision = 0
 
     private struct ReadyAction: Identifiable {
         let id: String
@@ -14,10 +156,30 @@ struct NextUpSection: View {
         let url: URL
     }
 
+    private var stockBonusCheckedAt: Date? {
+        guard appState.companion.enabled.contains(.stocks),
+              appState.companion.errors["user.stocksv2"] == nil,
+              appState.companion.stocks.contains(where: { $0.bonus.available }) else {
+            return nil
+        }
+        return appState.companion.fetchedAt["user.stocksv2"]
+    }
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        let _ = timeZoneRevision
+        let anchorNow = appState.time.now
+        let initialEvents = appState.nextEvents(now: anchorNow)
+        let scheduleDates = NextUpSchedule.boardScheduleDates(
+            events: initialEvents,
+            cooldownEnds: appState.player.cooldownEnds,
+            serverClock: appState.player.serverClock,
+            stockBonusCheckedAt: stockBonusCheckedAt,
+            now: anchorNow
+        )
+
+        TimelineView(.explicit(scheduleDates)) { context in
             let now = context.date
-            let events = appState.nextEvents(now: now)
+            let events = now == anchorNow ? initialEvents : appState.nextEvents(now: now)
             let ready = readyActions(events: events, now: now)
             let chain = appState.liveChain.flatMap { ChainView.mode(for: $0) == .hidden ? nil : $0 }
             // The chain has its own row (it also knows the hit count), so its bare
@@ -34,12 +196,25 @@ struct NextUpSection: View {
                             ChainView(chain: chain, serverClock: appState.player.serverClock)
                         }
                         ForEach(Array(upcoming.enumerated()), id: \.element.id) { index, event in
-                            row(event, now: now)
-                                .uiTestID(ready.isEmpty && chain == nil && index == 0 ? "uitest.nextAction" : "nextUp.\(event.id)")
+                            NextUpRow(
+                                event: event,
+                                serverClock: appState.player.serverClock,
+                                detail: Self.when(
+                                    appState.player.serverClock.localDate(forServerTimestamp: event.fireAt),
+                                    from: now
+                                ),
+                                staticProgress: staticProgress(for: event),
+                                travelBounds: travelBounds(for: event),
+                                anchorDate: now
+                            )
+                            .uiTestID(ready.isEmpty && chain == nil && index == 0 ? "uitest.nextAction" : "nextUp.\(event.id)")
                         }
                     }
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+            timeZoneRevision &+= 1
         }
     }
 
@@ -75,15 +250,15 @@ struct NextUpSection: View {
 
         if events.contains(where: { $0.category == .refills && $0.isReady }) {
             actions.append(ReadyAction(id: "refills", title: "Refills", spoken: "Claim refills",
-                                       url: TornLink.page("page.php?sid=points")))
+                                       url: TornLink.points))
         }
         if isOver(\.drugEndsAt, \.drug, now: now) {
             actions.append(ReadyAction(id: "drug", title: "Drug", spoken: "Use Drug",
-                                       url: TornLink.page("item.php#drugs-items")))
+                                       url: TornLink.drugItems))
         }
         if isOver(\.medicalEndsAt, \.medical, now: now) {
             actions.append(ReadyAction(id: "medical", title: "Medical", spoken: "Use Medical",
-                                       url: TornLink.page("item.php#medical-items")))
+                                       url: TornLink.medicalItems))
         }
         if isOver(\.boosterEndsAt, \.booster, now: now) {
             actions.append(ReadyAction(id: "booster", title: boosterTarget.title.replacingOccurrences(of: "Boosters", with: "Booster"),
@@ -112,40 +287,26 @@ struct NextUpSection: View {
 
     // MARK: - Next up
 
-    private func row(_ event: NextEvent, now: Date) -> some View {
-        let value = event.eta < 86_400 ? TornFormatter.clock(event.eta) : TornFormatter.coarseDuration(event.eta)
-        return CountdownRow(
-            tone: tone(for: event),
-            title: event.title,
-            detail: Self.when(now.addingTimeInterval(TimeInterval(event.eta)), from: now),
-            value: value,
-            progress: progress(for: event)
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(event.title), in \(TornFormatter.spokenDuration(event.eta))")
-    }
-
-    private func tone(for event: NextEvent) -> Board.Tone {
-        switch event.category {
-        case .hospital, .jail: return .alert
-        default: return event.eta >= 86_400 ? .idle : .counting
-        }
-    }
-
-    /// Only rows that can honestly say how far along they are get a progress line.
-    private func progress(for event: NextEvent) -> Double? {
+    /// Static progress for bar rows; `.travel` computes live flight progress inside `NextUpRow`.
+    private func staticProgress(for event: NextEvent) -> Double? {
         let bars = appState.player.data?.bars
         switch event.category {
         case .energy: return bars.map { NumericSafety.progress(current: $0.energy.current, maximum: $0.energy.maximum) }
         case .nerve: return bars.map { NumericSafety.progress(current: $0.nerve.current, maximum: $0.nerve.maximum) }
         case .happy: return bars.map { NumericSafety.progress(current: $0.happy.current, maximum: $0.happy.maximum) }
         case .life: return bars.map { NumericSafety.progress(current: $0.life.current, maximum: $0.life.maximum) }
-        case .travel:
-            guard let travel = appState.player.data?.travel,
-                  let arrival = travel.timestamp, let departure = travel.departed else { return nil }
-            return Travel.flightProgress(arrival: arrival, departure: departure, remainingSeconds: event.eta)
         default: return nil
         }
+    }
+
+    private func travelBounds(for event: NextEvent) -> (arrival: Int, departure: Int)? {
+        guard event.category == .travel,
+              let travel = appState.player.data?.travel,
+              let arrival = travel.timestamp,
+              let departure = travel.departed else {
+            return nil
+        }
+        return (arrival: arrival, departure: departure)
     }
 
     private static let shortTimeFormatter: DateFormatter = {
@@ -172,13 +333,16 @@ struct NextUpSection: View {
 
     @MainActor
     private static func dayWindow(for now: Date) -> DayWindow {
-        let tzID = TimeZone.current.identifier
+        let timeZone = TimeZone.current
+        let tzID = timeZone.identifier
         if let window = cachedDayWindow,
            window.timeZoneID == tzID,
            now >= window.todayStart,
            now < window.tomorrowStart {
             return window
         }
+        shortTimeFormatter.timeZone = timeZone
+        weekdayFormatter.timeZone = timeZone
         let calendar = Calendar.current
         let todayStart = calendar.startOfDay(for: now)
         let tomorrowStart = calendar.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart.addingTimeInterval(86_400)
@@ -191,10 +355,69 @@ struct NextUpSection: View {
     /// "at 13:44" today, "Friday at 14:10" otherwise — the wall-clock moment on this Mac.
     @MainActor
     static func when(_ date: Date, from now: Date) -> String {
-        let time = shortTimeFormatter.string(from: date)
         let window = dayWindow(for: now)
+        let time = shortTimeFormatter.string(from: date)
         if date >= window.todayStart && date < window.tomorrowStart { return "at \(time)" }
         if date >= window.tomorrowStart && date < window.dayAfterStart { return "tomorrow at \(time)" }
         return "\(weekdayFormatter.string(from: date)) at \(time)"
+    }
+}
+
+/// Leaf view for a single upcoming countdown row. Owns its own precision-matched `TimelineView`
+/// (1Hz below 24 hours, exact hour boundaries at or above 24 hours) and receives its precomputed
+/// wall-clock `detail` string from `NextUpSection`.
+private struct NextUpRow: View {
+    let event: NextEvent
+    let serverClock: ServerClock
+    let detail: String
+    let staticProgress: Double?
+    let travelBounds: (arrival: Int, departure: Int)?
+    let anchorDate: Date
+
+    var body: some View {
+        let initialRemaining = max(0, event.fireAt - serverClock.serverUnix(anchorDate))
+        if NextUpSchedule.rowCadence(remainingSeconds: initialRemaining) == .perSecond {
+            TimelineView(.periodic(from: anchorDate, by: 1.0)) { context in
+                rowContent(remaining: max(0, event.fireAt - serverClock.serverUnix(context.date)))
+            }
+        } else {
+            let scheduleDates = NextUpSchedule.coarseRowScheduleDates(
+                fireAt: event.fireAt,
+                serverClock: serverClock,
+                now: anchorDate
+            )
+            TimelineView(.explicit(scheduleDates)) { context in
+                rowContent(remaining: max(0, event.fireAt - serverClock.serverUnix(context.date)))
+            }
+        }
+    }
+
+    private func rowContent(remaining: Int) -> some View {
+        let value = remaining < NextUpSchedule.coarseThresholdSeconds
+            ? TornFormatter.clock(remaining)
+            : TornFormatter.coarseDuration(remaining)
+        return CountdownRow(
+            tone: tone(for: remaining),
+            title: event.title,
+            detail: detail,
+            value: value,
+            progress: progress(for: remaining)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(event.title), in \(TornFormatter.spokenDuration(remaining))")
+    }
+
+    private func tone(for remaining: Int) -> Board.Tone {
+        switch event.category {
+        case .hospital, .jail: return .alert
+        default: return remaining >= NextUpSchedule.coarseThresholdSeconds ? .idle : .counting
+        }
+    }
+
+    private func progress(for remaining: Int) -> Double? {
+        if let bounds = travelBounds {
+            return Travel.flightProgress(arrival: bounds.arrival, departure: bounds.departure, remainingSeconds: remaining)
+        }
+        return staticProgress
     }
 }

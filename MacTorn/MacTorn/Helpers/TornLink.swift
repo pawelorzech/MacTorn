@@ -5,6 +5,11 @@ import Foundation
 enum TornLink {
     static let home = page("")
     static let items = page("item.php")
+    static let drugItems = page("item.php#drugs-items")
+    static let medicalItems = page("item.php#medical-items")
+    static let boosterItems = page("item.php#boosters-items")
+    static let alcoholItems = page("item.php#alcohol-items")
+    static let points = page("page.php?sid=points")
     static let itemMarket = page("page.php?sid=ItemMarket")
     static let travelAgency = page("travelagency.php")
     static let stocks = page("page.php?sid=stocks")
