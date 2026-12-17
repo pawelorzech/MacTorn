@@ -15,8 +15,6 @@ enum AppGroup: String, CaseIterable {
         }
     }
 
-    var defaultTab: AppTab { tabs[0] }
-
     static func group(of tab: AppTab) -> AppGroup {
         allCases.first { $0.tabs.contains(tab) } ?? .now
     }

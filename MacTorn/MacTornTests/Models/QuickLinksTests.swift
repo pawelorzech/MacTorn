@@ -1,0 +1,212 @@
+import XCTest
+@testable import MacTorn
+
+final class QuickLinksTests: XCTestCase {
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        defaults = .createMockDefaults()
+    }
+
+    override func tearDown() {
+        QuickLinks.reset(in: defaults)
+        defaults = nil
+        super.tearDown()
+    }
+
+    // MARK: - Persistence & Reset
+
+    func testLoadReturnsDefaultsIncludingTRIHubWhenUnset() {
+        let loaded = QuickLinks.load(from: defaults)
+
+        XCTAssertEqual(loaded, KeyboardShortcut.defaults)
+        XCTAssertTrue(loaded.contains(where: { $0.name == "TRI Hub" && $0.url == "https://hub.tri.ovh" }))
+    }
+
+    func testSaveAndLoadRoundTripUsesCustomShortcutsKey() {
+        let custom = [
+            KeyboardShortcut(id: "racing", name: "Racing", url: TornLink.racing.absoluteString, keyEquivalent: "", modifiers: []),
+            KeyboardShortcut(id: "bank", name: "Bank", url: TornLink.bank.absoluteString, keyEquivalent: "b", modifiers: ["command"]),
+        ]
+
+        QuickLinks.save(custom, to: defaults)
+
+        XCTAssertNotNil(defaults.data(forKey: "customShortcuts"))
+        XCTAssertEqual(QuickLinks.load(from: defaults), custom)
+    }
+
+    func testResetClearsStoredCustomShortcutsAndRestoresDefaults() {
+        let custom = [
+            KeyboardShortcut(id: "only", name: "Only", url: TornLink.bank.absoluteString, keyEquivalent: "", modifiers: []),
+        ]
+        QuickLinks.save(custom, to: defaults)
+        XCTAssertNotNil(defaults.data(forKey: "customShortcuts"))
+
+        QuickLinks.reset(in: defaults)
+
+        XCTAssertNil(defaults.data(forKey: "customShortcuts"))
+        XCTAssertEqual(QuickLinks.load(from: defaults), KeyboardShortcut.defaults)
+    }
+
+    // MARK: - Normalization & Validation
+
+    func testNormalizedURLNormalizesBareTornPaths() throws {
+        let cases: [(String, String)] = [
+            ("racing.php", "https://www.torn.com/racing.php"),
+            ("/companies.php", "https://www.torn.com/companies.php"),
+            ("  page.php?sid=racing  ", "https://www.torn.com/page.php?sid=racing"),
+            ("factions.php?step=your#/tab=armoury", "https://www.torn.com/factions.php?step=your#/tab=armoury"),
+            ("page.php?time=12:00", "https://www.torn.com/page.php?time=12:00"),
+        ]
+
+        for (input, expected) in cases {
+            let url = try QuickLinks.normalizedURL(from: input).get()
+            XCTAssertEqual(url.absoluteString, expected, "Input: \(input)")
+            XCTAssertTrue(BrowserManager.isWebURL(url), "Input: \(input)")
+        }
+    }
+
+    func testNormalizedURLAcceptsValidHTTPAndHTTPSURLs() throws {
+        let httpsURL = try QuickLinks.normalizedURL(from: "https://hub.tri.ovh").get()
+        XCTAssertEqual(httpsURL.absoluteString, "https://hub.tri.ovh")
+        XCTAssertTrue(BrowserManager.isWebURL(httpsURL))
+
+        let httpURL = try QuickLinks.normalizedURL(from: "http://example.com/path").get()
+        XCTAssertEqual(httpURL.absoluteString, "http://example.com/path")
+        XCTAssertTrue(BrowserManager.isWebURL(httpURL))
+    }
+
+    func testNormalizedURLRejectsInvalidAndNonWebURLs() {
+        let invalidInputs = [
+            "",
+            "   ",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "ftp://example.com/file",
+            "file:///etc/passwd",
+            "data:text/html,<h1>Hi</h1>",
+            "mailto:test@example.com",
+            "://www.torn.com",
+            "//evil.example.com/path",
+            "https://",
+            "http://",
+            "not a valid url",
+        ]
+
+        for input in invalidInputs {
+            let result = QuickLinks.normalizedURL(from: input)
+            XCTAssertEqual(result, .failure(.invalidURL), "Expected rejection for: \(input)")
+        }
+    }
+
+    func testDisplayURLFormatsTornAndExternalLinksCompactly() {
+        XCTAssertEqual(QuickLinks.displayURL(for: "https://www.torn.com/"), "torn.com")
+        XCTAssertEqual(QuickLinks.displayURL(for: "https://www.torn.com/gym.php"), "gym.php")
+        XCTAssertEqual(QuickLinks.displayURL(for: "https://www.torn.com/page.php?sid=racing"), "page.php?sid=racing")
+        XCTAssertEqual(QuickLinks.displayURL(for: "https://hub.tri.ovh"), "hub.tri.ovh")
+        XCTAssertEqual(QuickLinks.displayURL(for: "https://hub.tri.ovh/"), "hub.tri.ovh")
+    }
+
+    // MARK: - Presets
+
+    func testPresetsIncludeRequiredTornPagesAndPassWebURLValidation() {
+        let requiredNames = [
+            "Racing", "Company", "Bazaar", "Bank", "Stock Market",
+            "Item Market", "Faction Armory", "Properties", "Education",
+            "Casino", "TRI Hub",
+        ]
+        let presetNames = Set(QuickLinks.presets.map(\.name))
+
+        for name in requiredNames {
+            XCTAssertTrue(presetNames.contains(name), "Missing preset: \(name)")
+        }
+
+        for preset in QuickLinks.presets {
+            guard let url = URL(string: preset.url) else {
+                XCTFail("Preset \(preset.name) has invalid URL: \(preset.url)")
+                continue
+            }
+            XCTAssertTrue(BrowserManager.isWebURL(url), "Preset \(preset.name) failed BrowserManager.isWebURL")
+        }
+    }
+
+    // MARK: - Legacy Compatibility & Identity
+
+    func testLegacyCustomShortcutsWithoutModifiersLoadViaQuickLinks() throws {
+        let legacyJSON = try JSONSerialization.data(withJSONObject: [
+            ["id": "home", "name": "My Home", "url": "https://www.torn.com/", "keyEquivalent": "h"],
+            ["id": "custom_1", "name": "Forum", "url": "https://www.torn.com/forums.php"],
+        ])
+        defaults.set(legacyJSON, forKey: "customShortcuts")
+
+        let loaded = QuickLinks.load(from: defaults)
+
+        XCTAssertEqual(loaded.count, 2)
+        XCTAssertEqual(loaded[0].name, "My Home")
+        XCTAssertEqual(loaded[0].keyEquivalent, "h")
+        XCTAssertEqual(loaded[0].modifiers, ["command", "shift"])
+        XCTAssertEqual(loaded[1].name, "Forum")
+        XCTAssertEqual(loaded[1].keyEquivalent, "")
+        XCTAssertEqual(loaded[1].modifiers, [])
+    }
+
+    func testTornLinksLinkUsesUniqueIDsEvenForDuplicateTitles() {
+        let urlA = TornLink.bank
+        let urlB = TornLink.bazaar
+        let linkA = TornLinks.Link(id: "id-a", title: "Daily", url: urlA)
+        let linkB = TornLinks.Link(id: "id-b", title: "Daily", url: urlB)
+
+        XCTAssertNotEqual(linkA.id, linkB.id)
+
+        let autoA = TornLinks.Link(title: "Daily", url: urlA)
+        let autoB = TornLinks.Link(title: "Daily", url: urlB)
+        XCTAssertNotEqual(autoA.id, autoB.id)
+    }
+
+    // MARK: - AppState Mutations
+
+    @MainActor
+    func testAppStateQuickLinksLifecyclePreservesHotkeysAndUpdatesLive() throws {
+        let appState = AppState(session: MockNetworkSession(), defaults: defaults)
+        XCTAssertEqual(appState.quickLinks, KeyboardShortcut.defaults)
+
+        // Add custom link with bare Torn path
+        let added = try appState.addQuickLink(name: "Racing", url: "racing.php").get()
+        XCTAssertEqual(added.url, "https://www.torn.com/racing.php")
+        XCTAssertEqual(appState.quickLinks.last, added)
+        XCTAssertEqual(QuickLinks.load(from: defaults).last, added)
+
+        // Duplicate label gets a distinct id
+        let duplicate = try appState.addQuickLink(name: "Racing", url: "page.php?sid=racing").get()
+        XCTAssertNotEqual(added.id, duplicate.id)
+        XCTAssertEqual(appState.quickLinks.filter { $0.name == "Racing" }.count, 2)
+
+        // Invalid URL is rejected without mutating state
+        let countBefore = appState.quickLinks.count
+        XCTAssertEqual(appState.addQuickLink(name: "Bad", url: "javascript:alert(1)"), .failure(.invalidURL))
+        XCTAssertEqual(appState.quickLinks.count, countBefore)
+
+        // Editing an existing link preserves its legacy keyEquivalent and modifiers
+        let updatedHome = try appState.updateQuickLink(id: "home", name: "Torn Home", url: "index.php").get()
+        XCTAssertEqual(updatedHome.name, "Torn Home")
+        XCTAssertEqual(updatedHome.url, "https://www.torn.com/index.php")
+        XCTAssertEqual(updatedHome.keyEquivalent, "h")
+        XCTAssertEqual(updatedHome.modifiers, ["command", "shift"])
+
+        // Reorder up and down
+        appState.moveQuickLinkDown(id: "home")
+        XCTAssertEqual(appState.quickLinks[1].id, "home")
+        appState.moveQuickLinkUp(id: "home")
+        XCTAssertEqual(appState.quickLinks[0].id, "home")
+
+        // Remove link
+        appState.removeQuickLink(id: duplicate.id)
+        XCTAssertFalse(appState.quickLinks.contains(where: { $0.id == duplicate.id }))
+
+        // Reset restores defaults and clears customShortcuts key from UserDefaults
+        appState.resetQuickLinks()
+        XCTAssertEqual(appState.quickLinks, KeyboardShortcut.defaults)
+        XCTAssertNil(defaults.data(forKey: "customShortcuts"))
+    }
+}

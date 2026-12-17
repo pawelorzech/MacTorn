@@ -230,6 +230,18 @@ final class NotificationCoordinatorTests: XCTestCase {
         XCTAssertFalse(appState.chainExpiringShouldFire(makeChain(current: 0, timeout: 0)), "inactive chain")
     }
 
+    func testChainExpiringThresholdKeysLatchIndependently() {
+        let coord = NotificationCoordinator(defaults: defaults)
+        let key120 = AlertKey.chainExpiring(seconds: 120)
+        let key30 = AlertKey.chainExpiring(seconds: 30)
+        XCTAssertNotEqual(key120, key30)
+
+        XCTAssertTrue(coord.shouldFireOnEdge(key120, active: true), "120s fires first")
+        XCTAssertFalse(coord.shouldFireOnEdge(key120, active: true), "120s suppresses repeat")
+        XCTAssertTrue(coord.shouldFireOnEdge(key30, active: true), "30s fires independently of 120s")
+        XCTAssertFalse(coord.shouldFireOnEdge(key30, active: true), "30s suppresses repeat")
+    }
+
     // MARK: - Store bounds (#47 / #53)
     //
     // Both stores are keyed by strings that embed unbounded identities — `bounty.<id>`,

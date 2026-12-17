@@ -132,16 +132,35 @@ final class CompanionStore {
     var shops: [ShopItem] = [] {
         didSet {
             var unique = Set<String>()
+            var prices: [Int: Int] = [:]
+            var types: [Int: String] = [:]
+            prices.reserveCapacity(shops.count)
+            types.reserveCapacity(shops.count)
             for item in shops {
                 for shop in item.value.shops {
                     unique.insert(shop.country)
                 }
+                if item.value.marketPrice > 0 {
+                    prices[item.id] = item.value.marketPrice
+                }
+                if let type = item.type, !type.isEmpty {
+                    types[item.id] = type
+                }
             }
             shopCountries = unique.sorted()
+            let updatedLookups = ItemCatalogLookups(prices: prices, types: types)
+            if updatedLookups != shopLookups {
+                shopLookups = updatedLookups
+                shopLookupsVersion &+= 1
+            }
         }
     }
     /// Sorted unique countries present in `shops`, cached to avoid scanning all items per keystroke.
     private(set) var shopCountries: [String] = []
+    /// Cached market prices and item types extracted from `shops`, rebuilt only when `shops` changes.
+    private(set) var shopLookups: ItemCatalogLookups = .empty
+    /// Monotonic version bumped whenever `shopLookups` changes.
+    private(set) var shopLookupsVersion: UInt = 0
     var tradeDetails: [Int: [TradeDetailItem]] = [:]
     var warfare: [WarfareCategory: [WarfareEntry]] = [:]
     var nextWarPage: [WarfareCategory: Int] = [:]
@@ -437,12 +456,27 @@ final class CompanionStore {
     }
 
     func request<Value: Decodable>(_ id: String, app: AppState, feature: Feature? = nil) async -> Value? {
-        await load(id, app: app, feature: feature) { data, _ in try? JSONDecoder().decode(Value.self, from: data) }
+        await loadDecodable(id, app: app, feature: feature)
+    }
+
+    private func loadDecodable<Value: Decodable>(_ id: String, app: AppState, to: Int? = nil, parameter: Int? = nil,
+                                                 feature: Feature? = nil) async -> Value? {
+        await performLoad(id, app: app, to: to, parameter: parameter, feature: feature) { requester, query in
+            await requester.fetchDecodable(id, as: Value.self, parameter: parameter, query: query)
+        }
     }
 
     private func load<Value>(_ id: String, app: AppState, to: Int? = nil, parameter: Int? = nil,
                              feature: Feature? = nil,
                              parse: @escaping @Sendable (Data, [String: Any]) -> Value?) async -> Value? {
+        await performLoad(id, app: app, to: to, parameter: parameter, feature: feature) { requester, query in
+            await requester.fetch(id, parameter: parameter, query: query, decode: parse)
+        }
+    }
+
+    private func performLoad<Value>(_ id: String, app: AppState, to: Int? = nil, parameter: Int? = nil,
+                                    feature: Feature? = nil,
+                                    execute: @MainActor (TornRequester, [URLQueryItem]) async -> TornFetch<Value>) async -> Value? {
         let requester = app.requester
         guard !Task.isCancelled, !requester.isInFlight(id) else { return nil }
         guard !app.apiKey.isEmpty, !app.keyHalted else {
@@ -469,7 +503,7 @@ final class CompanionStore {
             guard !Task.isCancelled, !requester.isInFlight(id) else { return .superseded }
             guard self.resetGeneration == resetToken else { return .superseded }
             if let resolvedFeature, self.generation(for: resolvedFeature) != featureToken { return .superseded }
-            return await requester.fetch(id, parameter: parameter, query: query, decode: parse)
+            return await execute(requester, query)
         }) else { return nil }
         guard resetGeneration == resetToken else { return nil }
         if let resolvedFeature, generation(for: resolvedFeature) != featureToken { return nil }
@@ -494,9 +528,7 @@ final class CompanionStore {
 
     func loadTrade(_ tradeID: Int, app: AppState) async {
         guard enabled.contains(.trades) else { return }
-        guard let detail: TradeDetailResponse = await load("user.trade", app: app, parameter: tradeID, feature: .trades, parse: { data, _ in
-            try? JSONDecoder().decode(TradeDetailResponse.self, from: data)
-        }) else { return }
+        guard let detail: TradeDetailResponse = await loadDecodable("user.trade", app: app, parameter: tradeID, feature: .trades) else { return }
         guard detail.trade.id == tradeID else { errors["user.trade"] = "Unexpected trade returned by Torn."; return }
         tradeDetails[tradeID] = detail.trade.items
     }

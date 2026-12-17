@@ -112,6 +112,40 @@ enum TornServiceResult<Value> {
     case malformed(responseBytes: Int)
 }
 
+/// Single-pass envelope for HTTP 200 Torn API `Decodable` responses. Inspects top-level
+/// `error` and `code` keys first so v1 nested (`{"error": {"code": Int, "error": String}}`)
+/// and v2 top-level (`{"code": Int, "error": String}`) error envelopes are always classified
+/// as `.apiError` — even when `Value` has all-optional properties or lenient decoding.
+/// Otherwise decodes `Value(from: decoder)` from the same decoder in one pass.
+enum TornDecodableEnvelope<Value: Decodable>: Decodable {
+    case apiError(TornAPIError)
+    case value(Value)
+
+    private enum Keys: String, CodingKey {
+        case error, code
+    }
+
+    private enum ErrorKeys: String, CodingKey {
+        case code, error
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        if let nested = try? container.nestedContainer(keyedBy: ErrorKeys.self, forKey: .error) {
+            let code = (try? nested.decode(Int.self, forKey: .code)) ?? 0
+            let message = (try? nested.decode(String.self, forKey: .error)) ?? ""
+            self = .apiError(TornAPIError.classify(code: code, message: message))
+            return
+        }
+        if let code = try? container.decode(Int.self, forKey: .code),
+           let message = try? container.decode(String.self, forKey: .error) {
+            self = .apiError(TornAPIError.classify(code: code, message: message))
+            return
+        }
+        self = .value(try Value(from: decoder))
+    }
+}
+
 extension TornAPIClient {
     /// Transport and decoding run outside the main actor; only callers publish state.
     static func loadJSON<Value>(
@@ -139,5 +173,38 @@ extension TornAPIClient {
         guard let value = decode(data, json) else { return .malformed(responseBytes: data.count) }
         try Task.checkCancellation()
         return .success(value, responseBytes: data.count)
+    }
+
+    /// Single-pass transport and `Decodable` decoding outside the main actor. Avoids the eager
+    /// `JSONSerialization.jsonObject` pass of `loadJSON` while preserving exact cancellation,
+    /// non-200 error classification, HTTP 200 error envelope detection, and malformed semantics.
+    static func loadDecodable<Value: Decodable>(
+        _ type: Value.Type = Value.self,
+        from url: URL,
+        session: NetworkSession,
+        makeDecoder: @Sendable () -> JSONDecoder = { JSONDecoder() }
+    ) async throws -> TornServiceResult<Value> {
+        try Task.checkCancellation()
+        let (data, response) = try await session.data(for: request(for: url))
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            // Torn's own error wins over the status; a body is never decoded as data here.
+            if response is HTTPURLResponse, let error = tornAPIError(inNon200Body: data) {
+                return .apiError(error, responseBytes: data.count)
+            }
+            return .httpError(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0,
+                              responseBytes: data.count)
+        }
+        let decoder = makeDecoder()
+        guard let envelope = try? decoder.decode(TornDecodableEnvelope<Value>.self, from: data) else {
+            return .malformed(responseBytes: data.count)
+        }
+        switch envelope {
+        case .apiError(let error):
+            return .apiError(error, responseBytes: data.count)
+        case .value(let value):
+            try Task.checkCancellation()
+            return .success(value, responseBytes: data.count)
+        }
     }
 }

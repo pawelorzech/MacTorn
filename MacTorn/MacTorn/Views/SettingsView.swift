@@ -68,7 +68,7 @@ struct SettingsView: View {
     @AppStorage(StoredPreference.menuBarNextEvent) private var menuBarNextEvent: Bool = false
     @AppStorage(StoredPreference.menuBarStyle) private var menuBarStyle: MenuBarStyle = .compact
     @AppStorage(SentryManager.enabledKey) private var sentryEnabled: Bool = false
-    @StateObject private var launchAtLogin = LaunchAtLoginManager()
+    @State private var launchAtLogin = LaunchAtLoginManager()
     @State private var inputKey: String = ""
     @State private var showCredits = false
     @State private var showDiagnostics = false
@@ -275,15 +275,7 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 SecureField("Torn API Key", text: $inputKey)
-                    .textFieldStyle(.plain)
-                    .font(.boardBody)
-                    .padding(.horizontal, 9)
-                    .frame(minHeight: 28)
-                    .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: Board.Radius.control)
-                            .strokeBorder(Board.outline, lineWidth: 1)
-                    }
+                    .textFieldStyle(.board)
                     .focused($settingsFocus, equals: .apiKey)
                     .accessibilityLabel("Torn API Key")
                     .uiTestID("uitest.apiKeyField")
@@ -454,33 +446,19 @@ struct SettingsView: View {
                     detail: "When a flight arrives.",
                     isOn: alertPreferenceBinding(\.landedEnabled)
                 )
-                SwitchRow(
-                    title: "Chain expiring",
-                    detail: "When faction chain timeout drops below 60 seconds.",
-                    isOn: alertPreferenceBinding(\.chainExpiringEnabled)
-                )
                 SwitchRow(title: "OC ready", isOn: alertPreferenceBinding(\.ocReadyEnabled))
                 SwitchRow(title: "Virus ready", isOn: alertPreferenceBinding(\.virusReadyEnabled))
                 SwitchRow(title: "City Bank ready", isOn: alertPreferenceBinding(\.cityBankReadyEnabled))
                 SwitchRow(title: "Bounty on you", isOn: alertPreferenceBinding(\.bountyOnMeEnabled))
 
+                alertGroupHeading("Chain watcher")
+                chainWatcherGroup
+
                 SettingChoiceRow(
                     title: "Before landing",
                     detail: "Scheduled reminders while flying."
                 ) {
-                    HStack(spacing: 6) {
-                        ForEach(appState.travelNotificationSettings) { setting in
-                            ToggleChip(title: setting.shortDisplayName, isOn: Binding(
-                                get: { setting.enabled },
-                                set: { newValue in
-                                    var updated = setting
-                                    updated.enabled = newValue
-                                    appState.updateTravelNotificationSetting(updated)
-                                }
-                            ))
-                            .accessibilityLabel(setting.displayName)
-                        }
-                    }
+                    LandingAlertChips()
                 }
             }
             .disabled(!appState.alertPreferences.masterEnabled)
@@ -559,6 +537,76 @@ struct SettingsView: View {
                 .disabled(appState.alertPreferences.sound == .none)
             }
         }
+    }
+
+    private var chainWatcherGroup: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SwitchRow(
+                title: "Chain expiring",
+                detail: "Checks every second while a faction chain is active.",
+                isOn: alertPreferenceBinding(\.chainExpiringEnabled)
+            )
+            .uiTestID("uitest.alerts.chainExpiring")
+
+            VStack(alignment: .leading, spacing: 0) {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Warn at")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+
+                        HStack(spacing: 4) {
+                            ForEach(appState.alertPreferences.chainThresholds) { setting in
+                                ToggleChip(
+                                    title: setting.shortDisplayName,
+                                    isOn: chainThresholdBinding(for: setting)
+                                )
+                                .accessibilityLabel("Warn at \(setting.displayName)")
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Chain warning thresholds")
+
+                        Text("Stepped alerts fire once per drop and re-arm after a hit.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                HStack(spacing: Board.Space.s) {
+                    Text("Chain alert sound")
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+                    Spacer(minLength: Board.Space.s)
+                    Picker("Chain alert sound", selection: chainSoundBinding) {
+                        ForEach(NotificationSound.allCases, id: \.self) { sound in
+                            Text(sound.displayName).tag(sound)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Chain alert sound")
+
+                    let previewSound = appState.alertPreferences.effectiveChainSound ?? appState.alertPreferences.sound
+                    IconButton(systemImage: "speaker.wave.2", label: "Preview chain alert sound") {
+                        appState.notifier.play(previewSound)
+                    }
+                    .disabled(previewSound == .none)
+                }
+                .padding(.vertical, 8)
+            }
+            .disabled(!appState.alertPreferences.chainExpiringEnabled)
+            .opacity(appState.alertPreferences.chainExpiringEnabled ? 1 : 0.55)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
     }
 
     private func alertGroupHeading(_ title: String) -> some View {
@@ -718,6 +766,9 @@ struct SettingsView: View {
                   + "Turn this on to use solid backgrounds even when that system setting is off.")
             .accessibilityHint("Forces solid backgrounds regardless of the system "
                                + "Reduce transparency setting")
+
+            QuickLinksEditorView()
+                .padding(.top, Board.Space.l)
         }
     }
 
@@ -839,6 +890,27 @@ struct SettingsView: View {
             get: { appState.alertPreferences.sound },
             set: { newValue in
                 appState.alertPreferences.sound = newValue
+            }
+        )
+    }
+
+    private var chainSoundBinding: Binding<NotificationSound> {
+        Binding(
+            get: { appState.alertPreferences.chainSound ?? .default },
+            set: { newValue in
+                appState.alertPreferences.chainSound = newValue == .default ? nil : newValue
+            }
+        )
+    }
+
+    private func chainThresholdBinding(for setting: ChainAlertSetting) -> Binding<Bool> {
+        Binding(
+            get: {
+                appState.alertPreferences.chainThresholds
+                    .first { $0.id == setting.id }?.enabled ?? setting.enabled
+            },
+            set: { newValue in
+                appState.updateChainThreshold(id: setting.id, enabled: newValue)
             }
         )
     }

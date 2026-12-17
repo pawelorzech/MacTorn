@@ -106,7 +106,7 @@ final class AccountSessionStoreTests: XCTestCase {
 
         store.startTask(.userSnapshot) {
             do {
-                try await Task.sleep(nanoseconds: 10_000_000_000)
+                try await Task.sleep(for: .seconds(10))
             } catch {
                 cancelled.fulfill()
             }

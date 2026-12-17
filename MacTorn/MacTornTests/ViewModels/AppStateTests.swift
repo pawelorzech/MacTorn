@@ -173,7 +173,7 @@ final class AppStateTests: XCTestCase {
         app.player.moneyData = MoneyData(cash: 42)
         try mock.setSuccessResponse(json: ["code": 2, "error": "Incorrect key"]) // HTTP 200 + Torn envelope
         app.startPolling()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(app.keyHalted, "a code-2 error must halt polling")
         XCTAssertNil(app.player.data)
         XCTAssertNil(app.player.moneyData, "revoked credentials must not leave stale account data visible")
@@ -189,12 +189,12 @@ final class AppStateTests: XCTestCase {
                            connectivity: ControllableConnectivity(),
                            defaults: .createMockDefaults())
         app.apiKey = "account_a"
-        app.player.data = try JSONDecoder().decode(
-            TornResponse.self,
-            from: TornAPIFixtures.toData(TornAPIFixtures.validFullResponse())
-        )
+        let fullJSON = TornAPIFixtures.validFullResponse()
+        let fullData = try TornAPIFixtures.toData(fullJSON)
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: fullData)
         app.player.moneyData = MoneyData(cash: 1_000, vault: 2_000)
-        app.player.activityEvents = try XCTUnwrap(app.player.data?.recentEvents)
+        app.player.activityEvents = try XCTUnwrap(UserSnapshotService.decodeActivity(fullData, fullJSON)?.events)
+        XCTAssertFalse(app.player.activityEvents.isEmpty)
         app.player.lastUpdated = Date()
 
         app.apiKey = "account_b"
@@ -216,10 +216,10 @@ final class AppStateTests: XCTestCase {
                            defaults: .createMockDefaults())
         app.apiKey = "account_a"
         app.fetchData()
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await Task.sleep(for: .milliseconds(50))
 
         app.apiKey = "account_b"
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertNil(app.player.data, "a non-cooperative response for account A must be discarded")
         XCTAssertNil(app.player.lastUpdated)
@@ -252,7 +252,7 @@ final class AppStateTests: XCTestCase {
                            defaults: .createMockDefaults())
         app.apiKey = "account_a"
         let validation = Task { await app.validateKey() }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await Task.sleep(for: .milliseconds(50))
 
         app.apiKey = "account_b"
         await validation.value
@@ -269,7 +269,7 @@ final class AppStateTests: XCTestCase {
         appState.fetchData()
 
         // Wait for async completion
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        try? await Task.sleep(for: .milliseconds(100))
 
         XCTAssertEqual(appState.errorMsg, "API Key required")
         XCTAssertNil(appState.player.data)
@@ -286,12 +286,12 @@ final class AppStateTests: XCTestCase {
         appState.apiKey = "valid_key"
         try mockSession.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         XCTAssertNotNil(appState.player.data, "precondition: a good snapshot is on screen")
 
         mockSession.setHTTPError(statusCode: 403)
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.errorMsg, TornAPIError.httpStatusMessage(403),
                        "an edge/CDN rejection must not be reported as a bad key")
@@ -345,7 +345,7 @@ final class AppStateTests: XCTestCase {
         appState.fetchData()
 
         // Wait for async completion
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertNotNil(appState.player.data)
         XCTAssertEqual(appState.player.data?.name, "TestPlayer")
@@ -359,7 +359,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: ["energy": "not-an-object"])
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertNil(appState.player.lastUpdated)
         XCTAssertEqual(appState.errorMsg, "Unexpected response from Torn.")
@@ -370,14 +370,14 @@ final class AppStateTests: XCTestCase {
         appState.apiKey = "valid_key"
         try mockSession.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let goodSnapshot = try XCTUnwrap(appState.player.data)
         let goodTimestamp = try XCTUnwrap(appState.player.lastUpdated)
 
         try mockSession.setSuccessResponse(json: [:])
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.player.data?.playerId, goodSnapshot.playerId)
         XCTAssertEqual(appState.player.data?.name, goodSnapshot.name)
@@ -396,7 +396,7 @@ final class AppStateTests: XCTestCase {
         )
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertNotNil(appState.errorMsg)
         XCTAssertFalse(appState.errorMsg?.contains(secret) == true)
@@ -415,7 +415,7 @@ final class AppStateTests: XCTestCase {
         await app.validateKey()
         let countAtCap = mock.requestedURLs.count
         app.addToWatchlist(itemId: 206, name: "Xanax")
-        try await Task.sleep(nanoseconds: 300_000_000)
+        try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertEqual(countAtCap, 1)
         XCTAssertEqual(mock.requestedURLs.count, 1,
@@ -458,7 +458,7 @@ final class AppStateTests: XCTestCase {
         )
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let ends = try XCTUnwrap(appState.player.cooldownEnds)
         XCTAssertEqual(ends.drugEndsAt, 0, "Inactive cooldown (drug=0) should be stored as 0, not anchor+0")
@@ -483,7 +483,7 @@ final class AppStateTests: XCTestCase {
 
         let before = Int(Date().timeIntervalSince1970)
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         let after = Int(Date().timeIntervalSince1970)
 
         let ends = try XCTUnwrap(appState.player.cooldownEnds)
@@ -505,7 +505,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: json)
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let ends = try XCTUnwrap(appState.player.cooldownEnds)
         XCTAssertEqual(ends.boosterEndsAt, legacyTs + 3600,
@@ -523,7 +523,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: TornAPIFixtures.userV2Response())
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let oc = try XCTUnwrap(appState.player.organizedCrime, "v2 organized crime should be parsed")
         XCTAssertEqual(oc.name, "Clinical Precision")
@@ -540,7 +540,7 @@ final class AppStateTests: XCTestCase {
         )
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.player.bountiesOnMe.count, 1)
         XCTAssertEqual(appState.player.bountiesOnMe.first?.reward, 3_000_000)
@@ -582,7 +582,7 @@ final class AppStateTests: XCTestCase {
         )
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let bounty = try XCTUnwrap(appState.player.bountiesOnMe.first)
         let key = "bounty.\(bounty.id)"
@@ -689,7 +689,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: TornAPIFixtures.rankedWarsResponse())
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertTrue(appState.faction.wars.contains { $0.isActive },
                       "the active ranked war should be parsed from the v2 faction call")
@@ -702,9 +702,9 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: TornAPIFixtures.rankedWarsResponse())
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         appState.fetchData()  // second poll, well within the 60s window
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let rankedWarCalls = mockSession.requestedURLs.filter { $0.path.contains("rankedwars") }.count
         XCTAssertEqual(rankedWarCalls, 1, "the second poll within 60s must not re-fetch ranked wars")
@@ -858,7 +858,7 @@ final class AppStateTests: XCTestCase {
             )
         )
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         let firstEndsAt = try XCTUnwrap(appState.player.cooldownEnds?.boosterEndsAt)
         XCTAssertEqual(firstEndsAt, firstTs + 3600)
 
@@ -871,7 +871,7 @@ final class AppStateTests: XCTestCase {
             )
         )
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let secondEndsAt = try XCTUnwrap(appState.player.cooldownEnds?.boosterEndsAt)
         XCTAssertEqual(secondEndsAt, firstEndsAt,
@@ -891,7 +891,7 @@ final class AppStateTests: XCTestCase {
             )
         )
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(appState.player.cooldownEnds?.boosterEndsAt, firstTs + 600)
 
         // Poll 2: user took a new booster — fresh endsAt is far in the future.
@@ -901,7 +901,7 @@ final class AppStateTests: XCTestCase {
             )
         )
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.player.cooldownEnds?.boosterEndsAt, firstTs + 30 + 18000,
                        "Reset detected (>3 s gap) → adopt the new endsAt instead of pinning")
@@ -913,7 +913,7 @@ final class AppStateTests: XCTestCase {
 
         appState.fetchData()
 
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.errorMsg, "Too many requests — backing off.")
         XCTAssertEqual(mockSession.requestedURLs.count, 1,
@@ -956,7 +956,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setTornAPIError(code: 16, message: "Access level too low")
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertFalse(appState.keyHalted)
         XCTAssertEqual(appState.errorMsg, "Access level too low")
@@ -972,7 +972,7 @@ final class AppStateTests: XCTestCase {
 
         appState.fetchData()
 
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.errorMsg, "Network request failed. Please try again.")
     }
@@ -985,7 +985,7 @@ final class AppStateTests: XCTestCase {
 
         appState.fetchData()
 
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.errorMsg, TornAPIError.httpStatusMessage(500))
     }
@@ -1085,7 +1085,7 @@ final class AppStateTests: XCTestCase {
         service.fail(index: 0, error: URLError(.notConnectedToInternet))
 
         for _ in 0..<50 where app.errorMsg != TornAPIError.offline.userMessage {
-            try await Task.sleep(nanoseconds: 10_000_000)
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(app.errorMsg, TornAPIError.offline.userMessage)
 
@@ -1126,7 +1126,7 @@ final class AppStateTests: XCTestCase {
         service.fail(index: 1, error: URLError(.notConnectedToInternet))
 
         for _ in 0..<50 where app.errorMsg != TornAPIError.offline.userMessage {
-            try await Task.sleep(nanoseconds: 10_000_000)
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(app.errorMsg, TornAPIError.offline.userMessage)
 
@@ -1197,13 +1197,13 @@ final class AppStateTests: XCTestCase {
 
         service.complete(index: 0)
 
-        try await Task.sleep(nanoseconds: 600_000_000)
+        try await Task.sleep(for: .milliseconds(600))
         XCTAssertTrue(app.isLoading,
                       "the first poll's delayed cleanup must not hide the second poll's spinner")
 
         service.complete(index: 1)
         for _ in 0..<100 where app.isLoading {
-            try await Task.sleep(nanoseconds: 10_000_000)
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertFalse(app.isLoading, "the current poll must still clear loading on its error path")
         app.stopPolling()
@@ -1228,7 +1228,7 @@ final class AppStateTests: XCTestCase {
         appState.apiKey = "valid_key"
         try mockSession.setSuccessResponse(json: json)
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
     }
 
     func testMenuBarDisplay_traveling() async throws {
@@ -1337,7 +1337,7 @@ final class AppStateTests: XCTestCase {
         state.apiKey = "sample-value"
 
         state.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertTrue(state.requester.isPaused("user.activity"), "activity should pause on code 14")
         XCTAssertTrue(state.requester.isPaused("faction.news"), "faction news should pause on code 14")
@@ -1357,7 +1357,7 @@ final class AppStateTests: XCTestCase {
         state.apiKey = "sample-value"
 
         state.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(state.requester.isPaused("user.activity"))
 
         clock.advance(3601)   // just past the 1 h pause window
@@ -1378,7 +1378,7 @@ final class AppStateTests: XCTestCase {
         state.apiKey = "valid_key"
 
         state.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         for id in ["user.fast", "faction.basic", "user.v2", "user.activity",
                    "faction.rankedwars", "faction.news"] {
@@ -1666,10 +1666,12 @@ final class MenuBarAccessibilityTests: XCTestCase {
 
     func testSpokenDurationDropsEmptyLeadingComponents() {
         XCTAssertEqual(MenuBarDisplay.spokenDuration(0), "0 seconds")
-        XCTAssertEqual(MenuBarDisplay.spokenDuration(1), "1 second")
-        XCTAssertEqual(MenuBarDisplay.spokenDuration(45), "45 seconds")
+        XCTAssertEqual(MenuBarDisplay.spokenDuration(1), "less than 1 minute")
+        XCTAssertEqual(MenuBarDisplay.spokenDuration(45), "less than 1 minute")
+        XCTAssertEqual(MenuBarDisplay.spokenDuration(59), "less than 1 minute")
         XCTAssertEqual(MenuBarDisplay.spokenDuration(60), "1 minute")
-        XCTAssertEqual(MenuBarDisplay.spokenDuration(155), "2 minutes 35 seconds")
+        XCTAssertEqual(MenuBarDisplay.spokenDuration(155), "2 minutes")
+        XCTAssertEqual(MenuBarDisplay.spokenDuration(3599), "59 minutes")
         XCTAssertEqual(MenuBarDisplay.spokenDuration(3600), "1 hour")
         XCTAssertEqual(MenuBarDisplay.spokenDuration(3840), "1 hour 4 minutes")
     }
@@ -1685,6 +1687,7 @@ final class MenuBarAccessibilityTests: XCTestCase {
             .hospitalAtHome(seconds: 300),
             .jail(seconds: 90),
             .cooldown(kind: .medical, seconds: 60),
+            .nextEvent(category: .energy, seconds: 245),
             .fallbackIcon
         ]
 
@@ -1702,19 +1705,25 @@ final class MenuBarAccessibilityTests: XCTestCase {
     func testSpokenFormsNameTheDestinationAndCooldownKind() {
         XCTAssertEqual(MenuBarDisplay.traveling(destination: "Japan", seconds: 155)
             .accessibilityDescription,
-                       "Traveling to Japan, arriving in 2 minutes 35 seconds")
+                       "Traveling to Japan, arriving in 2 minutes")
         XCTAssertEqual(MenuBarDisplay.hospitalAbroad(destination: "Mexico", seconds: 600)
             .accessibilityDescription,
                        "In hospital in Mexico, 10 minutes remaining")
         XCTAssertEqual(MenuBarDisplay.cooldown(kind: .drug, seconds: 60)
             .accessibilityDescription,
                        "Drug cooldown, 1 minute remaining")
+        XCTAssertEqual(MenuBarDisplay.nextEvent(category: .energy, seconds: 245)
+            .accessibilityDescription,
+                       "Energy full in 4 minutes")
+        // Consecutive seconds in the same minute bucket stay identical so VoiceOver stays quiet.
+        XCTAssertEqual(MenuBarDisplay.traveling(destination: "Japan", seconds: 155).accessibilityDescription,
+                       MenuBarDisplay.traveling(destination: "Japan", seconds: 154).accessibilityDescription)
     }
 
     func testUnknownDestinationStillSpeaksSomethingUseful() {
         let spoken = MenuBarDisplay.traveling(destination: nil, seconds: 30)
             .accessibilityDescription
-        XCTAssertEqual(spoken, "Traveling, arriving in 30 seconds")
+        XCTAssertEqual(spoken, "Traveling, arriving in less than 1 minute")
         XCTAssertFalse(spoken.contains("Unknown"))
         XCTAssertFalse(spoken.contains("nil"))
     }
@@ -2268,5 +2277,257 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
 
         let scheduledSilent = NotificationManager.scheduledContent(title: "T", body: "B", type: .travelApproaching, sound: .none)
         XCTAssertNil(scheduledSilent.sound, "Scheduled alerts must stay silent when sound is None")
+    }
+}
+
+// MARK: - Stepped Chain Alert Thresholds, Live Timer & Sound Override
+
+private final class WriteCountingUserDefaults: UserDefaults {
+    private(set) var writeCount = 0
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        writeCount += 1
+        super.set(value, forKey: defaultName)
+    }
+
+    func resetWriteCount() {
+        writeCount = 0
+    }
+}
+
+@MainActor
+final class SteppedChainAlertTests: XCTestCase {
+    private func makeApp(
+        defaults: UserDefaults = .createMockDefaults(),
+        clock: TimeSource = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000)),
+        notifier: RecordingNotifier = RecordingNotifier()
+    ) -> (AppState, RecordingNotifier, UserDefaults) {
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier
+        )
+        return (app, notifier, defaults)
+    }
+
+    private func setChain(on app: AppState, timeout: Int, current: Int = 25, max: Int = 100) {
+        app.faction.basic = FactionData(
+            name: "Test Faction",
+            factionId: 1,
+            respect: 1000,
+            chain: FactionChain(current: current, max: max, timeout: timeout, cooldown: 0)
+        )
+    }
+
+    private func configureThresholds(on app: AppState, enabledSeconds: Set<Int>) {
+        app.alertPreferences.chainThresholds = ChainAlertSetting.defaults.map { setting in
+            ChainAlertSetting(
+                id: setting.id,
+                secondsRemaining: setting.secondsRemaining,
+                enabled: enabledSeconds.contains(setting.secondsRemaining)
+            )
+        }
+    }
+
+    func testLegacyAlertPreferencesDecodeChainDefaultsAndUnknownChainSoundFallsBackToNil() throws {
+        let legacy = Data("""
+        {
+            "masterEnabled": true,
+            "sound": "Glass",
+            "chainExpiringEnabled": true
+        }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacy)
+        XCTAssertEqual(decoded.chainThresholds, ChainAlertSetting.defaults)
+        XCTAssertEqual(decoded.enabledChainThresholds.map(\.secondsRemaining), [60])
+        XCTAssertNil(decoded.chainSound)
+        XCTAssertNil(decoded.effectiveChainSound)
+
+        let unknownSound = Data("""
+        {
+            "chainSound": "UnknownFutureSiren"
+        }
+        """.utf8)
+        let decodedUnknown = try JSONDecoder().decode(AlertPreferences.self, from: unknownSound)
+        XCTAssertNil(decodedUnknown.chainSound, "unknown chain sound raw value must fall back to nil")
+    }
+
+    func testChainAlertSettingTolerantDecodingFallsBackToShippedDefaults() throws {
+        let partial = Data(#"[{"id":"chain_60s"},{"id":"chain_30s","enabled":true}]"#.utf8)
+        let decoded = try JSONDecoder().decode([ChainAlertSetting].self, from: partial)
+        XCTAssertEqual(decoded.count, 2)
+        XCTAssertEqual(decoded[0], ChainAlertSetting(id: "chain_60s", secondsRemaining: 60, enabled: true))
+        XCTAssertEqual(decoded[1], ChainAlertSetting(id: "chain_30s", secondsRemaining: 30, enabled: true))
+    }
+
+    func testChainThresholdsAndSoundOverridePersistAcrossRelaunch() {
+        let store = UserDefaults.createMockDefaults()
+        let (firstLaunch, _, _) = makeApp(defaults: store)
+        firstLaunch.updateChainThreshold(id: "chain_120s", enabled: true)
+        firstLaunch.updateChainThreshold(id: "chain_60s", enabled: false)
+        firstLaunch.updateChainThreshold(id: "chain_30s", enabled: true)
+        firstLaunch.alertPreferences.chainSound = .hero
+
+        let (secondLaunch, _, _) = makeApp(defaults: store)
+        XCTAssertEqual(secondLaunch.alertPreferences.enabledChainThresholds.map(\.secondsRemaining), [120, 30])
+        XCTAssertEqual(secondLaunch.alertPreferences.chainSound, .hero)
+        XCTAssertEqual(secondLaunch.alertPreferences.effectiveChainSound, .hero)
+    }
+
+    func testSteppedCountdownFrom130sTo20sFiresExactlyAt120sAnd30sWithSoundOverride() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        app.alertPreferences.sound = .glass
+        app.alertPreferences.chainSound = .hero
+        configureThresholds(on: app, enabledSeconds: [120, 30])
+        setChain(on: app, timeout: baseUnix + 130)
+
+        var firedAtRemaining: [Int] = []
+        for step in 0...110 {
+            if step > 0 { clock.advance(1) }
+            let before = notifier.sent.count
+            app.tick()
+            if notifier.sent.count > before {
+                firedAtRemaining.append(130 - step)
+            }
+        }
+
+        XCTAssertEqual(firedAtRemaining, [120, 30], "alerts must fire at 120s and 30s without waiting for a poll")
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent.map(\.type), [.chainExpiring, .chainExpiring])
+        XCTAssertEqual(notifier.sent.map(\.sound), [.hero, .hero])
+        app.liveTimer.stop()
+    }
+
+    func testChainAlertFallsBackToGlobalSoundWhenNoOverrideIsSet() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        app.alertPreferences.sound = .ping
+        app.alertPreferences.chainSound = nil
+        configureThresholds(on: app, enabledSeconds: [60])
+        setChain(on: app, timeout: baseUnix + 60)
+
+        app.tick()
+
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].sound, .ping)
+    }
+
+    func testSteppedChainEvaluationUsesServerNowRatherThanLocalWallClock() {
+        let localUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(localUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        // Mac clock is 90s behind Torn's server clock.
+        app.player.serverClock = ServerClock(offset: 90)
+        configureThresholds(on: app, enabledSeconds: [60])
+
+        // On Torn's clock (localUnix + 90), remaining is 65s; on local wall clock it would look like 155s.
+        setChain(on: app, timeout: localUnix + 90 + 65)
+        app.tick()
+        XCTAssertTrue(notifier.sent.isEmpty, "65s remaining on server clock must not alert yet")
+
+        clock.advance(5) // server remaining == 60s
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 1, "must fire at 60s remaining on serverNow")
+    }
+
+    func testRelaunchMidDangerWindowDoesNotRepeatAlreadyFiredThreshold() {
+        let store = UserDefaults.createMockDefaults()
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+
+        let (firstLaunch, firstNotifier, _) = makeApp(defaults: store, clock: clock)
+        configureThresholds(on: firstLaunch, enabledSeconds: [120, 30])
+        setChain(on: firstLaunch, timeout: baseUnix + 120)
+        firstLaunch.tick()
+        XCTAssertEqual(firstNotifier.sent.count, 1, "120s threshold fires on first launch")
+
+        // Relaunch 20 seconds later while still below 120s (100s remaining) and above 30s.
+        clock.advance(20)
+        let (secondLaunch, secondNotifier, _) = makeApp(defaults: store, clock: clock)
+        setChain(on: secondLaunch, timeout: baseUnix + 120)
+        secondLaunch.checkChainNotification(fromPoll: true)
+        secondLaunch.tick()
+        XCTAssertTrue(secondNotifier.sent.isEmpty, "already-fired 120s threshold must not repeat after relaunch")
+
+        // Counting down to 30s still fires the 30s threshold once.
+        clock.advance(70) // remaining == 30s
+        secondLaunch.tick()
+        XCTAssertEqual(secondNotifier.sent.count, 1, "unfired 30s threshold must still fire after relaunch")
+    }
+
+    func testResettingChainTimeoutAboveThresholdsRearmsForNextDrop() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        configureThresholds(on: app, enabledSeconds: [120, 30])
+        setChain(on: app, timeout: baseUnix + 125)
+
+        // Drop through 120s and 30s.
+        clock.advance(5)  // 120s
+        app.tick()
+        clock.advance(90) // 30s
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 2)
+
+        // Teammate saves the chain back to 300s on the next faction poll.
+        setChain(on: app, timeout: Int(clock.now.timeIntervalSince1970) + 300)
+        app.checkChainNotification(fromPoll: true)
+        XCTAssertEqual(notifier.sent.count, 2, "re-arming above thresholds must stay silent")
+
+        // Drop again through 120s and 30s.
+        clock.advance(180) // 120s
+        app.tick()
+        clock.advance(90)  // 30s
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 4, "both thresholds must re-arm and fire on the next drop")
+    }
+
+    func testSteadyTickCallsPerformZeroUserDefaultsWrites() {
+        let suiteName = "com.mactorn.tests.chainwrites.\(UUID().uuidString)"
+        let countingDefaults = WriteCountingUserDefaults(suiteName: suiteName)!
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(defaults: countingDefaults, clock: clock)
+        configureThresholds(on: app, enabledSeconds: [120, 30])
+        setChain(on: app, timeout: baseUnix + 130)
+
+        // Initial poll seeds latches once.
+        app.checkChainNotification(fromPoll: true)
+        countingDefaults.resetWriteCount()
+
+        // 9 steady ticks above 120s (129s down to 121s): zero UserDefaults writes.
+        for _ in 0..<9 {
+            clock.advance(1)
+            app.tick()
+        }
+        XCTAssertEqual(countingDefaults.writeCount, 0, "steady ticks above thresholds must perform zero UserDefaults writes")
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Crossing 120s writes the latch transition once and fires the alert.
+        clock.advance(1) // 120s
+        app.tick()
+        XCTAssertEqual(countingDefaults.writeCount, 1, "crossing a threshold must persist the latch transition")
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Steady ticks remaining inside 120s danger window (119s down to 31s): zero UserDefaults writes.
+        countingDefaults.resetWriteCount()
+        for _ in 0..<89 {
+            clock.advance(1)
+            app.tick()
+        }
+        XCTAssertEqual(countingDefaults.writeCount, 0, "steady ticks inside an already-latched window must perform zero UserDefaults writes")
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Crossing 30s writes once and fires the second alert.
+        clock.advance(1) // 30s
+        app.tick()
+        XCTAssertEqual(countingDefaults.writeCount, 1)
+        XCTAssertEqual(notifier.sent.count, 2)
+        app.liveTimer.stop()
     }
 }

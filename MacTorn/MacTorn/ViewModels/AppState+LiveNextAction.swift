@@ -1,5 +1,4 @@
 import Foundation
-import Combine
 
 extension AppState {
     private static var hiddenNextActionKey: String { "hiddenNextActionCategories" }
@@ -14,6 +13,7 @@ extension AppState {
     }
 
     private var shouldRunLiveTimer: Bool {
+        if hasActiveChainWatch { return true }
         guard let data = player.data else { return false }
         if let travel = data.travel, travel.isTraveling {
             return travel.remainingSeconds(from: serverFetchTime, now: serverNow) > 0
@@ -23,6 +23,17 @@ extension AppState {
         }
         if let ends = player.cooldownEnds, ends.soonestActive(at: serverNow) != nil { return true }
         return upcomingMenuBarEvent() != nil
+    }
+
+    private var hasActiveChainWatch: Bool {
+        guard alertPreferences.masterEnabled,
+              alertPreferences.chainExpiringEnabled,
+              !alertPreferences.enabledChainThresholds.isEmpty,
+              let chain = liveChain,
+              chain.isActive else {
+            return false
+        }
+        return chain.timeoutRemaining(at: serverNow) > 0
     }
 
     /// The event the menu bar may show when nothing else is counting down: opt-in, default off.
@@ -37,6 +48,9 @@ extension AppState {
         let next = computeMenuBarDisplay()
         if next != player.menuBarDisplay {
             player.menuBarDisplay = next
+        }
+        if alertPreferences.masterEnabled {
+            checkChainNotification(fromPoll: false)
         }
         if !shouldRunLiveTimer {
             liveTimer.stop()

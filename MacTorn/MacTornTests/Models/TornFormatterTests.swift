@@ -53,6 +53,85 @@ final class TornFormatterTests: XCTestCase {
         XCTAssertEqual("a\u{0000}b\u{007F}c".sanitizedForDisplay(limit: 20), "abc")
     }
 
+    // MARK: - Quantized spoken durations
+
+    func testSpokenDuration_standardCadenceAndBoundaries() {
+        XCTAssertEqual(TornFormatter.spokenDuration(-30), "0 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(0), "0 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(1), "less than 1 minute")
+        XCTAssertEqual(TornFormatter.spokenDuration(10), "less than 1 minute")
+        XCTAssertEqual(TornFormatter.spokenDuration(59), "less than 1 minute")
+        XCTAssertEqual(TornFormatter.spokenDuration(60), "1 minute")
+        XCTAssertEqual(TornFormatter.spokenDuration(119), "1 minute")
+        XCTAssertEqual(TornFormatter.spokenDuration(120), "2 minutes")
+        XCTAssertEqual(TornFormatter.spokenDuration(3_599), "59 minutes")
+        XCTAssertEqual(TornFormatter.spokenDuration(3_600), "1 hour")
+        XCTAssertEqual(TornFormatter.spokenDuration(3_659), "1 hour")
+        XCTAssertEqual(TornFormatter.spokenDuration(3_660), "1 hour 1 minute")
+        XCTAssertEqual(TornFormatter.spokenDuration(3_840), "1 hour 4 minutes")
+        XCTAssertEqual(TornFormatter.spokenDuration(7_200), "2 hours")
+        XCTAssertEqual(TornFormatter.spokenDuration(7_260), "2 hours 1 minute")
+    }
+
+    func testSpokenDuration_urgentCadenceAndBoundaries() {
+        XCTAssertEqual(TornFormatter.spokenDuration(-5, cadence: .urgent), "0 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(0, cadence: .urgent), "0 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(1, cadence: .urgent), "less than 10 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(9, cadence: .urgent), "less than 10 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(10, cadence: .urgent), "10 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(19, cadence: .urgent), "10 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(20, cadence: .urgent), "20 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(50, cadence: .urgent), "50 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(59, cadence: .urgent), "50 seconds")
+        XCTAssertEqual(TornFormatter.spokenDuration(60, cadence: .urgent), "1 minute")
+        XCTAssertEqual(TornFormatter.spokenDuration(179, cadence: .urgent), "2 minutes")
+        XCTAssertEqual(TornFormatter.spokenDuration(3_599, cadence: .urgent), "59 minutes")
+        XCTAssertEqual(TornFormatter.spokenDuration(3_600, cadence: .urgent), "1 hour")
+    }
+
+    func testSpokenDuration_stabilityWithinBucketsAndNaturalUnits() {
+        // Standard cadence stays constant across the entire sub-minute range and each 60s bucket.
+        for seconds in 1...59 {
+            XCTAssertEqual(TornFormatter.spokenDuration(seconds), "less than 1 minute")
+        }
+        for seconds in 60...119 {
+            XCTAssertEqual(TornFormatter.spokenDuration(seconds), "1 minute")
+        }
+        for seconds in 3_540...3_599 {
+            XCTAssertEqual(TornFormatter.spokenDuration(seconds), "59 minutes")
+        }
+        for seconds in 3_600...3_659 {
+            XCTAssertEqual(TornFormatter.spokenDuration(seconds), "1 hour")
+        }
+        for seconds in 3_840...3_899 {
+            XCTAssertEqual(TornFormatter.spokenDuration(seconds), "1 hour 4 minutes")
+        }
+
+        // Urgent cadence stays constant across each 10s sub-minute bucket and each 60s bucket above 1 minute.
+        for seconds in 1...9 {
+            XCTAssertEqual(TornFormatter.spokenDuration(seconds, cadence: .urgent), "less than 10 seconds")
+        }
+        for seconds in 10...19 {
+            XCTAssertEqual(TornFormatter.spokenDuration(seconds, cadence: .urgent), "10 seconds")
+        }
+        for seconds in 50...59 {
+            XCTAssertEqual(TornFormatter.spokenDuration(seconds, cadence: .urgent), "50 seconds")
+        }
+        for seconds in 120...179 {
+            XCTAssertEqual(TornFormatter.spokenDuration(seconds, cadence: .urgent), "2 minutes")
+        }
+
+        // Spoken durations never emit colon notation or bare "s" fragments.
+        for sample in [0, 1, 9, 10, 45, 59, 60, 155, 3_599, 3_600, 3_840] {
+            for cadence in [TornFormatter.SpokenDurationCadence.standard, .urgent] {
+                let spoken = TornFormatter.spokenDuration(sample, cadence: cadence)
+                XCTAssertFalse(spoken.contains(":"), "Unexpected colon notation for \(sample): \(spoken)")
+                XCTAssertFalse(spoken.hasSuffix("s") && spoken.dropLast().last?.isNumber == true,
+                               "Unexpected bare second suffix for \(sample): \(spoken)")
+            }
+        }
+    }
+
     // MARK: - NextUpSection.when
 
     @MainActor

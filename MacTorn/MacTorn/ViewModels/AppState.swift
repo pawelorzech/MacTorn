@@ -1,5 +1,4 @@
 import Foundation
-import Combine
 import SwiftUI
 import Observation
 import WidgetKit
@@ -120,6 +119,7 @@ class AppState {
     var isLoading: Bool = false
     var notificationRules: [NotificationRule] = []
     var travelNotificationSettings: [TravelNotificationSetting] = []
+    var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults
     var alertPreferences: AlertPreferences = AlertPreferences() {
         didSet {
             guard alertPreferences != oldValue else { return }
@@ -127,6 +127,12 @@ class AppState {
             if alertPreferences.masterEnabled != oldValue.masterEnabled
                 || alertPreferences.sound != oldValue.sound {
                 syncScheduledTravelNotifications()
+            }
+            if (alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.chainExpiringEnabled != oldValue.chainExpiringEnabled
+                || alertPreferences.chainThresholds != oldValue.chainThresholds),
+               liveChain?.isActive == true || liveTimer.isRunning {
+                manageLiveTimer()
             }
         }
     }
@@ -161,6 +167,22 @@ class AppState {
             itemSearchIndexDirty = !itemCatalog.isEmpty
         }
     }
+    /// Cached item catalog market prices and types, built off `@MainActor` during
+    /// cache hydration and `/v2/torn/items` fetches so views never decode or scan the
+    /// catalog synchronously on render.
+    var itemCatalogLookups: ItemCatalogLookups = .empty {
+        didSet {
+            guard itemCatalogLookups != oldValue else { return }
+            itemCatalogLookupsVersion &+= 1
+        }
+    }
+    /// Monotonic version bumped whenever `itemCatalogLookups` changes, enabling O(1)
+    /// change detection in views without comparing large dictionaries on `@MainActor`.
+    private(set) var itemCatalogLookupsVersion: UInt = 0
+    /// Cached item catalog market prices (`itemID -> marketPrice > 0`).
+    var itemCatalogPrices: [Int: Int] { itemCatalogLookups.prices }
+    /// Cached item catalog types (`itemID -> non-empty type string`).
+    var itemCatalogTypes: [Int: String] { itemCatalogLookups.types }
     /// Pre-sorted lowercased mirror of `itemCatalog`, used by `searchItems`. Built lazily on
     /// the first query after `itemCatalog` changes, not on every keystroke or at launch.
     @ObservationIgnored var itemSearchIndex: [(id: Int, name: String, lowered: String, isASCII: Bool)] = []
@@ -306,8 +328,13 @@ class AppState {
     /// block). Held so a newer error, or an account change, can cancel the old wake-up.
     @ObservationIgnored var keyResumeTask: Task<Void, Never>?
 
-    /// Chain timeout (seconds remaining) below which the "Chain Expiring!" alert arms.
+    /// Default chain timeout threshold (seconds remaining) used when callers omit an explicit step.
     static let chainWarningThreshold = 60
+
+    /// In-memory mirror of each chain threshold's last danger state (`thresholdSeconds -> inDanger`).
+    /// Gates per-second `tick()` checks so steady-state ticks perform zero `UserDefaults` writes and
+    /// only touch `notificationCoordinator` when a threshold transitions or during `fetchFactionData()`.
+    @ObservationIgnored var chainThresholdDangerState: [Int: Bool] = [:]
 
     init(session: NetworkSession = URLSession.shared,
          connectivity: NetworkConnectivity? = nil,
@@ -348,6 +375,7 @@ class AppState {
         if let storedAlerts = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
             self.alertPreferences = storedAlerts
         }
+        self.quickLinks = QuickLinks.load(from: defaults)
 
         loadNotificationRules()
         loadTravelNotificationSettings()
@@ -402,7 +430,7 @@ class AppState {
         firstFetchTask = nil
         awaitingFirstKeyInfo = false
         // The old account's timer must not keep polling under the new account's key. Cancelling it is also
-        // what lets `startPolling` run again: its early-return guard reads `timerCancellable` and
+        // what lets `startPolling` run again: its early-return guard reads `pollTimer.isRunning` and
         // `lastFetchTime`, which an account change would otherwise leave untouched.
         pollTimer.stop()
         stopPriceAlertPolling()
@@ -410,6 +438,85 @@ class AppState {
         keyResumeTask?.cancel()
         keyResumeTask = nil
         liveTimer.stop()
+        chainThresholdDangerState.removeAll()
+    }
+
+    // MARK: - Quick Links
+
+    @discardableResult
+    func addQuickLink(name: String, url: String) -> Result<KeyboardShortcut, QuickLinkValidationError> {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return .failure(.emptyName) }
+        switch QuickLinks.normalizedURL(from: url) {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let normalized):
+            let shortcut = KeyboardShortcut(
+                id: UUID().uuidString,
+                name: trimmedName,
+                url: normalized.absoluteString,
+                keyEquivalent: "",
+                modifiers: []
+            )
+            quickLinks.append(shortcut)
+            QuickLinks.save(quickLinks, to: defaults)
+            return .success(shortcut)
+        }
+    }
+
+    @discardableResult
+    func addQuickLinkPreset(_ preset: QuickLinkPreset) -> KeyboardShortcut {
+        let shortcut = KeyboardShortcut(
+            id: UUID().uuidString,
+            name: preset.name,
+            url: preset.url,
+            keyEquivalent: "",
+            modifiers: []
+        )
+        quickLinks.append(shortcut)
+        QuickLinks.save(quickLinks, to: defaults)
+        return shortcut
+    }
+
+    @discardableResult
+    func updateQuickLink(id: String, name: String, url: String) -> Result<KeyboardShortcut, QuickLinkValidationError> {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return .failure(.emptyName) }
+        switch QuickLinks.normalizedURL(from: url) {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let normalized):
+            guard let index = quickLinks.firstIndex(where: { $0.id == id }) else {
+                return .failure(.invalidURL)
+            }
+            quickLinks[index].name = trimmedName
+            quickLinks[index].url = normalized.absoluteString
+            QuickLinks.save(quickLinks, to: defaults)
+            return .success(quickLinks[index])
+        }
+    }
+
+    func moveQuickLinkUp(id: String) {
+        guard let index = quickLinks.firstIndex(where: { $0.id == id }), index > 0 else { return }
+        quickLinks.swapAt(index, index - 1)
+        QuickLinks.save(quickLinks, to: defaults)
+    }
+
+    func moveQuickLinkDown(id: String) {
+        guard let index = quickLinks.firstIndex(where: { $0.id == id }), index + 1 < quickLinks.count else { return }
+        quickLinks.swapAt(index, index + 1)
+        QuickLinks.save(quickLinks, to: defaults)
+    }
+
+    func removeQuickLink(id: String) {
+        guard let index = quickLinks.firstIndex(where: { $0.id == id }) else { return }
+        quickLinks.remove(at: index)
+        QuickLinks.save(quickLinks, to: defaults)
+    }
+
+    func resetQuickLinks() {
+        QuickLinks.reset(in: defaults)
+        quickLinks = KeyboardShortcut.defaults
     }
 
 }

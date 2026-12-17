@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class UndoController<Pending> {
-    static var window: UInt64 { 6_000_000_000 }
+    static var window: Duration { .seconds(6) }
 
     private(set) var pending: Pending?
     @ObservationIgnored private var dismissTask: Task<Void, Never>?
@@ -18,7 +18,7 @@ final class UndoController<Pending> {
             self.pending = pending
         }
         dismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: Self.window)
+            try? await Task.sleep(for: Self.window)
             guard !Task.isCancelled, let self else { return }
             withAnimation(reduceMotion ? nil : .default) {
                 self.pending = nil

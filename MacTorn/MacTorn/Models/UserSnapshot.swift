@@ -42,14 +42,6 @@ struct TornResponse: Codable {
               let happy = happy else { return nil }
         return Bars(energy: energy, nerve: nerve, life: life, happy: happy)
     }
-    
-    
-    var recentEvents: [TornEvent] {
-        guard let events = events else { return [] }
-        return events
-            .map { apiID, event in event.identified(by: apiID) }
-            .sorted { $0.timestamp > $1.timestamp }
-    }
 }
 
 struct Bar: Codable, Equatable {

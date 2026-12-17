@@ -26,7 +26,13 @@ final class ForeignStockStore {
         }
     }
 
-    private(set) var snapshot: ForeignStockSnapshot?
+    private(set) var snapshot: ForeignStockSnapshot? {
+        didSet {
+            snapshotVersion &+= 1
+        }
+    }
+    /// Monotonic version bumped whenever `snapshot` updates, enabling O(1) change detection.
+    private(set) var snapshotVersion: UInt = 0
     private(set) var isLoading = false
     private(set) var statusNotice: String?
     private(set) var lastAttemptAt: Date?
@@ -134,5 +140,198 @@ final class ForeignStockStore {
         }
         fetchTask = task
         return task
+    }
+}
+
+struct ForeignStockRowComputationInput: Sendable {
+    let snapshot: ForeignStockSnapshot
+    let preclassifiedEntries: [ClassifiedForeignStockEntry]?
+    let catalogPrices: [Int: Int]
+    let watchlistPrices: [Int: Int]
+    let catalogTypes: [Int: String]
+    let query: ForeignStockFilterQuery
+}
+
+struct ForeignStockRowComputationOutput: Sendable {
+    let classifiedEntries: [ClassifiedForeignStockEntry]
+    let rows: [ForeignStockProfitRow]
+}
+
+/// Coordinates off-`@MainActor` pre-classification, debounced search filtering, and
+/// generation-gated row sorting for `ForeignStockPanel`.
+@MainActor @Observable
+final class ForeignStockRowCoordinator {
+    static let defaultSearchDebounceDuration: Duration = .milliseconds(120)
+
+    typealias Worker = @Sendable (ForeignStockRowComputationInput) async -> ForeignStockRowComputationOutput
+
+    struct VersionTokens: Equatable {
+        let snapshotVersion: UInt
+        let usingCompanionShops: Bool
+        let catalogLookupsVersion: UInt
+        let watchlistPricesVersion: UInt
+    }
+
+    private enum ClassificationKey: Equatable {
+        case versioned(snapshotVersion: UInt, usingCompanionShops: Bool, catalogLookupsVersion: UInt)
+        case unversioned(snapshot: ForeignStockSnapshot, catalogTypes: [Int: String])
+    }
+
+    private enum RequestKey: Equatable {
+        case versioned(tokens: VersionTokens, query: ForeignStockFilterQuery)
+        case unversioned(
+            snapshot: ForeignStockSnapshot,
+            catalogLookups: ItemCatalogLookups,
+            watchlistPrices: [Int: Int],
+            query: ForeignStockFilterQuery
+        )
+    }
+
+    private(set) var rows: [ForeignStockProfitRow] = []
+    private(set) var isComputing = false
+    private(set) var hasComputedRows = false
+
+    @ObservationIgnored private let searchDebounceDuration: Duration
+    @ObservationIgnored private let worker: Worker
+    @ObservationIgnored private var computeGeneration: UInt = 0
+    @ObservationIgnored private(set) var computeTask: Task<Void, Never>?
+    @ObservationIgnored private var cachedClassificationKey: ClassificationKey?
+    @ObservationIgnored private var cachedClassifiedEntries: [ClassifiedForeignStockEntry]?
+    @ObservationIgnored private var lastScheduledRequest: RequestKey?
+
+    init(
+        searchDebounceDuration: Duration = ForeignStockRowCoordinator.defaultSearchDebounceDuration,
+        worker: @escaping Worker = ForeignStockRowCoordinator.defaultWorker
+    ) {
+        self.searchDebounceDuration = searchDebounceDuration
+        self.worker = worker
+    }
+
+    nonisolated static func defaultWorker(
+        _ input: ForeignStockRowComputationInput
+    ) async -> ForeignStockRowComputationOutput {
+        await Task.detached(priority: .userInitiated) {
+            let classified = input.preclassifiedEntries
+                ?? ForeignStockCatalog.classifyEntries(
+                    from: input.snapshot,
+                    catalogTypes: input.catalogTypes
+                )
+            let rows = ForeignStockCatalog.rows(
+                from: classified,
+                catalogPrices: input.catalogPrices,
+                watchlistPrices: input.watchlistPrices,
+                query: input.query
+            )
+            return ForeignStockRowComputationOutput(
+                classifiedEntries: classified,
+                rows: rows
+            )
+        }.value
+    }
+
+    /// Schedules an off-`@MainActor` filter/sort computation. Pass `debounced: true` for
+    /// rapid search keystrokes and `debounced: false` for discrete control or data changes.
+    func schedule(
+        snapshot: ForeignStockSnapshot?,
+        catalogLookups: ItemCatalogLookups,
+        watchlistPrices: [Int: Int],
+        query: ForeignStockFilterQuery,
+        versionTokens: VersionTokens? = nil,
+        debounced: Bool
+    ) {
+        guard let snapshot else {
+            clear()
+            return
+        }
+
+        let requestKey: RequestKey
+        let classificationKey: ClassificationKey
+        if let versionTokens {
+            requestKey = .versioned(tokens: versionTokens, query: query)
+            classificationKey = .versioned(
+                snapshotVersion: versionTokens.snapshotVersion,
+                usingCompanionShops: versionTokens.usingCompanionShops,
+                catalogLookupsVersion: versionTokens.catalogLookupsVersion
+            )
+        } else {
+            requestKey = .unversioned(
+                snapshot: snapshot,
+                catalogLookups: catalogLookups,
+                watchlistPrices: watchlistPrices,
+                query: query
+            )
+            classificationKey = .unversioned(snapshot: snapshot, catalogTypes: catalogLookups.types)
+        }
+
+        if lastScheduledRequest == requestKey, (computeTask != nil || hasComputedRows) {
+            return
+        }
+        lastScheduledRequest = requestKey
+
+        if cachedClassificationKey != classificationKey {
+            cachedClassificationKey = nil
+            cachedClassifiedEntries = nil
+        }
+
+        computeGeneration &+= 1
+        let generation = computeGeneration
+        computeTask?.cancel()
+        isComputing = true
+
+        let input = ForeignStockRowComputationInput(
+            snapshot: snapshot,
+            preclassifiedEntries: cachedClassifiedEntries,
+            catalogPrices: catalogLookups.prices,
+            watchlistPrices: watchlistPrices,
+            catalogTypes: catalogLookups.types,
+            query: query
+        )
+        let debounce = debounced ? searchDebounceDuration : .zero
+        let worker = self.worker
+
+        computeTask = Task { [weak self] in
+            if debounce > .zero {
+                do {
+                    try await Task.sleep(for: debounce)
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
+
+            let output = await worker(input)
+            guard let self,
+                  !Task.isCancelled,
+                  self.computeGeneration == generation else { return }
+
+            self.cachedClassificationKey = classificationKey
+            self.cachedClassifiedEntries = output.classifiedEntries
+            self.rows = output.rows
+            self.hasComputedRows = true
+            self.isComputing = false
+            self.computeTask = nil
+        }
+    }
+
+    func cancel() {
+        computeGeneration &+= 1
+        computeTask?.cancel()
+        computeTask = nil
+        isComputing = false
+        lastScheduledRequest = nil
+    }
+
+    private func clear() {
+        computeGeneration &+= 1
+        computeTask?.cancel()
+        computeTask = nil
+        cachedClassificationKey = nil
+        cachedClassifiedEntries = nil
+        lastScheduledRequest = nil
+        isComputing = false
+        hasComputedRows = false
+        if !rows.isEmpty {
+            rows = []
+        }
     }
 }

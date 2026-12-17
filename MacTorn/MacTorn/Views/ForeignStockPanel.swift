@@ -12,6 +12,38 @@ struct ForeignStockPanel: View {
     @State private var selectedItemType: ForeignStockItemType = .all
     @State private var inStockOnly = false
     @State private var selectedSort: ForeignStockSort = .profitPerHour
+    @State private var coordinator = ForeignStockRowCoordinator()
+
+    private struct DiscreteInputs: Equatable {
+        let snapshotVersion: UInt
+        let capacity: Int
+        let flightMethodRawValue: String
+        let selectedCountry: TornDestination?
+        let selectedItemType: ForeignStockItemType
+        let inStockOnly: Bool
+        let selectedSort: ForeignStockSort
+        let usingCompanionShops: Bool
+        let catalogLookupsVersion: UInt
+        let watchlistPricesVersion: UInt
+    }
+
+    private var discreteInputs: DiscreteInputs {
+        let usingCompanionShops = !app.companion.shops.isEmpty
+        return DiscreteInputs(
+            snapshotVersion: app.foreignStocks.snapshotVersion,
+            capacity: app.foreignStocks.travelCapacity,
+            flightMethodRawValue: flightMethodRawValue,
+            selectedCountry: selectedCountry,
+            selectedItemType: selectedItemType,
+            inStockOnly: inStockOnly,
+            selectedSort: selectedSort,
+            usingCompanionShops: usingCompanionShops,
+            catalogLookupsVersion: usingCompanionShops
+                ? app.companion.shopLookupsVersion
+                : app.itemCatalogLookupsVersion,
+            watchlistPricesVersion: app.watchlist.lowestPricesVersion
+        )
+    }
 
     private var selectedFlightMethod: TornDestination.FlightMethod {
         TornDestination.FlightMethod(rawValue: flightMethodRawValue) ?? .standard
@@ -30,7 +62,20 @@ struct ForeignStockPanel: View {
             controls
             contentBody
         }
-        .onAppear(perform: preselectDestination)
+        .onAppear {
+            preselectDestination()
+            app.ensureItemCatalogCacheHydratedIfNeeded()
+            scheduleRows(debounced: false)
+        }
+        .onDisappear {
+            coordinator.cancel()
+        }
+        .onChange(of: search) { _, _ in
+            scheduleRows(debounced: true)
+        }
+        .onChange(of: discreteInputs) { _, _ in
+            scheduleRows(debounced: false)
+        }
         .task(id: app.foreignStocks.isEnabled) {
             guard app.foreignStocks.isEnabled else { return }
             while !Task.isCancelled && app.foreignStocks.isEnabled {
@@ -183,8 +228,13 @@ struct ForeignStockPanel: View {
     @ViewBuilder
     private var contentBody: some View {
         if let snapshot = app.foreignStocks.snapshot {
-            let rows = buildRows(from: snapshot)
-            if rows.isEmpty {
+            let rows = coordinator.rows
+            if rows.isEmpty && !coordinator.hasComputedRows && coordinator.isComputing {
+                BoardEmptyState(
+                    title: "Loading live foreign stocks…",
+                    detail: "Fetching current quantities from community feeds."
+                )
+            } else if rows.isEmpty {
                 BoardEmptyState(
                     title: "No foreign stocks match",
                     detail: "Try widening your search, type, or in-stock filter."
@@ -302,31 +352,20 @@ struct ForeignStockPanel: View {
 
     // MARK: - Helpers
 
-    private func buildRows(from snapshot: ForeignStockSnapshot) -> [ForeignStockProfitRow] {
-        let watchlistPrices: [Int: Int] = Dictionary(
-            app.watchlist.items.compactMap { $0.lowestPrice > 0 ? ($0.id, $0.lowestPrice) : nil },
-            uniquingKeysWith: { first, _ in first }
+    private func scheduleRows(debounced: Bool) {
+        let usingCompanionShops = !app.companion.shops.isEmpty
+        let catalogLookups = usingCompanionShops
+            ? app.companion.shopLookups
+            : app.itemCatalogLookups
+        let tokens = ForeignStockRowCoordinator.VersionTokens(
+            snapshotVersion: app.foreignStocks.snapshotVersion,
+            usingCompanionShops: usingCompanionShops,
+            catalogLookupsVersion: usingCompanionShops
+                ? app.companion.shopLookupsVersion
+                : app.itemCatalogLookupsVersion,
+            watchlistPricesVersion: app.watchlist.lowestPricesVersion
         )
-
-        let shopSource = app.companion.shops.isEmpty ? app.cachedShopItems() : app.companion.shops
-        var catalogPrices: [Int: Int] = [:]
-        var catalogTypes: [Int: String] = [:]
-        catalogPrices.reserveCapacity(shopSource.count)
-        catalogTypes.reserveCapacity(shopSource.count)
-        for item in shopSource {
-            if item.value.marketPrice > 0 {
-                catalogPrices[item.id] = item.value.marketPrice
-            }
-            if let type = item.type, !type.isEmpty {
-                catalogTypes[item.id] = type
-            }
-        }
-
-        return ForeignStockCatalog.rows(
-            from: snapshot,
-            catalogPrices: catalogPrices,
-            watchlistPrices: watchlistPrices,
-            catalogTypes: catalogTypes,
+        let query = ForeignStockFilterQuery(
             capacity: app.foreignStocks.travelCapacity,
             flightMethod: selectedFlightMethod,
             country: selectedCountry,
@@ -334,6 +373,14 @@ struct ForeignStockPanel: View {
             itemType: selectedItemType,
             inStockOnly: inStockOnly,
             sort: selectedSort
+        )
+        coordinator.schedule(
+            snapshot: app.foreignStocks.snapshot,
+            catalogLookups: catalogLookups,
+            watchlistPrices: app.watchlist.lowestPricesByItemID,
+            query: query,
+            versionTokens: tokens,
+            debounced: debounced
         )
     }
 

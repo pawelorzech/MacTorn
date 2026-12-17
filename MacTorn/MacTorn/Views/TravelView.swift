@@ -74,20 +74,8 @@ struct TravelView: View {
 
     private var alertsSection: some View {
         BoardSection("Alert me before landing") {
-            HStack(spacing: 6) {
-                ForEach(appState.travelNotificationSettings) { setting in
-                    ToggleChip(title: setting.shortDisplayName, isOn: Binding(
-                        get: { setting.enabled },
-                        set: { newValue in
-                            var updated = setting
-                            updated.enabled = newValue
-                            appState.updateTravelNotificationSetting(updated)
-                        }
-                    ))
-                    .accessibilityLabel(setting.displayName)
-                }
-            }
-            .padding(.top, Board.Space.s)
+            LandingAlertChips()
+                .padding(.top, Board.Space.s)
         }
     }
 
@@ -185,6 +173,14 @@ struct FlightBoard: View {
                               remainingSeconds: secondsRemaining)
     }
 
+    private var spokenCountdown: String {
+        let destinationPhrase = travel.destination.map { "Flying to \($0)" } ?? "Flying, destination pending"
+        guard secondsRemaining > 0 else {
+            return "\(destinationPhrase), Landed"
+        }
+        return "\(destinationPhrase), arriving in \(TornFormatter.spokenDuration(secondsRemaining))"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .lastTextBaseline, spacing: Board.Space.m) {
@@ -205,6 +201,8 @@ struct FlightBoard: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spokenCountdown)
 
             ProgressLine(progress: progress, color: Board.Tone.counting.fill, height: 4)
                 .accessibilityHidden(false)
@@ -230,5 +228,26 @@ struct FlightBoard: View {
 
     private static func time(_ unix: Int) -> String {
         Date(timeIntervalSince1970: TimeInterval(unix)).formatted(date: .omitted, time: .shortened)
+    }
+}
+
+/// Row of pre-landing reminder chips shared between Travel and Settings.
+struct LandingAlertChips: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(appState.travelNotificationSettings) { setting in
+                ToggleChip(title: setting.shortDisplayName, isOn: Binding(
+                    get: { setting.enabled },
+                    set: { newValue in
+                        var updated = setting
+                        updated.enabled = newValue
+                        appState.updateTravelNotificationSetting(updated)
+                    }
+                ))
+                .accessibilityLabel(setting.displayName)
+            }
+        }
     }
 }

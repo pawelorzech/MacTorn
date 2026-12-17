@@ -112,7 +112,7 @@ final class UITestHarnessTests: XCTestCase {
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline,
               appState.requester.health.latest(for: "user.activity") == nil {
-            try await Task.sleep(nanoseconds: 20_000_000)
+            try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertNotNil(appState.requester.health.latest(for: "user.activity"),
                         "The activity call must have run for this probe to mean anything")
@@ -205,9 +205,9 @@ final class UITestHarnessTests: XCTestCase {
         XCTAssertEqual(Set(groupedTabs), Set(AppTab.allCases))
     }
 
-    func testEveryGroupOwnsItsTabsAndDefaultsToOne() {
+    func testEveryGroupOwnsItsTabs() {
         for group in AppGroup.allCases {
-            XCTAssertEqual(group.defaultTab.group, group)
+            XCTAssertFalse(group.tabs.isEmpty)
             XCTAssertTrue(group.tabs.allSatisfy { $0.group == group })
         }
     }

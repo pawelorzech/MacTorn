@@ -48,7 +48,7 @@ struct MacTornApp: App {
                 .onOpenURL { url in
                     guard url.scheme == "mactorn" else { return }
                     navigation.select(url.host.flatMap(AppTab.init(route:)) ?? .status)
-                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.activate()
                 }
         }
         .defaultSize(width: Board.panelWidth, height: Board.panelHeight)
