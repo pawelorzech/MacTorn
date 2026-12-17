@@ -35,7 +35,7 @@ final class AppStateWatchlistTests: XCTestCase {
         appState.addToWatchlist(itemId: 123, name: "Xanax")
 
         // Wait for price fetch
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(for: .milliseconds(500))
 
         // Should have made a request to fetch price
         XCTAssertTrue(mockSession.requestedURLs.contains { $0.absoluteString.contains("123") })
@@ -74,7 +74,7 @@ final class AppStateWatchlistTests: XCTestCase {
         appState.refreshWatchlistPrices()
 
         // Wait for price fetches
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         // Should have made requests for both items
         let requestedURLStrings = mockSession.requestedURLs.map { $0.absoluteString }
@@ -85,7 +85,7 @@ final class AppStateWatchlistTests: XCTestCase {
     func testRefreshWatchlistPricesLimitsConcurrencyToFour() async throws {
         let probe = try ConcurrencyProbeNetworkSession(
             json: TornAPIFixtures.marketItemSuccess,
-            delayNanoseconds: 120_000_000
+            delay: .milliseconds(120)
         )
         let state = AppState(
             session: probe,
@@ -106,7 +106,7 @@ final class AppStateWatchlistTests: XCTestCase {
         }
 
         state.refreshWatchlistPrices()
-        try await Task.sleep(nanoseconds: 800_000_000)
+        try await Task.sleep(for: .milliseconds(800))
 
         XCTAssertEqual(probe.requestCount, 12)
         XCTAssertEqual(probe.maximumConcurrentRequests, 4)
@@ -115,7 +115,7 @@ final class AppStateWatchlistTests: XCTestCase {
     func testAccountSwitchCancelsQueuedWatchlistRequests() async throws {
         let probe = try ConcurrencyProbeNetworkSession(
             json: TornAPIFixtures.marketItemSuccess,
-            delayNanoseconds: 300_000_000
+            delay: .milliseconds(300)
         )
         let state = AppState(
             session: probe,
@@ -136,9 +136,9 @@ final class AppStateWatchlistTests: XCTestCase {
         }
 
         state.refreshWatchlistPrices()
-        try await Task.sleep(nanoseconds: 80_000_000)
+        try await Task.sleep(for: .milliseconds(80))
         state.apiKey = "account_b"
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertLessThanOrEqual(probe.requestCount, 4)
         XCTAssertTrue(state.watchlist.items.allSatisfy { $0.lastUpdated == nil })
@@ -154,7 +154,7 @@ final class AppStateWatchlistTests: XCTestCase {
     func testSupersededRefreshStillDeliversAlertsItAlreadyLatched() async throws {
         let probe = try ConcurrencyProbeNetworkSession(
             json: TornAPIFixtures.marketItemSuccess,
-            delayNanoseconds: 300_000_000
+            delay: .milliseconds(300)
         )
         let notifier = RecordingNotifier()
         let state = AppState(
@@ -173,11 +173,11 @@ final class AppStateWatchlistTests: XCTestCase {
         }
 
         state.refreshWatchlistPrices()
-        try await Task.sleep(nanoseconds: 450_000_000)
+        try await Task.sleep(for: .milliseconds(450))
         XCTAssertEqual(state.watchlist.items.filter { $0.lastAlertedPrice == 950 }.count, 4,
                        "precondition: the first wave latched its alerts")
         state.refreshWatchlistPrices()
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        try await Task.sleep(for: .milliseconds(1200))
 
         XCTAssertEqual(notifier.sent.map(\.title).map(Self.alertsAnnounced).reduce(0, +), 5,
                        "every latched alert reaches the user, each exactly once")
@@ -197,7 +197,7 @@ final class AppStateWatchlistTests: XCTestCase {
         appState.addToWatchlist(itemId: 123, name: "Test Item")
 
         // Wait for price fetch
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let item = appState.watchlist.items.first
         XCTAssertNotNil(item)
@@ -225,7 +225,7 @@ final class AppStateWatchlistTests: XCTestCase {
         try mockSession.setSuccessResponse(json: response)
 
         appState.refreshWatchlistPrices()
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(appState.watchlist.items.first?.lowestPrice, 950)
         XCTAssertEqual(appState.watchlist.items.first?.lastAlertedPrice, 950)
 
@@ -234,7 +234,7 @@ final class AppStateWatchlistTests: XCTestCase {
         try mockSession.setSuccessResponse(json: response)
         clock.advance(AppState.priceAlertPollInterval)
         appState.refreshWatchlistPrices()
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertEqual(appState.watchlist.items.first?.lowestPrice, 950,
                        "same cache timestamp must not be published as a price change")
@@ -252,7 +252,7 @@ final class AppStateWatchlistTests: XCTestCase {
         appState.addToWatchlist(itemId: 123, name: "Rare Item")
 
         // Wait for price fetch
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let item = appState.watchlist.items.first
         XCTAssertEqual(item?.error, "No listings")
@@ -267,7 +267,7 @@ final class AppStateWatchlistTests: XCTestCase {
         appState.addToWatchlist(itemId: 123, name: "Test Item")
 
         // Wait for price fetch
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let item = appState.watchlist.items.first
         XCTAssertEqual(item?.error, TornRequestFailure.transport(nil).userMessage)
@@ -280,7 +280,7 @@ final class AppStateWatchlistTests: XCTestCase {
         appState.addToWatchlist(itemId: 123, name: "Test Item")
 
         // Wait for price fetch
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let item = appState.watchlist.items.first
         XCTAssertEqual(item?.error, TornRequestFailure.http(500).userMessage)
@@ -294,7 +294,7 @@ final class AppStateWatchlistTests: XCTestCase {
         appState.addToWatchlist(itemId: 123, name: "Test Item")
 
         // Wait
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(for: .milliseconds(500))
 
         // No requests should be made
         XCTAssertTrue(mockSession.requestedURLs.isEmpty)
@@ -434,7 +434,7 @@ final class AppStateWatchlistTests: XCTestCase {
         try mockSession.setTornAPIErrorV2(code: 5, message: "Too many requests")
 
         appState.addToWatchlist(itemId: 123, name: "Xanax")
-        try await Task.sleep(nanoseconds: 800_000_000)
+        try await Task.sleep(for: .milliseconds(800))
 
         XCTAssertEqual(appState.watchlist.items.first?.error, "Too many requests — backing off.",
                        "v2 market error envelope must be surfaced, not swallowed as 'No listings'")
@@ -445,7 +445,7 @@ final class AppStateWatchlistTests: XCTestCase {
         try mockSession.setTornAPIErrorV2(code: 2, message: "Incorrect key")
 
         appState.addToWatchlist(itemId: 456, name: "Item")
-        try await Task.sleep(nanoseconds: 800_000_000)
+        try await Task.sleep(for: .milliseconds(800))
 
         XCTAssertEqual(appState.watchlist.items.first?.error, "Incorrect key",
                        "v2 incorrect-key error must surface")
@@ -454,15 +454,15 @@ final class AppStateWatchlistTests: XCTestCase {
 
 private final class ConcurrencyProbeNetworkSession: NetworkSession, @unchecked Sendable {
     private let responseData: Data
-    private let delayNanoseconds: UInt64
+    private let delay: Duration
     private let lock = NSLock()
     private var activeRequests = 0
     private var recordedRequestCount = 0
     private var recordedMaximum = 0
 
-    init(json: [String: Any], delayNanoseconds: UInt64) throws {
+    init(json: [String: Any], delay: Duration) throws {
         self.responseData = try JSONSerialization.data(withJSONObject: json)
-        self.delayNanoseconds = delayNanoseconds
+        self.delay = delay
     }
 
     var requestCount: Int {
@@ -485,7 +485,7 @@ private final class ConcurrencyProbeNetworkSession: NetworkSession, @unchecked S
             }
         }
 
-        try await Task.sleep(nanoseconds: delayNanoseconds)
+        try await Task.sleep(for: delay)
         let response = HTTPURLResponse(
             url: request.url ?? URL(string: "https://api.torn.com")!,
             statusCode: 200,
@@ -550,7 +550,7 @@ final class WatchlistPriceAlertTimerTests: XCTestCase {
         state.watchlist.items = [item(123, threshold: 1_000)]
 
         state.refreshPriceAlerts()
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertEqual(state.watchlist.items.first?.lastAlertedPrice, 950)
         XCTAssertEqual(notifier.sent.map(\.title), ["Price Alert: Item 123"])
@@ -561,7 +561,7 @@ final class WatchlistPriceAlertTimerTests: XCTestCase {
         state.watchlist.items = [item(123, threshold: 1_000), item(456, threshold: nil)]
 
         state.refreshPriceAlerts()
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertEqual(marketRequests.count, 1)
         XCTAssertTrue(marketRequests.first?.absoluteString.contains("/123") == true)
@@ -575,7 +575,7 @@ final class WatchlistPriceAlertTimerTests: XCTestCase {
         state.watchlist.items = [fresh]
 
         state.refreshPriceAlerts()
-        try await Task.sleep(nanoseconds: 300_000_000)
+        try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertTrue(marketRequests.isEmpty, "a price Torn has not re-cached yet is not re-requested")
     }
@@ -586,7 +586,7 @@ final class WatchlistPriceAlertTimerTests: XCTestCase {
 
         state.refreshPriceAlerts()
         state.startPolling()
-        try await Task.sleep(nanoseconds: 300_000_000)
+        try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertTrue(marketRequests.isEmpty)
         XCTAssertFalse(state.priceAlertTimer.isRunning)
@@ -624,7 +624,7 @@ final class WatchlistPriceAlertTimerTests: XCTestCase {
 
         try mockSession.setSuccessResponse(json: TornAPIFixtures.marketItemSuccess)
         state.refreshPriceAlerts()
-        try await Task.sleep(nanoseconds: 300_000_000)
+        try await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(marketRequests.isEmpty, "a halted key spends nothing")
     }
 

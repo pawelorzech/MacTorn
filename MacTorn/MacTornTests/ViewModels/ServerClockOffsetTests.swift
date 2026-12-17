@@ -80,7 +80,7 @@ final class ServerClockOffsetTests: XCTestCase {
         app.apiKey = "valid_key"
         try session.setSuccessResponse(json: json)
         app.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
     }
 
     /// ETA of one Next Action category, measured from the injected clock.

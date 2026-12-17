@@ -112,7 +112,7 @@ final class UITestHarnessTests: XCTestCase {
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline,
               appState.requester.health.latest(for: "user.activity") == nil {
-            try await Task.sleep(nanoseconds: 20_000_000)
+            try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertNotNil(appState.requester.health.latest(for: "user.activity"),
                         "The activity call must have run for this probe to mean anything")

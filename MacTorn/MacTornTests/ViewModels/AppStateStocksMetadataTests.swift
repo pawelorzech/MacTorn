@@ -89,7 +89,7 @@ final class AppStateStocksMetadataTests: XCTestCase {
         var sent = false
         for _ in 0..<200 {
             if await session.requestCount > before { sent = true; break }
-            try? await Task.sleep(nanoseconds: 10_000_000)
+            try? await Task.sleep(for: .milliseconds(10))
         }
         await session.finish(Data("{}".utf8), index: before)
         await retry.value
