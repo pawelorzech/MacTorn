@@ -1,0 +1,271 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+# macos-15 currently ships Xcode 16.4 at this exact path. Using DEVELOPER_DIR
+# avoids the mutable "latest-stable" selector and does not change runner-global state.
+env:
+  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+
+jobs:
+  build-and-package:
+    name: Build, Verify, and Package DMG
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs:
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      version: ${{ steps.version.outputs.version }}
+      dmg_name: ${{ steps.version.outputs.dmg_name }}
+      sha256_name: ${{ steps.version.outputs.sha256_name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve version and validate tag
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          pbxproj='MacTorn/MacTorn.xcodeproj/project.pbxproj'
+          versions="$(grep -oE 'MARKETING_VERSION = [^;]+' "$pbxproj" | sed 's/MARKETING_VERSION = //' | sort -u)"
+          count="$(printf '%s\n' "$versions" | grep -c . || true)"
+          if [[ "$count" -ne 1 ]]; then
+            echo "ERROR: Expected a single MARKETING_VERSION across all build configurations, found:" >&2
+            printf '%s\n' "$versions" >&2
+            exit 1
+          fi
+
+          version="$versions"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "ERROR: Unexpected MARKETING_VERSION format: $version" >&2
+            exit 1
+          fi
+
+          expected_tag="v${version}"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ "$REF_NAME" != "$expected_tag" ]]; then
+              echo "ERROR: Pushed tag '$REF_NAME' does not match MARKETING_VERSION '$version' (expected '$expected_tag')." >&2
+              exit 1
+            fi
+            release_tag="$REF_NAME"
+          else
+            echo "Dry-run dispatch detected; using version '$expected_tag' without publishing."
+            release_tag="$expected_tag"
+          fi
+
+          dmg_name="MacTorn-${release_tag}.dmg"
+          sha256_name="${dmg_name}.sha256"
+
+          {
+            echo "release_tag=$release_tag"
+            echo "version=$version"
+            echo "dmg_name=$dmg_name"
+            echo "sha256_name=$sha256_name"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Validated release tag: $release_tag (MARKETING_VERSION=$version)"
+
+      - name: Verify toolchain
+        run: |
+          xcodebuild -version
+          test "$(xcodebuild -version | head -1)" = "Xcode 16.4"
+
+      - name: Cache SwiftPM packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData/SourcePackages
+          key: ${{ runner.os }}-xcode-16.4-spm-${{ hashFiles('MacTorn/MacTorn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-16.4-spm-
+
+      - name: Validate app icon assets
+        run: bash scripts/validate-app-icon.sh
+
+      - name: Run unit tests with coverage
+        run: |
+          set -o pipefail
+          mkdir -p TestResults
+          xcodebuild test \
+            -project MacTorn/MacTorn.xcodeproj \
+            -scheme MacTorn \
+            -destination 'platform=macOS' \
+            -only-testing:MacTornTests \
+            -parallel-testing-enabled NO \
+            -resultBundlePath TestResults/UnitTests.xcresult \
+            -derivedDataPath DerivedData/UnitTests \
+            -clonedSourcePackagesDirPath DerivedData/SourcePackages \
+            -enableCodeCoverage YES \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            | tee TestResults/unit-tests.log
+
+      - name: Enforce coverage gate
+        run: |
+          set -o pipefail
+          bash scripts/coverage-gate.sh TestResults/UnitTests.xcresult 80 \
+            | tee TestResults/coverage-gate.log
+          xcrun xccov view --report TestResults/UnitTests.xcresult \
+            > TestResults/coverage.txt
+
+      - name: Build universal ad-hoc Release
+        run: |
+          set -o pipefail
+          mkdir -p TestResults
+          xcodebuild build \
+            -project MacTorn/MacTorn.xcodeproj \
+            -scheme MacTorn \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -resultBundlePath TestResults/Release.xcresult \
+            -derivedDataPath DerivedData/Release \
+            -clonedSourcePackagesDirPath DerivedData/SourcePackages \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=YES \
+            | tee TestResults/release.log
+
+      - name: Verify universal architectures and ad-hoc signature
+        run: |
+          set -euo pipefail
+          app='DerivedData/Release/Build/Products/Release/MacTorn.app'
+          binary="$app/Contents/MacOS/MacTorn"
+          archs="$(lipo -archs "$binary")"
+          echo "Architectures: $archs"
+          grep -qw arm64 <<<"$archs"
+          grep -qw x86_64 <<<"$archs"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 \
+            | tee TestResults/codesign.txt
+          grep -q '^Signature=adhoc$' TestResults/codesign.txt
+
+      - name: Verify entitlements
+        run: bash scripts/verify-entitlements.sh DerivedData/Release/Build/Products/Release/MacTorn.app
+
+      - name: Package DMG and SHA-256
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+        run: |
+          bash scripts/package-dmg.sh \
+            "$RELEASE_TAG" \
+            DerivedData/Release/Build/Products/Release/MacTorn.app \
+            build/release
+
+      - name: Upload release DMG and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dmg-${{ github.run_attempt }}
+          path: |
+            build/release/MacTorn-*.dmg
+            build/release/MacTorn-*.dmg.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload release build diagnostics
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-diagnostics-${{ github.run_attempt }}
+          path: TestResults/
+          if-no-files-found: warn
+          retention-days: 14
+
+  publish-release:
+    name: Attest and Publish GitHub Release
+    needs: build-and-package
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dmg-${{ github.run_attempt }}
+          path: dist
+
+      - name: Verify downloaded DMG checksum
+        env:
+          SHA256_NAME: ${{ needs.build-and-package.outputs.sha256_name }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c "$SHA256_NAME")
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/${{ needs.build-and-package.outputs.dmg_name }}
+
+      - name: Prepare release notes
+        env:
+          RELEASE_TAG: ${{ needs.build-and-package.outputs.release_tag }}
+          VERSION: ${{ needs.build-and-package.outputs.version }}
+          DMG_NAME: ${{ needs.build-and-package.outputs.dmg_name }}
+          SHA256_NAME: ${{ needs.build-and-package.outputs.sha256_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha256="$(awk '{print $1}' "dist/$SHA256_NAME")"
+
+          changelog_notes="$(awk -v ver="$VERSION" '
+            BEGIN { in_section = 0 }
+            $0 ~ "^## \\[" ver "\\]" { in_section = 1; next }
+            in_section && /^## \[/ { exit }
+            in_section { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
+
+          {
+            if [[ -n "$changelog_notes" ]]; then
+              printf '%s\n\n' "$changelog_notes"
+            fi
+            cat <<EOF
+          ### Verification
+
+          SHA-256: \`${sha256}\`
+
+          Verify the downloaded DMG checksum and SLSA build provenance attestation:
+
+          \`\`\`bash
+          shasum -a 256 -c ${SHA256_NAME}
+          gh attestation verify ${DMG_NAME} --repo ${REPO}
+          \`\`\`
+          EOF
+          } > release-notes.md
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.build-and-package.outputs.release_tag }}
+          DMG_NAME: ${{ needs.build-and-package.outputs.dmg_name }}
+          SHA256_NAME: ${{ needs.build-and-package.outputs.sha256_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" \
+            "dist/$DMG_NAME" \
+            "dist/$SHA256_NAME" \
+            --title "$RELEASE_TAG" \
+            --notes-file release-notes.md \
+            --verify-tag

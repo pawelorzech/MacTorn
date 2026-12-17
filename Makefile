@@ -2,11 +2,13 @@
 # Run tests and build commands for local development
 
 .PHONY: test test-unit test-ui test-all build analyze clean coverage coverage-gate help \
-	release verify-release release-signed diagnose-xctest hooks scan quick-test watch \
+	release verify-release package-dmg release-signed diagnose-xctest hooks scan quick-test watch \
 	open test-summary icon-check
 
 RELEASE_DERIVED_DATA ?= DerivedData/Release
 RELEASE_APP := $(RELEASE_DERIVED_DATA)/Build/Products/Release/MacTorn.app
+DMG_OUTPUT_DIR ?= build/release
+DMG_VERSION ?= v$(shell grep -m1 'MARKETING_VERSION = ' MacTorn/MacTorn.xcodeproj/project.pbxproj | sed 's/.*= //;s/;//')
 
 # Default target
 help:
@@ -19,6 +21,7 @@ help:
 	@echo "  make icon-check      - Validate app icon formats and dimensions"
 	@echo "  make release         - Build the app in Release mode (ad-hoc signed, dev only)"
 	@echo "  make verify-release  - Verify universal architectures and strict ad-hoc signature"
+	@echo "  make package-dmg     - Package Release MacTorn.app into DMG and SHA-256 checksum"
 	@echo "  make release-signed  - Build Release signed with Developer ID (set DEVELOPER_ID)"
 	@echo "  make diagnose-xctest - Collect read-only local XCTest runner diagnostics"
 	@echo "  make clean           - Clean build artifacts"
@@ -110,6 +113,10 @@ verify-release:
 	bash scripts/verify-entitlements.sh '$(RELEASE_APP)'
 	@codesign -dv --verbose=4 '$(RELEASE_APP)' 2>&1 | grep -q '^Signature=adhoc$$'
 	@echo "Release verification passed: universal and strict ad-hoc signed."
+
+# Package the verified Release MacTorn.app into a DMG and SHA-256 checksum (CI parity).
+package-dmg:
+	bash scripts/package-dmg.sh '$(DMG_VERSION)' '$(RELEASE_APP)' '$(DMG_OUTPUT_DIR)'
 
 # Reject corrupted or mislabeled icon assets before Xcode compiles Assets.car.
 icon-check:

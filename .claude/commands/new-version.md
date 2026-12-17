@@ -1,6 +1,6 @@
 ---
-allowed-tools: Bash(git add:*), Bash(git status:*), Bash(git commit:*), Bash(git tag v:*), Bash(git push origin main), Bash(git push origin v:*), Bash(git show:*), Bash(git diff:*), Bash(git branch --show-current), Bash(git log:*), Bash(grep:*), Bash(gh release create:*), Bash(make:*), Bash(hdiutil create:*), Bash(shasum:*), Bash(ditto:*)
-description: Cut a MacTorn release — bump the Xcode version, update CHANGELOG and README, tag, push and publish a GitHub release.
+allowed-tools: Bash(git add:*), Bash(git status:*), Bash(git commit:*), Bash(git tag v:*), Bash(git push origin main), Bash(git push origin v:*), Bash(git show:*), Bash(git diff:*), Bash(git branch --show-current), Bash(git log:*), Bash(grep:*), Bash(make:*), Bash(ditto:*)
+description: Cut a MacTorn release — bump the Xcode version, update CHANGELOG and README, and push a version tag to trigger the automated GitHub Release workflow.
 ---
 
 ## Context
@@ -41,26 +41,26 @@ Steps:
    test "$(printf '%s\n' "$new" | wc -l)" -eq 1 || echo "FAIL: configurations disagree"
    test "${new##* }" -gt "${old##* }" || echo "FAIL: build number did not increase"
    ```
-3. Add the release section to `CHANGELOG.md`.
+3. Add the release section to `CHANGELOG.md` using a `## [X.Y.Z] - YYYY-MM-DD`
+   heading so the release workflow extracts it into the GitHub Release notes.
 4. Update `README.md` if user-visible features changed.
-5. Run the gates before tagging: `make test` and `make coverage-gate` must pass.
+5. Run the local gates before tagging: `make icon-check`, `make test`, and
+   `make coverage-gate` must pass.
    Do **not** run `make test-ui` or launch the app without asking — XCUITest takes
    over the screen and steals focus from whatever the user is doing.
-6. Commit, tag `vX.Y.Z`, push the branch and the tag.
-7. Build and verify: `make release` then `make verify-release`. This produces
-   `DerivedData/Release/Build/Products/Release/MacTorn.app` — not a DMG.
-8. Package and checksum. MacTorn is not notarized or Developer-ID signed
-   (deliberate — issue #59), so the checksum is the only thing a user can verify
-   a download against:
+6. Commit, tag `vX.Y.Z`, and push `main` and the `vX.Y.Z` tag.
+   Pushing a `v*.*.*` tag automatically triggers `.github/workflows/release.yml`,
+   which validates that the tag matches `MARKETING_VERSION`, runs unit tests and
+   the coverage gate, validates app icons, builds and verifies the universal
+   ad-hoc Release bundle, packages `MacTorn-vX.Y.Z.dmg` and
+   `MacTorn-vX.Y.Z.dmg.sha256` via `scripts/package-dmg.sh`, generates a SLSA
+   build provenance attestation, and publishes the GitHub Release.
+   Do **not** run `hdiutil create`, `shasum -a 256`, or `gh release create`
+   locally to publish releases — CI is the source of truth for release artifacts
+   and provenance attestations. (To test DMG packaging locally before tagging,
+   run `make release && make verify-release && make package-dmg`.)
+7. Optionally replace the local install so you are running the new build.
+   Run `make release && make verify-release`, quit the running app, then:
+   `ditto DerivedData/Release/Build/Products/Release/MacTorn.app /Applications/MacTorn.app`
 
-   ```sh
-   hdiutil create -volname MacTorn -srcfolder DerivedData/Release/Build/Products/Release/MacTorn.app -ov -format UDZO MacTorn-vX.Y.Z.dmg
-   shasum -a 256 MacTorn-vX.Y.Z.dmg | tee MacTorn-vX.Y.Z.dmg.sha256
-   ```
-9. `gh release create vX.Y.Z MacTorn-vX.Y.Z.dmg MacTorn-vX.Y.Z.dmg.sha256` with
-   `SHA-256: <hash>` in the release body.
-10. Replace the local install, otherwise the user keeps running the old build.
-    Quit the running app first, then:
-    `ditto DerivedData/Release/Build/Products/Release/MacTorn.app /Applications/MacTorn.app`
-
-Ask before publishing if anything in steps 1-5 did not come out clean.
+Ask before tagging and pushing if anything in steps 1-5 did not come out clean.
