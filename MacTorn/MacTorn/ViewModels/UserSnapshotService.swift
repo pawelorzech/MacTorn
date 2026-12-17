@@ -227,12 +227,13 @@ private struct RawUserSnapshotEnvelope: Decodable {
         case energy, nerve, life, happy
         case cooldowns, travel, properties, stocks, attacks
         case money, moneyOnhand = "money_onhand", vaultAmount = "vault_amount"
-        case propertyVault = "property_vault", points, donator, caymanBank = "cayman_bank", networth
+        case propertyVault = "property_vault", points, donator, caymanBank = "cayman_bank", cityBank = "city_bank", networth
         case strength, defense, speed, dexterity
     }
 
     private enum ErrorKeys: String, CodingKey { case code, error }
     private enum MoneyNestedKeys: String, CodingKey { case vault }
+    private enum CityBankKeys: String, CodingKey { case amount, timeLeft = "time_left" }
     private enum AttackKeys: String, CodingKey {
         case code, result, respect
         case timestampStarted = "timestamp_started"
@@ -322,7 +323,8 @@ private struct RawUserSnapshotEnvelope: Decodable {
             return isJSONObject(c, key: .stocks)
         case "money":
             return c.contains(.moneyOnhand) || c.contains(.points) || c.contains(.caymanBank)
-                || c.contains(.vaultAmount) || c.contains(.propertyVault) || c.contains(.networth)
+                || c.contains(.cityBank) || c.contains(.vaultAmount) || c.contains(.propertyVault)
+                || c.contains(.networth)
         case "battlestats":
             return isJSONNumberOrBool(c, key: .strength) || isJSONNumberOrBool(c, key: .defense)
                 || isJSONNumberOrBool(c, key: .speed) || isJSONNumberOrBool(c, key: .dexterity)
@@ -343,12 +345,23 @@ private struct RawUserSnapshotEnvelope: Decodable {
         } else {
             vault = 0
         }
+        let cityBankAmount: Int
+        let cityBankTimeLeft: Int
+        if let cityBank = try? c.nestedContainer(keyedBy: CityBankKeys.self, forKey: .cityBank) {
+            cityBankAmount = (try? cityBank.decode(Int.self, forKey: .amount)) ?? 0
+            cityBankTimeLeft = max(0, (try? cityBank.decode(Int.self, forKey: .timeLeft)) ?? 0)
+        } else {
+            cityBankAmount = 0
+            cityBankTimeLeft = 0
+        }
         return MoneyData(
             cash: cash,
             vault: vault,
             points: (try? c.decode(Int.self, forKey: .points)) ?? 0,
             tokens: (try? c.decode(Int.self, forKey: .donator)) ?? 0,
-            cayman: (try? c.decode(Int.self, forKey: .caymanBank)) ?? 0
+            cayman: (try? c.decode(Int.self, forKey: .caymanBank)) ?? 0,
+            cityBankAmount: cityBankAmount,
+            cityBankTimeLeft: cityBankTimeLeft
         )
     }
 

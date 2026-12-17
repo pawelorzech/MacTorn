@@ -153,7 +153,29 @@ extension AppState {
         if let virus = player.virus, virus.until > 0 {
             snapshot.virusFinishesAt = virus.until
         }
+        if let money = player.moneyData, money.cityBankAmount > 0 {
+            if money.cityBankTimeLeft == 0 {
+                snapshot.cityBankReady = true
+            } else if let maturesAt = cityBankMaturesAt() {
+                if maturesAt > nowUnix {
+                    snapshot.cityBankMaturesAt = maturesAt
+                } else {
+                    snapshot.cityBankReady = true
+                }
+            }
+        }
         return snapshot
+    }
+
+    /// Server-absolute Unix timestamp when the active City Bank investment matures,
+    /// anchored on Torn's server clock using `lastFetchTime`. Returns `nil` when there
+    /// is no funded investment, it has already matured (`time_left == 0`), or `time_left`
+    /// overflows timestamp arithmetic.
+    func cityBankMaturesAt() -> Int? {
+        guard let money = player.moneyData,
+              money.cityBankAmount > 0,
+              money.cityBankTimeLeft > 0 else { return nil }
+        return player.serverClock.serverTimestamp(fetchedAt: player.lastFetchTime, plus: money.cityBankTimeLeft)
     }
 
     /// `fulltime` is a duration relative to the response, exactly like travel's `time_left`

@@ -24,6 +24,7 @@ enum NotificationType: String {
     case factionNewThread
     case ocOpportunity, stockBonus, tradeChanged
     case virusReady
+    case cityBankReady
 
     var url: URL {
         switch self {
@@ -55,6 +56,8 @@ enum NotificationType: String {
             return TornLink.forums
         case .virusReady:
             return TornLink.crimes
+        case .cityBankReady:
+            return TornLink.bank
         }
     }
 }

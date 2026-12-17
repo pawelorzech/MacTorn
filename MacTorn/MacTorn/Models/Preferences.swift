@@ -188,6 +188,7 @@ struct AlertPreferences: Codable, Equatable {
     var ocReadyEnabled: Bool = true
     var virusReadyEnabled: Bool = true
     var bountyOnMeEnabled: Bool = true
+    var cityBankReadyEnabled: Bool = true
 }
 
 /// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
@@ -208,6 +209,7 @@ extension AlertPreferences {
         ocReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocReadyEnabled) ?? true
         virusReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .virusReadyEnabled) ?? true
         bountyOnMeEnabled = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMeEnabled) ?? true
+        cityBankReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .cityBankReadyEnabled) ?? true
     }
 }
 

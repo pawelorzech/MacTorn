@@ -6,13 +6,25 @@ struct MoneyData {
     let points: Int
     let tokens: Int
     let cayman: Int
+    let cityBankAmount: Int
+    let cityBankTimeLeft: Int
 
-    init(cash: Int = 0, vault: Int = 0, points: Int = 0, tokens: Int = 0, cayman: Int = 0) {
+    init(
+        cash: Int = 0,
+        vault: Int = 0,
+        points: Int = 0,
+        tokens: Int = 0,
+        cayman: Int = 0,
+        cityBankAmount: Int = 0,
+        cityBankTimeLeft: Int = 0
+    ) {
         self.cash = cash
         self.vault = vault
         self.points = points
         self.tokens = tokens
         self.cayman = cayman
+        self.cityBankAmount = cityBankAmount
+        self.cityBankTimeLeft = cityBankTimeLeft
     }
 }
 

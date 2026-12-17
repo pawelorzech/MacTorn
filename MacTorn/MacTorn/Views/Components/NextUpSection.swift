@@ -94,6 +94,10 @@ struct NextUpSection: View {
             actions.append(ReadyAction(id: "stockBonus", title: "Stock bonus", spoken: "Collect stock bonus",
                                        url: TornLink.stocks))
         }
+        if events.contains(where: { $0.category == .cityBank && $0.isReady }) {
+            actions.append(ReadyAction(id: "cityBank", title: "City Bank", spoken: "Open City Bank",
+                                       url: TornLink.bank))
+        }
         return actions
     }
 

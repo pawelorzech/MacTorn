@@ -8,6 +8,7 @@ enum TornLink {
     static let itemMarket = page("page.php?sid=ItemMarket")
     static let travelAgency = page("travelagency.php")
     static let stocks = page("page.php?sid=stocks")
+    static let bank = page("bank.php")
     static let bounties = page("bounties.php")
     static let hospital = page("hospitalview.php")
     static let gym = page("gym.php")

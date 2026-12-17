@@ -35,7 +35,7 @@ struct MoneyView: View {
                 TornLinks(links: [
                     TornLinks.Link(title: "Send money", url: TornLink.page("sendcash.php")),
                     TornLinks.Link(title: "Bazaar", url: TornLink.page("bazaar.php")),
-                    TornLinks.Link(title: "Bank", url: TornLink.page("bank.php")),
+                    TornLinks.Link(title: "Bank", url: TornLink.bank),
                 ])
                 .padding(.top, Board.Space.s)
             }
@@ -50,7 +50,14 @@ struct MoneyView: View {
         let stocksMarketTotal = NumericSafety.optionalTotal(appState.player.stocksData.map {
             $0.marketValue(using: appState.stocksMetadata)
         })
-        let totalTracked = NumericSafety.optionalTotal([money.cash, money.vault, money.cayman, propertyMarketTotal, stocksMarketTotal])
+        let totalTracked = NumericSafety.optionalTotal([
+            money.cash,
+            money.vault,
+            money.cityBankAmount,
+            money.cayman,
+            propertyMarketTotal,
+            stocksMarketTotal
+        ])
         let amount = TornFormatter.formatMoney(totalTracked)
 
         return VStack(alignment: .leading, spacing: 2) {
@@ -62,7 +69,7 @@ struct MoneyView: View {
                 .foregroundStyle(Board.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-            Text("Cash, vault, Cayman, properties and stocks")
+            Text("Cash, vault, City Bank, Cayman, properties and stocks")
                 .font(.boardDetail)
                 .foregroundStyle(Board.inkSecondary)
         }
@@ -90,6 +97,10 @@ struct MoneyView: View {
             )
             .uiTestID("uitest.money.vault")
 
+            if money.cityBankAmount > 0 {
+                cityBankRow(money)
+            }
+
             if money.cayman > 0 {
                 MoneyLine(
                     label: "Cayman",
@@ -114,6 +125,46 @@ struct MoneyView: View {
             .uiTestID("uitest.money.tokens")
         }
     }
+
+    private func cityBankRow(_ money: MoneyData) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = context.date
+            let formatted = TornFormatter.formatMoney(money.cityBankAmount)
+            let detail: String?
+            let detailTone: Board.Tone?
+
+            if money.cityBankTimeLeft == 0 {
+                detail = "Ready to collect"
+                detailTone = .ready
+            } else if let maturesAt = appState.cityBankMaturesAt() {
+                let remaining = max(0, maturesAt - appState.player.serverClock.serverUnix(now))
+                if remaining > 0 {
+                    let duration = remaining < 86_400
+                        ? TornFormatter.clock(remaining)
+                        : TornFormatter.coarseDuration(remaining)
+                    let when = NextUpSection.when(now.addingTimeInterval(TimeInterval(remaining)), from: now)
+                    detail = "Matures in \(duration) · \(when)"
+                    detailTone = .counting
+                } else {
+                    detail = "Ready to collect"
+                    detailTone = .ready
+                }
+            } else {
+                detail = nil
+                detailTone = nil
+            }
+
+            MoneyLine(
+                label: "City Bank",
+                value: formatted,
+                spoken: detail.map { "City Bank: \(formatted), \($0)" } ?? "City Bank: \(formatted)",
+                detail: detail,
+                detailTone: detailTone
+            )
+            .transaction { $0.animation = nil }
+            .uiTestID("uitest.money.cityBank")
+        }
+    }
 }
 
 /// A `ValueRow` whose spoken label is fixed by the caller: VoiceOver and the UI tests read
@@ -122,13 +173,23 @@ private struct MoneyLine: View {
     let label: String
     let value: String
     let spoken: String
+    var detail: String? = nil
+    var detailTone: Board.Tone? = nil
 
     var body: some View {
         BoardRow {
             HStack(alignment: .firstTextBaseline, spacing: Board.Space.m) {
-                Text(label)
-                    .font(.boardBody)
-                    .foregroundStyle(Board.ink)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(label)
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+                    if let detail {
+                        Text(detail)
+                            .font(.boardDetail)
+                            .foregroundStyle(detailTone?.ink ?? Board.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
                 Spacer(minLength: Board.Space.s)
                 Text(value)
                     .font(.figureValue)
