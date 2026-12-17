@@ -173,7 +173,7 @@ final class AppStateTests: XCTestCase {
         app.player.moneyData = MoneyData(cash: 42)
         try mock.setSuccessResponse(json: ["code": 2, "error": "Incorrect key"]) // HTTP 200 + Torn envelope
         app.startPolling()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(app.keyHalted, "a code-2 error must halt polling")
         XCTAssertNil(app.player.data)
         XCTAssertNil(app.player.moneyData, "revoked credentials must not leave stale account data visible")
@@ -216,10 +216,10 @@ final class AppStateTests: XCTestCase {
                            defaults: .createMockDefaults())
         app.apiKey = "account_a"
         app.fetchData()
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await Task.sleep(for: .milliseconds(50))
 
         app.apiKey = "account_b"
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertNil(app.player.data, "a non-cooperative response for account A must be discarded")
         XCTAssertNil(app.player.lastUpdated)
@@ -252,7 +252,7 @@ final class AppStateTests: XCTestCase {
                            defaults: .createMockDefaults())
         app.apiKey = "account_a"
         let validation = Task { await app.validateKey() }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await Task.sleep(for: .milliseconds(50))
 
         app.apiKey = "account_b"
         await validation.value
@@ -269,7 +269,7 @@ final class AppStateTests: XCTestCase {
         appState.fetchData()
 
         // Wait for async completion
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        try? await Task.sleep(for: .milliseconds(100))
 
         XCTAssertEqual(appState.errorMsg, "API Key required")
         XCTAssertNil(appState.player.data)
@@ -286,12 +286,12 @@ final class AppStateTests: XCTestCase {
         appState.apiKey = "valid_key"
         try mockSession.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         XCTAssertNotNil(appState.player.data, "precondition: a good snapshot is on screen")
 
         mockSession.setHTTPError(statusCode: 403)
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.errorMsg, TornAPIError.httpStatusMessage(403),
                        "an edge/CDN rejection must not be reported as a bad key")
@@ -345,7 +345,7 @@ final class AppStateTests: XCTestCase {
         appState.fetchData()
 
         // Wait for async completion
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertNotNil(appState.player.data)
         XCTAssertEqual(appState.player.data?.name, "TestPlayer")
@@ -359,7 +359,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: ["energy": "not-an-object"])
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertNil(appState.player.lastUpdated)
         XCTAssertEqual(appState.errorMsg, "Unexpected response from Torn.")
@@ -370,14 +370,14 @@ final class AppStateTests: XCTestCase {
         appState.apiKey = "valid_key"
         try mockSession.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let goodSnapshot = try XCTUnwrap(appState.player.data)
         let goodTimestamp = try XCTUnwrap(appState.player.lastUpdated)
 
         try mockSession.setSuccessResponse(json: [:])
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.player.data?.playerId, goodSnapshot.playerId)
         XCTAssertEqual(appState.player.data?.name, goodSnapshot.name)
@@ -396,7 +396,7 @@ final class AppStateTests: XCTestCase {
         )
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertNotNil(appState.errorMsg)
         XCTAssertFalse(appState.errorMsg?.contains(secret) == true)
@@ -415,7 +415,7 @@ final class AppStateTests: XCTestCase {
         await app.validateKey()
         let countAtCap = mock.requestedURLs.count
         app.addToWatchlist(itemId: 206, name: "Xanax")
-        try await Task.sleep(nanoseconds: 300_000_000)
+        try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertEqual(countAtCap, 1)
         XCTAssertEqual(mock.requestedURLs.count, 1,
@@ -458,7 +458,7 @@ final class AppStateTests: XCTestCase {
         )
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let ends = try XCTUnwrap(appState.player.cooldownEnds)
         XCTAssertEqual(ends.drugEndsAt, 0, "Inactive cooldown (drug=0) should be stored as 0, not anchor+0")
@@ -483,7 +483,7 @@ final class AppStateTests: XCTestCase {
 
         let before = Int(Date().timeIntervalSince1970)
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         let after = Int(Date().timeIntervalSince1970)
 
         let ends = try XCTUnwrap(appState.player.cooldownEnds)
@@ -505,7 +505,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: json)
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let ends = try XCTUnwrap(appState.player.cooldownEnds)
         XCTAssertEqual(ends.boosterEndsAt, legacyTs + 3600,
@@ -523,7 +523,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: TornAPIFixtures.userV2Response())
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let oc = try XCTUnwrap(appState.player.organizedCrime, "v2 organized crime should be parsed")
         XCTAssertEqual(oc.name, "Clinical Precision")
@@ -540,7 +540,7 @@ final class AppStateTests: XCTestCase {
         )
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.player.bountiesOnMe.count, 1)
         XCTAssertEqual(appState.player.bountiesOnMe.first?.reward, 3_000_000)
@@ -582,7 +582,7 @@ final class AppStateTests: XCTestCase {
         )
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let bounty = try XCTUnwrap(appState.player.bountiesOnMe.first)
         let key = "bounty.\(bounty.id)"
@@ -689,7 +689,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: TornAPIFixtures.rankedWarsResponse())
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertTrue(appState.faction.wars.contains { $0.isActive },
                       "the active ranked war should be parsed from the v2 faction call")
@@ -702,9 +702,9 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: TornAPIFixtures.rankedWarsResponse())
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         appState.fetchData()  // second poll, well within the 60s window
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let rankedWarCalls = mockSession.requestedURLs.filter { $0.path.contains("rankedwars") }.count
         XCTAssertEqual(rankedWarCalls, 1, "the second poll within 60s must not re-fetch ranked wars")
@@ -858,7 +858,7 @@ final class AppStateTests: XCTestCase {
             )
         )
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         let firstEndsAt = try XCTUnwrap(appState.player.cooldownEnds?.boosterEndsAt)
         XCTAssertEqual(firstEndsAt, firstTs + 3600)
 
@@ -871,7 +871,7 @@ final class AppStateTests: XCTestCase {
             )
         )
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         let secondEndsAt = try XCTUnwrap(appState.player.cooldownEnds?.boosterEndsAt)
         XCTAssertEqual(secondEndsAt, firstEndsAt,
@@ -891,7 +891,7 @@ final class AppStateTests: XCTestCase {
             )
         )
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(appState.player.cooldownEnds?.boosterEndsAt, firstTs + 600)
 
         // Poll 2: user took a new booster — fresh endsAt is far in the future.
@@ -901,7 +901,7 @@ final class AppStateTests: XCTestCase {
             )
         )
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.player.cooldownEnds?.boosterEndsAt, firstTs + 30 + 18000,
                        "Reset detected (>3 s gap) → adopt the new endsAt instead of pinning")
@@ -913,7 +913,7 @@ final class AppStateTests: XCTestCase {
 
         appState.fetchData()
 
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.errorMsg, "Too many requests — backing off.")
         XCTAssertEqual(mockSession.requestedURLs.count, 1,
@@ -956,7 +956,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setTornAPIError(code: 16, message: "Access level too low")
 
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertFalse(appState.keyHalted)
         XCTAssertEqual(appState.errorMsg, "Access level too low")
@@ -972,7 +972,7 @@ final class AppStateTests: XCTestCase {
 
         appState.fetchData()
 
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.errorMsg, "Network request failed. Please try again.")
     }
@@ -985,7 +985,7 @@ final class AppStateTests: XCTestCase {
 
         appState.fetchData()
 
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.errorMsg, TornAPIError.httpStatusMessage(500))
     }
@@ -1085,7 +1085,7 @@ final class AppStateTests: XCTestCase {
         service.fail(index: 0, error: URLError(.notConnectedToInternet))
 
         for _ in 0..<50 where app.errorMsg != TornAPIError.offline.userMessage {
-            try await Task.sleep(nanoseconds: 10_000_000)
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(app.errorMsg, TornAPIError.offline.userMessage)
 
@@ -1126,7 +1126,7 @@ final class AppStateTests: XCTestCase {
         service.fail(index: 1, error: URLError(.notConnectedToInternet))
 
         for _ in 0..<50 where app.errorMsg != TornAPIError.offline.userMessage {
-            try await Task.sleep(nanoseconds: 10_000_000)
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(app.errorMsg, TornAPIError.offline.userMessage)
 
@@ -1197,13 +1197,13 @@ final class AppStateTests: XCTestCase {
 
         service.complete(index: 0)
 
-        try await Task.sleep(nanoseconds: 600_000_000)
+        try await Task.sleep(for: .milliseconds(600))
         XCTAssertTrue(app.isLoading,
                       "the first poll's delayed cleanup must not hide the second poll's spinner")
 
         service.complete(index: 1)
         for _ in 0..<100 where app.isLoading {
-            try await Task.sleep(nanoseconds: 10_000_000)
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertFalse(app.isLoading, "the current poll must still clear loading on its error path")
         app.stopPolling()
@@ -1228,7 +1228,7 @@ final class AppStateTests: XCTestCase {
         appState.apiKey = "valid_key"
         try mockSession.setSuccessResponse(json: json)
         appState.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
     }
 
     func testMenuBarDisplay_traveling() async throws {
@@ -1337,7 +1337,7 @@ final class AppStateTests: XCTestCase {
         state.apiKey = "sample-value"
 
         state.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         XCTAssertTrue(state.requester.isPaused("user.activity"), "activity should pause on code 14")
         XCTAssertTrue(state.requester.isPaused("faction.news"), "faction news should pause on code 14")
@@ -1357,7 +1357,7 @@ final class AppStateTests: XCTestCase {
         state.apiKey = "sample-value"
 
         state.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(state.requester.isPaused("user.activity"))
 
         clock.advance(3601)   // just past the 1 h pause window
@@ -1378,7 +1378,7 @@ final class AppStateTests: XCTestCase {
         state.apiKey = "valid_key"
 
         state.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
 
         for id in ["user.fast", "faction.basic", "user.v2", "user.activity",
                    "faction.rankedwars", "faction.news"] {

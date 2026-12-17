@@ -38,7 +38,7 @@ extension AppState {
         guard widgetStore != nil, player.data != nil, widgetPublicationTask == nil else { return }
         // Batch a burst of endpoint completions without waiting for slower siblings.
         widgetPublicationTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 100_000_000) }
+            do { try await Task.sleep(for: .milliseconds(100)) }
             catch { return }
             guard !Task.isCancelled, let self else { return }
             self.widgetPublicationTask = nil

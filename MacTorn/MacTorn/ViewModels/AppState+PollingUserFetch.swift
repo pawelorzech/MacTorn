@@ -182,7 +182,7 @@ extension AppState {
         )
         keyResumeTask?.cancel()
         keyResumeTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+            try? await Task.sleep(for: .seconds(pause))
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self, !self.keyHalted, !self.apiKey.isEmpty else { return }
@@ -325,7 +325,7 @@ extension AppState {
                 Task { @MainActor in
                     let elapsed = Date().timeIntervalSince(startTime)
                     if elapsed < 0.5 {
-                        try? await Task.sleep(nanoseconds: UInt64((0.5 - elapsed) * 1_000_000_000))
+                        try? await Task.sleep(for: .seconds(0.5 - elapsed))
                     }
                     if self.accountSession.isCurrent(identity), self.pollSequence == myPollSequence {
                         self.isLoading = false

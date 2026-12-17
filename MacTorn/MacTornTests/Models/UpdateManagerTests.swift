@@ -93,7 +93,7 @@ final class UpdateManagerTests: XCTestCase {
 
         appState.checkForAppUpdates()
         appState.stopPolling()
-        try await Task.sleep(nanoseconds: 600_000_000)
+        try await Task.sleep(for: .milliseconds(600))
 
         XCTAssertNil(appState.updateAvailable, "a check cancelled by teardown must not publish a result")
     }
@@ -112,7 +112,7 @@ private struct SlowReleaseSession: NetworkSession {
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await Task.sleep(nanoseconds: 300_000_000)
+        try await Task.sleep(for: .milliseconds(300))
         return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
 }

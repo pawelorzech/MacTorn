@@ -175,14 +175,14 @@ func eventually(timeout: TimeInterval = 3, _ condition: () -> Bool) async -> Boo
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         if condition() { return true }
-        try? await Task.sleep(nanoseconds: 10_000_000)
+        try? await Task.sleep(for: .milliseconds(10))
     }
     return condition()
 }
 
 /// Lets in-flight work run so an assertion that something did NOT happen has had its chance.
 func settle(milliseconds: UInt64 = 150) async {
-    try? await Task.sleep(nanoseconds: milliseconds * 1_000_000)
+    try? await Task.sleep(for: .milliseconds(milliseconds))
 }
 
 extension TornRequester {

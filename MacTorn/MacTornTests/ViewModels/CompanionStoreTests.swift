@@ -415,7 +415,7 @@ final class CompanionStoreTests: XCTestCase {
         json["stocks"] = TornAPIFixtures.stocksData["stocks"]
         try session.setSuccessResponse(json: json)
         app.fetchData()
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(for: .seconds(1))
         XCTAssertNotNil(app.player.data, "precondition: the fast poll applied")
         XCTAssertFalse(app.player.stocksData.isEmpty,
                        "Money Total Tracked must keep counting stocks with Stock bonuses on")
@@ -506,7 +506,7 @@ final class CompanionStoreTests: XCTestCase {
 
     func testAllModulesEnabledRunConcurrentlyWithinBoundedLimitOfFour() async {
         let session = CompanionConcurrencySession(
-            delayNanoseconds: 50_000_000,
+            delay: .milliseconds(50),
             payloads: ["/v2/user/competition": Data(eliminationJSON.utf8)]
         )
         let app = makeApp(session)
@@ -541,7 +541,7 @@ final class CompanionStoreTests: XCTestCase {
 
     func testCompetitionDuringEliminationRequestsTeamsOnlyAfterCompetitionCompletes() async {
         let session = CompanionConcurrencySession(
-            delayNanoseconds: 30_000_000,
+            delay: .milliseconds(30),
             payloads: ["/v2/user/competition": Data(eliminationJSON.utf8)]
         )
         let app = makeApp(session)
@@ -654,7 +654,7 @@ final class CompanionStoreTests: XCTestCase {
     func testMultiModuleRefreshLatencyDropsMoreThanFiftyPercentComparedToSequential() async {
         let perRequestDelaySeconds = 0.08
         let session = CompanionConcurrencySession(
-            delayNanoseconds: UInt64(perRequestDelaySeconds * 1_000_000_000)
+            delay: .seconds(perRequestDelaySeconds)
         )
         let app = makeApp(session)
         for feature in CompanionStore.Feature.allCases {
@@ -707,7 +707,7 @@ private actor CompanionConcurrencySession: NetworkSession {
         "/v2/torn/items": Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flower shop","buy_price":50,"sell_price":null}]}}]}"#.utf8),
     ]
 
-    private let delayNanoseconds: UInt64
+    private let delay: Duration
     private let payloads: [String: Data]
     private var suspendedPaths: Set<String>
     private var waitingByPath: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -716,10 +716,10 @@ private actor CompanionConcurrencySession: NetworkSession {
     private(set) var requestedPaths: [String] = []
     private(set) var events: [String] = []
 
-    init(delayNanoseconds: UInt64 = 0,
+    init(delay: Duration = .zero,
          payloads: [String: Data] = [:],
          suspendedPaths: Set<String> = []) {
-        self.delayNanoseconds = delayNanoseconds
+        self.delay = delay
         self.payloads = Self.defaultPayloads.merging(payloads) { _, override in override }
         self.suspendedPaths = suspendedPaths
     }
@@ -740,8 +740,8 @@ private actor CompanionConcurrencySession: NetworkSession {
                 waitingByPath[path, default: []].append(continuation)
             }
         }
-        if delayNanoseconds > 0 {
-            try? await Task.sleep(nanoseconds: delayNanoseconds)
+        if delay > .zero {
+            try? await Task.sleep(for: delay)
         }
 
         let body = payloads[path] ?? Data("{}".utf8)

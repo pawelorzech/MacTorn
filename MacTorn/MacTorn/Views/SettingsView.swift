@@ -68,7 +68,7 @@ struct SettingsView: View {
     @AppStorage(StoredPreference.menuBarNextEvent) private var menuBarNextEvent: Bool = false
     @AppStorage(StoredPreference.menuBarStyle) private var menuBarStyle: MenuBarStyle = .compact
     @AppStorage(SentryManager.enabledKey) private var sentryEnabled: Bool = false
-    @StateObject private var launchAtLogin = LaunchAtLoginManager()
+    @State private var launchAtLogin = LaunchAtLoginManager()
     @State private var inputKey: String = ""
     @State private var showCredits = false
     @State private var showDiagnostics = false
