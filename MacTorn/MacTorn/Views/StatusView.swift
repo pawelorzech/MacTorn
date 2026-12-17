@@ -4,7 +4,7 @@ import SwiftUI
 /// waiting. The player's name and state are in the panel header above.
 struct StatusView: View {
     @Environment(AppState.self) private var appState
-    @State private var quickLinks = QuickLinks.load()
+    @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
 
     var body: some View {
         BoardPage {
@@ -47,9 +47,22 @@ struct StatusView: View {
                 EventsView(events: appState.player.activityEvents, serverClock: appState.player.serverClock)
             }
 
-            BoardSection("Open in Torn") {
-                TornLinks(links: tornLinks)
-                    .padding(.top, Board.Space.s)
+            BoardSection(title: "Open in Torn", trailing: {
+                Button("Edit") {
+                    navigation?.showSettings(.general)
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel("Edit quick links")
+            }) {
+                if tornLinks.isEmpty {
+                    BoardEmptyState(
+                        title: "No quick links",
+                        detail: "Select Edit to add Torn pages or restore the defaults."
+                    )
+                } else {
+                    TornLinks(links: tornLinks)
+                        .padding(.top, Board.Space.s)
+                }
             }
         }
     }
@@ -105,12 +118,9 @@ struct StatusView: View {
     // MARK: - Links
 
     private var tornLinks: [TornLinks.Link] {
-        var links = quickLinks.compactMap { shortcut in
-            URL(string: shortcut.url).map { TornLinks.Link(title: shortcut.name, url: $0) }
+        appState.quickLinks.compactMap { shortcut in
+            guard let url = URL(string: shortcut.url), BrowserManager.isWebURL(url) else { return nil }
+            return TornLinks.Link(id: shortcut.id, title: shortcut.name, url: url)
         }
-        if let hub = URL(string: "https://hub.tri.ovh") {
-            links.append(TornLinks.Link(title: "TRI Hub", url: hub))
-        }
-        return links
     }
 }

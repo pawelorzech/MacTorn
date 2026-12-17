@@ -368,15 +368,115 @@ struct ForumWatchConfig: Codable {
     }
 }
 
-/// The Torn quick links on the Status tab. Users of the old shortcut editor may still
-/// have a customised list stored; everyone else gets the current defaults.
+struct QuickLinkPreset: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let url: String
+}
+
+enum QuickLinkValidationError: Error, Equatable, LocalizedError {
+    case emptyName
+    case invalidURL
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyName:
+            return "Enter a label for this link."
+        case .invalidURL:
+            return "Enter a valid http:// or https:// URL, or a Torn page path like racing.php."
+        }
+    }
+}
+
+/// The Torn quick links on the Status tab. Stored under `customShortcuts` so existing users
+/// keep any customized list across upgrades; everyone else gets `KeyboardShortcut.defaults`.
 enum QuickLinks {
+    static let storageKey = "customShortcuts"
+    static let triHubURL = URL(string: "https://hub.tri.ovh")!
+
+    static let presets: [QuickLinkPreset] = [
+        QuickLinkPreset(id: "racing", name: "Racing", url: TornLink.racing.absoluteString),
+        QuickLinkPreset(id: "company", name: "Company", url: TornLink.company.absoluteString),
+        QuickLinkPreset(id: "bazaar", name: "Bazaar", url: TornLink.bazaar.absoluteString),
+        QuickLinkPreset(id: "bank", name: "Bank", url: TornLink.bank.absoluteString),
+        QuickLinkPreset(id: "stocks", name: "Stock Market", url: TornLink.stocks.absoluteString),
+        QuickLinkPreset(id: "item_market", name: "Item Market", url: TornLink.itemMarket.absoluteString),
+        QuickLinkPreset(id: "faction_armoury", name: "Faction Armory", url: TornLink.factionArmoury.absoluteString),
+        QuickLinkPreset(id: "properties", name: "Properties", url: TornLink.properties.absoluteString),
+        QuickLinkPreset(id: "education", name: "Education", url: TornLink.education.absoluteString),
+        QuickLinkPreset(id: "casino", name: "Casino", url: TornLink.casino.absoluteString),
+        QuickLinkPreset(id: "tri_hub", name: "TRI Hub", url: triHubURL.absoluteString),
+    ]
+
     static func load(from defaults: UserDefaults = .standard) -> [KeyboardShortcut] {
-        guard let data = defaults.data(forKey: "customShortcuts"),
+        guard let data = defaults.data(forKey: storageKey),
               let saved = try? JSONDecoder().decode([KeyboardShortcut].self, from: data) else {
             return KeyboardShortcut.defaults
         }
         return saved
+    }
+
+    static func save(_ shortcuts: [KeyboardShortcut], to defaults: UserDefaults = .standard) {
+        guard let data = try? JSONEncoder().encode(shortcuts) else { return }
+        defaults.set(data, forKey: storageKey)
+    }
+
+    static func reset(in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+
+    /// Normalizes a full web URL or a bare Torn page path (such as `racing.php`) and validates
+    /// that the result passes `BrowserManager.isWebURL`.
+    static func normalizedURL(from rawInput: String) -> Result<URL, QuickLinkValidationError> {
+        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              !trimmed.hasPrefix("//") else {
+            return .failure(.invalidURL)
+        }
+
+        let candidateString: String
+        if hasSchemePrefix(trimmed) {
+            candidateString = trimmed
+        } else {
+            let relativePath = trimmed.drop(while: { $0 == "/" })
+            candidateString = "https://www.torn.com/\(relativePath)"
+        }
+
+        guard let url = URL(string: candidateString), BrowserManager.isWebURL(url) else {
+            return .failure(.invalidURL)
+        }
+        return .success(url)
+    }
+
+    /// Compact display string for the Quick Links editor subtitle.
+    static func displayURL(for urlString: String) -> String {
+        let tornPrefix = "https://www.torn.com/"
+        if urlString == tornPrefix || urlString == "https://www.torn.com" {
+            return "torn.com"
+        }
+        if urlString.hasPrefix(tornPrefix) {
+            return String(urlString.dropFirst(tornPrefix.count))
+        }
+        if urlString.hasPrefix("https://") {
+            let stripped = String(urlString.dropFirst("https://".count))
+            return stripped.hasSuffix("/") ? String(stripped.dropLast()) : stripped
+        }
+        if urlString.hasPrefix("http://") {
+            let stripped = String(urlString.dropFirst("http://".count))
+            return stripped.hasSuffix("/") ? String(stripped.dropLast()) : stripped
+        }
+        return urlString
+    }
+
+    private static func hasSchemePrefix(_ value: String) -> Bool {
+        guard let colonIndex = value.firstIndex(of: ":") else { return false }
+        let prefix = value[..<colonIndex]
+        if prefix.isEmpty { return true }
+        if prefix.contains("/") || prefix.contains("?") || prefix.contains("#") {
+            return false
+        }
+        return true
     }
 }
 
@@ -392,10 +492,11 @@ struct KeyboardShortcut: Identifiable, Codable, Equatable {
         KeyboardShortcut(id: "items", name: "Items", url: TornLink.items.absoluteString, keyEquivalent: "i", modifiers: ["command", "shift"]),
         KeyboardShortcut(id: "gym", name: "Gym", url: TornLink.gym.absoluteString, keyEquivalent: "g", modifiers: ["command", "shift"]),
         KeyboardShortcut(id: "crimes", name: "Crimes", url: TornLink.crimes.absoluteString, keyEquivalent: "c", modifiers: ["command", "shift"]),
-        KeyboardShortcut(id: "mission", name: "Missions", url: TornLink.page("missions.php").absoluteString, keyEquivalent: "m", modifiers: ["command", "shift"]),
+        KeyboardShortcut(id: "mission", name: "Missions", url: TornLink.missions.absoluteString, keyEquivalent: "m", modifiers: ["command", "shift"]),
         KeyboardShortcut(id: "travel", name: "Travel", url: TornLink.travelAgency.absoluteString, keyEquivalent: "t", modifiers: ["command", "shift"]),
         KeyboardShortcut(id: "hospital", name: "Hospital", url: TornLink.hospital.absoluteString, keyEquivalent: "o", modifiers: ["command", "shift"]),
-        KeyboardShortcut(id: "faction", name: "Faction", url: TornLink.page("factions.php").absoluteString, keyEquivalent: "f", modifiers: ["command", "shift"])
+        KeyboardShortcut(id: "faction", name: "Faction", url: TornLink.page("factions.php").absoluteString, keyEquivalent: "f", modifiers: ["command", "shift"]),
+        KeyboardShortcut(id: "tri_hub", name: "TRI Hub", url: QuickLinks.triHubURL.absoluteString, keyEquivalent: "", modifiers: [])
     ]
 }
 

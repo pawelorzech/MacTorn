@@ -165,6 +165,8 @@
 		AAA00069 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10069 /* Theme.swift */; };
 		AAA0006A /* Primitives.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006A /* Primitives.swift */; };
 		AAA0006B /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006B /* Controls.swift */; };
+		D4A1F2B3C4E5061728394A5B /* QuickLinksEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A1F2B3C4E5061728394A5C /* QuickLinksEditorView.swift */; };
+		D4A1F2B3C4E5061728394A5D /* QuickLinksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A1F2B3C4E5061728394A5E /* QuickLinksTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -220,6 +222,8 @@
 		5859564BE771738DDF5DDCFE /* Faction.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Faction.swift; sourceTree = "<group>"; };
 		5DFC2E20B21708BAB66AEA40 /* TornLink.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TornLink.swift; sourceTree = "<group>"; };
 		E2B5D9C3AF4E58F7B62C3D4E /* TornLinkTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TornLinkTests.swift; sourceTree = "<group>"; };
+		D4A1F2B3C4E5061728394A5C /* QuickLinksEditorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuickLinksEditorView.swift; sourceTree = "<group>"; };
+		D4A1F2B3C4E5061728394A5E /* QuickLinksTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuickLinksTests.swift; sourceTree = "<group>"; };
 		60FF0E1DBB72B88C9FE868C3 /* MenuBarDisplay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MenuBarDisplay.swift; sourceTree = "<group>"; };
 		676563671F15BABF889F2167 /* TornAPIClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TornAPIClient.swift; sourceTree = "<group>"; };
 		67660DBB0FF884CB822A0B15 /* Notifying.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notifying.swift; sourceTree = "<group>"; };
@@ -504,6 +508,7 @@
 				AAA10064 /* CompanionViews.swift */,
 				AAA10002 /* ContentView.swift */,
 				AAA10006 /* SettingsView.swift */,
+				D4A1F2B3C4E5061728394A5C /* QuickLinksEditorView.swift */,
 				AAA10007 /* StatusView.swift */,
 				AAA10023 /* TravelView.swift */,
 				AAA10024 /* CreditsView.swift */,
@@ -670,6 +675,7 @@
 				BBB10037 /* UpdateManagerTests.swift */,
 				77B0CDF6EC8EAC214AE6EB2C /* RetryBackoffTests.swift */,
 				E2B5D9C3AF4E58F7B62C3D4E /* TornLinkTests.swift */,
+				D4A1F2B3C4E5061728394A5E /* QuickLinksTests.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -914,6 +920,7 @@
 				AAA00050 /* AppState+PollingUserFetch.swift in Sources */,
 				AAA00051 /* AppState+FactionFetch.swift in Sources */,
 				AAA00006 /* SettingsView.swift in Sources */,
+				D4A1F2B3C4E5061728394A5B /* QuickLinksEditorView.swift in Sources */,
 				AAA00007 /* StatusView.swift in Sources */,
 				AAA00008 /* ModuleSwitches.swift in Sources */,
 				AAA00009 /* NotificationManager.swift in Sources */,
@@ -1050,6 +1057,7 @@
 				02A3FC3E6EE159E363A6148F /* LiveTimerTests.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* MenuBarNextEventTests.swift in Sources */,
 				E1A4C8B29F3D47E6A51B2C3D /* TornLinkTests.swift in Sources */,
+				D4A1F2B3C4E5061728394A5D /* QuickLinksTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
