@@ -160,6 +160,22 @@ class AppState {
             itemSearchIndexDirty = !itemCatalog.isEmpty
         }
     }
+    /// Cached item catalog market prices and types, built off `@MainActor` during
+    /// cache hydration and `/v2/torn/items` fetches so views never decode or scan the
+    /// catalog synchronously on render.
+    var itemCatalogLookups: ItemCatalogLookups = .empty {
+        didSet {
+            guard itemCatalogLookups != oldValue else { return }
+            itemCatalogLookupsVersion &+= 1
+        }
+    }
+    /// Monotonic version bumped whenever `itemCatalogLookups` changes, enabling O(1)
+    /// change detection in views without comparing large dictionaries on `@MainActor`.
+    private(set) var itemCatalogLookupsVersion: UInt = 0
+    /// Cached item catalog market prices (`itemID -> marketPrice > 0`).
+    var itemCatalogPrices: [Int: Int] { itemCatalogLookups.prices }
+    /// Cached item catalog types (`itemID -> non-empty type string`).
+    var itemCatalogTypes: [Int: String] { itemCatalogLookups.types }
     /// Pre-sorted lowercased mirror of `itemCatalog`, used by `searchItems`. Built lazily on
     /// the first query after `itemCatalog` changes, not on every keystroke or at launch.
     @ObservationIgnored var itemSearchIndex: [(id: Int, name: String, lowered: String, isASCII: Bool)] = []

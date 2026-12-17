@@ -404,7 +404,7 @@ private struct NextUpRow: View {
             progress: progress(for: remaining)
         )
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(event.title), in \(TornFormatter.compactETA(remaining))")
+        .accessibilityLabel("\(event.title), in \(TornFormatter.spokenDuration(remaining))")
     }
 
     private func tone(for remaining: Int) -> Board.Tone {

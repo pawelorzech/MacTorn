@@ -498,7 +498,7 @@ final class UITestAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         guard UITestConfiguration.isActive else { return }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 }
 
@@ -547,7 +547,7 @@ private struct UITestWindowConfigurator: NSViewRepresentable {
                 window.setContentSize(NSSize(width: Board.panelWidth, height: height))
                 window.center()
                 window.makeKeyAndOrderFront(nil)
-                NSApp.activate(ignoringOtherApps: true)
+                NSApp.activate()
             } else {
                 window.close()
             }

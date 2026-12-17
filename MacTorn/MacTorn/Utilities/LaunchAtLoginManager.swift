@@ -1,15 +1,17 @@
 import Foundation
+import Observation
 import ServiceManagement
 import os.log
 
 private let logger = Logger(subsystem: TornConstants.logSubsystem, category: "LaunchAtLoginManager")
 
 @MainActor
-class LaunchAtLoginManager: ObservableObject {
-    @Published var isEnabled: Bool = false
-    @Published var errorMessage: String?
+@Observable
+final class LaunchAtLoginManager {
+    var isEnabled: Bool = false
+    var errorMessage: String?
 
-    private let service = SMAppService.mainApp
+    @ObservationIgnored private let service = SMAppService.mainApp
     
     init() {
         updateStatus()

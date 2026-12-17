@@ -10,7 +10,7 @@ final class AppStateForumWatchTests: XCTestCase {
         appState.refreshForumWatch()
         let deadline = Date().addingTimeInterval(2)
         while appState.forumWatch.threads.first?.error == nil, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertNotNil(appState.forumWatch.threads.first?.error)
         XCTAssertEqual(appState.forumWatch.threads.first?.title, "Known thread")
@@ -23,7 +23,7 @@ final class AppStateForumWatchTests: XCTestCase {
         XCTAssertTrue(appState.addWatchedThread(input: "111"))
         let deadline = Date().addingTimeInterval(2)
         while appState.forumWatch.threads.first?.error == nil, Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertNotNil(appState.forumWatch.threads.first?.error)
         XCTAssertEqual(appState.forumWatch.threads.first?.title, "Thread #111")
@@ -31,7 +31,7 @@ final class AppStateForumWatchTests: XCTestCase {
         appState.refreshForumWatch()
         let retryDeadline = Date().addingTimeInterval(2)
         while appState.forumWatch.threads.first?.error != nil, Date() < retryDeadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
+            try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertNil(appState.forumWatch.threads.first?.error)
         XCTAssertEqual(appState.forumWatch.threads.first?.title, "Recovered thread")
@@ -85,7 +85,7 @@ final class AppStateForumWatchTests: XCTestCase {
         try mockSession.setTornAPIErrorV2(code: 5, message: "Too many requests")
 
         appState.addWatchedThread(input: "12345")
-        try await Task.sleep(nanoseconds: 800_000_000)
+        try await Task.sleep(for: .milliseconds(800))
 
         let thread = appState.forumWatch.threads.first
         XCTAssertEqual(thread?.error, "Too many requests — backing off.",
@@ -144,7 +144,7 @@ final class ForumWatchKeyHaltTests: XCTestCase {
         haltOnRejectedKey()
 
         app.refreshForumWatch()
-        try await Task.sleep(nanoseconds: 300_000_000)
+        try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertTrue(forumRequests.isEmpty)
     }
@@ -155,7 +155,7 @@ final class ForumWatchKeyHaltTests: XCTestCase {
         haltOnRejectedKey()
 
         app.startForumPolling()
-        try await Task.sleep(nanoseconds: 300_000_000)
+        try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertFalse(app.forumTimer.isRunning)
         XCTAssertTrue(forumRequests.isEmpty)

@@ -92,6 +92,49 @@ enum TornFormatter {
         return minutes == 1 ? "1 minute" : "\(minutes) minutes"
     }
 
+    /// Quantization cadence for VoiceOver countdown speech.
+    enum SpokenDurationCadence: Equatable {
+        /// Hours and minutes at 1 hour or more, whole minutes between 1 and 59 minutes,
+        /// and "less than 1 minute" under 1 minute (with "0 seconds" at zero).
+        case standard
+        /// Same minute/hour buckets at 1 minute or more, plus 10-second steps down to
+        /// 10 seconds, "less than 10 seconds" under 10 seconds, and "0 seconds" at zero.
+        case urgent
+    }
+
+    /// Natural-language quantized duration for VoiceOver so 1 Hz visual countdowns do not
+    /// interrupt speech every second.
+    static func spokenDuration(_ seconds: Int, cadence: SpokenDurationCadence = .standard) -> String {
+        guard seconds > 0 else { return "0 seconds" }
+
+        func unit(_ value: Int, _ name: String) -> String {
+            "\(value) \(name)\(value == 1 ? "" : "s")"
+        }
+
+        if seconds >= 3600 {
+            let hours = seconds / 3600
+            let minutes = (seconds % 3600) / 60
+            return minutes > 0
+                ? "\(unit(hours, "hour")) \(unit(minutes, "minute"))"
+                : unit(hours, "hour")
+        }
+
+        if seconds >= 60 {
+            return unit(seconds / 60, "minute")
+        }
+
+        switch cadence {
+        case .standard:
+            return "less than 1 minute"
+        case .urgent:
+            if seconds < 10 {
+                return "less than 10 seconds"
+            }
+            let bucket = (seconds / 10) * 10
+            return unit(bucket, "second")
+        }
+    }
+
     /// Compact human countdown for the Next Action strip: "45s", "4:32", "2h 05m", "1d 3h".
     static func compactETA(_ seconds: Int) -> String {
         let s = max(0, seconds)

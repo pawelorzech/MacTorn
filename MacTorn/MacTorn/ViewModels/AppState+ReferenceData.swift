@@ -37,8 +37,19 @@ struct CachedCatalogShop: Codable, Sendable {
     let sellPrice: Int?
 }
 
+struct ItemCatalogLookups: Equatable, Sendable {
+    let prices: [Int: Int]
+    let types: [Int: String]
+
+    static let empty = ItemCatalogLookups(prices: [:], types: [:])
+
+    var isEmpty: Bool {
+        prices.isEmpty && types.isEmpty
+    }
+}
+
 enum DecodedItemCatalogCache: Sendable {
-    case expanded(names: [Int: String], items: [Int: CachedCatalogItem])
+    case expanded(names: [Int: String], items: [Int: CachedCatalogItem], lookups: ItemCatalogLookups)
     case legacy([Int: String])
 }
 
@@ -143,11 +154,33 @@ extension AppState {
 
     // MARK: Cache
 
+    /// Extracts market-price (> 0) and non-empty type lookup maps from a decoded item catalog.
+    /// `nonisolated` so cache hydration and network fetches build these maps off `@MainActor`.
+    nonisolated static func buildItemCatalogLookups(from cached: [Int: CachedCatalogItem]) -> ItemCatalogLookups {
+        var prices: [Int: Int] = [:]
+        var types: [Int: String] = [:]
+        prices.reserveCapacity(cached.count)
+        types.reserveCapacity(cached.count)
+        for (id, item) in cached {
+            if item.marketPrice > 0 {
+                prices[id] = item.marketPrice
+            }
+            if let type = item.type, !type.isEmpty {
+                types[id] = type
+            }
+        }
+        return ItemCatalogLookups(prices: prices, types: types)
+    }
+
     /// Decodes a persisted item catalog blob off `@MainActor`, supporting both the current
     /// `[Int: CachedCatalogItem]` format and the legacy `[Int: String]` format.
     nonisolated static func decodeItemCatalogCache(from data: Data) -> DecodedItemCatalogCache? {
         if let cached = try? JSONDecoder().decode([Int: CachedCatalogItem].self, from: data) {
-            return .expanded(names: cached.mapValues(\.name), items: cached)
+            return .expanded(
+                names: cached.mapValues(\.name),
+                items: cached,
+                lookups: Self.buildItemCatalogLookups(from: cached)
+            )
         }
         if let legacy = try? JSONDecoder().decode([Int: String].self, from: data) {
             return .legacy(legacy)
@@ -168,6 +201,7 @@ extension AppState {
 
         guard let data = defaults.data(forKey: Self.itemCatalogCacheKey) else {
             isHydratingItemCatalogCache = false
+            itemCatalogLookups = .empty
             return
         }
 
@@ -183,14 +217,25 @@ extension AppState {
         }
     }
 
+    /// Starts off-`@MainActor` cache hydration when persisted catalog data exists on disk and
+    /// has not been hydrated yet. Never decodes synchronously on `@MainActor`.
+    func ensureItemCatalogCacheHydratedIfNeeded() {
+        guard itemCatalog.isEmpty,
+              cachedExpandedCatalog == nil,
+              !isHydratingItemCatalogCache,
+              defaults.data(forKey: Self.itemCatalogCacheKey) != nil else { return }
+        loadItemCatalogFromCache()
+    }
+
     private func applyDecodedItemCatalogCache(_ decoded: DecodedItemCatalogCache?) {
         isHydratingItemCatalogCache = false
         itemCatalogHydrationTask = nil
         switch decoded {
-        case .expanded(let names, let items):
+        case .expanded(let names, let items, let lookups):
             itemCatalog = names
             cachedExpandedCatalog = items
             cachedShopCatalog = nil
+            itemCatalogLookups = lookups
             itemCatalogCacheExpanded = true
         case .legacy(let legacy):
             // A cache written before the shop fields existed: keep its names immediately and
@@ -198,10 +243,12 @@ extension AppState {
             itemCatalog = legacy
             cachedExpandedCatalog = nil
             cachedShopCatalog = nil
+            itemCatalogLookups = .empty
             itemCatalogCacheExpanded = false
         case nil:
             cachedExpandedCatalog = nil
             cachedShopCatalog = nil
+            itemCatalogLookups = .empty
             itemCatalogCacheExpanded = false
         }
     }
@@ -235,23 +282,43 @@ extension AppState {
 
     @discardableResult
     func fetchItemCatalog() async -> Bool {
-        await fetchReferenceData("torn.items", cacheKey: Self.itemCatalogCacheKey,
-                                 parse: { Self.parseItemCatalog(json: $0, logger: $1) },
-                                 onFailure: { itemCatalogBackoff.fail(at: time.now) }) { parsed in
+        guard !requester.isInFlight("torn.items") else { return false }
+        let result = await requester.fetch("torn.items") { _, json -> (
+            parsed: [Int: CachedCatalogItem],
+            encoded: Data,
+            names: [Int: String],
+            lookups: ItemCatalogLookups
+        )? in
+            let parsed = Self.parseItemCatalog(json: json, logger: Self.appReferenceLogger)
+            guard !parsed.isEmpty, let encoded = try? JSONEncoder().encode(parsed) else { return nil }
+            let names = parsed.mapValues(\.name)
+            let lookups = Self.buildItemCatalogLookups(from: parsed)
+            return (parsed, encoded, names, lookups)
+        }
+        switch result {
+        case .loaded(let payload):
+            defaults.set(payload.encoded, forKey: Self.itemCatalogCacheKey)
             itemCatalogGeneration &+= 1
             itemCatalogHydrationTask?.cancel()
             itemCatalogHydrationTask = nil
             isHydratingItemCatalogCache = false
 
-            itemCatalog = parsed.mapValues(\.name)
-            cachedExpandedCatalog = parsed
+            itemCatalog = payload.names
+            cachedExpandedCatalog = payload.parsed
             cachedShopCatalog = nil
+            itemCatalogLookups = payload.lookups
             let now = time.now
             itemCatalogFetchedAt = now
             itemCatalogCacheExpanded = true
             defaults.set(now.timeIntervalSince1970, forKey: Self.itemCatalogFetchedAtKey)
             itemCatalogBackoff.succeed()
             backfillWatchlistNames()
+            return true
+        case .failed:
+            itemCatalogBackoff.fail(at: time.now)
+            return false
+        case .nothingToServe, .skipped, .superseded:
+            return false
         }
     }
 
@@ -293,13 +360,14 @@ extension AppState {
         guard let data = defaults.data(forKey: Self.itemCatalogCacheKey) else { return [] }
         let decoder = itemCatalogCacheDecoder
         let decoded = await decoder(data)
-        guard case .expanded(_, let items) = decoded else { return [] }
+        guard case .expanded(_, let items, let lookups) = decoded else { return [] }
         let built = await Task.detached(priority: .utility) {
             Self.buildShopItems(from: items)
         }.value
         if itemCatalogGeneration == generation {
             cachedExpandedCatalog = items
             cachedShopCatalog = built
+            itemCatalogLookups = lookups
             return built
         }
         return cachedShopItems()
