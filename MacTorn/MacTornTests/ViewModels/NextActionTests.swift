@@ -211,6 +211,13 @@ final class NextActionTests: XCTestCase {
         let overflowSnap = appState.makeNextActionSnapshot(now: fetchTime)
         XCTAssertNil(overflowSnap.cityBankMaturesAt)
         XCTAssertFalse(overflowSnap.cityBankReady)
+
+        // Positive balance with missing/invalid time_left stays unconfirmed (never marked ready).
+        appState.player.moneyData = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: nil)
+        let unknownTimerSnap = appState.makeNextActionSnapshot(now: fetchTime)
+        XCTAssertNil(unknownTimerSnap.cityBankMaturesAt)
+        XCTAssertFalse(unknownTimerSnap.cityBankReady)
+        XCTAssertTrue(appState.nextEvents(now: fetchTime).filter { $0.category == .cityBank }.isEmpty)
     }
 }
 

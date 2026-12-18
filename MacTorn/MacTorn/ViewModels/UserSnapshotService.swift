@@ -337,13 +337,13 @@ private struct RawUserSnapshotEnvelope: Decodable {
             vault = 0
         }
         let cityBankAmount: Int
-        let cityBankTimeLeft: Int
+        let cityBankTimeLeft: Int?
         if let cityBank = try? c.nestedContainer(keyedBy: CityBankKeys.self, forKey: .cityBank) {
             cityBankAmount = (try? cityBank.decode(Int.self, forKey: .amount)) ?? 0
-            cityBankTimeLeft = max(0, (try? cityBank.decode(Int.self, forKey: .timeLeft)) ?? 0)
+            cityBankTimeLeft = (try? cityBank.decode(Int.self, forKey: .timeLeft)).map { max(0, $0) }
         } else {
             cityBankAmount = 0
-            cityBankTimeLeft = 0
+            cityBankTimeLeft = nil
         }
         return MoneyData(
             cash: cash,

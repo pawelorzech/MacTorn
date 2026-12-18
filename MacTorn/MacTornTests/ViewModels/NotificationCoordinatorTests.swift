@@ -826,4 +826,25 @@ final class NotificationRestartTests: XCTestCase {
         XCTAssertFalse(afterHoliday.shouldFireCityBankReady(matured),
                        "more than 24h away seeds silently")
     }
+
+    func testCityBankUnknownTimeLeftWithPositiveAmountDoesNotFireOrResetLatch() {
+        let app = launch()
+        let active = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 388_800)
+        let unknownTimer = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: nil)
+        let matured = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 0)
+
+        // Seed an active investment, then receive a partial payload with positive amount and nil time_left.
+        XCTAssertFalse(app.shouldFireCityBankReady(active))
+        XCTAssertFalse(app.shouldFireCityBankReady(unknownTimer),
+                       "missing/invalid time_left with positive amount must not fire a false maturity alert")
+
+        // When the confirmed time_left == 0 arrives later, the pending edge still fires once.
+        XCTAssertTrue(app.shouldFireCityBankReady(matured),
+                      "unknown timer must leave the armed latch intact for the real maturity edge")
+
+        // A subsequent partial payload while matured must not clear/re-arm the latch.
+        XCTAssertFalse(app.shouldFireCityBankReady(unknownTimer))
+        XCTAssertFalse(app.shouldFireCityBankReady(matured),
+                       "unknown timer while matured must not re-arm and double-fire")
+    }
 }

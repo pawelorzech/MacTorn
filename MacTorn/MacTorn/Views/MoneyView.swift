@@ -143,7 +143,10 @@ struct MoneyView: View {
     }
 
     private func cityBankStatus(_ money: MoneyData, at now: Date) -> (detail: String?, tone: Board.Tone?) {
-        if money.cityBankTimeLeft == 0 {
+        guard let timeLeft = money.cityBankTimeLeft else {
+            return (nil, nil)
+        }
+        if timeLeft == 0 {
             return ("Ready to collect", .ready)
         }
         guard let maturesAt = appState.cityBankMaturesAt() else {

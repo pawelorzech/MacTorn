@@ -7,7 +7,9 @@ struct MoneyData {
     let tokens: Int
     let cayman: Int
     let cityBankAmount: Int
-    let cityBankTimeLeft: Int
+    /// Remaining seconds until City Bank maturity, `0` when confirmed ready to collect,
+    /// or `nil` when `city_bank` or its `time_left` field was missing or invalid.
+    let cityBankTimeLeft: Int?
 
     init(
         cash: Int = 0,
@@ -16,7 +18,7 @@ struct MoneyData {
         tokens: Int = 0,
         cayman: Int = 0,
         cityBankAmount: Int = 0,
-        cityBankTimeLeft: Int = 0
+        cityBankTimeLeft: Int? = nil
     ) {
         self.cash = cash
         self.vault = vault

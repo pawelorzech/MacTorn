@@ -121,12 +121,20 @@ extension AppState {
     }
 
     /// Whether the "City Bank Ready!" alert should fire for `money`. Rising edge when an
-    /// active City Bank investment matures (`cityBankAmount > 0 && cityBankTimeLeft <= 0`),
-    /// re-armed when withdrawn or reinvested. A `nil` snapshot leaves the latch untouched,
-    /// and the first observation seeds silently so fresh installs and relaunches stay quiet.
+    /// active City Bank investment matures (`cityBankAmount > 0 && cityBankTimeLeft == 0`),
+    /// re-armed when withdrawn (`cityBankAmount <= 0`) or reinvested (`cityBankTimeLeft > 0`).
+    /// A `nil` snapshot — or a funded balance with a missing/invalid `time_left` (`nil`) —
+    /// leaves the latch untouched so partial payloads never fire false maturity alerts.
     func shouldFireCityBankReady(_ money: MoneyData?) -> Bool {
         guard let money else { return false }
-        let active = money.cityBankAmount > 0 && money.cityBankTimeLeft <= 0
+        let active: Bool
+        if money.cityBankAmount <= 0 {
+            active = false
+        } else if let timeLeft = money.cityBankTimeLeft {
+            active = timeLeft <= 0
+        } else {
+            return false
+        }
         return notificationCoordinator.shouldFireOnEdge(
             AlertKey.cityBankReady,
             active: active,
