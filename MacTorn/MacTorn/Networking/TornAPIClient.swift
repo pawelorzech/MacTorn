@@ -89,6 +89,28 @@ func tornAPIError(in json: [String: Any]) -> TornAPIError? {
     return nil
 }
 
+private enum TornErrorEnvelopeKeys: String, CodingKey {
+    case error, code
+}
+
+/// Decodable counterpart to `tornAPIError(in:)`: inspects top-level `error` and `code` keys
+/// on an already-parsed `Decoder` for v1 nested (`{"error": {"code": Int, "error": String}}`)
+/// and v2 top-level (`{"code": Int, "error": String}`) Torn error envelopes.
+/// Throws if the root value is not a keyed JSON object.
+func tornAPIError(in decoder: Decoder) throws -> TornAPIError? {
+    let container = try decoder.container(keyedBy: TornErrorEnvelopeKeys.self)
+    if let nested = try? container.nestedContainer(keyedBy: TornErrorEnvelopeKeys.self, forKey: .error) {
+        let code = (try? nested.decode(Int.self, forKey: .code)) ?? 0
+        let message = (try? nested.decode(String.self, forKey: .error)) ?? ""
+        return TornAPIError.classify(code: code, message: message)
+    }
+    if let code = try? container.decode(Int.self, forKey: .code),
+       let message = try? container.decode(String.self, forKey: .error) {
+        return TornAPIError.classify(code: code, message: message)
+    }
+    return nil
+}
+
 /// The Torn error in a response that did not come back as HTTP 200, or nil when it carries none.
 /// Since 2026-12-01 API v2 answers errors with their real status (401, 403, 404, 429, 5xx) when
 /// a request sends `X-Http-Status-Codes: true`, and Torn makes that the default on 2027-06-01;
@@ -121,25 +143,9 @@ enum TornDecodableEnvelope<Value: Decodable>: Decodable {
     case apiError(TornAPIError)
     case value(Value)
 
-    private enum Keys: String, CodingKey {
-        case error, code
-    }
-
-    private enum ErrorKeys: String, CodingKey {
-        case code, error
-    }
-
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: Keys.self)
-        if let nested = try? container.nestedContainer(keyedBy: ErrorKeys.self, forKey: .error) {
-            let code = (try? nested.decode(Int.self, forKey: .code)) ?? 0
-            let message = (try? nested.decode(String.self, forKey: .error)) ?? ""
-            self = .apiError(TornAPIError.classify(code: code, message: message))
-            return
-        }
-        if let code = try? container.decode(Int.self, forKey: .code),
-           let message = try? container.decode(String.self, forKey: .error) {
-            self = .apiError(TornAPIError.classify(code: code, message: message))
+        if let error = try tornAPIError(in: decoder) {
+            self = .apiError(error)
             return
         }
         self = .value(try Value(from: decoder))
@@ -147,11 +153,10 @@ enum TornDecodableEnvelope<Value: Decodable>: Decodable {
 }
 
 extension TornAPIClient {
-    /// Transport and decoding run outside the main actor; only callers publish state.
-    static func loadJSON<Value>(
+    private static func load<Value>(
         from url: URL,
         session: NetworkSession,
-        decode: @Sendable (Data, [String: Any]) -> Value?
+        parse: @Sendable (Data) -> TornServiceResult<Value>
     ) async throws -> TornServiceResult<Value> {
         try Task.checkCancellation()
         let (data, response) = try await session.data(for: request(for: url))
@@ -164,15 +169,29 @@ extension TornAPIClient {
             return .httpError(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0,
                               responseBytes: data.count)
         }
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return .malformed(responseBytes: data.count)
+        let result = parse(data)
+        if case .success = result {
+            try Task.checkCancellation()
         }
-        if let error = tornAPIError(in: json) {
-            return .apiError(error, responseBytes: data.count)
+        return result
+    }
+
+    /// Transport and decoding run outside the main actor; only callers publish state.
+    static func loadJSON<Value>(
+        from url: URL,
+        session: NetworkSession,
+        decode: @Sendable (Data, [String: Any]) -> Value?
+    ) async throws -> TornServiceResult<Value> {
+        try await load(from: url, session: session) { data in
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return .malformed(responseBytes: data.count)
+            }
+            if let error = tornAPIError(in: json) {
+                return .apiError(error, responseBytes: data.count)
+            }
+            guard let value = decode(data, json) else { return .malformed(responseBytes: data.count) }
+            return .success(value, responseBytes: data.count)
         }
-        guard let value = decode(data, json) else { return .malformed(responseBytes: data.count) }
-        try Task.checkCancellation()
-        return .success(value, responseBytes: data.count)
     }
 
     /// Single-pass transport and `Decodable` decoding outside the main actor. Avoids the eager
@@ -184,27 +203,17 @@ extension TornAPIClient {
         session: NetworkSession,
         makeDecoder: @Sendable () -> JSONDecoder = { JSONDecoder() }
     ) async throws -> TornServiceResult<Value> {
-        try Task.checkCancellation()
-        let (data, response) = try await session.data(for: request(for: url))
-        try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            // Torn's own error wins over the status; a body is never decoded as data here.
-            if response is HTTPURLResponse, let error = tornAPIError(inNon200Body: data) {
-                return .apiError(error, responseBytes: data.count)
+        try await load(from: url, session: session) { data in
+            let decoder = makeDecoder()
+            guard let envelope = try? decoder.decode(TornDecodableEnvelope<Value>.self, from: data) else {
+                return .malformed(responseBytes: data.count)
             }
-            return .httpError(statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0,
-                              responseBytes: data.count)
-        }
-        let decoder = makeDecoder()
-        guard let envelope = try? decoder.decode(TornDecodableEnvelope<Value>.self, from: data) else {
-            return .malformed(responseBytes: data.count)
-        }
-        switch envelope {
-        case .apiError(let error):
-            return .apiError(error, responseBytes: data.count)
-        case .value(let value):
-            try Task.checkCancellation()
-            return .success(value, responseBytes: data.count)
+            switch envelope {
+            case .apiError(let error):
+                return .apiError(error, responseBytes: data.count)
+            case .value(let value):
+                return .success(value, responseBytes: data.count)
+            }
         }
     }
 }

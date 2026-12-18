@@ -566,6 +566,16 @@ struct SettingsView: View {
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("Chain warning thresholds")
 
+                        // Without at least one enabled threshold, `hasActiveChainWatch` stays
+                        // false while the switch reads as armed. Say so.
+                        if appState.alertPreferences.chainExpiringEnabled
+                            && appState.alertPreferences.enabledChainThresholds.isEmpty {
+                            BoardNotice(
+                                tone: .counting,
+                                message: "Select at least one threshold, chain alerts are inactive."
+                            )
+                        }
+
                         Text("Stepped alerts fire once per drop and re-arm after a hit.")
                             .font(.boardDetail)
                             .foregroundStyle(Board.inkSecondary)
@@ -579,8 +589,9 @@ struct SettingsView: View {
                         .foregroundStyle(Board.ink)
                     Spacer(minLength: Board.Space.s)
                     Picker("Chain alert sound", selection: chainSoundBinding) {
+                        Text("Use Global Sound").tag(Optional<NotificationSound>.none)
                         ForEach(NotificationSound.allCases, id: \.self) { sound in
-                            Text(sound.displayName).tag(sound)
+                            Text(sound.displayName).tag(Optional(sound))
                         }
                     }
                     .pickerStyle(.menu)
@@ -893,11 +904,11 @@ struct SettingsView: View {
         )
     }
 
-    private var chainSoundBinding: Binding<NotificationSound> {
+    private var chainSoundBinding: Binding<NotificationSound?> {
         Binding(
-            get: { appState.alertPreferences.chainSound ?? .default },
+            get: { appState.alertPreferences.chainSound },
             set: { newValue in
-                appState.alertPreferences.chainSound = newValue == .default ? nil : newValue
+                appState.alertPreferences.chainSound = newValue
             }
         )
     }

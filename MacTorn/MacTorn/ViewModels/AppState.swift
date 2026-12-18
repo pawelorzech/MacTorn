@@ -178,9 +178,10 @@ class AppState {
     /// Monotonic version bumped whenever `itemCatalogLookups` changes, enabling O(1)
     /// change detection in views without comparing large dictionaries on `@MainActor`.
     private(set) var itemCatalogLookupsVersion: UInt = 0
-    /// Pre-sorted lowercased mirror of `itemCatalog`, used by `searchItems`. Built lazily on
-    /// the first query after `itemCatalog` changes, not on every keystroke or at launch.
-    @ObservationIgnored var itemSearchIndex: [(id: Int, name: String, lowered: String, isASCII: Bool)] = []
+    /// Pre-sorted lowercased mirror of `itemCatalog`, used by `searchItems`. Prebuilt off
+    /// `@MainActor` during background cache hydration and catalog fetches, or rebuilt lazily
+    /// on the first query after a direct `itemCatalog` assignment.
+    @ObservationIgnored var itemSearchIndex: [ItemSearchIndexEntry] = []
     /// Tracks whether `itemSearchIndex` needs to be rebuilt on the next `searchItems` call.
     @ObservationIgnored var itemSearchIndexDirty = false
 
