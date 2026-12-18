@@ -149,16 +149,18 @@ extension AppState {
             }
         }
 
-        guard !firedThresholds.isEmpty else { return }
+        // Coalesce simultaneous threshold crossings (e.g. on launch or wake from sleep)
+        // into a single alert for the most urgent crossed threshold, using a stable banner
+        // identifier so macOS replaces any prior chain warning banner in place.
+        guard firedThresholds.min() != nil else { return }
         let soundOverride = alertPreferences.effectiveChainSound
-        for _ in firedThresholds {
-            sendAlert(
-                title: "Chain Expiring! ⚠️",
-                body: "Chain timeout in \(remaining) seconds!",
-                type: .chainExpiring,
-                sound: soundOverride
-            )
-        }
+        sendAlert(
+            title: "Chain Expiring! ⚠️",
+            body: "Chain timeout in \(remaining) seconds!",
+            type: .chainExpiring,
+            sound: soundOverride,
+            identifier: "chainExpiring"
+        )
     }
 
     /// Decides whether the "Chain Expiring!" alert should fire for `threshold` seconds remaining.
@@ -221,18 +223,33 @@ extension AppState {
         }
     }
 
-    /// Single delivery seam for immediate alerts: honours the master mute switch, the per-alert toggles for OC / virus / bounty, and applies
+    /// Single delivery seam for immediate alerts: honours the master mute switch, the per-alert toggles for OC / virus / education / bounty, and applies
     /// the shared alert sound (or a per-rule `sound` override) without duplicating `NSSound` playback.
-    func sendAlert(title: String, body: String, type: NotificationType, url: URL? = nil, sound: NotificationSound? = nil) {
+    func sendAlert(
+        title: String,
+        body: String,
+        type: NotificationType,
+        url: URL? = nil,
+        sound: NotificationSound? = nil,
+        identifier: String? = nil
+    ) {
         guard alertPreferences.masterEnabled else { return }
         switch type {
         case .ocReady: guard alertPreferences.ocReadyEnabled else { return }
         case .virusReady: guard alertPreferences.virusReadyEnabled else { return }
+        case .educationComplete: guard alertPreferences.educationCompleteEnabled else { return }
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
         case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }
         default: break
         }
-        notifier.send(title: title, body: body, type: type, url: url, sound: sound ?? alertPreferences.sound)
+        notifier.send(
+            title: title,
+            body: body,
+            type: type,
+            url: url,
+            sound: sound ?? alertPreferences.sound,
+            identifier: identifier
+        )
     }
 }
 

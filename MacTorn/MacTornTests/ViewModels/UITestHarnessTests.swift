@@ -268,10 +268,16 @@ final class UITestHarnessTests: XCTestCase {
     }
 
     func testSettingsSectionAnchorsAreUnique() {
+        XCTAssertEqual(SettingsSection.allCases.count, 8)
         XCTAssertEqual(
             Set(SettingsSection.allCases.map(\.anchorID)).count,
             SettingsSection.allCases.count
         )
+
+        let navigation = AppNavigationState()
+        navigation.showSettings(.quickLinks)
+        XCTAssertTrue(navigation.isShowingSettings)
+        XCTAssertEqual(navigation.settingsSection, .quickLinks)
     }
 }
 

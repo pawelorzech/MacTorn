@@ -10,7 +10,7 @@ import Foundation
 protocol Notifying: AnyObject {
     func requestPermission() async
     func authorizationStatusDescription() async -> String
-    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound)
+    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound, identifier: String?)
     func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, sound: NotificationSound)
     func cancelPending(identifiers: [String])
     func play(_ sound: NotificationSound)
@@ -18,11 +18,15 @@ protocol Notifying: AnyObject {
 
 extension Notifying {
     func send(title: String, body: String, type: NotificationType, url: URL? = nil) {
-        send(title: title, body: body, type: type, url: url, sound: .default)
+        send(title: title, body: body, type: type, url: url, sound: .default, identifier: nil)
     }
 
     func send(title: String, body: String, type: NotificationType, sound: NotificationSound) {
-        send(title: title, body: body, type: type, url: nil, sound: sound)
+        send(title: title, body: body, type: type, url: nil, sound: sound, identifier: nil)
+    }
+
+    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound) {
+        send(title: title, body: body, type: type, url: url, sound: sound, identifier: nil)
     }
 
     func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String) {
@@ -35,7 +39,7 @@ final class SilentNotifier: Notifying {
     nonisolated init() {}
     func requestPermission() async {}
     func authorizationStatusDescription() async -> String { "not requested" }
-    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound) {}
+    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound, identifier: String?) {}
     func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, sound: NotificationSound) {}
     func cancelPending(identifiers: [String]) {}
     func play(_ sound: NotificationSound) {}

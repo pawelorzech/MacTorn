@@ -209,4 +209,174 @@ final class QuickLinksTests: XCTestCase {
         XCTAssertEqual(appState.quickLinks, KeyboardShortcut.defaults)
         XCTAssertNil(defaults.data(forKey: "customShortcuts"))
     }
+
+    // MARK: - Preset Deduplication & Canonical URL Matching
+
+    func testCanonicalURLKeyNormalizesCaseAndRootTrailingSlash() {
+        XCTAssertEqual(
+            QuickLinks.canonicalURLKey(for: "https://hub.tri.ovh"),
+            QuickLinks.canonicalURLKey(for: "https://hub.tri.ovh/")
+        )
+        XCTAssertEqual(
+            QuickLinks.canonicalURLKey(for: "HTTPS://HUB.TRI.OVH/"),
+            QuickLinks.canonicalURLKey(for: "https://hub.tri.ovh")
+        )
+        XCTAssertEqual(
+            QuickLinks.canonicalURLKey(for: "bank.php"),
+            QuickLinks.canonicalURLKey(for: "https://www.torn.com/bank.php")
+        )
+        XCTAssertNil(QuickLinks.canonicalURLKey(for: "javascript:alert(1)"))
+    }
+
+    @MainActor
+    func testAddQuickLinkPresetDetectsNormalizedDuplicatesAndDoesNotAppendCopies() throws {
+        let appState = AppState(session: MockNetworkSession(), defaults: defaults)
+        let triHubPreset = try XCTUnwrap(QuickLinks.presets.first(where: { $0.id == "tri_hub" }))
+        let bankPreset = try XCTUnwrap(QuickLinks.presets.first(where: { $0.id == "bank" }))
+
+        // TRI Hub is already in KeyboardShortcut.defaults
+        XCTAssertTrue(appState.isQuickLinkPresetAdded(triHubPreset))
+        let countBefore = appState.quickLinks.count
+        XCTAssertNil(appState.addQuickLinkPreset(triHubPreset))
+        XCTAssertEqual(appState.quickLinks.count, countBefore)
+
+        // Adding a custom link with a bare Torn path matches the corresponding preset
+        XCTAssertFalse(appState.isQuickLinkPresetAdded(bankPreset))
+        _ = try appState.addQuickLink(name: "My Bank", url: "bank.php").get()
+        XCTAssertTrue(appState.isQuickLinkPresetAdded(bankPreset))
+        let countAfterCustom = appState.quickLinks.count
+        XCTAssertNil(appState.addQuickLinkPreset(bankPreset))
+        XCTAssertEqual(appState.quickLinks.count, countAfterCustom)
+
+        // Removing the custom link allows adding the preset again
+        let bankLink = try XCTUnwrap(appState.quickLinks.first(where: { $0.name == "My Bank" }))
+        appState.removeQuickLink(id: bankLink.id)
+        XCTAssertFalse(appState.isQuickLinkPresetAdded(bankPreset))
+        let addedPreset = appState.addQuickLinkPreset(bankPreset)
+        XCTAssertNotNil(addedPreset)
+        XCTAssertTrue(appState.isQuickLinkPresetAdded(bankPreset))
+    }
+
+    // MARK: - Deferred Custom Form Validation
+
+    func testCustomFormValidationDefersMissingURLUntilSubmitOrURLBlur() {
+        // Untouched form
+        XCTAssertNil(QuickLinks.customFormValidationError(
+            name: "",
+            url: "",
+            attemptedSubmit: false,
+            hasFinishedEditingURL: false
+        ))
+
+        // Typing a single character in Label while URL is untouched shows no error
+        XCTAssertNil(QuickLinks.customFormValidationError(
+            name: "B",
+            url: "",
+            attemptedSubmit: false,
+            hasFinishedEditingURL: false
+        ))
+
+        // Finishing URL editing with Label filled and URL still empty surfaces invalidURL
+        XCTAssertEqual(
+            QuickLinks.customFormValidationError(
+                name: "Bank",
+                url: "",
+                attemptedSubmit: false,
+                hasFinishedEditingURL: true
+            ),
+            .invalidURL
+        )
+
+        // Submitting with empty Label and empty URL surfaces emptyName
+        XCTAssertEqual(
+            QuickLinks.customFormValidationError(
+                name: "",
+                url: "",
+                attemptedSubmit: true,
+                hasFinishedEditingURL: false
+            ),
+            .emptyName
+        )
+
+        // Submitting with Label filled and empty URL surfaces invalidURL
+        XCTAssertEqual(
+            QuickLinks.customFormValidationError(
+                name: "Bank",
+                url: "",
+                attemptedSubmit: true,
+                hasFinishedEditingURL: false
+            ),
+            .invalidURL
+        )
+
+        // Non-empty malformed URL validates immediately
+        XCTAssertEqual(
+            QuickLinks.customFormValidationError(
+                name: "Bank",
+                url: "javascript:alert(1)",
+                attemptedSubmit: false,
+                hasFinishedEditingURL: false
+            ),
+            .invalidURL
+        )
+
+        // Fixing URL clears the error
+        XCTAssertNil(QuickLinks.customFormValidationError(
+            name: "Bank",
+            url: "bank.php",
+            attemptedSubmit: true,
+            hasFinishedEditingURL: true
+        ))
+
+        // Valid URL with empty Label shows emptyName only after submit attempt
+        XCTAssertNil(QuickLinks.customFormValidationError(
+            name: "",
+            url: "bank.php",
+            attemptedSubmit: false,
+            hasFinishedEditingURL: true
+        ))
+        XCTAssertEqual(
+            QuickLinks.customFormValidationError(
+                name: "",
+                url: "bank.php",
+                attemptedSubmit: true,
+                hasFinishedEditingURL: true
+            ),
+            .emptyName
+        )
+    }
+
+    // MARK: - Undo Restore Helpers
+
+    @MainActor
+    func testRestoreQuickLinkReinsertsAtOriginalIndexAndPersists() throws {
+        let appState = AppState(session: MockNetworkSession(), defaults: defaults)
+        let originalLinks = appState.quickLinks
+        let targetIndex = 2
+        let removed = originalLinks[targetIndex]
+
+        appState.removeQuickLink(id: removed.id)
+        XCTAssertEqual(appState.quickLinks.count, originalLinks.count - 1)
+        XCTAssertFalse(appState.quickLinks.contains(where: { $0.id == removed.id }))
+
+        appState.restoreQuickLink(removed, at: targetIndex)
+        XCTAssertEqual(appState.quickLinks, originalLinks)
+        XCTAssertEqual(QuickLinks.load(from: defaults), originalLinks)
+    }
+
+    @MainActor
+    func testRestoreQuickLinksRestoresFullCustomListAfterReset() throws {
+        let appState = AppState(session: MockNetworkSession(), defaults: defaults)
+        let added = try appState.addQuickLink(name: "Bank", url: "bank.php").get()
+        appState.removeQuickLink(id: "gym")
+        let customSnapshot = appState.quickLinks
+        XCTAssertTrue(customSnapshot.contains(added))
+
+        appState.resetQuickLinks()
+        XCTAssertEqual(appState.quickLinks, KeyboardShortcut.defaults)
+
+        appState.restoreQuickLinks(customSnapshot)
+        XCTAssertEqual(appState.quickLinks, customSnapshot)
+        XCTAssertEqual(QuickLinks.load(from: defaults), customSnapshot)
+    }
 }
