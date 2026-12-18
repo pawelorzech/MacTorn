@@ -134,6 +134,10 @@ class AppState {
                liveChain?.isActive == true || liveTimer.isRunning {
                 manageLiveTimer()
             }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.foreignStockRestockEnabled != oldValue.foreignStockRestockEnabled {
+                syncForeignStockPolling()
+            }
         }
     }
 

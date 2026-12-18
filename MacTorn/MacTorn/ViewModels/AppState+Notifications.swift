@@ -363,14 +363,19 @@ extension AppState {
 
     static let foreignStockPollInterval: TimeInterval = 300
 
+    var isForeignStockBackgroundPollingEligible: Bool {
+        foreignStocks.isEnabled
+            && foreignStocks.hasActiveWatchRules
+            && alertPreferences.masterEnabled
+            && alertPreferences.foreignStockRestockEnabled
+    }
+
     /// Background foreign stock polling runs only while app polling is active, live foreign
-    /// stocks are opted in, and at least one watch rule is enabled. Disabling live stocks or
-    /// all watch rules stops the timer and cancels any in-flight fetch immediately.
+    /// stocks are opted in, at least one watch rule is enabled, and restock alerts are enabled.
+    /// Turning any of these off stops the timer and cancels any in-flight fetch immediately.
     func syncForeignStockPolling() {
-        guard pollTimer.isRunning,
-              foreignStocks.isEnabled,
-              foreignStocks.hasActiveWatchRules else {
-            let shouldCancel = !foreignStocks.isEnabled || !foreignStocks.hasActiveWatchRules
+        guard pollTimer.isRunning, isForeignStockBackgroundPollingEligible else {
+            let shouldCancel = !isForeignStockBackgroundPollingEligible
             stopForeignStockPolling(cancelInFlight: shouldCancel)
             return
         }
@@ -388,7 +393,7 @@ extension AppState {
     }
 
     func refreshForeignStocksInBackground() {
-        guard foreignStocks.isEnabled, foreignStocks.hasActiveWatchRules else {
+        guard isForeignStockBackgroundPollingEligible else {
             stopForeignStockPolling(cancelInFlight: true)
             return
         }

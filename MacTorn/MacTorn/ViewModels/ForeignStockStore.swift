@@ -82,9 +82,17 @@ final class ForeignStockStore {
     // MARK: - Watch Rules
 
     func loadWatchRules() {
-        if let saved = watchRulesStorage.load(from: defaults) {
+        guard let data = defaults.data(forKey: StoredPreference.foreignStockWatchRules) else {
+            watchRulesStorage.userEdited()
+            watchRules = []
+            return
+        }
+        if let saved = ForeignStockWatchRule.decodeLossyList(from: data) {
+            watchRulesStorage.userEdited()
             watchRules = saved
         } else {
+            // Top-level JSON is not a valid array; let PersistedList lock and back it up.
+            _ = watchRulesStorage.load(from: defaults)
             watchRules = []
         }
     }

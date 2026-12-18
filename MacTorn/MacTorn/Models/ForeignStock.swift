@@ -212,6 +212,38 @@ extension ForeignStockWatchRule {
         self.minimumQuantity = ForeignStockLimits.clampedWatchQuantity(rawMinimumQuantity)
         self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
     }
+
+    private struct LossyElement: Decodable {
+        let value: ForeignStockWatchRule?
+
+        init(from decoder: Decoder) throws {
+            self.value = try? ForeignStockWatchRule(from: decoder)
+        }
+    }
+
+    /// Decodes a persisted JSON array of watch rules element-by-element so a single invalid or
+    /// unrecognized entry is skipped instead of dropping all valid rules, and collapses duplicate
+    /// rule IDs (keeping the latest occurrence). Returns `nil` only if `data` is not a JSON array.
+    static func decodeLossyList(from data: Data) -> [ForeignStockWatchRule]? {
+        guard let decoded = try? JSONDecoder().decode([LossyElement].self, from: data) else {
+            return nil
+        }
+        return deduplicated(decoded.compactMap(\.value))
+    }
+
+    static func deduplicated(_ rules: [ForeignStockWatchRule]) -> [ForeignStockWatchRule] {
+        var result: [ForeignStockWatchRule] = []
+        var indexByID: [String: Int] = [:]
+        for rule in rules {
+            if let existingIndex = indexByID[rule.id] {
+                result[existingIndex] = rule
+            } else {
+                indexByID[rule.id] = result.count
+                result.append(rule)
+            }
+        }
+        return result
+    }
 }
 
 struct ForeignStockRestockAlert: Equatable, Sendable {
@@ -423,6 +455,43 @@ enum ForeignStockCatalog {
             watchlistPrices: watchlistPrices,
             query: query
         )
+    }
+
+    /// Returns watch rules whose `(country, itemId)` is absent from `snapshot` when `watchedOnly`
+    /// is active, so orphaned rules remain visible and removable in the UI instead of polling
+    /// indefinitely without a row.
+    static func orphanedWatchRules(
+        from watchRules: [ForeignStockWatchRule],
+        snapshot: ForeignStockSnapshot?,
+        catalogTypes: [Int: String] = [:],
+        query: ForeignStockFilterQuery
+    ) -> [ForeignStockWatchRule] {
+        guard query.watchedOnly, !watchRules.isEmpty else { return [] }
+        let snapshotEntryIDs = Set(snapshot?.entries.map(\.id) ?? [])
+        let trimmedSearch = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return watchRules.filter { rule in
+            guard !snapshotEntryIDs.contains(rule.id) else { return false }
+            if let country = query.country, rule.country != country { return false }
+            if query.itemType != .all {
+                let itemType = ForeignStockItemType.classify(
+                    catalogType: catalogTypes[rule.itemId],
+                    itemName: rule.itemName
+                )
+                if itemType != query.itemType { return false }
+            }
+            if !trimmedSearch.isEmpty {
+                let matchesName = rule.itemName.localizedCaseInsensitiveContains(trimmedSearch)
+                let matchesCountry = rule.country.rawValue.localizedCaseInsensitiveContains(trimmedSearch)
+                guard matchesName || matchesCountry else { return false }
+            }
+            return true
+        }
+        .sorted { lhs, rhs in
+            let nameOrder = lhs.itemName.localizedCaseInsensitiveCompare(rhs.itemName)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return lhs.country.rawValue < rhs.country.rawValue
+        }
     }
 
     private static func compareOptionalDescending(_ lhs: Int?, _ rhs: Int?) -> Bool {

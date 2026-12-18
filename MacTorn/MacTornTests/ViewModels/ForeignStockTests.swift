@@ -1179,6 +1179,171 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(notifier.sent.isEmpty, "disabling foreignStockRestockEnabled must suppress restock banners")
     }
 
+    func testPersistedWatchRulesSkipsCorruptEntriesAndDeduplicatesByID() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let mixedPayload = Data("""
+        [
+          {"country":"South Africa","itemId":206,"itemName":"Xanax","minimumQuantity":50,"enabled":true},
+          {"country":"Atlantis","itemId":999,"itemName":"Trident","minimumQuantity":10,"enabled":true},
+          {"country":"UAE","itemId":0,"itemName":"Invalid ID","minimumQuantity":5,"enabled":true},
+          {"country":"sou","itemId":206,"itemName":"Xanax","minimumQuantity":75,"enabled":true}
+        ]
+        """.utf8)
+        defaults.set(mixedPayload, forKey: StoredPreference.foreignStockWatchRules)
+
+        let store = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: defaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertEqual(store.watchRules.count, 1)
+        let loaded = try XCTUnwrap(store.watchRules.first)
+        XCTAssertEqual(loaded.country, .southAfrica)
+        XCTAssertEqual(loaded.itemId, 206)
+        XCTAssertEqual(loaded.itemName, "Xanax")
+        XCTAssertEqual(loaded.minimumQuantity, 75)
+        XCTAssertTrue(loaded.enabled)
+
+        // Adding another rule persists alongside the valid loaded rule.
+        store.addWatchRule(country: .uae, itemId: 384, itemName: "Camel Plushie", minimumQuantity: 25)
+        let reloaded = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: defaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertEqual(reloaded.watchRules.count, 2)
+        XCTAssertNotNil(reloaded.watchRule(id: ForeignStockWatchRule.makeID(country: .southAfrica, itemId: 206)))
+        XCTAssertNotNil(reloaded.watchRule(id: ForeignStockWatchRule.makeID(country: .uae, itemId: 384)))
+
+        // Top-level non-array corrupt JSON still backs up to `.unreadable` and loads empty.
+        let corruptDefaults = UserDefaults.createMockDefaults()
+        let corruptData = Data("not-json".utf8)
+        corruptDefaults.set(corruptData, forKey: StoredPreference.foreignStockWatchRules)
+        let corruptStore = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: corruptDefaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertTrue(corruptStore.watchRules.isEmpty)
+        XCTAssertEqual(
+            corruptDefaults.data(forKey: "\(StoredPreference.foreignStockWatchRules).unreadable"),
+            corruptData
+        )
+    }
+
+    func testOrphanedWatchRuleVisibleAndRemovableInWatchedOnlyModeAndStopsPolling() async throws {
+        let session = ForeignStockMockSession()
+        session.setResponse(for: ForeignStockProvider.yata.hostLabel, body: Self.sampleYATAPayload)
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        defer { app.stopPolling() }
+
+        app.installPollingTimer()
+        app.foreignStocks.setEnabled(true)
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        let snapshot = try XCTUnwrap(app.foreignStocks.snapshot)
+
+        // Add a watch rule for an item absent from the current snapshot.
+        let orphan = app.foreignStocks.addWatchRule(
+            country: .japan,
+            itemId: 9999,
+            itemName: "Retired Souvenir",
+            minimumQuantity: 10
+        )
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        let watchedQuery = ForeignStockFilterQuery(
+            watchedOnly: true,
+            watchedRuleIDs: app.foreignStocks.watchedRuleIDs
+        )
+        let snapshotRows = ForeignStockCatalog.rows(
+            from: snapshot,
+            catalogPrices: [:],
+            watchlistPrices: [:],
+            catalogTypes: [:],
+            capacity: 10,
+            flightMethod: .standard,
+            watchedOnly: true,
+            watchedRuleIDs: app.foreignStocks.watchedRuleIDs
+        )
+        XCTAssertTrue(snapshotRows.isEmpty)
+
+        // Orphaned rule is surfaced in watched-only mode and hidden when watchedOnly is false.
+        let orphanedInWatched = ForeignStockCatalog.orphanedWatchRules(
+            from: app.foreignStocks.watchRules,
+            snapshot: snapshot,
+            query: watchedQuery
+        )
+        XCTAssertEqual(orphanedInWatched, [orphan])
+        XCTAssertTrue(
+            ForeignStockCatalog.orphanedWatchRules(
+                from: app.foreignStocks.watchRules,
+                snapshot: snapshot,
+                query: ForeignStockFilterQuery(watchedOnly: false)
+            ).isEmpty
+        )
+
+        // Country and search filters apply to orphaned rules as well.
+        XCTAssertEqual(
+            ForeignStockCatalog.orphanedWatchRules(
+                from: app.foreignStocks.watchRules,
+                snapshot: snapshot,
+                query: ForeignStockFilterQuery(country: .japan, search: "retired", watchedOnly: true)
+            ),
+            [orphan]
+        )
+        XCTAssertTrue(
+            ForeignStockCatalog.orphanedWatchRules(
+                from: app.foreignStocks.watchRules,
+                snapshot: snapshot,
+                query: ForeignStockFilterQuery(country: .mexico, watchedOnly: true)
+            ).isEmpty
+        )
+
+        // Removing the orphaned rule stops background polling immediately.
+        app.foreignStocks.removeWatchRule(id: orphan.id)
+        XCTAssertTrue(app.foreignStocks.watchRules.isEmpty)
+        XCTAssertTrue(
+            ForeignStockCatalog.orphanedWatchRules(
+                from: app.foreignStocks.watchRules,
+                snapshot: snapshot,
+                query: watchedQuery
+            ).isEmpty
+        )
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+    }
+
+    func testBackgroundPollingStopsWhenRestockAlertPreferenceOrMasterDisabled() {
+        let app = AppState(
+            session: ForeignStockMockSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        defer { app.stopPolling() }
+
+        app.installPollingTimer()
+        app.foreignStocks.setEnabled(true)
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.foreignStockRestockEnabled = false
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.foreignStockRestockEnabled = true
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.masterEnabled = false
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.masterEnabled = true
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+    }
+
     private static func makeYATAPayload(xanaxQty: Int, camelQty: Int, timestamp: Int) -> Data {
         Data("""
         {
