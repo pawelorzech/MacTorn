@@ -10,9 +10,14 @@ enum ForeignStockLimits {
     static let minCapacity = 1
     static let maxCapacity = 35
     static let defaultCapacity = 10
+    static let minWatchQuantity = 1
 
     static func clampedCapacity(_ value: Int) -> Int {
         min(maxCapacity, max(minCapacity, value))
+    }
+
+    static func clampedWatchQuantity(_ value: Int) -> Int {
+        min(maxQuantity, max(minWatchQuantity, value))
     }
 
     static func validatedQuantity(_ raw: Int) -> Int {
@@ -147,6 +152,73 @@ struct ForeignStockSnapshot: Equatable, Sendable {
     let countryUpdatedAt: [TornDestination: Int]
 }
 
+/// A persisted country-item restock alert rule configured inline in `ForeignStockPanel`.
+struct ForeignStockWatchRule: Codable, Identifiable, Equatable, Sendable {
+    let country: TornDestination
+    let itemId: Int
+    var itemName: String
+    var minimumQuantity: Int
+    var enabled: Bool
+
+    var id: String { Self.makeID(country: country, itemId: itemId) }
+
+    static func makeID(country: TornDestination, itemId: Int) -> String {
+        "\(country.rawValue):\(itemId)"
+    }
+
+    init(
+        country: TornDestination,
+        itemId: Int,
+        itemName: String,
+        minimumQuantity: Int = ForeignStockLimits.minWatchQuantity,
+        enabled: Bool = true
+    ) {
+        self.country = country
+        self.itemId = itemId
+        self.itemName = itemName
+        self.minimumQuantity = ForeignStockLimits.clampedWatchQuantity(minimumQuantity)
+        self.enabled = enabled
+    }
+}
+
+/// See "Tolerant decoding for persisted preferences" in `Preferences.swift`.
+extension ForeignStockWatchRule {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawCountry = try container.decode(String.self, forKey: .country)
+        guard let decodedCountry = TornDestination(rawValue: rawCountry)
+            ?? TornDestination.fromFeedCode(rawCountry) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .country,
+                in: container,
+                debugDescription: "Unknown foreign stock destination: \(rawCountry)"
+            )
+        }
+        let decodedItemId = try container.decode(Int.self, forKey: .itemId)
+        guard decodedItemId > 0 else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .itemId,
+                in: container,
+                debugDescription: "Invalid foreign stock item id: \(decodedItemId)"
+            )
+        }
+        self.country = decodedCountry
+        self.itemId = decodedItemId
+        let decodedName = try container.decodeIfPresent(String.self, forKey: .itemName)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.itemName = (decodedName?.isEmpty == false ? decodedName : nil) ?? "Item #\(decodedItemId)"
+        let rawMinimumQuantity = try container.decodeIfPresent(Int.self, forKey: .minimumQuantity)
+            ?? ForeignStockLimits.minWatchQuantity
+        self.minimumQuantity = ForeignStockLimits.clampedWatchQuantity(rawMinimumQuantity)
+        self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
+}
+
+struct ForeignStockRestockAlert: Equatable, Sendable {
+    let rule: ForeignStockWatchRule
+    let entry: ForeignStockEntry
+}
+
 struct ForeignStockProfitRow: Identifiable, Equatable, Sendable {
     let entry: ForeignStockEntry
     let itemType: ForeignStockItemType
@@ -227,6 +299,8 @@ struct ForeignStockFilterQuery: Equatable, Sendable {
     var itemType: ForeignStockItemType = .all
     var inStockOnly: Bool = false
     var sort: ForeignStockSort = .profitPerHour
+    var watchedOnly: Bool = false
+    var watchedRuleIDs: Set<String> = []
 }
 
 enum ForeignStockCatalog {
@@ -259,6 +333,7 @@ enum ForeignStockCatalog {
             let entry = classified.entry
             if let country = query.country, entry.country != country { return nil }
             if query.inStockOnly && entry.quantity <= 0 { return nil }
+            if query.watchedOnly && !query.watchedRuleIDs.contains(entry.id) { return nil }
             if query.itemType != .all && classified.itemType != query.itemType { return nil }
 
             if !trimmedSearch.isEmpty {
@@ -326,7 +401,9 @@ enum ForeignStockCatalog {
         search: String = "",
         itemType: ForeignStockItemType = .all,
         inStockOnly: Bool = false,
-        sort: ForeignStockSort = .profitPerHour
+        sort: ForeignStockSort = .profitPerHour,
+        watchedOnly: Bool = false,
+        watchedRuleIDs: Set<String> = []
     ) -> [ForeignStockProfitRow] {
         let classified = classifyEntries(from: snapshot, catalogTypes: catalogTypes)
         let query = ForeignStockFilterQuery(
@@ -336,7 +413,9 @@ enum ForeignStockCatalog {
             search: search,
             itemType: itemType,
             inStockOnly: inStockOnly,
-            sort: sort
+            sort: sort,
+            watchedOnly: watchedOnly,
+            watchedRuleIDs: watchedRuleIDs
         )
         return rows(
             from: classified,

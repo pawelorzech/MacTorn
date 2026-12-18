@@ -449,6 +449,11 @@ struct SettingsView: View {
                 SwitchRow(title: "OC ready", isOn: alertPreferenceBinding(\.ocReadyEnabled))
                 SwitchRow(title: "Virus ready", isOn: alertPreferenceBinding(\.virusReadyEnabled))
                 SwitchRow(title: "Bounty on you", isOn: alertPreferenceBinding(\.bountyOnMeEnabled))
+                SwitchRow(
+                    title: "Foreign stock restocks",
+                    detail: "When a watched foreign item restocks.",
+                    isOn: alertPreferenceBinding(\.foreignStockRestockEnabled)
+                )
 
                 alertGroupHeading("Chain watcher")
                 chainWatcherGroup

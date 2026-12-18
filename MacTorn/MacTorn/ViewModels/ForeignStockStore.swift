@@ -13,6 +13,12 @@ final class ForeignStockStore {
     @ObservationIgnored private let time: TimeSource
     @ObservationIgnored private var generation: UInt = 0
     @ObservationIgnored private(set) var fetchTask: Task<Void, Never>?
+    @ObservationIgnored private var watchRulesStorage = PersistedList<ForeignStockWatchRule>(
+        key: StoredPreference.foreignStockWatchRules
+    )
+    @ObservationIgnored var onWatchStateChanged: (() -> Void)?
+    @ObservationIgnored var onWatchRuleUpserted: ((ForeignStockWatchRule) -> Void)?
+    @ObservationIgnored var onSnapshotUpdated: ((ForeignStockSnapshot) -> Void)?
 
     private(set) var isEnabled: Bool
     var travelCapacity: Int {
@@ -24,6 +30,22 @@ final class ForeignStockStore {
             }
             defaults.set(clamped, forKey: StoredPreference.travelItemCapacity)
         }
+    }
+
+    private(set) var watchRules: [ForeignStockWatchRule] = [] {
+        didSet {
+            watchRulesVersion &+= 1
+        }
+    }
+    /// Monotonic version bumped whenever `watchRules` updates, enabling O(1) change detection.
+    private(set) var watchRulesVersion: UInt = 0
+
+    var hasActiveWatchRules: Bool {
+        watchRules.contains(where: \.enabled)
+    }
+
+    var watchedRuleIDs: Set<String> {
+        Set(watchRules.map(\.id))
     }
 
     private(set) var snapshot: ForeignStockSnapshot? {
@@ -53,6 +75,105 @@ final class ForeignStockStore {
         } else {
             self.travelCapacity = ForeignStockLimits.defaultCapacity
         }
+
+        loadWatchRules()
+    }
+
+    // MARK: - Watch Rules
+
+    func loadWatchRules() {
+        if let saved = watchRulesStorage.load(from: defaults) {
+            watchRules = saved
+        } else {
+            watchRules = []
+        }
+    }
+
+    func saveWatchRules() {
+        watchRulesStorage.save(watchRules, to: defaults)
+    }
+
+    func watchRule(id: String) -> ForeignStockWatchRule? {
+        watchRules.first { $0.id == id }
+    }
+
+    func watchRule(for entry: ForeignStockEntry) -> ForeignStockWatchRule? {
+        watchRule(id: entry.id)
+    }
+
+    @discardableResult
+    func addWatchRule(
+        country: TornDestination,
+        itemId: Int,
+        itemName: String,
+        minimumQuantity: Int = ForeignStockLimits.minWatchQuantity,
+        enabled: Bool = true
+    ) -> ForeignStockWatchRule {
+        let rule = ForeignStockWatchRule(
+            country: country,
+            itemId: itemId,
+            itemName: itemName,
+            minimumQuantity: minimumQuantity,
+            enabled: enabled
+        )
+        watchRulesStorage.userEdited()
+        if let index = watchRules.firstIndex(where: { $0.id == rule.id }) {
+            watchRules[index] = rule
+        } else {
+            watchRules.append(rule)
+        }
+        saveWatchRules()
+        onWatchRuleUpserted?(rule)
+        onWatchStateChanged?()
+        return rule
+    }
+
+    @discardableResult
+    func addWatchRule(
+        for entry: ForeignStockEntry,
+        minimumQuantity: Int = ForeignStockLimits.minWatchQuantity
+    ) -> ForeignStockWatchRule {
+        addWatchRule(
+            country: entry.country,
+            itemId: entry.itemId,
+            itemName: entry.name,
+            minimumQuantity: minimumQuantity,
+            enabled: true
+        )
+    }
+
+    func updateWatchRule(
+        id: String,
+        minimumQuantity: Int? = nil,
+        enabled: Bool? = nil,
+        itemName: String? = nil
+    ) {
+        guard let index = watchRules.firstIndex(where: { $0.id == id }) else { return }
+        watchRulesStorage.userEdited()
+        if let minimumQuantity {
+            watchRules[index].minimumQuantity = ForeignStockLimits.clampedWatchQuantity(minimumQuantity)
+        }
+        if let enabled {
+            watchRules[index].enabled = enabled
+        }
+        if let itemName {
+            let trimmed = itemName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                watchRules[index].itemName = trimmed
+            }
+        }
+        let updated = watchRules[index]
+        saveWatchRules()
+        onWatchRuleUpserted?(updated)
+        onWatchStateChanged?()
+    }
+
+    func removeWatchRule(id: String) {
+        guard let index = watchRules.firstIndex(where: { $0.id == id }) else { return }
+        watchRulesStorage.userEdited()
+        watchRules.remove(at: index)
+        saveWatchRules()
+        onWatchStateChanged?()
     }
 
     /// Enables or disables live foreign stock fetching. Disabling immediately cancels any
@@ -65,6 +186,7 @@ final class ForeignStockStore {
             cancel()
             statusNotice = nil
         }
+        onWatchStateChanged?()
     }
 
     var canRefreshNow: Bool {
@@ -124,10 +246,12 @@ final class ForeignStockStore {
             let outcome = await self.service.fetchLatest(now: self.time.now)
             guard self.generation == token, self.isEnabled, !Task.isCancelled else { return }
 
+            var loadedSnapshot: ForeignStockSnapshot?
             switch outcome {
             case .loaded(let newSnapshot, let fallbackNotice):
                 self.snapshot = newSnapshot
                 self.statusNotice = fallbackNotice
+                loadedSnapshot = newSnapshot
             case .failed(let message):
                 if self.snapshot != nil {
                     self.statusNotice = "\(message) Showing the last valid snapshot."
@@ -137,6 +261,9 @@ final class ForeignStockStore {
             }
             self.isLoading = false
             self.fetchTask = nil
+            if let loadedSnapshot {
+                self.onSnapshotUpdated?(loadedSnapshot)
+            }
         }
         fetchTask = task
         return task

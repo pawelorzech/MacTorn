@@ -11,7 +11,9 @@ struct ForeignStockPanel: View {
     @State private var search = ""
     @State private var selectedItemType: ForeignStockItemType = .all
     @State private var inStockOnly = false
+    @State private var watchedOnly = false
     @State private var selectedSort: ForeignStockSort = .profitPerHour
+    @State private var expandedWatchRuleID: String?
     @State private var coordinator = ForeignStockRowCoordinator()
 
     private struct DiscreteInputs: Equatable {
@@ -21,6 +23,8 @@ struct ForeignStockPanel: View {
         let selectedCountry: TornDestination?
         let selectedItemType: ForeignStockItemType
         let inStockOnly: Bool
+        let watchedOnly: Bool
+        let watchedRulesVersion: UInt
         let selectedSort: ForeignStockSort
         let usingCompanionShops: Bool
         let catalogLookupsVersion: UInt
@@ -36,6 +40,8 @@ struct ForeignStockPanel: View {
             selectedCountry: selectedCountry,
             selectedItemType: selectedItemType,
             inStockOnly: inStockOnly,
+            watchedOnly: watchedOnly,
+            watchedRulesVersion: watchedOnly ? app.foreignStocks.watchRulesVersion : 0,
             selectedSort: selectedSort,
             usingCompanionShops: usingCompanionShops,
             catalogLookupsVersion: usingCompanionShops
@@ -199,12 +205,20 @@ struct ForeignStockPanel: View {
                 .accessibilityLabel("Item type filter")
             }
 
-            HStack(spacing: Board.Space.s) {
+            HStack(spacing: 6) {
                 Toggle("In stock only", isOn: $inStockOnly)
                     .toggleStyle(.checkbox)
                     .controlSize(.small)
                     .font(.boardDetail)
                     .foregroundStyle(Board.ink)
+                    .lineLimit(1)
+
+                Toggle("Watched only", isOn: $watchedOnly)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.ink)
+                    .lineLimit(1)
 
                 Spacer(minLength: 4)
 
@@ -236,8 +250,12 @@ struct ForeignStockPanel: View {
                 )
             } else if rows.isEmpty {
                 BoardEmptyState(
-                    title: "No foreign stocks match",
-                    detail: "Try widening your search, type, or in-stock filter."
+                    title: watchedOnly && app.foreignStocks.watchRules.isEmpty
+                        ? "No watched foreign stocks"
+                        : "No foreign stocks match",
+                    detail: watchedOnly && app.foreignStocks.watchRules.isEmpty
+                        ? "Click the bell on any item to get notified when it restocks."
+                        : "Try widening your search, type, or filter settings."
                 )
             } else {
                 let nowUnix = Int(app.time.now.timeIntervalSince1970)
@@ -287,67 +305,160 @@ struct ForeignStockPanel: View {
         let primarySuffix = selectedSort == .profitPerTrip ? "/trip" : "/hr"
         let secondaryProfit = selectedSort == .profitPerTrip ? row.profitPerHour : row.profitPerTrip
         let secondarySuffix = selectedSort == .profitPerTrip ? "/hr" : "/trip"
+        let watchRule = app.foreignStocks.watchRule(for: entry)
+        let isWatched = watchRule != nil
+        let isExpanded = isWatched && expandedWatchRuleID == entry.id
 
-        return BoardRow(verticalPadding: 7) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(entry.country.flag)
-                        .font(.boardCaption)
-                        .accessibilityHidden(true)
-                    Text(entry.name)
-                        .font(.boardStrong)
-                        .foregroundStyle(Board.ink)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(Self.formatSignedMoney(primaryProfit, suffix: primarySuffix))
-                        .font(.figureValue)
-                        .foregroundStyle(Self.profitColor(primaryProfit))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(entry.country.rawValue)
-                        .foregroundStyle(Board.inkSecondary)
-                        .lineLimit(1)
-                    Text("·")
-                        .foregroundStyle(Board.inkSecondary)
-                        .accessibilityHidden(true)
-                    Text(entry.quantity > 0 ? "Qty \(TornFormatter.formatNumber(entry.quantity))" : "Out")
-                        .foregroundStyle(entry.quantity > 0 ? Board.ink : Board.Tone.alert.ink)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(ageText)
-                        .foregroundStyle(Board.inkSecondary)
-                        .lineLimit(1)
-                }
-                .font(.boardDetail)
-
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("Buy \(TornFormatter.formatMoney(entry.buyPrice))")
-                    Text("·")
-                        .accessibilityHidden(true)
-                    if let market = row.marketPrice {
-                        Text("Mkt \(TornFormatter.formatMoney(market))")
-                    } else {
-                        Text("Mkt —")
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(entry.country.flag)
+                            .font(.boardCaption)
+                            .accessibilityHidden(true)
+                        Text(entry.name)
+                            .font(.boardStrong)
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(Self.formatSignedMoney(primaryProfit, suffix: primarySuffix))
+                            .font(.figureValue)
+                            .foregroundStyle(Self.profitColor(primaryProfit))
+                            .lineLimit(1)
+                            .fixedSize()
                     }
-                    Spacer(minLength: 4)
-                    if let secondaryProfit {
-                        Text(Self.formatSignedMoney(secondaryProfit, suffix: secondarySuffix))
-                            .foregroundStyle(Self.profitColor(secondaryProfit))
-                    } else if let perItem = row.profitPerItem {
-                        Text(Self.formatSignedMoney(perItem, suffix: "/ea"))
-                            .foregroundStyle(Self.profitColor(perItem))
+
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(entry.country.rawValue)
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(1)
+                        Text("·")
+                            .foregroundStyle(Board.inkSecondary)
+                            .accessibilityHidden(true)
+                        Text(entry.quantity > 0 ? "Qty \(TornFormatter.formatNumber(entry.quantity))" : "Out")
+                            .foregroundStyle(entry.quantity > 0 ? Board.ink : Board.Tone.alert.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let watchRule, !isExpanded {
+                            Text("Alert ≥ \(TornFormatter.formatNumber(watchRule.minimumQuantity))")
+                                .foregroundStyle(Board.Tone.counting.ink)
+                                .lineLimit(1)
+                        } else {
+                            Text(ageText)
+                                .foregroundStyle(Board.inkSecondary)
+                                .lineLimit(1)
+                        }
                     }
+                    .font(.boardDetail)
+
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Buy \(TornFormatter.formatMoney(entry.buyPrice))")
+                        Text("·")
+                            .accessibilityHidden(true)
+                        if let market = row.marketPrice {
+                            Text("Mkt \(TornFormatter.formatMoney(market))")
+                        } else {
+                            Text("Mkt —")
+                        }
+                        Spacer(minLength: 4)
+                        if let secondaryProfit {
+                            Text(Self.formatSignedMoney(secondaryProfit, suffix: secondarySuffix))
+                                .foregroundStyle(Self.profitColor(secondaryProfit))
+                        } else if let perItem = row.profitPerItem {
+                            Text(Self.formatSignedMoney(perItem, suffix: "/ea"))
+                                .foregroundStyle(Self.profitColor(perItem))
+                        }
+                    }
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .lineLimit(1)
                 }
-                .font(.boardDetail)
-                .foregroundStyle(Board.inkSecondary)
-                .lineLimit(1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilitySummary(for: row, ageText: ageText, watchRule: watchRule))
+
+                watchToggleButton(for: entry, isWatched: isWatched)
             }
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let watchRule, isExpanded {
+                watchRuleEditor(for: watchRule)
+            }
+
+            Board.hairline.frame(height: 1)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilitySummary(for: row, ageText: ageText))
+    }
+
+    private func watchToggleButton(for entry: ForeignStockEntry, isWatched: Bool) -> some View {
+        Button {
+            if isWatched {
+                expandedWatchRuleID = expandedWatchRuleID == entry.id ? nil : entry.id
+            } else {
+                app.foreignStocks.addWatchRule(for: entry)
+                expandedWatchRuleID = entry.id
+            }
+        } label: {
+            Image(systemName: isWatched ? "bell.fill" : "bell")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isWatched ? Board.Tone.counting.ink : Board.inkSecondary)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            isWatched
+                ? "Edit restock alert for \(entry.name) in \(entry.country.rawValue)"
+                : "Watch \(entry.name) in \(entry.country.rawValue)"
+        )
+        .help(isWatched ? "Edit restock alert" : "Watch for restocks")
+    }
+
+    private func watchRuleEditor(for rule: ForeignStockWatchRule) -> some View {
+        let minQuantityBinding = Binding<Int>(
+            get: { app.foreignStocks.watchRule(id: rule.id)?.minimumQuantity ?? rule.minimumQuantity },
+            set: { app.foreignStocks.updateWatchRule(id: rule.id, minimumQuantity: $0) }
+        )
+
+        return VStack(spacing: 0) {
+            Board.hairline.frame(height: 1)
+            HStack(spacing: Board.Space.s) {
+                Text("Alert when Qty ≥")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .lineLimit(1)
+
+                Text(TornFormatter.formatNumber(rule.minimumQuantity))
+                    .font(.figureValue)
+                    .foregroundStyle(Board.ink)
+                    .lineLimit(1)
+
+                Stepper(
+                    "",
+                    value: minQuantityBinding,
+                    in: ForeignStockLimits.minWatchQuantity...ForeignStockLimits.maxQuantity
+                )
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel("Minimum stock quantity for \(rule.itemName)")
+                .accessibilityValue("\(rule.minimumQuantity)")
+
+                Spacer(minLength: 4)
+
+                Button("Remove") {
+                    app.foreignStocks.removeWatchRule(id: rule.id)
+                    if expandedWatchRuleID == rule.id {
+                        expandedWatchRuleID = nil
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.boardDetail.weight(.medium))
+                .foregroundStyle(Board.inkSecondary)
+                .accessibilityLabel("Remove watch rule for \(rule.itemName) in \(rule.country.rawValue)")
+            }
+            .padding(.horizontal, Board.Space.s)
+            .padding(.vertical, 6)
+            .background(Board.well)
+        }
     }
 
     // MARK: - Helpers
@@ -372,7 +483,9 @@ struct ForeignStockPanel: View {
             search: search,
             itemType: selectedItemType,
             inStockOnly: inStockOnly,
-            sort: selectedSort
+            sort: selectedSort,
+            watchedOnly: watchedOnly,
+            watchedRuleIDs: watchedOnly ? app.foreignStocks.watchedRuleIDs : []
         )
         coordinator.schedule(
             snapshot: app.foreignStocks.snapshot,
@@ -399,13 +512,18 @@ struct ForeignStockPanel: View {
         return "Source: \(snapshot.provider.displayName). Profit assumes \(capacity) \(capacity == 1 ? "item" : "items") and \(method) round-trip times using watchlist or catalog market prices."
     }
 
-    private func accessibilitySummary(for row: ForeignStockProfitRow, ageText: String) -> String {
+    private func accessibilitySummary(
+        for row: ForeignStockProfitRow,
+        ageText: String,
+        watchRule: ForeignStockWatchRule?
+    ) -> String {
         let entry = row.entry
         let stockPart = entry.quantity > 0 ? "\(entry.quantity) in stock" : "out of stock"
         let marketPart = row.marketPrice.map { "market \(TornFormatter.formatMoney($0))" } ?? "market price unavailable"
         let tripPart = row.profitPerTrip.map { ", trip profit \(Self.formatSignedMoney($0, suffix: ""))" } ?? ""
         let hourPart = row.profitPerHour.map { ", \(Self.formatSignedMoney($0, suffix: " per hour"))" } ?? ""
-        return "\(entry.name) in \(entry.country.rawValue), \(stockPart), buy \(TornFormatter.formatMoney(entry.buyPrice)), \(marketPart)\(tripPart)\(hourPart), updated \(ageText)"
+        let watchPart = watchRule.map { ", watching for at least \($0.minimumQuantity)" } ?? ""
+        return "\(entry.name) in \(entry.country.rawValue), \(stockPart), buy \(TornFormatter.formatMoney(entry.buyPrice)), \(marketPart)\(tripPart)\(hourPart)\(watchPart), updated \(ageText)"
     }
 
     private static func formatSignedMoney(_ amount: Int?, suffix: String) -> String {

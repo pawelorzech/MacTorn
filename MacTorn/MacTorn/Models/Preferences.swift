@@ -10,6 +10,7 @@ enum StoredPreference {
     static let privateIsland = "privateIsland"
     static let liveForeignStocksEnabled = "liveForeignStocksEnabled"
     static let travelItemCapacity = "travelItemCapacity"
+    static let foreignStockWatchRules = "foreignStockWatchRules"
     static let menuBarNextEvent = "menuBarNextEvent"
     static let menuBarStyle = "menuBarStyle"
 }
@@ -228,6 +229,7 @@ struct AlertPreferences: Codable, Equatable {
     var ocReadyEnabled: Bool = true
     var virusReadyEnabled: Bool = true
     var bountyOnMeEnabled: Bool = true
+    var foreignStockRestockEnabled: Bool = true
 
     /// Enabled chain thresholds sorted descending (e.g. 180, 120, 60, 30) so higher
     /// stepped warnings are evaluated in chronological countdown order.
@@ -266,6 +268,7 @@ extension AlertPreferences {
         ocReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocReadyEnabled) ?? true
         virusReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .virusReadyEnabled) ?? true
         bountyOnMeEnabled = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMeEnabled) ?? true
+        foreignStockRestockEnabled = try container.decodeIfPresent(Bool.self, forKey: .foreignStockRestockEnabled) ?? true
     }
 }
 

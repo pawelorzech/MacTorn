@@ -2041,6 +2041,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertTrue(decoded.ocReadyEnabled)
         XCTAssertTrue(decoded.virusReadyEnabled)
         XCTAssertTrue(decoded.bountyOnMeEnabled)
+        XCTAssertTrue(decoded.foreignStockRestockEnabled)
         XCTAssertFalse(decoded.drugReadyEnabled)
     }
 
@@ -2048,7 +2049,8 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         let cases: [(WritableKeyPath<AlertPreferences, Bool>, NotificationType)] = [
             (\.ocReadyEnabled, .ocReady),
             (\.virusReadyEnabled, .virusReady),
-            (\.bountyOnMeEnabled, .bountyOnMe)
+            (\.bountyOnMeEnabled, .bountyOnMe),
+            (\.foreignStockRestockEnabled, .foreignStockRestock)
         ]
         for (off, offType) in cases {
             let (app, notifier, _) = makeApp()
