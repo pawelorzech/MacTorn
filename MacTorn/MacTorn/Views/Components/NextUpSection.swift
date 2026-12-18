@@ -149,7 +149,7 @@ struct NextUpSection: View {
     @AppStorage(StoredPreference.boosterCooldownTarget) private var boosterTarget: BoosterCooldownTarget = .boosters
     @State private var timeZoneRevision = 0
 
-    private struct ReadyAction: Identifiable {
+    struct ReadyAction: Identifiable, Equatable {
         let id: String
         let title: String
         let spoken: String
@@ -244,6 +244,23 @@ struct NextUpSection: View {
     }
 
     private func readyActions(events: [NextEvent], now: Date) -> [ReadyAction] {
+        Self.readyActions(
+            events: events,
+            player: appState.player,
+            hiddenCategories: appState.hiddenNextActionCategories,
+            boosterTarget: boosterTarget,
+            now: now
+        )
+    }
+
+    @MainActor
+    static func readyActions(
+        events: [NextEvent],
+        player: PlayerState,
+        hiddenCategories: Set<NextActionCategory>,
+        boosterTarget: BoosterCooldownTarget = .boosters,
+        now: Date
+    ) -> [ReadyAction] {
         // The three cooldowns are shown whenever they are over, whatever is hidden from the
         // timeline: a hidden category drops its countdown row, never the way to act on it.
         var actions: [ReadyAction] = []
@@ -252,15 +269,15 @@ struct NextUpSection: View {
             actions.append(ReadyAction(id: "refills", title: "Refills", spoken: "Claim refills",
                                        url: TornLink.points))
         }
-        if isOver(\.drugEndsAt, \.drug, now: now) {
+        if isOver(\.drugEndsAt, \.drug, player: player, now: now) {
             actions.append(ReadyAction(id: "drug", title: "Drug", spoken: "Use Drug",
                                        url: TornLink.drugItems))
         }
-        if isOver(\.medicalEndsAt, \.medical, now: now) {
+        if isOver(\.medicalEndsAt, \.medical, player: player, now: now) {
             actions.append(ReadyAction(id: "medical", title: "Medical", spoken: "Use Medical",
                                        url: TornLink.medicalItems))
         }
-        if isOver(\.boosterEndsAt, \.booster, now: now) {
+        if isOver(\.boosterEndsAt, \.booster, player: player, now: now) {
             actions.append(ReadyAction(id: "booster", title: boosterTarget.title.replacingOccurrences(of: "Boosters", with: "Booster"),
                                        spoken: "Use \(boosterTarget == .alcohol ? "Alcohol" : "Booster")",
                                        url: boosterTarget.itemsURL))
@@ -269,17 +286,42 @@ struct NextUpSection: View {
             actions.append(ReadyAction(id: "stockBonus", title: "Stock bonus", spoken: "Collect stock bonus",
                                        url: TornLink.stocks))
         }
+        if isEducationReady(player: player, hiddenCategories: hiddenCategories, now: now) {
+            actions.append(ReadyAction(id: "education", title: "Education", spoken: "Start education course",
+                                       url: TornLink.education))
+        }
         return actions
+    }
+
+    @MainActor
+    private static func isEducationReady(
+        player: PlayerState,
+        hiddenCategories: Set<NextActionCategory>,
+        now: Date
+    ) -> Bool {
+        guard let education = player.education, !hiddenCategories.contains(.education) else {
+            return false
+        }
+        if let until = education.current?.until, until > player.serverClock.serverUnix(now) {
+            return false
+        }
+        return true
     }
 
     /// A cooldown is over when its end is in Torn's past. The absolute end is preferred;
     /// the seconds-left snapshot is the fallback when no end could be computed.
-    private func isOver(_ end: KeyPath<CooldownEnds, Int>, _ left: KeyPath<Cooldowns, Int>, now: Date) -> Bool {
-        if let ends = appState.player.cooldownEnds {
+    @MainActor
+    private static func isOver(
+        _ end: KeyPath<CooldownEnds, Int>,
+        _ left: KeyPath<Cooldowns, Int>,
+        player: PlayerState,
+        now: Date
+    ) -> Bool {
+        if let ends = player.cooldownEnds {
             let endsAt = ends[keyPath: end]
-            return endsAt <= 0 || endsAt <= appState.player.serverClock.serverUnix(now)
+            return endsAt <= 0 || endsAt <= player.serverClock.serverUnix(now)
         }
-        if let cooldowns = appState.player.data?.cooldowns {
+        if let cooldowns = player.data?.cooldowns {
             return cooldowns[keyPath: left] <= 0
         }
         return false
