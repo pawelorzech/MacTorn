@@ -2492,4 +2492,102 @@ final class SteppedChainAlertTests: XCTestCase {
         XCTAssertEqual(notifier.sent.count, 2)
         app.liveTimer.stop()
     }
+
+    func testSimultaneousThresholdCrossingsCoalesceIntoSingleAlertAndLatchAllCrossedThresholds() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        configureThresholds(on: app, enabledSeconds: [180, 120, 90, 60, 30])
+
+        // Chain appears at 70s remaining (e.g. launch or wake from sleep), crossing 180s, 120s, and 90s at once.
+        setChain(on: app, timeout: baseUnix + 70)
+        app.checkChainNotification(fromPoll: true)
+
+        XCTAssertEqual(notifier.sent.count, 1, "simultaneous threshold crossings must coalesce into one alert")
+        XCTAssertEqual(notifier.sent[0].type, .chainExpiring)
+        XCTAssertEqual(notifier.sent[0].identifier, "chainExpiring")
+        XCTAssertEqual(notifier.sent[0].body, "Chain timeout in 70 seconds!")
+
+        // Subsequent ticks above 60s must stay silent because 180s, 120s, and 90s are all latched.
+        for _ in 0..<9 {
+            clock.advance(1)
+            app.tick()
+        }
+        XCTAssertEqual(notifier.sent.count, 1, "all crossed thresholds must stay latched on subsequent ticks")
+
+        // Lower uncrossed thresholds (60s and 30s) still fire once each with the same stable banner identifier.
+        clock.advance(1) // 60s
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent[1].identifier, "chainExpiring")
+        XCTAssertEqual(notifier.sent[1].body, "Chain timeout in 60 seconds!")
+
+        clock.advance(30) // 30s
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 3)
+        XCTAssertEqual(notifier.sent[2].identifier, "chainExpiring")
+        XCTAssertEqual(notifier.sent[2].body, "Chain timeout in 30 seconds!")
+        app.liveTimer.stop()
+    }
+
+    func testSimultaneousCrossingOfAllFiveThresholdsSendsSingleAlertAndStaysSilent() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        configureThresholds(on: app, enabledSeconds: [180, 120, 90, 60, 30])
+
+        // Crossing all five thresholds at once (25s remaining).
+        setChain(on: app, timeout: baseUnix + 25)
+        app.checkChainNotification(fromPoll: true)
+
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].identifier, "chainExpiring")
+
+        for _ in 0..<5 {
+            clock.advance(1)
+            app.tick()
+        }
+        XCTAssertEqual(notifier.sent.count, 1, "all five latched thresholds must stay silent on subsequent ticks")
+        app.liveTimer.stop()
+    }
+
+    func testChainSoundDefaultOverridesNonDefaultGlobalSoundWhileNilInheritsGlobalSound() {
+        let store = UserDefaults.createMockDefaults()
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(defaults: store, clock: clock)
+        app.alertPreferences.sound = .glass
+        configureThresholds(on: app, enabledSeconds: [60])
+
+        // nil inherits the global sound (.glass).
+        app.alertPreferences.chainSound = nil
+        XCTAssertNil(app.alertPreferences.effectiveChainSound)
+        setChain(on: app, timeout: baseUnix + 60)
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].sound, .glass)
+        XCTAssertEqual(notifier.sent[0].identifier, "chainExpiring")
+
+        // Re-arm above 60s, then explicitly choose .default (macOS system chime).
+        setChain(on: app, timeout: baseUnix + 300)
+        app.checkChainNotification(fromPoll: true)
+        app.alertPreferences.chainSound = .default
+        XCTAssertEqual(app.alertPreferences.effectiveChainSound, .default)
+
+        clock.advance(240) // 60s remaining
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent[1].sound, .default, ".default chain sound must select system chime instead of inheriting global .glass")
+
+        // Explicit .default persists across relaunch without collapsing to nil.
+        let (relaunched, _, _) = makeApp(defaults: store, clock: clock)
+        XCTAssertEqual(relaunched.alertPreferences.chainSound, .default)
+        XCTAssertEqual(relaunched.alertPreferences.effectiveChainSound, .default)
+
+        // Non-chain alerts continue to omit a fixed banner identifier so NotificationManager assigns a unique UUID.
+        app.sendAlert(title: "Drug Ready!", body: "Drug cooldown has ended", type: .drugReady)
+        XCTAssertEqual(notifier.sent.count, 3)
+        XCTAssertNil(notifier.sent[2].identifier)
+        app.liveTimer.stop()
+    }
 }
