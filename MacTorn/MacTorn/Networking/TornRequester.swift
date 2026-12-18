@@ -159,14 +159,26 @@ final class TornRequester {
         return TornPreparedRequest(endpointID: endpointID, parameter: parameter, url: url, identity: identity, key: key)
     }
 
-    func fetch<Value>(_ endpointID: String, parameter: Int? = nil, query: [URLQueryItem] = [],
-                      key: String? = nil,
-                      decode: @escaping @Sendable (Data, [String: Any]) -> Value?) async -> TornFetch<Value> {
+    private func prepareAndSend<Value>(
+        _ endpointID: String,
+        parameter: Int?,
+        query: [URLQueryItem],
+        key: String?,
+        send: (TornPreparedRequest) async -> TornFetch<Value>
+    ) async -> TornFetch<Value> {
         guard !Task.isCancelled else { return .superseded }
         guard let request = prepare(endpointID, parameter: parameter, query: query, key: key) else {
             return .skipped(denial(endpointID))
         }
-        return await send(request, decode: decode)
+        return await send(request)
+    }
+
+    func fetch<Value>(_ endpointID: String, parameter: Int? = nil, query: [URLQueryItem] = [],
+                      key: String? = nil,
+                      decode: @escaping @Sendable (Data, [String: Any]) -> Value?) async -> TornFetch<Value> {
+        await prepareAndSend(endpointID, parameter: parameter, query: query, key: key) { request in
+            await send(request, decode: decode)
+        }
     }
 
     func send<Value>(_ request: TornPreparedRequest,
@@ -185,11 +197,9 @@ final class TornRequester {
         key: String? = nil,
         makeDecoder: @escaping @Sendable () -> JSONDecoder = { JSONDecoder() }
     ) async -> TornFetch<Value> {
-        guard !Task.isCancelled else { return .superseded }
-        guard let request = prepare(endpointID, parameter: parameter, query: query, key: key) else {
-            return .skipped(denial(endpointID))
+        await prepareAndSend(endpointID, parameter: parameter, query: query, key: key) { request in
+            await sendDecodable(request, as: type, makeDecoder: makeDecoder)
         }
-        return await sendDecodable(request, as: type, makeDecoder: makeDecoder)
     }
 
     func sendDecodable<Value: Decodable>(
