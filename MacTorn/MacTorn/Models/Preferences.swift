@@ -227,6 +227,7 @@ struct AlertPreferences: Codable, Equatable {
     var chainSound: NotificationSound? = nil
     var ocReadyEnabled: Bool = true
     var virusReadyEnabled: Bool = true
+    var educationCompleteEnabled: Bool = true
     var bountyOnMeEnabled: Bool = true
 
     /// Enabled chain thresholds sorted descending (e.g. 180, 120, 60, 30) so higher
@@ -265,6 +266,7 @@ extension AlertPreferences {
         chainSound = rawChainSound.flatMap(NotificationSound.init(rawValue:))
         ocReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocReadyEnabled) ?? true
         virusReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .virusReadyEnabled) ?? true
+        educationCompleteEnabled = try container.decodeIfPresent(Bool.self, forKey: .educationCompleteEnabled) ?? true
         bountyOnMeEnabled = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMeEnabled) ?? true
     }
 }

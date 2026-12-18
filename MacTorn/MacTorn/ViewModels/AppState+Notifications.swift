@@ -221,13 +221,14 @@ extension AppState {
         }
     }
 
-    /// Single delivery seam for immediate alerts: honours the master mute switch, the per-alert toggles for OC / virus / bounty, and applies
+    /// Single delivery seam for immediate alerts: honours the master mute switch, the per-alert toggles for OC / virus / education / bounty, and applies
     /// the shared alert sound (or a per-rule `sound` override) without duplicating `NSSound` playback.
     func sendAlert(title: String, body: String, type: NotificationType, url: URL? = nil, sound: NotificationSound? = nil) {
         guard alertPreferences.masterEnabled else { return }
         switch type {
         case .ocReady: guard alertPreferences.ocReadyEnabled else { return }
         case .virusReady: guard alertPreferences.virusReadyEnabled else { return }
+        case .educationComplete: guard alertPreferences.educationCompleteEnabled else { return }
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
         default: break
         }

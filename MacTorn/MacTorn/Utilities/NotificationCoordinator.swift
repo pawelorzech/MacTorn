@@ -294,6 +294,7 @@ enum AlertKey {
     static let released = "status.released"
     static let virusReady = "virus.ready"
     static let ocReady = "oc.ready"
+    static let educationComplete = "education.complete"
 
     static func chainExpiring(seconds: Int) -> String { "\(chainExpiring).\(seconds)" }
     static func cooldownReady(_ kind: CooldownKind) -> String { cooldownPrefix + kind.displayName }
