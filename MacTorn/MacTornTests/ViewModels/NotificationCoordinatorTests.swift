@@ -242,6 +242,18 @@ final class NotificationCoordinatorTests: XCTestCase {
         XCTAssertFalse(coord.shouldFireOnEdge(key30, active: true), "30s suppresses repeat")
     }
 
+    func testEducationCompleteKeyDeduplicatesPerCourseEpochAcrossReload() {
+        let first = NotificationCoordinator(defaults: defaults)
+        XCTAssertTrue(first.shouldFireOnce(AlertKey.educationComplete, epoch: "42:1700000600"))
+        XCTAssertFalse(first.shouldFireOnce(AlertKey.educationComplete, epoch: "42:1700000600"))
+
+        let reloaded = NotificationCoordinator(defaults: defaults)
+        XCTAssertFalse(reloaded.shouldFireOnce(AlertKey.educationComplete, epoch: "42:1700000600"),
+                       "same course epoch stays suppressed across reload")
+        XCTAssertTrue(reloaded.shouldFireOnce(AlertKey.educationComplete, epoch: "43:1700086400"),
+                      "new course epoch fires again")
+    }
+
     // MARK: - Store bounds (#47 / #53)
     //
     // Both stores are keyed by strings that embed unbounded identities — `bounty.<id>`,

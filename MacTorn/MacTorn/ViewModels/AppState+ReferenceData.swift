@@ -48,9 +48,21 @@ struct ItemCatalogLookups: Equatable, Sendable {
     }
 }
 
+struct ItemSearchIndexEntry: Equatable, Sendable {
+    let id: Int
+    let name: String
+    let lowered: String
+    let isASCII: Bool
+}
+
 enum DecodedItemCatalogCache: Sendable {
-    case expanded(names: [Int: String], items: [Int: CachedCatalogItem], lookups: ItemCatalogLookups)
-    case legacy([Int: String])
+    case expanded(
+        names: [Int: String],
+        items: [Int: CachedCatalogItem],
+        lookups: ItemCatalogLookups,
+        searchIndex: [ItemSearchIndexEntry]
+    )
+    case legacy(names: [Int: String], searchIndex: [ItemSearchIndexEntry])
 }
 
 enum ShopCatalogRefreshResult {
@@ -172,18 +184,42 @@ extension AppState {
         return ItemCatalogLookups(prices: prices, types: types)
     }
 
+    /// Builds a pre-sorted lowercased search mirror from an item-name map.
+    /// `nonisolated` so cache hydration and catalog fetches sort off `@MainActor`.
+    nonisolated static func buildItemSearchIndex(from names: [Int: String]) -> [ItemSearchIndexEntry] {
+        names
+            .map { id, name in
+                let lowered = name.lowercased()
+                return ItemSearchIndexEntry(
+                    id: id,
+                    name: name,
+                    lowered: lowered,
+                    isASCII: lowered.utf8.allSatisfy { $0 < 0x80 }
+                )
+            }
+            .sorted { lhs, rhs in
+                let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+                return order == .orderedAscending || (order == .orderedSame && lhs.id < rhs.id)
+            }
+    }
+
     /// Decodes a persisted item catalog blob off `@MainActor`, supporting both the current
     /// `[Int: CachedCatalogItem]` format and the legacy `[Int: String]` format.
     nonisolated static func decodeItemCatalogCache(from data: Data) -> DecodedItemCatalogCache? {
         if let cached = try? JSONDecoder().decode([Int: CachedCatalogItem].self, from: data) {
+            let names = cached.mapValues(\.name)
             return .expanded(
-                names: cached.mapValues(\.name),
+                names: names,
                 items: cached,
-                lookups: Self.buildItemCatalogLookups(from: cached)
+                lookups: Self.buildItemCatalogLookups(from: cached),
+                searchIndex: Self.buildItemSearchIndex(from: names)
             )
         }
         if let legacy = try? JSONDecoder().decode([Int: String].self, from: data) {
-            return .legacy(legacy)
+            return .legacy(
+                names: legacy,
+                searchIndex: Self.buildItemSearchIndex(from: legacy)
+            )
         }
         return nil
     }
@@ -227,20 +263,26 @@ extension AppState {
         loadItemCatalogFromCache()
     }
 
+    private func installItemCatalog(_ names: [Int: String], searchIndex: [ItemSearchIndexEntry]) {
+        itemCatalog = names
+        itemSearchIndex = searchIndex
+        itemSearchIndexDirty = false
+    }
+
     private func applyDecodedItemCatalogCache(_ decoded: DecodedItemCatalogCache?) {
         isHydratingItemCatalogCache = false
         itemCatalogHydrationTask = nil
         switch decoded {
-        case .expanded(let names, let items, let lookups):
-            itemCatalog = names
+        case .expanded(let names, let items, let lookups, let searchIndex):
+            installItemCatalog(names, searchIndex: searchIndex)
             cachedExpandedCatalog = items
             cachedShopCatalog = nil
             itemCatalogLookups = lookups
             itemCatalogCacheExpanded = true
-        case .legacy(let legacy):
+        case .legacy(let legacy, let searchIndex):
             // A cache written before the shop fields existed: keep its names immediately and
             // refresh once to add the public shop fields from the same `/torn/items` response.
-            itemCatalog = legacy
+            installItemCatalog(legacy, searchIndex: searchIndex)
             cachedExpandedCatalog = nil
             cachedShopCatalog = nil
             itemCatalogLookups = .empty
@@ -287,13 +329,15 @@ extension AppState {
             parsed: [Int: CachedCatalogItem],
             encoded: Data,
             names: [Int: String],
-            lookups: ItemCatalogLookups
+            lookups: ItemCatalogLookups,
+            searchIndex: [ItemSearchIndexEntry]
         )? in
             let parsed = Self.parseItemCatalog(json: json, logger: Self.appReferenceLogger)
             guard !parsed.isEmpty, let encoded = try? JSONEncoder().encode(parsed) else { return nil }
             let names = parsed.mapValues(\.name)
             let lookups = Self.buildItemCatalogLookups(from: parsed)
-            return (parsed, encoded, names, lookups)
+            let searchIndex = Self.buildItemSearchIndex(from: names)
+            return (parsed, encoded, names, lookups, searchIndex)
         }
         switch result {
         case .loaded(let payload):
@@ -303,7 +347,7 @@ extension AppState {
             itemCatalogHydrationTask = nil
             isHydratingItemCatalogCache = false
 
-            itemCatalog = payload.names
+            installItemCatalog(payload.names, searchIndex: payload.searchIndex)
             cachedExpandedCatalog = payload.parsed
             cachedShopCatalog = nil
             itemCatalogLookups = payload.lookups
@@ -360,7 +404,7 @@ extension AppState {
         guard let data = defaults.data(forKey: Self.itemCatalogCacheKey) else { return [] }
         let decoder = itemCatalogCacheDecoder
         let decoded = await decoder(data)
-        guard case .expanded(_, let items, let lookups) = decoded else { return [] }
+        guard case .expanded(_, let items, let lookups, _) = decoded else { return [] }
         let built = await Task.detached(priority: .utility) {
             Self.buildShopItems(from: items)
         }.value
@@ -575,17 +619,9 @@ extension AppState {
     }
 
     /// Rebuilds the pre-sorted lowercased search mirror. Called lazily on the first
-    /// `searchItems(_:limit:)` query after `itemCatalog` changes.
+    /// `searchItems(_:limit:)` query after a direct `itemCatalog` assignment.
     func rebuildItemSearchIndex() {
-        itemSearchIndex = itemCatalog
-            .map { id, name in
-                let lowered = name.lowercased()
-                return (id: id, name: name, lowered: lowered, isASCII: lowered.utf8.allSatisfy { $0 < 0x80 })
-            }
-            .sorted { lhs, rhs in
-                let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
-                return order == .orderedAscending || (order == .orderedSame && lhs.id < rhs.id)
-            }
+        itemSearchIndex = Self.buildItemSearchIndex(from: itemCatalog)
         itemSearchIndexDirty = false
     }
 

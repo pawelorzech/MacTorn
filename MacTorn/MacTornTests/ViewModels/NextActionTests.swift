@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import MacTorn
 
@@ -217,5 +218,163 @@ final class NextActionTests: XCTestCase {
         let overflowSnap = appState.makeNextActionSnapshot(now: fetchTime)
         XCTAssertNil(overflowSnap.cityBankMaturesAt)
         XCTAssertFalse(overflowSnap.cityBankReady)
+    }
+}
+
+final class NextUpTimelineScheduleTests: XCTestCase {
+    private func utcCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
+
+    func testBoardTransitionDates_includesExpiryThresholdStockBonusCutoffAndLocalMidnight() {
+        let calendar = utcCalendar()
+        let now = calendar.date(from: DateComponents(year: 2026, month: 5, day: 20, hour: 12, minute: 0, second: 0))!
+        let serverClock = ServerClock(offset: 120)
+        let nowUnix = serverClock.serverUnix(now)
+
+        let energyFireAt = nowUnix + 600
+        let educationFireAt = nowUnix + 90_000
+        let hiddenDrugEndsAt = nowUnix + 1_800
+
+        let events = [
+            NextEvent(category: .energy, title: "Energy full", fireAt: energyFireAt, eta: 600),
+            NextEvent(category: .education, title: "Course complete", fireAt: educationFireAt, eta: 90_000),
+        ]
+        let cooldownEnds = CooldownEnds(drugEndsAt: hiddenDrugEndsAt, boosterEndsAt: 0, medicalEndsAt: 0)
+        let stockCheckedAt = now.addingTimeInterval(-120)
+
+        let dates = NextUpSchedule.boardTransitionDates(
+            events: events,
+            cooldownEnds: cooldownEnds,
+            serverClock: serverClock,
+            stockBonusCheckedAt: stockCheckedAt,
+            now: now,
+            calendar: calendar
+        )
+
+        let expectedStockCutoff = now.addingTimeInterval(480)
+        let expectedEnergyExpiry = serverClock.localDate(forServerTimestamp: energyFireAt)
+        let expectedHiddenDrugExpiry = serverClock.localDate(forServerTimestamp: hiddenDrugEndsAt)
+        let expectedThresholdCrossing = serverClock.localDate(forServerTimestamp: educationFireAt - 86_399)
+        let expectedMidnight = calendar.date(from: DateComponents(year: 2026, month: 5, day: 21, hour: 0, minute: 0, second: 0))!
+        let expectedEducationExpiry = serverClock.localDate(forServerTimestamp: educationFireAt)
+
+        XCTAssertEqual(
+            dates,
+            [
+                expectedStockCutoff,
+                expectedEnergyExpiry,
+                expectedHiddenDrugExpiry,
+                expectedThresholdCrossing,
+                expectedMidnight,
+                expectedEducationExpiry,
+            ]
+        )
+    }
+
+    func testBoardTransitionDates_excludesPastStockCutoffChainAndReadyEvents() {
+        let calendar = utcCalendar()
+        let now = calendar.date(from: DateComponents(year: 2026, month: 5, day: 20, hour: 12, minute: 0, second: 0))!
+        let serverClock = ServerClock.synchronized
+        let nowUnix = serverClock.serverUnix(now)
+
+        let events = [
+            NextEvent(category: .refills, title: "Refills available", fireAt: nowUnix, eta: 0),
+            NextEvent(category: .chain, title: "Chain timeout", fireAt: nowUnix + 180, eta: 180),
+        ]
+
+        let dates = NextUpSchedule.boardTransitionDates(
+            events: events,
+            cooldownEnds: nil,
+            serverClock: serverClock,
+            stockBonusCheckedAt: now.addingTimeInterval(-700),
+            now: now,
+            calendar: calendar
+        )
+
+        let expectedMidnight = calendar.date(from: DateComponents(year: 2026, month: 5, day: 21, hour: 0, minute: 0, second: 0))!
+        XCTAssertEqual(dates, [expectedMidnight])
+    }
+
+    func testCoarseRowTransitionDates_alignsToHourlyCoarseDurationChanges() {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let serverClock = ServerClock.synchronized
+        let nowUnix = serverClock.serverUnix(now)
+
+        // 90_050s = 25h 0m 50s -> "1d 1h". Drops to "1d 0h" at +51s (89_999s) and to 23:59:59 at +3_651s (86_399s).
+        let fireAt = nowUnix + 90_050
+        XCTAssertEqual(NextUpSchedule.rowCadence(remainingSeconds: 90_050), .coarse)
+        XCTAssertEqual(NextUpSchedule.rowCadence(remainingSeconds: 86_400), .coarse)
+        XCTAssertEqual(NextUpSchedule.rowCadence(remainingSeconds: 86_399), .perSecond)
+
+        let transitions = NextUpSchedule.coarseRowTransitionDates(
+            fireAt: fireAt,
+            serverClock: serverClock,
+            now: now
+        )
+
+        XCTAssertEqual(transitions, [
+            now.addingTimeInterval(51),
+            now.addingTimeInterval(3_651),
+        ])
+        XCTAssertEqual(TornFormatter.coarseDuration(fireAt - serverClock.serverUnix(now)), "1d 1h")
+        XCTAssertEqual(TornFormatter.coarseDuration(fireAt - serverClock.serverUnix(transitions[0])), "1d 0h")
+        XCTAssertLessThan(fireAt - serverClock.serverUnix(transitions[1]), NextUpSchedule.coarseThresholdSeconds)
+
+        // Under-24-hour events use 1Hz leaf cadence rather than coarse transitions.
+        XCTAssertTrue(
+            NextUpSchedule.coarseRowTransitionDates(fireAt: nowUnix + 3_600, serverClock: serverClock, now: now).isEmpty
+        )
+
+        // Very long multi-week timers stay bounded by `maxEntries`.
+        let thirtyDays = NextUpSchedule.coarseRowTransitionDates(
+            fireAt: nowUnix + 30 * 86_400,
+            serverClock: serverClock,
+            now: now,
+            maxEntries: 25
+        )
+        XCTAssertEqual(thirtyDays.count, 25)
+    }
+
+    func testOuterBoardSchedule_zeroPerSecondTicksInOneMinuteWindowRegression() {
+        let calendar = utcCalendar()
+        let now = calendar.date(from: DateComponents(year: 2026, month: 5, day: 20, hour: 12, minute: 0, second: 0))!
+        let oneMinuteLater = now.addingTimeInterval(60)
+        let serverClock = ServerClock.synchronized
+        let nowUnix = serverClock.serverUnix(now)
+
+        // Scenario 1: Ready actions + multi-day timer only (no boundary inside 60s).
+        let readyAndMultiDayDates = NextUpSchedule.boardScheduleDates(
+            events: [
+                NextEvent(category: .refills, title: "Refills available", fireAt: nowUnix, eta: 0),
+                NextEvent(category: .education, title: "Course complete", fireAt: nowUnix + 2 * 86_400, eta: 2 * 86_400),
+            ],
+            cooldownEnds: CooldownEnds(drugEndsAt: 0, boosterEndsAt: 0, medicalEndsAt: 0),
+            serverClock: serverClock,
+            stockBonusCheckedAt: nil,
+            now: now,
+            calendar: calendar
+        )
+        let readyEntries = Array(ExplicitTimelineSchedule(readyAndMultiDayDates).entries(from: now, mode: .normal))
+        let readyTicksInMinute = readyEntries.filter { $0 > now && $0 < oneMinuteLater }
+        XCTAssertEqual(readyTicksInMinute.count, 0, "Outer board must not rebuild at 1Hz when only ready actions or multi-day timers are shown")
+
+        // Scenario 2: Active under-24h countdown + active chain (no boundary inside 60s).
+        let activeCountdownDates = NextUpSchedule.boardScheduleDates(
+            events: [
+                NextEvent(category: .chain, title: "Chain timeout", fireAt: nowUnix + 180, eta: 180),
+                NextEvent(category: .energy, title: "Energy full", fireAt: nowUnix + 600, eta: 600),
+            ],
+            cooldownEnds: nil,
+            serverClock: serverClock,
+            stockBonusCheckedAt: nil,
+            now: now,
+            calendar: calendar
+        )
+        let activeEntries = Array(ExplicitTimelineSchedule(activeCountdownDates).entries(from: now, mode: .normal))
+        let activeTicksInMinute = activeEntries.filter { $0 > now && $0 < oneMinuteLater }
+        XCTAssertEqual(activeTicksInMinute.count, 0, "Outer board must not tick at 1Hz during active countdowns or faction chains")
     }
 }

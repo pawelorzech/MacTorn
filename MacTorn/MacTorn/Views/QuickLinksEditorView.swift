@@ -1,8 +1,14 @@
 import SwiftUI
 
-/// Editor for the Status tab's "Open in Torn" quick links inside Settings → General.
+/// Editor for the Status tab's "Open in Torn" quick links inside Settings → Quick Links.
 struct QuickLinksEditorView: View {
+    private enum CustomLinkField: Hashable {
+        case name
+        case url
+    }
+
     @Environment(AppState.self) private var appState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var editingLinkID: String?
     @State private var editName = ""
@@ -11,37 +17,58 @@ struct QuickLinksEditorView: View {
     @State private var customName = ""
     @State private var customURL = ""
     @State private var attemptedAdd = false
+    @State private var hasFinishedEditingCustomURL = false
+    @FocusState private var focusedCustomField: CustomLinkField?
+
+    @State private var undo = UndoController<PendingQuickLinkUndo>()
 
     var body: some View {
-        BoardSection(title: "Quick Links", trailing: {
-            Button("Reset to Defaults") {
-                editingLinkID = nil
-                appState.resetQuickLinks()
+        VStack(alignment: .leading, spacing: Board.Space.m) {
+            PendingUndoBanner(controller: undo, message: \.message) {
+                undoPending()
             }
-            .buttonStyle(.boardInline)
-            .accessibilityIdentifier("settings.quickLinks.reset")
-        }) {
-            toolbarRow
 
-            if appState.quickLinks.isEmpty {
-                BoardEmptyState(
-                    title: "No quick links",
-                    detail: "Add a preset or custom link below, or reset to defaults."
-                )
-            } else {
-                ForEach(Array(appState.quickLinks.enumerated()), id: \.element.id) { index, link in
-                    BoardRow {
-                        if editingLinkID == link.id {
-                            inlineEditRow(for: link)
-                        } else {
-                            linkRow(link, index: index)
+            BoardSection(title: "Quick Links", trailing: {
+                Button("Reset to Defaults") {
+                    resetWithUndo()
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityIdentifier("settings.quickLinks.reset")
+            }) {
+                toolbarRow
+
+                if appState.quickLinks.isEmpty {
+                    BoardEmptyState(
+                        title: "No quick links",
+                        detail: "Add a preset or custom link below, or reset to defaults."
+                    )
+                } else {
+                    ForEach(Array(appState.quickLinks.enumerated()), id: \.element.id) { index, link in
+                        BoardRow {
+                            if editingLinkID == link.id {
+                                inlineEditRow(for: link)
+                            } else {
+                                linkRow(link, index: index)
+                            }
                         }
                     }
                 }
-            }
 
-            addCustomLinkForm
-                .padding(.top, Board.Space.m)
+                addCustomLinkForm
+                    .padding(.top, Board.Space.m)
+            }
+        }
+        .onChange(of: focusedCustomField) { oldValue, newValue in
+            if oldValue == .url && newValue != .url {
+                let hasInput = !customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !customURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if hasInput {
+                    hasFinishedEditingCustomURL = true
+                }
+            }
+        }
+        .onDisappear {
+            undo.reset()
         }
     }
 
@@ -52,9 +79,17 @@ struct QuickLinksEditorView: View {
             HStack(spacing: Board.Space.s) {
                 Menu {
                     ForEach(QuickLinks.presets) { preset in
-                        Button(preset.name) {
+                        let isAdded = appState.isQuickLinkPresetAdded(preset)
+                        Button {
                             appState.addQuickLinkPreset(preset)
+                        } label: {
+                            if isAdded {
+                                Label("\(preset.name) (Added)", systemImage: "checkmark")
+                            } else {
+                                Text(preset.name)
+                            }
                         }
+                        .disabled(isAdded)
                     }
                 } label: {
                     HStack(spacing: 4) {
@@ -123,10 +158,7 @@ struct QuickLinksEditorView: View {
                 .disabled(index == appState.quickLinks.count - 1)
 
                 IconButton(systemImage: "trash", label: "Remove \(link.name)", tone: .alert) {
-                    if editingLinkID == link.id {
-                        editingLinkID = nil
-                    }
-                    appState.removeQuickLink(id: link.id)
+                    removeWithUndo(link)
                 }
             }
         }
@@ -191,6 +223,7 @@ struct QuickLinksEditorView: View {
                         .foregroundStyle(Board.inkSecondary)
                     TextField("Bank", text: $customName)
                         .textFieldStyle(.board)
+                        .focused($focusedCustomField, equals: .name)
                         .onSubmit(submitCustomLink)
                         .accessibilityIdentifier("settings.quickLinks.customName")
                 }
@@ -202,6 +235,7 @@ struct QuickLinksEditorView: View {
                         .foregroundStyle(Board.inkSecondary)
                     TextField("bank.php", text: $customURL)
                         .textFieldStyle(.board)
+                        .focused($focusedCustomField, equals: .url)
                         .onSubmit(submitCustomLink)
                         .accessibilityIdentifier("settings.quickLinks.customURL")
                 }
@@ -209,7 +243,6 @@ struct QuickLinksEditorView: View {
 
                 Button("Add", action: submitCustomLink)
                     .buttonStyle(.boardPrimary)
-                    .disabled(!canSubmitCustomLink)
                     .accessibilityIdentifier("settings.quickLinks.addCustom")
             }
 
@@ -235,32 +268,13 @@ struct QuickLinksEditorView: View {
         return nil
     }
 
-    private var canSubmitCustomLink: Bool {
-        let trimmedName = customName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return false }
-        if case .success = QuickLinks.normalizedURL(from: customURL) {
-            return true
-        }
-        return false
-    }
-
     private var customFormErrorMessage: String? {
-        let trimmedName = customName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedURL = customURL.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if !trimmedURL.isEmpty {
-            if case .failure(let error) = QuickLinks.normalizedURL(from: customURL) {
-                return error.localizedDescription
-            }
-        } else if !trimmedName.isEmpty || attemptedAdd {
-            return QuickLinkValidationError.invalidURL.localizedDescription
-        }
-
-        if trimmedName.isEmpty && attemptedAdd {
-            return QuickLinkValidationError.emptyName.localizedDescription
-        }
-
-        return nil
+        QuickLinks.customFormValidationError(
+            name: customName,
+            url: customURL,
+            attemptedSubmit: attemptedAdd,
+            hasFinishedEditingURL: hasFinishedEditingCustomURL
+        )?.localizedDescription
     }
 
     private func beginEditing(_ link: KeyboardShortcut) {
@@ -281,6 +295,54 @@ struct QuickLinksEditorView: View {
             customName = ""
             customURL = ""
             attemptedAdd = false
+            hasFinishedEditingCustomURL = false
+        }
+    }
+
+    private func removeWithUndo(_ link: KeyboardShortcut) {
+        guard let index = appState.quickLinks.firstIndex(where: { $0.id == link.id }) else {
+            return
+        }
+        let removedLink = appState.quickLinks[index]
+        undo.schedule(.linkRemoved(link: removedLink, index: index), reduceMotion: reduceMotion) {
+            if editingLinkID == link.id {
+                editingLinkID = nil
+            }
+            appState.removeQuickLink(id: link.id)
+        }
+    }
+
+    private func resetWithUndo() {
+        let previousLinks = appState.quickLinks
+        undo.schedule(.resetToDefaults(previous: previousLinks), reduceMotion: reduceMotion) {
+            editingLinkID = nil
+            appState.resetQuickLinks()
+        }
+    }
+
+    private func undoPending() {
+        undo.undo(reduceMotion: reduceMotion) { pending in
+            switch pending {
+            case .linkRemoved(let link, let index):
+                appState.restoreQuickLink(link, at: index)
+            case .resetToDefaults(let previous):
+                editingLinkID = nil
+                appState.restoreQuickLinks(previous)
+            }
+        }
+    }
+}
+
+private enum PendingQuickLinkUndo {
+    case linkRemoved(link: KeyboardShortcut, index: Int)
+    case resetToDefaults(previous: [KeyboardShortcut])
+
+    var message: String {
+        switch self {
+        case .linkRemoved(let link, _):
+            return "\(link.name) removed"
+        case .resetToDefaults:
+            return "Quick links reset to defaults"
         }
     }
 }

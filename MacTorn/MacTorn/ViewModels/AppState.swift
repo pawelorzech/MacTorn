@@ -183,9 +183,10 @@ class AppState {
     var itemCatalogPrices: [Int: Int] { itemCatalogLookups.prices }
     /// Cached item catalog types (`itemID -> non-empty type string`).
     var itemCatalogTypes: [Int: String] { itemCatalogLookups.types }
-    /// Pre-sorted lowercased mirror of `itemCatalog`, used by `searchItems`. Built lazily on
-    /// the first query after `itemCatalog` changes, not on every keystroke or at launch.
-    @ObservationIgnored var itemSearchIndex: [(id: Int, name: String, lowered: String, isASCII: Bool)] = []
+    /// Pre-sorted lowercased mirror of `itemCatalog`, used by `searchItems`. Prebuilt off
+    /// `@MainActor` during background cache hydration and catalog fetches, or rebuilt lazily
+    /// on the first query after a direct `itemCatalog` assignment.
+    @ObservationIgnored var itemSearchIndex: [ItemSearchIndexEntry] = []
     /// Tracks whether `itemSearchIndex` needs to be rebuilt on the next `searchItems` call.
     @ObservationIgnored var itemSearchIndexDirty = false
 
@@ -464,8 +465,13 @@ class AppState {
         }
     }
 
+    func isQuickLinkPresetAdded(_ preset: QuickLinkPreset) -> Bool {
+        QuickLinks.containsPreset(preset, in: quickLinks)
+    }
+
     @discardableResult
-    func addQuickLinkPreset(_ preset: QuickLinkPreset) -> KeyboardShortcut {
+    func addQuickLinkPreset(_ preset: QuickLinkPreset) -> KeyboardShortcut? {
+        guard !isQuickLinkPresetAdded(preset) else { return nil }
         let shortcut = KeyboardShortcut(
             id: UUID().uuidString,
             name: preset.name,
@@ -514,9 +520,21 @@ class AppState {
         QuickLinks.save(quickLinks, to: defaults)
     }
 
+    func restoreQuickLink(_ shortcut: KeyboardShortcut, at index: Int) {
+        guard !quickLinks.contains(where: { $0.id == shortcut.id }) else { return }
+        let targetIndex = min(max(index, 0), quickLinks.count)
+        quickLinks.insert(shortcut, at: targetIndex)
+        QuickLinks.save(quickLinks, to: defaults)
+    }
+
     func resetQuickLinks() {
         QuickLinks.reset(in: defaults)
         quickLinks = KeyboardShortcut.defaults
+    }
+
+    func restoreQuickLinks(_ shortcuts: [KeyboardShortcut]) {
+        quickLinks = shortcuts
+        QuickLinks.save(quickLinks, to: defaults)
     }
 
 }
