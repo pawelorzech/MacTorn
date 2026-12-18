@@ -49,7 +49,7 @@ struct StatusView: View {
 
             BoardSection(title: "Open in Torn", trailing: {
                 Button("Edit") {
-                    navigation?.showSettings(.general)
+                    navigation?.showSettings(.quickLinks)
                 }
                 .buttonStyle(.boardInline)
                 .accessibilityLabel("Edit quick links")

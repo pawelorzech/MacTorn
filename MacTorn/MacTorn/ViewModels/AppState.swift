@@ -465,8 +465,13 @@ class AppState {
         }
     }
 
+    func isQuickLinkPresetAdded(_ preset: QuickLinkPreset) -> Bool {
+        QuickLinks.containsPreset(preset, in: quickLinks)
+    }
+
     @discardableResult
-    func addQuickLinkPreset(_ preset: QuickLinkPreset) -> KeyboardShortcut {
+    func addQuickLinkPreset(_ preset: QuickLinkPreset) -> KeyboardShortcut? {
+        guard !isQuickLinkPresetAdded(preset) else { return nil }
         let shortcut = KeyboardShortcut(
             id: UUID().uuidString,
             name: preset.name,
@@ -515,9 +520,21 @@ class AppState {
         QuickLinks.save(quickLinks, to: defaults)
     }
 
+    func restoreQuickLink(_ shortcut: KeyboardShortcut, at index: Int) {
+        guard !quickLinks.contains(where: { $0.id == shortcut.id }) else { return }
+        let targetIndex = min(max(index, 0), quickLinks.count)
+        quickLinks.insert(shortcut, at: targetIndex)
+        QuickLinks.save(quickLinks, to: defaults)
+    }
+
     func resetQuickLinks() {
         QuickLinks.reset(in: defaults)
         quickLinks = KeyboardShortcut.defaults
+    }
+
+    func restoreQuickLinks(_ shortcuts: [KeyboardShortcut]) {
+        quickLinks = shortcuts
+        QuickLinks.save(quickLinks, to: defaults)
     }
 
 }

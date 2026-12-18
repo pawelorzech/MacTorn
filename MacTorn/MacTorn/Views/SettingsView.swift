@@ -8,6 +8,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case modules
     case privacy
     case general
+    case quickLinks
     case diagnostics
 
     var id: String { rawValue }
@@ -20,6 +21,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .modules: return "Modules"
         case .privacy: return "Privacy"
         case .general: return "General"
+        case .quickLinks: return "Quick Links"
         case .diagnostics: return "Diagnostics & About"
         }
     }
@@ -32,6 +34,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .modules: return "square.grid.2x2"
         case .privacy: return "lock.shield"
         case .general: return "gearshape"
+        case .quickLinks: return "link"
         case .diagnostics: return "stethoscope"
         }
     }
@@ -48,6 +51,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .modules: return "Modules"
         case .privacy: return "Privacy"
         case .general: return "General"
+        case .quickLinks: return "Links"
         case .diagnostics: return "About"
         }
     }
@@ -99,7 +103,7 @@ struct SettingsView: View {
     private var settingsContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             settingsHeader
-            // First run: explain what the key is for instead of seven chips and a bare field.
+            // First run: explain what the key is for instead of eight chips and a bare field.
             if isFirstRun {
                 welcomeIntro
             } else {
@@ -107,12 +111,10 @@ struct SettingsView: View {
             }
 
             BoardPage {
-                BoardSection(visibleSection.title) {
-                    selectedSectionContent
-                }
-                .accessibilityElement(children: .contain)
-                .id(visibleSection.anchorID)
-                .uiTestID("uitest.settingsContent.\(visibleSection.rawValue)")
+                sectionBody
+                    .accessibilityElement(children: .contain)
+                    .id(visibleSection.anchorID)
+                    .uiTestID("uitest.settingsContent.\(visibleSection.rawValue)")
             }
             .id(visibleSection)
             .scrollIndicators(.automatic)
@@ -243,6 +245,18 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
+    private var sectionBody: some View {
+        switch visibleSection {
+        case .quickLinks:
+            QuickLinksEditorView()
+        default:
+            BoardSection(visibleSection.title) {
+                selectedSectionContent
+            }
+        }
+    }
+
+    @ViewBuilder
     private var selectedSectionContent: some View {
         switch visibleSection {
         case .account:
@@ -257,6 +271,8 @@ struct SettingsView: View {
             privacySection
         case .general:
             generalSection
+        case .quickLinks:
+            QuickLinksEditorView()
         case .diagnostics:
             diagnosticsSection
         }
@@ -777,9 +793,6 @@ struct SettingsView: View {
                   + "Turn this on to use solid backgrounds even when that system setting is off.")
             .accessibilityHint("Forces solid backgrounds regardless of the system "
                                + "Reduce transparency setting")
-
-            QuickLinksEditorView()
-                .padding(.top, Board.Space.l)
         }
     }
 
