@@ -187,6 +187,47 @@ private struct AnyCodingKey: CodingKey {
     init(_ raw: String) { self.stringValue = raw; self.intValue = Int(raw) }
 }
 
+private enum AttackKeys: String, CodingKey {
+    case code, result, respect
+    case timestampStarted = "timestamp_started"
+    case timestampEnded = "timestamp_ended"
+    case attackerId = "attacker_id"
+    case attackerName = "attacker_name"
+    case defenderId = "defender_id"
+    case defenderName = "defender_name"
+}
+
+private func decodeAttacks<K: CodingKey>(
+    from container: KeyedDecodingContainer<K>,
+    forKey key: K
+) -> [AttackResult]? {
+    guard let map = try? container.nestedContainer(keyedBy: AnyCodingKey.self, forKey: key) else {
+        return nil
+    }
+    var results: [AttackResult] = []
+    results.reserveCapacity(map.allKeys.count)
+    for attackKey in map.allKeys {
+        guard let attack = try? map.nestedContainer(keyedBy: AttackKeys.self, forKey: attackKey) else {
+            return nil
+        }
+        guard let code = try? attack.decode(String.self, forKey: .code) else { continue }
+        results.append(
+            AttackResult(
+                code: code,
+                timestampStarted: try? attack.decode(Int.self, forKey: .timestampStarted),
+                timestampEnded: try? attack.decode(Int.self, forKey: .timestampEnded),
+                attackerId: try? attack.decode(Int.self, forKey: .attackerId),
+                attackerName: try? attack.decode(String.self, forKey: .attackerName),
+                defenderId: try? attack.decode(Int.self, forKey: .defenderId),
+                defenderName: try? attack.decode(String.self, forKey: .defenderName),
+                result: try? attack.decode(String.self, forKey: .result),
+                respect: try? attack.decode(Double.self, forKey: .respect)
+            )
+        )
+    }
+    return results.sorted { ($0.timestampEnded ?? 0) > ($1.timestampEnded ?? 0) }
+}
+
 /// Single-pass decoder for the v1 fast-user payload. Checks the Torn error envelope and
 /// semantic contract before decoding `TornResponse`, `MoneyData`, `BattleStats`, attacks,
 /// properties and stocks from the same JSON parse tree — eliminating the double parse and
@@ -201,7 +242,6 @@ private struct RawUserSnapshotEnvelope: Decodable {
     let outcome: Outcome
 
     private enum Keys: String, CodingKey {
-        case error, code
         case name, playerId = "player_id"
         case energy, nerve, life, happy
         case cooldowns, travel, properties, stocks, attacks
@@ -210,37 +250,20 @@ private struct RawUserSnapshotEnvelope: Decodable {
         case strength, defense, speed, dexterity
     }
 
-    private enum ErrorKeys: String, CodingKey { case code, error }
     private enum MoneyNestedKeys: String, CodingKey { case vault }
-    private enum AttackKeys: String, CodingKey {
-        case code, result, respect
-        case timestampStarted = "timestamp_started"
-        case timestampEnded = "timestamp_ended"
-        case attackerId = "attacker_id"
-        case attackerName = "attacker_name"
-        case defenderId = "defender_id"
-        case defenderName = "defender_name"
-    }
     private enum PropertyKeys: String, CodingKey {
         case propertyId = "property_id", property, status, cost, marketprice, happy, rented
     }
     private enum RentedKeys: String, CodingKey { case daysLeft = "days_left" }
 
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: Keys.self)
-
         // 1. Torn API error envelope (v1 nested or v2 top-level).
-        if let nested = try? container.nestedContainer(keyedBy: ErrorKeys.self, forKey: .error) {
-            let code = (try? nested.decode(Int.self, forKey: .code)) ?? 0
-            let message = (try? nested.decode(String.self, forKey: .error)) ?? ""
-            outcome = .apiError(TornAPIError.classify(code: code, message: message))
+        if let error = try tornAPIError(in: decoder) {
+            outcome = .apiError(error)
             return
         }
-        if let code = try? container.decode(Int.self, forKey: .code),
-           let message = try? container.decode(String.self, forKey: .error) {
-            outcome = .apiError(TornAPIError.classify(code: code, message: message))
-            return
-        }
+
+        let container = try decoder.container(keyedBy: Keys.self)
 
         // 2. Semantic contract evidence check on the already-parsed JSON tree.
         if let req = decoder.userInfo[snapshotContractSelectionsKey] as? SnapshotContractRequest {
@@ -258,7 +281,7 @@ private struct RawUserSnapshotEnvelope: Decodable {
         // 4. Decode companion sections from the same container with identical lenient rules.
         let money = Self.decodeMoney(from: container)
         let battleStats = Self.decodeBattleStats(from: container)
-        let attacks = Self.decodeAttacks(from: container)
+        let attacks = decodeAttacks(from: container, forKey: .attacks)
         let properties = Self.decodeProperties(from: container)
         let stocks = Self.decodeStocks(from: container)
 
@@ -340,34 +363,6 @@ private struct RawUserSnapshotEnvelope: Decodable {
         )
     }
 
-    private static func decodeAttacks(from c: KeyedDecodingContainer<Keys>) -> [AttackResult]? {
-        guard let map = try? c.nestedContainer(keyedBy: AnyCodingKey.self, forKey: .attacks) else {
-            return nil
-        }
-        var results: [AttackResult] = []
-        results.reserveCapacity(map.allKeys.count)
-        for key in map.allKeys {
-            guard let attack = try? map.nestedContainer(keyedBy: AttackKeys.self, forKey: key) else {
-                return nil
-            }
-            guard let code = try? attack.decode(String.self, forKey: .code) else { continue }
-            results.append(
-                AttackResult(
-                    code: code,
-                    timestampStarted: try? attack.decode(Int.self, forKey: .timestampStarted),
-                    timestampEnded: try? attack.decode(Int.self, forKey: .timestampEnded),
-                    attackerId: try? attack.decode(Int.self, forKey: .attackerId),
-                    attackerName: try? attack.decode(String.self, forKey: .attackerName),
-                    defenderId: try? attack.decode(Int.self, forKey: .defenderId),
-                    defenderName: try? attack.decode(String.self, forKey: .defenderName),
-                    result: try? attack.decode(String.self, forKey: .result),
-                    respect: try? attack.decode(Double.self, forKey: .respect)
-                )
-            )
-        }
-        return results.sorted { ($0.timestampEnded ?? 0) > ($1.timestampEnded ?? 0) }
-    }
-
     private static func decodeProperties(from c: KeyedDecodingContainer<Keys>) -> [PropertyInfo]? {
         guard let map = try? c.nestedContainer(keyedBy: AnyCodingKey.self, forKey: .properties) else {
             return nil
@@ -418,16 +413,6 @@ extension UserActivityPayload: Decodable {
         case events, attacks
     }
 
-    private enum AttackKeys: String, CodingKey {
-        case code, result, respect
-        case timestampStarted = "timestamp_started"
-        case timestampEnded = "timestamp_ended"
-        case attackerId = "attacker_id"
-        case attackerName = "attacker_name"
-        case defenderId = "defender_id"
-        case defenderName = "defender_name"
-    }
-
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
 
@@ -442,35 +427,7 @@ extension UserActivityPayload: Decodable {
             events = nil
         }
 
-        recentAttacks = Self.decodeAttacks(from: container)
-    }
-
-    private static func decodeAttacks(from container: KeyedDecodingContainer<CodingKeys>) -> [AttackResult]? {
-        guard let map = try? container.nestedContainer(keyedBy: AnyCodingKey.self, forKey: .attacks) else {
-            return nil
-        }
-        var results: [AttackResult] = []
-        results.reserveCapacity(map.allKeys.count)
-        for key in map.allKeys {
-            guard let attack = try? map.nestedContainer(keyedBy: AttackKeys.self, forKey: key) else {
-                return nil
-            }
-            guard let code = try? attack.decode(String.self, forKey: .code) else { continue }
-            results.append(
-                AttackResult(
-                    code: code,
-                    timestampStarted: try? attack.decode(Int.self, forKey: .timestampStarted),
-                    timestampEnded: try? attack.decode(Int.self, forKey: .timestampEnded),
-                    attackerId: try? attack.decode(Int.self, forKey: .attackerId),
-                    attackerName: try? attack.decode(String.self, forKey: .attackerName),
-                    defenderId: try? attack.decode(Int.self, forKey: .defenderId),
-                    defenderName: try? attack.decode(String.self, forKey: .defenderName),
-                    result: try? attack.decode(String.self, forKey: .result),
-                    respect: try? attack.decode(Double.self, forKey: .respect)
-                )
-            )
-        }
-        return results.sorted { ($0.timestampEnded ?? 0) > ($1.timestampEnded ?? 0) }
+        recentAttacks = decodeAttacks(from: container, forKey: .attacks)
     }
 }
 
