@@ -238,9 +238,9 @@ struct AlertPreferences: Codable, Equatable {
     }
 
     /// The chain-specific sound override, or `nil` to inherit the global alert sound.
+    /// `.default` explicitly selects the macOS system notification chime.
     var effectiveChainSound: NotificationSound? {
-        guard let chainSound, chainSound != .default else { return nil }
-        return chainSound
+        chainSound
     }
 }
 
