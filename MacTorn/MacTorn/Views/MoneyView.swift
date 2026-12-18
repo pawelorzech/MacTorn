@@ -128,42 +128,36 @@ struct MoneyView: View {
 
     private func cityBankRow(_ money: MoneyData) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let now = context.date
             let formatted = TornFormatter.formatMoney(money.cityBankAmount)
-            let detail: String?
-            let detailTone: Board.Tone?
-
-            if money.cityBankTimeLeft == 0 {
-                detail = "Ready to collect"
-                detailTone = .ready
-            } else if let maturesAt = appState.cityBankMaturesAt() {
-                let remaining = max(0, maturesAt - appState.player.serverClock.serverUnix(now))
-                if remaining > 0 {
-                    let duration = remaining < 86_400
-                        ? TornFormatter.clock(remaining)
-                        : TornFormatter.coarseDuration(remaining)
-                    let when = NextUpSection.when(now.addingTimeInterval(TimeInterval(remaining)), from: now)
-                    detail = "Matures in \(duration) · \(when)"
-                    detailTone = .counting
-                } else {
-                    detail = "Ready to collect"
-                    detailTone = .ready
-                }
-            } else {
-                detail = nil
-                detailTone = nil
-            }
-
+            let status = cityBankStatus(money, at: context.date)
             MoneyLine(
                 label: "City Bank",
                 value: formatted,
-                spoken: detail.map { "City Bank: \(formatted), \($0)" } ?? "City Bank: \(formatted)",
-                detail: detail,
-                detailTone: detailTone
+                spoken: status.detail.map { "City Bank: \(formatted), \($0)" } ?? "City Bank: \(formatted)",
+                detail: status.detail,
+                detailTone: status.tone
             )
             .transaction { $0.animation = nil }
             .uiTestID("uitest.money.cityBank")
         }
+    }
+
+    private func cityBankStatus(_ money: MoneyData, at now: Date) -> (detail: String?, tone: Board.Tone?) {
+        if money.cityBankTimeLeft == 0 {
+            return ("Ready to collect", .ready)
+        }
+        guard let maturesAt = appState.cityBankMaturesAt() else {
+            return (nil, nil)
+        }
+        let remaining = max(0, maturesAt - appState.player.serverClock.serverUnix(now))
+        guard remaining > 0 else {
+            return ("Ready to collect", .ready)
+        }
+        let duration = remaining < 86_400
+            ? TornFormatter.clock(remaining)
+            : TornFormatter.coarseDuration(remaining)
+        let when = NextUpSection.when(now.addingTimeInterval(TimeInterval(remaining)), from: now)
+        return ("Matures in \(duration) · \(when)", .counting)
     }
 }
 

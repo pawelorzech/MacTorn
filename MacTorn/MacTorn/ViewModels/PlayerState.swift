@@ -9,7 +9,7 @@ import Observation
 final class PlayerState {
     var data: TornResponse? { didSet { nextActionInputsVersion &+= 1 } }
     var lastUpdated: Date?
-    var moneyData: MoneyData?
+    var moneyData: MoneyData? { didSet { nextActionInputsVersion &+= 1 } }
     var battleStats: BattleStats?
     var recentAttacks: [AttackResult]?
     var activityEvents: [TornEvent] = []

@@ -178,7 +178,9 @@ final class NextActionTests: XCTestCase {
         // Simulate a +90s server clock skew: Torn is 90s ahead of the Mac.
         appState.player.serverClock = ServerClock(anchor: 1_700_000_090, localNow: fetchTime)
         appState.player.lastFetchTime = fetchTime
+        let versionBeforeMoneyUpdate = appState.player.nextActionInputsVersion
         appState.player.moneyData = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 600)
+        XCTAssertEqual(appState.player.nextActionInputsVersion, versionBeforeMoneyUpdate &+ 1)
 
         let snapAtT0 = appState.makeNextActionSnapshot(now: fetchTime)
         XCTAssertEqual(snapAtT0.cityBankMaturesAt, 1_700_000_690)
