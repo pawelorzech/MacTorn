@@ -277,7 +277,7 @@ final class ItemCatalogTests: XCTestCase {
         XCTAssertEqual(directState.itemSearchIndex.count, 3)
         XCTAssertFalse(directState.itemSearchIndexDirty)
 
-        // 2. Background cache hydration populates itemCatalog without eagerly building either index.
+        // 2. Background cache hydration prebuilds itemSearchIndex off-MainActor while keeping cachedShopCatalog lazy.
         let defaults = UserDefaults.createMockDefaults()
         let expanded: [Int: CachedCatalogItem] = [
             10: CachedCatalogItem(name: "Rose", marketPrice: 100, shops: [
@@ -293,17 +293,19 @@ final class ItemCatalogTests: XCTestCase {
                                      defaults: defaults)
         await hydratedState.itemCatalogHydrationTask?.value
         XCTAssertEqual(hydratedState.itemCatalog, [10: "Rose", 11: "Apple"])
-        XCTAssertTrue(hydratedState.itemSearchIndex.isEmpty)
+        XCTAssertEqual(hydratedState.itemSearchIndex.map(\.id), [11, 10])
+        XCTAssertFalse(hydratedState.itemSearchIndexDirty)
         XCTAssertNil(hydratedState.cachedShopCatalog)
 
         XCTAssertEqual(hydratedState.searchItems("ro").map(\.id), [10])
         XCTAssertEqual(hydratedState.itemSearchIndex.count, 2)
+        XCTAssertFalse(hydratedState.itemSearchIndexDirty)
         XCTAssertNil(hydratedState.cachedShopCatalog, "search must not eagerly build shop catalog")
 
         XCTAssertEqual(hydratedState.cachedShopItems().map(\.id), [10])
         XCTAssertEqual(hydratedState.cachedShopCatalog?.map(\.id), [10])
 
-        // 3. Legacy [Int: String] cache also hydrates off-MainActor with lazy search index.
+        // 3. Legacy [Int: String] cache also hydrates off-MainActor with a prebuilt search index.
         let legacyDefaults = UserDefaults.createMockDefaults()
         legacyDefaults.set(try JSONEncoder().encode([206: "Xanax"]), forKey: "itemCatalogCache")
         let legacyState = AppState(session: MockNetworkSession(),
@@ -312,11 +314,12 @@ final class ItemCatalogTests: XCTestCase {
         await legacyState.itemCatalogHydrationTask?.value
         XCTAssertEqual(legacyState.itemCatalog, [206: "Xanax"])
         XCTAssertFalse(legacyState.itemCatalogCacheExpanded)
-        XCTAssertTrue(legacyState.itemSearchIndex.isEmpty)
+        XCTAssertEqual(legacyState.itemSearchIndex.map(\.id), [206])
+        XCTAssertFalse(legacyState.itemSearchIndexDirty)
         XCTAssertNil(legacyState.cachedShopCatalog)
         XCTAssertEqual(legacyState.searchItems("xan").map(\.id), [206])
 
-        // 4. Network fetch leaves both indexes lazy until queried.
+        // 4. Network fetch prebuilds itemSearchIndex off-MainActor while keeping cachedShopCatalog lazy.
         let fetchSession = MockNetworkSession(mockData: json([
             "items": [[
                 "id": 30, "name": "Tulip",
@@ -329,9 +332,36 @@ final class ItemCatalogTests: XCTestCase {
         fetchedState.apiKey = "test-key"
         await fetchedState.fetchItemCatalog()
         XCTAssertEqual(fetchedState.itemCatalog, [30: "Tulip"])
-        XCTAssertTrue(fetchedState.itemSearchIndex.isEmpty)
+        XCTAssertEqual(fetchedState.itemSearchIndex.map(\.id), [30])
+        XCTAssertFalse(fetchedState.itemSearchIndexDirty)
         XCTAssertNil(fetchedState.cachedShopCatalog)
         XCTAssertEqual(fetchedState.cachedShopItems().map(\.id), [30])
+    }
+
+    /// Benchmarks first-keystroke `searchItems(_:limit:)` after hydrating 5,000 cached items off
+    /// `@MainActor`, verifying `itemSearchIndex` is prebuilt (`itemSearchIndexDirty == false`).
+    func testFirstKeystrokeSearchAfterHydratingFiveThousandItemsUsesPrebuiltIndex() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let encoded = try JSONEncoder().encode(makeCachedCatalog(count: 5_000))
+        defaults.set(encoded, forKey: "itemCatalogCache")
+        defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
+
+        let state = AppState(session: MockNetworkSession(),
+                             connectivity: ControllableConnectivity(),
+                             defaults: defaults)
+        await state.itemCatalogHydrationTask?.value
+
+        XCTAssertEqual(state.itemCatalog.count, 5_000)
+        XCTAssertEqual(state.itemSearchIndex.count, 5_000)
+        XCTAssertFalse(state.itemSearchIndexDirty,
+                       "Hydration must prebuild itemSearchIndex off MainActor so first-keystroke search does not sort")
+
+        measure {
+            XCTAssertFalse(state.itemSearchIndexDirty)
+            let results = state.searchItems("Item 499", limit: 6)
+            XCTAssertEqual(results.count, 6)
+            XCTAssertEqual(results.first?.name, "Item 499")
+        }
     }
 
     func testFresherNetworkFetchIsNotOverwrittenByInFlightCacheHydration() async throws {
@@ -371,6 +401,8 @@ final class ItemCatalogTests: XCTestCase {
         await hydrationTask?.value
 
         XCTAssertEqual(state.itemCatalog, [20: "Fresh Dahlia"])
+        XCTAssertEqual(state.itemSearchIndex.map(\.id), [20])
+        XCTAssertFalse(state.itemSearchIndexDirty)
         XCTAssertEqual(state.cachedShopItems().map(\.id), [20])
         XCTAssertFalse(state.isHydratingItemCatalogCache)
     }
@@ -416,7 +448,8 @@ final class ItemCatalogTests: XCTestCase {
         }
         XCTAssertEqual(shops.map(\.id), [42])
         XCTAssertEqual(state.itemCatalog, [42: "Orchid"])
-        XCTAssertTrue(state.itemSearchIndex.isEmpty)
+        XCTAssertEqual(state.itemSearchIndex.map(\.id), [42])
+        XCTAssertFalse(state.itemSearchIndexDirty)
         XCTAssertTrue(session.requestedURLs.isEmpty)
 
         // Subsequent poll ticks also skip network fetch while cache remains fresh.

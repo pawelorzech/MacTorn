@@ -506,8 +506,16 @@ extension AppState {
         }
         if case .replace(let value) = payload.refills { player.refills = value }
         if case .replace(let value) = payload.education {
+            let previousCourse = player.education?.current
             player.education = value
             scheduleChanged = true
+            if shouldNotifyEducationComplete(previous: previousCourse, current: value.current) {
+                sendAlert(
+                    title: "Education complete",
+                    body: "Your course finished. Enroll in the next one.",
+                    type: .educationComplete
+                )
+            }
         }
         if scheduleChanged && menuBarNextEventEnabled {
             manageLiveTimer()
@@ -531,6 +539,21 @@ extension AppState {
     func shouldNotifyOCReady(_ oc: OrganizedCrime2?) -> Bool {
         guard let oc, oc.isReady(at: serverNow) else { return false }
         return notificationCoordinator.shouldFireOnce(AlertKey.ocReady, epoch: "\(oc.id)")
+    }
+
+    func shouldNotifyEducationComplete(previous: CurrentEducation?, current: CurrentEducation?) -> Bool {
+        let nowUnix = Int(serverNow.timeIntervalSince1970)
+        let finishedCourse: (id: Int?, until: Int)?
+        if let current, let until = current.until, until > 0 {
+            finishedCourse = until <= nowUnix ? (current.id, until) : nil
+        } else if let previous, let until = previous.until, until > 0 {
+            finishedCourse = (previous.id, until)
+        } else {
+            finishedCourse = nil
+        }
+        guard let finishedCourse else { return false }
+        let epoch = "\(finishedCourse.id ?? 0):\(finishedCourse.until)"
+        return notificationCoordinator.shouldFireOnce(AlertKey.educationComplete, epoch: epoch)
     }
 
     /// `shouldFireOnce` tests and records, keyed by the bounty id, so each bounty

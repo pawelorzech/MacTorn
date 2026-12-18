@@ -24,6 +24,7 @@ enum NotificationType: String {
     case factionNewThread
     case ocOpportunity, stockBonus, tradeChanged
     case virusReady
+    case educationComplete
 
     var url: URL {
         switch self {
@@ -55,6 +56,8 @@ enum NotificationType: String {
             return TornLink.forums
         case .virusReady:
             return TornLink.crimes
+        case .educationComplete:
+            return TornLink.education
         }
     }
 }
@@ -99,12 +102,12 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         }
     }
 
-    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound) {
+    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound, identifier: String?) {
         let content = Self.immediateContent(title: title, body: body, type: type, sound: sound)
         if let url {
             content.userInfo["customURL"] = url.absoluteString
         }
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: identifier ?? UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             if let error {
                 logger.error("Notification error: \(error.localizedDescription)")

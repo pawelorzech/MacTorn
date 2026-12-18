@@ -269,6 +269,7 @@ final class MacTornUITests: XCTestCase {
             ("modules", "Modules"),
             ("privacy", "Privacy"),
             ("general", "General"),
+            ("quickLinks", "Quick Links"),
             ("diagnostics", "Diagnostics & About"),
         ]
         for section in settingsSections {

@@ -8,6 +8,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case modules
     case privacy
     case general
+    case quickLinks
     case diagnostics
 
     var id: String { rawValue }
@@ -20,6 +21,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .modules: return "Modules"
         case .privacy: return "Privacy"
         case .general: return "General"
+        case .quickLinks: return "Quick Links"
         case .diagnostics: return "Diagnostics & About"
         }
     }
@@ -32,6 +34,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .modules: return "square.grid.2x2"
         case .privacy: return "lock.shield"
         case .general: return "gearshape"
+        case .quickLinks: return "link"
         case .diagnostics: return "stethoscope"
         }
     }
@@ -48,6 +51,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .modules: return "Modules"
         case .privacy: return "Privacy"
         case .general: return "General"
+        case .quickLinks: return "Links"
         case .diagnostics: return "About"
         }
     }
@@ -99,7 +103,7 @@ struct SettingsView: View {
     private var settingsContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             settingsHeader
-            // First run: explain what the key is for instead of seven chips and a bare field.
+            // First run: explain what the key is for instead of eight chips and a bare field.
             if isFirstRun {
                 welcomeIntro
             } else {
@@ -107,12 +111,10 @@ struct SettingsView: View {
             }
 
             BoardPage {
-                BoardSection(visibleSection.title) {
-                    selectedSectionContent
-                }
-                .accessibilityElement(children: .contain)
-                .id(visibleSection.anchorID)
-                .uiTestID("uitest.settingsContent.\(visibleSection.rawValue)")
+                sectionBody
+                    .accessibilityElement(children: .contain)
+                    .id(visibleSection.anchorID)
+                    .uiTestID("uitest.settingsContent.\(visibleSection.rawValue)")
             }
             .id(visibleSection)
             .scrollIndicators(.automatic)
@@ -243,6 +245,18 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
+    private var sectionBody: some View {
+        switch visibleSection {
+        case .quickLinks:
+            QuickLinksEditorView()
+        default:
+            BoardSection(visibleSection.title) {
+                selectedSectionContent
+            }
+        }
+    }
+
+    @ViewBuilder
     private var selectedSectionContent: some View {
         switch visibleSection {
         case .account:
@@ -257,6 +271,8 @@ struct SettingsView: View {
             privacySection
         case .general:
             generalSection
+        case .quickLinks:
+            QuickLinksEditorView()
         case .diagnostics:
             diagnosticsSection
         }
@@ -448,6 +464,7 @@ struct SettingsView: View {
                 )
                 SwitchRow(title: "OC ready", isOn: alertPreferenceBinding(\.ocReadyEnabled))
                 SwitchRow(title: "Virus ready", isOn: alertPreferenceBinding(\.virusReadyEnabled))
+                SwitchRow(title: "Education complete", isOn: alertPreferenceBinding(\.educationCompleteEnabled))
                 SwitchRow(title: "Bounty on you", isOn: alertPreferenceBinding(\.bountyOnMeEnabled))
 
                 alertGroupHeading("Chain watcher")
@@ -566,6 +583,16 @@ struct SettingsView: View {
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel("Chain warning thresholds")
 
+                        // Without at least one enabled threshold, `hasActiveChainWatch` stays
+                        // false while the switch reads as armed. Say so.
+                        if appState.alertPreferences.chainExpiringEnabled
+                            && appState.alertPreferences.enabledChainThresholds.isEmpty {
+                            BoardNotice(
+                                tone: .counting,
+                                message: "Select at least one threshold, chain alerts are inactive."
+                            )
+                        }
+
                         Text("Stepped alerts fire once per drop and re-arm after a hit.")
                             .font(.boardDetail)
                             .foregroundStyle(Board.inkSecondary)
@@ -579,8 +606,9 @@ struct SettingsView: View {
                         .foregroundStyle(Board.ink)
                     Spacer(minLength: Board.Space.s)
                     Picker("Chain alert sound", selection: chainSoundBinding) {
+                        Text("Use Global Sound").tag(Optional<NotificationSound>.none)
                         ForEach(NotificationSound.allCases, id: \.self) { sound in
-                            Text(sound.displayName).tag(sound)
+                            Text(sound.displayName).tag(Optional(sound))
                         }
                     }
                     .pickerStyle(.menu)
@@ -767,9 +795,6 @@ struct SettingsView: View {
                   + "Turn this on to use solid backgrounds even when that system setting is off.")
             .accessibilityHint("Forces solid backgrounds regardless of the system "
                                + "Reduce transparency setting")
-
-            QuickLinksEditorView()
-                .padding(.top, Board.Space.l)
         }
     }
 
@@ -895,11 +920,11 @@ struct SettingsView: View {
         )
     }
 
-    private var chainSoundBinding: Binding<NotificationSound> {
+    private var chainSoundBinding: Binding<NotificationSound?> {
         Binding(
-            get: { appState.alertPreferences.chainSound ?? .default },
+            get: { appState.alertPreferences.chainSound },
             set: { newValue in
-                appState.alertPreferences.chainSound = newValue == .default ? nil : newValue
+                appState.alertPreferences.chainSound = newValue
             }
         )
     }

@@ -105,13 +105,15 @@ final class RecordingNotifier: Notifying {
         let type: NotificationType
         let url: URL?
         let sound: NotificationSound
+        let identifier: String?
 
-        init(title: String, body: String, type: NotificationType, url: URL? = nil, sound: NotificationSound = .default) {
+        init(title: String, body: String, type: NotificationType, url: URL? = nil, sound: NotificationSound = .default, identifier: String? = nil) {
             self.title = title
             self.body = body
             self.type = type
             self.url = url
             self.sound = sound
+            self.identifier = identifier
         }
     }
 
@@ -127,8 +129,8 @@ final class RecordingNotifier: Notifying {
 
     func requestPermission() async { permissionRequestCount += 1 }
     func authorizationStatusDescription() async -> String { authorizationStatus }
-    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound) {
-        sent.append(Sent(title: title, body: body, type: type, url: url, sound: sound))
+    func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound, identifier: String?) {
+        sent.append(Sent(title: title, body: body, type: type, url: url, sound: sound, identifier: identifier))
     }
     func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, sound: NotificationSound) {
         scheduled.append(identifier)

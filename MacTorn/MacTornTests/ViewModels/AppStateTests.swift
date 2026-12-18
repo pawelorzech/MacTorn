@@ -2492,4 +2492,281 @@ final class SteppedChainAlertTests: XCTestCase {
         XCTAssertEqual(notifier.sent.count, 2)
         app.liveTimer.stop()
     }
+
+    func testSimultaneousThresholdCrossingsCoalesceIntoSingleAlertAndLatchAllCrossedThresholds() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        configureThresholds(on: app, enabledSeconds: [180, 120, 90, 60, 30])
+
+        // Chain appears at 70s remaining (e.g. launch or wake from sleep), crossing 180s, 120s, and 90s at once.
+        setChain(on: app, timeout: baseUnix + 70)
+        app.checkChainNotification(fromPoll: true)
+
+        XCTAssertEqual(notifier.sent.count, 1, "simultaneous threshold crossings must coalesce into one alert")
+        XCTAssertEqual(notifier.sent[0].type, .chainExpiring)
+        XCTAssertEqual(notifier.sent[0].identifier, "chainExpiring")
+        XCTAssertEqual(notifier.sent[0].body, "Chain timeout in 70 seconds!")
+
+        // Subsequent ticks above 60s must stay silent because 180s, 120s, and 90s are all latched.
+        for _ in 0..<9 {
+            clock.advance(1)
+            app.tick()
+        }
+        XCTAssertEqual(notifier.sent.count, 1, "all crossed thresholds must stay latched on subsequent ticks")
+
+        // Lower uncrossed thresholds (60s and 30s) still fire once each with the same stable banner identifier.
+        clock.advance(1) // 60s
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent[1].identifier, "chainExpiring")
+        XCTAssertEqual(notifier.sent[1].body, "Chain timeout in 60 seconds!")
+
+        clock.advance(30) // 30s
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 3)
+        XCTAssertEqual(notifier.sent[2].identifier, "chainExpiring")
+        XCTAssertEqual(notifier.sent[2].body, "Chain timeout in 30 seconds!")
+        app.liveTimer.stop()
+    }
+
+    func testSimultaneousCrossingOfAllFiveThresholdsSendsSingleAlertAndStaysSilent() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        configureThresholds(on: app, enabledSeconds: [180, 120, 90, 60, 30])
+
+        // Crossing all five thresholds at once (25s remaining).
+        setChain(on: app, timeout: baseUnix + 25)
+        app.checkChainNotification(fromPoll: true)
+
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].identifier, "chainExpiring")
+
+        for _ in 0..<5 {
+            clock.advance(1)
+            app.tick()
+        }
+        XCTAssertEqual(notifier.sent.count, 1, "all five latched thresholds must stay silent on subsequent ticks")
+        app.liveTimer.stop()
+    }
+
+    func testChainSoundDefaultOverridesNonDefaultGlobalSoundWhileNilInheritsGlobalSound() {
+        let store = UserDefaults.createMockDefaults()
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(defaults: store, clock: clock)
+        app.alertPreferences.sound = .glass
+        configureThresholds(on: app, enabledSeconds: [60])
+
+        // nil inherits the global sound (.glass).
+        app.alertPreferences.chainSound = nil
+        XCTAssertNil(app.alertPreferences.effectiveChainSound)
+        setChain(on: app, timeout: baseUnix + 60)
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].sound, .glass)
+        XCTAssertEqual(notifier.sent[0].identifier, "chainExpiring")
+
+        // Re-arm above 60s, then explicitly choose .default (macOS system chime).
+        setChain(on: app, timeout: baseUnix + 300)
+        app.checkChainNotification(fromPoll: true)
+        app.alertPreferences.chainSound = .default
+        XCTAssertEqual(app.alertPreferences.effectiveChainSound, .default)
+
+        clock.advance(240) // 60s remaining
+        app.tick()
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent[1].sound, .default, ".default chain sound must select system chime instead of inheriting global .glass")
+
+        // Explicit .default persists across relaunch without collapsing to nil.
+        let (relaunched, _, _) = makeApp(defaults: store, clock: clock)
+        XCTAssertEqual(relaunched.alertPreferences.chainSound, .default)
+        XCTAssertEqual(relaunched.alertPreferences.effectiveChainSound, .default)
+
+        // Non-chain alerts continue to omit a fixed banner identifier so NotificationManager assigns a unique UUID.
+        app.sendAlert(title: "Drug Ready!", body: "Drug cooldown has ended", type: .drugReady)
+        XCTAssertEqual(notifier.sent.count, 3)
+        XCTAssertNil(notifier.sent[2].identifier)
+        app.liveTimer.stop()
+    }
+}
+
+// MARK: - Education Completion Alerts and Ready Chip
+
+@MainActor
+final class EducationAlertAndReadyChipTests: XCTestCase {
+    private func makeApp(
+        defaults: UserDefaults = .createMockDefaults(),
+        clock: TimeSource = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000)),
+        notifier: RecordingNotifier = RecordingNotifier()
+    ) -> (AppState, RecordingNotifier, UserDefaults) {
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier
+        )
+        return (app, notifier, defaults)
+    }
+
+    private func makeEducationPayload(_ education: EducationStatus) -> UserV2Payload {
+        UserV2Payload(
+            organizedCrime: .unchanged,
+            refills: .unchanged,
+            education: .replace(education),
+            bounties: .unchanged,
+            bountiesTimestamp: nil,
+            bountiesDelay: nil,
+            notifications: .unchanged,
+            malformedSelections: []
+        )
+    }
+
+    func testMissingEducationCompleteKeyDecodesToEnabled() throws {
+        let legacy = Data(#"{"masterEnabled":true,"virusReadyEnabled":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacy)
+        XCTAssertTrue(decoded.educationCompleteEnabled)
+        XCTAssertFalse(decoded.virusReadyEnabled)
+    }
+
+    func testEducationCompleteNotificationRoutesToEducationPage() {
+        XCTAssertEqual(NotificationType.educationComplete.url, TornLink.education)
+    }
+
+    func testEducationCompleteToggleAndMasterMuteGateDelivery() {
+        let (app, notifier, _) = makeApp()
+
+        app.alertPreferences.educationCompleteEnabled = false
+        app.sendAlert(title: "Education complete", body: "Done", type: .educationComplete)
+        XCTAssertTrue(notifier.sent.isEmpty, "educationCompleteEnabled=false must suppress education alert")
+
+        app.sendAlert(title: "OC Ready", body: "Go", type: .ocReady)
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocReady], "other alerts must remain unaffected")
+
+        app.alertPreferences.educationCompleteEnabled = true
+        app.alertPreferences.masterEnabled = false
+        app.sendAlert(title: "Education complete", body: "Done", type: .educationComplete)
+        XCTAssertEqual(notifier.sent.count, 1, "masterEnabled=false must suppress education alert")
+
+        app.alertPreferences.masterEnabled = true
+        app.sendAlert(title: "Education complete", body: "Done", type: .educationComplete)
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocReady, .educationComplete])
+    }
+
+    func testLaunchWithNoActiveCourseDoesNotFireFalsePositiveAlert() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(clock: clock)
+
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 2], current: nil)))
+        XCTAssertTrue(notifier.sent.isEmpty, "launching with current == nil must not alert")
+
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 2], current: CurrentEducation(id: nil, until: 0))))
+        XCTAssertTrue(notifier.sent.isEmpty, "zero until must not alert")
+    }
+
+    func testEducationAlertFiresOnceWhenUntilReachedAndStaysQuietWhenCleared() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+
+        // Course active in the future: silent.
+        let finishAt = baseUnix + 600
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+            complete: [1],
+            current: CurrentEducation(id: 42, until: finishAt)
+        )))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Clock reaches finish time while Torn still reports `current`: fires once.
+        clock.advance(600)
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+            complete: [1],
+            current: CurrentEducation(id: 42, until: finishAt)
+        )))
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.first?.type, .educationComplete)
+        XCTAssertEqual(notifier.sent.first?.title, "Education complete")
+
+        // Repeated poll with same finished course: suppressed.
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+            complete: [1],
+            current: CurrentEducation(id: 42, until: finishAt)
+        )))
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Torn clears `current` to nil on the next poll: same epoch, still suppressed.
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 42], current: nil)))
+        XCTAssertEqual(notifier.sent.count, 1)
+    }
+
+    func testEducationAlertFiresOnceWhenPriorCourseClearsDirectlyAndRearmsForNextCourse() {
+        let baseUnix = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
+        let (app, notifier, _) = makeApp(clock: clock)
+
+        // Course 42 is active.
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+            complete: [1],
+            current: CurrentEducation(id: 42, until: baseUnix + 300)
+        )))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Next poll sees current cleared directly to nil: fires once.
+        clock.advance(360)
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 42], current: nil)))
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.first?.type, .educationComplete)
+
+        // Subsequent idle polls stay quiet.
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 42], current: nil)))
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Enrolling in course 43 and completing it fires a fresh alert.
+        let nextFinish = Int(clock.now.timeIntervalSince1970) + 600
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+            complete: [1, 42],
+            current: CurrentEducation(id: 43, until: nextFinish)
+        )))
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        clock.advance(600)
+        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+            complete: [1, 42],
+            current: CurrentEducation(id: 43, until: nextFinish)
+        )))
+        XCTAssertEqual(notifier.sent.count, 2)
+    }
+
+    func testReadyNowEducationChipVisibility() {
+        let nowUnix = 1_700_000_000
+        let now = Date(timeIntervalSince1970: TimeInterval(nowUnix))
+        let player = PlayerState()
+
+        // Not loaded yet: hidden.
+        let unloaded = NextUpSection.readyActions(events: [], player: player, hiddenCategories: [], now: now)
+        XCTAssertFalse(unloaded.contains(where: { $0.id == "education" }))
+
+        // Active future course: hidden.
+        player.education = EducationStatus(complete: [1], current: CurrentEducation(id: 12, until: nowUnix + 600))
+        let active = NextUpSection.readyActions(events: [], player: player, hiddenCategories: [], now: now)
+        XCTAssertFalse(active.contains(where: { $0.id == "education" }))
+
+        // Course finished (`until <= now`): shown and targets TornLink.education.
+        player.education = EducationStatus(complete: [1], current: CurrentEducation(id: 12, until: nowUnix))
+        let finished = NextUpSection.readyActions(events: [], player: player, hiddenCategories: [], now: now)
+        let finishedChip = finished.first(where: { $0.id == "education" })
+        XCTAssertEqual(finishedChip?.title, "Education")
+        XCTAssertEqual(finishedChip?.url, TornLink.education)
+
+        // No active course (`current == nil`): shown.
+        player.education = EducationStatus(complete: [1, 12], current: nil)
+        let idle = NextUpSection.readyActions(events: [], player: player, hiddenCategories: [], now: now)
+        XCTAssertTrue(idle.contains(where: { $0.id == "education" && $0.url == TornLink.education }))
+
+        // Hidden via Display preferences: hidden even when idle.
+        let hidden = NextUpSection.readyActions(events: [], player: player, hiddenCategories: [.education], now: now)
+        XCTAssertFalse(hidden.contains(where: { $0.id == "education" }))
+    }
 }
