@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 import Observation
 import WidgetKit
 import os.log
@@ -179,10 +178,6 @@ class AppState {
     /// Monotonic version bumped whenever `itemCatalogLookups` changes, enabling O(1)
     /// change detection in views without comparing large dictionaries on `@MainActor`.
     private(set) var itemCatalogLookupsVersion: UInt = 0
-    /// Cached item catalog market prices (`itemID -> marketPrice > 0`).
-    var itemCatalogPrices: [Int: Int] { itemCatalogLookups.prices }
-    /// Cached item catalog types (`itemID -> non-empty type string`).
-    var itemCatalogTypes: [Int: String] { itemCatalogLookups.types }
     /// Pre-sorted lowercased mirror of `itemCatalog`, used by `searchItems`. Built lazily on
     /// the first query after `itemCatalog` changes, not on every keystroke or at launch.
     @ObservationIgnored var itemSearchIndex: [(id: Int, name: String, lowered: String, isASCII: Bool)] = []

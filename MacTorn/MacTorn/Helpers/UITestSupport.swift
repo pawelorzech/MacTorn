@@ -161,7 +161,7 @@ enum UITestConfiguration {
                 )
             ]
 
-            // The `.accessibility` activity fixture has no "events" key, and `UserSnapshotService.decodeActivity`
+            // The `.accessibility` activity fixture has no "events" key, and `UserActivityPayload` decoding
             // reports an absent key as nil rather than an empty array, so the poll never overwrites this seed.
             // Do not use this pattern for a field whose parser collapses "absent" to an empty collection.
             // Pins EventsView's combined VoiceOver label.

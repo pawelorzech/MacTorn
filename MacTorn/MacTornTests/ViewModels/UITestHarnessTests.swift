@@ -66,7 +66,7 @@ final class UITestHarnessTests: XCTestCase {
         let session = FixtureNetworkSession(scenario: .accessibility)
         let url = try XCTUnwrap(tornURL("user.activity", key: fakeKey))
 
-        let result = try await TornAPIClient.loadJSON(from: url, session: session, decode: UserSnapshotService.decodeActivity)
+        let result = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: url, session: session)
         guard case .success(let payload, _) = result else {
             return XCTFail("Activity call should succeed on an empty body, got \(result)")
         }
