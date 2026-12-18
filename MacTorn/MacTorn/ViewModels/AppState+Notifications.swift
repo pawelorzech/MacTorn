@@ -361,7 +361,7 @@ extension AppState {
 
     // MARK: - Foreign stock restock alerts & background polling
 
-    static let foreignStockPollInterval: TimeInterval = ForeignStockStore.minimumRefreshCooldown
+    static let foreignStockPollInterval: TimeInterval = 300
 
     /// Background foreign stock polling runs only while app polling is active, live foreign
     /// stocks are opted in, and at least one watch rule is enabled. Disabling live stocks or

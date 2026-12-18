@@ -996,10 +996,10 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertFalse(app.foreignStockTimer.isRunning)
         XCTAssertTrue(session.requests.isEmpty)
 
-        // Adding a watch rule starts the background timer at >= 60s cadence.
+        // Adding a watch rule starts the background timer at a 5-minute (300 s) cadence.
         let rule = app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
         XCTAssertTrue(app.foreignStockTimer.isRunning)
-        XCTAssertEqual(app.foreignStockTimer.interval, ForeignStockStore.minimumRefreshCooldown)
+        XCTAssertEqual(app.foreignStockTimer.interval, AppState.foreignStockPollInterval)
 
         // Trigger a background fetch and verify disabling all rules stops timer & cancels fetch.
         app.refreshForeignStocksInBackground()
@@ -1016,6 +1016,26 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(app.foreignStockTimer.isRunning)
         app.foreignStocks.setEnabled(false)
         XCTAssertFalse(app.foreignStockTimer.isRunning)
+    }
+
+    func testBackgroundPollingIntervalIs300Seconds() {
+        XCTAssertEqual(AppState.foreignStockPollInterval, 300)
+        XCTAssertEqual(ForeignStockStore.minimumRefreshCooldown, 60)
+
+        let app = AppState(
+            session: ForeignStockMockSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        defer { app.stopPolling() }
+
+        app.installPollingTimer()
+        app.foreignStocks.setEnabled(true)
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
+
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        XCTAssertEqual(app.foreignStockTimer.interval, 300)
     }
 
     func testRestockAlertSeedsSilentlyFiresOnRisingEdgeDeduplicatesAndRearms() async {
