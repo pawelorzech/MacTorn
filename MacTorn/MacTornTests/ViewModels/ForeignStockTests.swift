@@ -1106,6 +1106,38 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertEqual(notifier.sent[1].title, "Restock Alert: Camel Plushie")
     }
 
+    func testMissingWatchRowDoesNotRearmRestockAlert() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: ForeignStockMockSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource(now),
+            notifier: notifier
+        )
+        defer { app.stopPolling() }
+
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
+        let inStock = try XCTUnwrap(ForeignStockFeedParser.parse(
+            data: Self.makeYATAPayload(xanaxQty: 142, camelQty: 10, timestamp: 1_700_000_000),
+            provider: .yata,
+            fetchedAt: now
+        ))
+        XCTAssertNotNil(inStock.countryUpdatedAt[.southAfrica])
+        let omitted = ForeignStockSnapshot(
+            provider: inStock.provider,
+            fetchedAt: now,
+            entries: inStock.entries.filter { $0.itemId != 206 },
+            countryUpdatedAt: inStock.countryUpdatedAt
+        )
+
+        app.evaluateForeignStockRestockAlerts(for: inStock)
+        app.evaluateForeignStockRestockAlerts(for: omitted)
+        app.evaluateForeignStockRestockAlerts(for: inStock)
+        XCTAssertTrue(notifier.sent.isEmpty, "A missing row must not create a false restock")
+    }
+
     func testSimultaneousRestocksCollapseIntoSingleSummaryBanner() async {
         let session = ForeignStockMockSession()
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))

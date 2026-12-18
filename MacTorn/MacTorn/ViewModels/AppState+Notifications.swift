@@ -407,10 +407,9 @@ extension AppState {
     /// without posting a banner, so adding or adjusting a rule while stock is below threshold
     /// fires cleanly on the next restock and adding while already in stock stays silent.
     func seedForeignStockRestockLatch(for rule: ForeignStockWatchRule) {
-        guard rule.enabled, let snapshot = foreignStocks.snapshot else { return }
-        let entry = snapshot.entries.first { $0.id == rule.id }
-        guard snapshot.countryUpdatedAt[rule.country] != nil || entry != nil else { return }
-        let isAboveThreshold = (entry?.quantity ?? 0) >= rule.minimumQuantity
+        guard rule.enabled,
+              let entry = foreignStocks.snapshot?.entries.first(where: { $0.id == rule.id }) else { return }
+        let isAboveThreshold = entry.quantity >= rule.minimumQuantity
         _ = notificationCoordinator.shouldFireOnEdge(
             AlertKey.foreignStockRestock(country: rule.country, itemId: rule.itemId),
             active: isAboveThreshold,
@@ -433,18 +432,15 @@ extension AppState {
         var triggered: [ForeignStockRestockAlert] = []
         notificationCoordinator.batched {
             for rule in enabledRules {
-                let entry = entriesByID[rule.id]
-                guard snapshot.countryUpdatedAt[rule.country] != nil || entry != nil else {
-                    continue
-                }
-                let quantity = entry?.quantity ?? 0
-                let isAboveThreshold = quantity >= rule.minimumQuantity
+                // A missing row can mean a partial or fallback feed, not an observed zero.
+                guard let entry = entriesByID[rule.id] else { continue }
+                let isAboveThreshold = entry.quantity >= rule.minimumQuantity
                 let shouldFire = notificationCoordinator.shouldFireOnEdge(
                     AlertKey.foreignStockRestock(country: rule.country, itemId: rule.itemId),
                     active: isAboveThreshold,
                     seedOnFirstSight: true
                 )
-                if shouldFire, let entry {
+                if shouldFire {
                     triggered.append(ForeignStockRestockAlert(rule: rule, entry: entry))
                 }
             }
