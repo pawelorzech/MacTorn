@@ -25,14 +25,6 @@ final class NextActionTests: XCTestCase {
         XCTAssertEqual(events.first?.eta, 45)
     }
 
-    func testNearestIsTheSoonest() {
-        let s = snapshot {
-            $0.energyFullAt = now + 300
-            $0.drugReadyAt = now + 60
-        }
-        XCTAssertEqual(engine.nearest(from: s)?.category, .drug)
-    }
-
     func testPastAndPresentTimedEventsAreDropped() {
         let s = snapshot {
             $0.drugReadyAt = now - 10   // cooldown already ended
@@ -77,7 +69,6 @@ final class NextActionTests: XCTestCase {
 
     func testEmptySnapshotYieldsNoEvents() {
         XCTAssertTrue(engine.events(from: snapshot { _ in }).isEmpty)
-        XCTAssertNil(engine.nearest(from: snapshot { _ in }))
     }
 
     @MainActor

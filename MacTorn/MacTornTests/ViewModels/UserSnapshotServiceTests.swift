@@ -9,8 +9,8 @@ final class UserSnapshotServiceTests: XCTestCase {
             mock.mockData = Data(#"{"events":{},"virus":null,"notifications":{"messages":1,"events":0,"awards":0,"competition":0}}"#.utf8)
             let service = UserSnapshotService(session: mock)
             let url = URL(string: "https://api.torn.com/v2/user")!
-            guard case .httpError(let activity, _) = try await TornAPIClient.loadJSON(from: url, session: mock, decode: UserSnapshotService.decodeActivity),
-                  case .httpError(let user, _) = try await TornAPIClient.loadJSON(from: url, session: mock, decode: UserSnapshotService.decodeUserV2(requested: userV2Selections(url))),
+            guard case .httpError(let activity, _) = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: url, session: mock),
+                  case .httpError(let user, _) = try await TornAPIClient.loadDecodable(UserV2Payload.self, from: url, session: mock, makeDecoder: UserSnapshotService.makeUserV2Decoder(requested: userV2Selections(url))),
                   case .httpError(let virus, _) = try await TornAPIClient.loadJSON(from: url, session: mock, decode: UserSnapshotService.decodeVirus) else {
                 return XCTFail("HTTP errors must not publish plausible bodies")
             }
@@ -170,7 +170,7 @@ final class UserSnapshotServiceTests: XCTestCase {
         mock.mockData = data
         let service = UserSnapshotService(session: mock)
 
-        let result = try await TornAPIClient.loadJSON(from: URL(string: "https://api.torn.com/user")!, session: mock, decode: UserSnapshotService.decodeActivity)
+        let result = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: URL(string: "https://api.torn.com/user")!, session: mock)
 
         guard case .success(let payload, let bytes) = result else {
             return XCTFail("Expected activity payload")
@@ -188,7 +188,7 @@ final class UserSnapshotServiceTests: XCTestCase {
         mock.mockData = try TornAPIFixtures.toData([:])
         let service = UserSnapshotService(session: mock)
 
-        let result = try await TornAPIClient.loadJSON(from: URL(string: "https://api.torn.com/user")!, session: mock, decode: UserSnapshotService.decodeActivity)
+        let result = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: URL(string: "https://api.torn.com/user")!, session: mock)
 
         guard case .success(let payload, _) = result else {
             return XCTFail("Expected activity payload")
@@ -208,7 +208,7 @@ final class UserSnapshotServiceTests: XCTestCase {
         ])
         let service = UserSnapshotService(session: mock)
 
-        let result = try await TornAPIClient.loadJSON(from: URL(string: "https://api.torn.com/user")!, session: mock, decode: UserSnapshotService.decodeActivity)
+        let result = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: URL(string: "https://api.torn.com/user")!, session: mock)
 
         guard case .success(let payload, _) = result else {
             return XCTFail("Expected activity payload")
@@ -226,8 +226,9 @@ final class UserSnapshotServiceTests: XCTestCase {
         )
         mock.mockData = data
         let service = UserSnapshotService(session: mock)
+        let url = URL(string: "https://api.torn.com/v2/user")!
 
-        let result = try await TornAPIClient.loadJSON(from: URL(string: "https://api.torn.com/v2/user")!, session: mock, decode: UserSnapshotService.decodeUserV2(requested: userV2Selections(URL(string: "https://api.torn.com/v2/user")!)))
+        let result = try await TornAPIClient.loadDecodable(UserV2Payload.self, from: url, session: mock, makeDecoder: UserSnapshotService.makeUserV2Decoder(requested: userV2Selections(url)))
 
         guard case .success(let payload, let bytes) = result else {
             return XCTFail("Expected v2 payload")
@@ -253,7 +254,7 @@ final class UserSnapshotServiceTests: XCTestCase {
         let service = UserSnapshotService(session: mock)
         let url = URL(string: "https://api.torn.com/v2/user?selections=bounties,notifications")!
 
-        let result = try await TornAPIClient.loadJSON(from: url, session: mock, decode: UserSnapshotService.decodeUserV2(requested: userV2Selections(url)))
+        let result = try await TornAPIClient.loadDecodable(UserV2Payload.self, from: url, session: mock, makeDecoder: UserSnapshotService.makeUserV2Decoder(requested: userV2Selections(url)))
 
         guard case .success(let payload, _) = result else {
             return XCTFail("Valid sibling sections should still be publishable")
@@ -275,7 +276,8 @@ final class UserSnapshotServiceTests: XCTestCase {
             "notifications": ["messages": 4, "events": 1, "awards": 0, "competition": 0]
         ])
         let service = UserSnapshotService(session: mock)
-        let result = try await TornAPIClient.loadJSON(from: URL(string: "https://api.torn.com/v2/user?selections=organizedcrime,refills,notifications")!, session: mock, decode: UserSnapshotService.decodeUserV2(requested: userV2Selections(URL(string: "https://api.torn.com/v2/user?selections=organizedcrime,refills,notifications")!)))
+        let url = URL(string: "https://api.torn.com/v2/user?selections=organizedcrime,refills,notifications")!
+        let result = try await TornAPIClient.loadDecodable(UserV2Payload.self, from: url, session: mock, makeDecoder: UserSnapshotService.makeUserV2Decoder(requested: userV2Selections(url)))
 
         guard case .success(let payload, _) = result,
               case .unavailable(let message) = payload.organizedCrime,
@@ -300,8 +302,9 @@ final class UserSnapshotServiceTests: XCTestCase {
         let mock = MockNetworkSession()
         mock.mockData = try TornAPIFixtures.toData(["bounties": []])
         let service = UserSnapshotService(session: mock)
+        let url = URL(string: "https://api.torn.com/v2/user?selections=bounties")!
 
-        let result = try await TornAPIClient.loadJSON(from: URL(string: "https://api.torn.com/v2/user?selections=bounties")!, session: mock, decode: UserSnapshotService.decodeUserV2(requested: userV2Selections(URL(string: "https://api.torn.com/v2/user?selections=bounties")!)))
+        let result = try await TornAPIClient.loadDecodable(UserV2Payload.self, from: url, session: mock, makeDecoder: UserSnapshotService.makeUserV2Decoder(requested: userV2Selections(url)))
 
         guard case .success(let payload, _) = result,
               case .replace(let bounties) = payload.bounties else {
@@ -342,7 +345,7 @@ final class UserSnapshotServiceTests: XCTestCase {
         try mock.setTornAPIError(code: 14, message: "Daily read limit reached")
         let service = UserSnapshotService(session: mock)
 
-        let result = try await TornAPIClient.loadJSON(from: URL(string: "https://api.torn.com/user")!, session: mock, decode: UserSnapshotService.decodeActivity)
+        let result = try await TornAPIClient.loadDecodable(UserActivityPayload.self, from: URL(string: "https://api.torn.com/user")!, session: mock)
 
         guard case .apiError(let error, _) = result else {
             return XCTFail("Expected Torn API error")
@@ -898,7 +901,7 @@ final class UserSnapshotServiceTests: XCTestCase {
         let v2URL = URL(string: "https://api.torn.com/v2/user")!
         let activityURL = URL(string: "https://api.torn.com/user")!
         let stocksURL = URL(string: "https://api.torn.com/v2/torn/stocks")!
-        let requested = userV2Selections(v2URL)
+        let makeV2Decoder = UserSnapshotService.makeUserV2Decoder(requested: userV2Selections(v2URL))
 
         let v2Session = MockNetworkSession(mockData: fixtures.userV2)
         let activitySession = MockNetworkSession(mockData: fixtures.activity)
@@ -908,12 +911,12 @@ final class UserSnapshotServiceTests: XCTestCase {
             let semaphore = DispatchSemaphore(value: 0)
             Task.detached {
                 for _ in 0..<500 {
-                    _ = try? await TornAPIClient.loadJSON(
-                        from: v2URL, session: v2Session, decode: UserSnapshotService.decodeUserV2(requested: requested)
-                    )
-                    _ = try? await TornAPIClient.loadJSON(
-                        from: activityURL, session: activitySession, decode: UserSnapshotService.decodeActivity
-                    )
+                    _ = try? await TornAPIClient.loadJSON(from: v2URL, session: v2Session) { data, _ in
+                        try? makeV2Decoder().decode(UserV2Payload.self, from: data)
+                    }
+                    _ = try? await TornAPIClient.loadJSON(from: activityURL, session: activitySession) { data, _ in
+                        try? JSONDecoder().decode(UserActivityPayload.self, from: data)
+                    }
                     _ = try? await TornAPIClient.loadJSON(from: stocksURL, session: stocksSession) { data, _ in
                         try? JSONDecoder().decode(StockReferencesResponse.self, from: data)
                     }

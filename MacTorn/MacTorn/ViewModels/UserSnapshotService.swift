@@ -118,10 +118,6 @@ final class UserSnapshotService: UserSnapshotServicing, @unchecked Sendable {
         }.value
     }
 
-    static func decodeActivity(_ data: Data, _ json: [String: Any]) -> UserActivityPayload? {
-        try? JSONDecoder().decode(UserActivityPayload.self, from: data)
-    }
-
     /// `requested` is the selection set the request actually carried; a selection that was
     /// narrowed away is "unchanged", not "missing".
     static func makeUserV2Decoder(requested: Set<String>) -> @Sendable () -> JSONDecoder {
@@ -129,13 +125,6 @@ final class UserSnapshotService: UserSnapshotServicing, @unchecked Sendable {
             let decoder = JSONDecoder()
             decoder.userInfo[requestedUserSelectionsKey] = requested
             return decoder
-        }
-    }
-
-    static func decodeUserV2(requested: Set<String>) -> @Sendable (Data, [String: Any]) -> UserV2Payload? {
-        let makeDecoder = makeUserV2Decoder(requested: requested)
-        return { data, _ in
-            try? makeDecoder().decode(UserV2Payload.self, from: data)
         }
     }
 

@@ -37,6 +37,19 @@ enum MenuBarDisplay: Equatable {
         }
     }
 
+    /// Events at or beyond this threshold (1 hour) are quantized to whole minutes in
+    /// `MenuBarDisplay.nextEvent` so `player.menuBarDisplay` stays equal across seconds
+    /// and avoids 1 Hz menu-bar invalidation.
+    static let coarseNextEventThreshold = 3_600
+
+    /// Quantizes distant next-event durations (>= 1 hour) to whole-minute buckets while
+    /// preserving exact seconds under 1 hour.
+    static func quantizedNextEventSeconds(_ seconds: Int) -> Int {
+        let clamped = max(0, seconds)
+        guard clamped >= coarseNextEventThreshold else { return clamped }
+        return (clamped / 60) * 60
+    }
+
     /// Quantized spoken duration routed through `TornFormatter.spokenDuration` so the
     /// always-visible menu-bar label does not churn VoiceOver speech at 1 Hz.
     static func spokenDuration(_ seconds: Int) -> String {

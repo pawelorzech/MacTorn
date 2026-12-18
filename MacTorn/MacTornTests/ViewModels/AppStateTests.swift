@@ -193,7 +193,7 @@ final class AppStateTests: XCTestCase {
         let fullData = try TornAPIFixtures.toData(fullJSON)
         app.player.data = try JSONDecoder().decode(TornResponse.self, from: fullData)
         app.player.moneyData = MoneyData(cash: 1_000, vault: 2_000)
-        app.player.activityEvents = try XCTUnwrap(UserSnapshotService.decodeActivity(fullData, fullJSON)?.events)
+        app.player.activityEvents = try XCTUnwrap(try JSONDecoder().decode(UserActivityPayload.self, from: fullData).events)
         XCTAssertFalse(app.player.activityEvents.isEmpty)
         app.player.lastUpdated = Date()
 

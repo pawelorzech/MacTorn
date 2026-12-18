@@ -764,7 +764,9 @@ struct SettingsView: View {
                 detail: "When no travel, hospital, jail or cooldown timer is running, the menu bar shows the soonest Next up event. Off by default.",
                 isOn: $menuBarNextEvent
             )
-            .onChange(of: menuBarNextEvent) { _, _ in appState.manageLiveTimer() }
+            .onChange(of: menuBarNextEvent) { _, newValue in
+                appState.menuBarNextEventEnabled = newValue
+            }
 
             if menuBarNextEvent {
                 SettingChoiceRow(title: "Menu bar detail") {
