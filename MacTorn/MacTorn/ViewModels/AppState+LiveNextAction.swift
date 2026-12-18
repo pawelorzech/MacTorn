@@ -1,108 +1,199 @@
 import Foundation
 
+/// A cached future Next Action deadline sorted ascending by `(fireAt, category.order)`.
+struct CachedNextEventDeadline: Equatable {
+    let category: NextActionCategory
+    let fireAt: Int
+}
+
+/// Identifies the input state from which `cachedFutureNextEvents` was built.
+struct NextActionScheduleCacheKey: Equatable {
+    let playerID: ObjectIdentifier
+    let playerInputsVersion: UInt
+    let factionInputsVersion: UInt
+    let hiddenCategoriesVersion: UInt
+}
+
+/// Adaptive cadence for `AppState.liveTimer`.
+enum LiveTimerCadence: Equatable, Sendable {
+    case oneSecond
+    case coarse
+
+    var interval: TimeInterval {
+        switch self {
+        case .oneSecond: return 1.0
+        case .coarse: return 60.0
+        }
+    }
+
+    var tolerance: TimeInterval {
+        switch self {
+        case .oneSecond: return 0.1
+        case .coarse: return 1.0
+        }
+    }
+}
+
 extension AppState {
     private static var hiddenNextActionKey: String { "hiddenNextActionCategories" }
 
+    static let fastLiveTimerInterval: TimeInterval = LiveTimerCadence.oneSecond.interval
+    static let fastLiveTimerTolerance: TimeInterval = LiveTimerCadence.oneSecond.tolerance
+    static let coarseLiveTimerInterval: TimeInterval = LiveTimerCadence.coarse.interval
+    static let coarseLiveTimerTolerance: TimeInterval = LiveTimerCadence.coarse.tolerance
+
     func manageLiveTimer() {
-        tick()
-        if shouldRunLiveTimer {
-            if !liveTimer.isRunning {
-                liveTimer.start(every: 1.0, tolerance: 0.1) { [weak self] in self?.tick() }
-            }
-        }
-    }
-
-    private var shouldRunLiveTimer: Bool {
-        if hasActiveChainWatch { return true }
-        guard let data = player.data else { return false }
-        if let travel = data.travel, travel.isTraveling {
-            return travel.remainingSeconds(from: serverFetchTime, now: serverNow) > 0
-        }
-        if let status = data.status, status.isInHospital || status.isInJail {
-            return status.timeRemaining(at: serverNow) > 0
-        }
-        if let ends = player.cooldownEnds, ends.soonestActive(at: serverNow) != nil { return true }
-        return upcomingMenuBarEvent() != nil
-    }
-
-    private var hasActiveChainWatch: Bool {
-        guard alertPreferences.masterEnabled,
-              alertPreferences.chainExpiringEnabled,
-              !alertPreferences.enabledChainThresholds.isEmpty,
-              let chain = liveChain,
-              chain.isActive else {
-            return false
-        }
-        return chain.timeoutRemaining(at: serverNow) > 0
-    }
-
-    /// The event the menu bar may show when nothing else is counting down: opt-in, default off.
-    /// Ready-now states (refills, eta 0) are not countdowns, so they never reach the bar.
-    private func upcomingMenuBarEvent() -> NextEvent? {
-        guard defaults.bool(forKey: StoredPreference.menuBarNextEvent) else { return nil }
-        return nextEvents().first { $0.eta > 0 }
+        let desiredCadence = performTick()
+        applyLiveTimerCadence(desiredCadence, startIfStopped: true)
     }
 
     func tick() {
-        updateTravelSecondsRemaining()
-        let next = computeMenuBarDisplay()
-        if next != player.menuBarDisplay {
-            player.menuBarDisplay = next
+        let desiredCadence = performTick()
+        applyLiveTimerCadence(desiredCadence, startIfStopped: false)
+    }
+
+    private func applyLiveTimerCadence(_ desired: LiveTimerCadence?, startIfStopped: Bool) {
+        guard let desired else {
+            if liveTimer.isRunning {
+                liveTimer.stop()
+            }
+            return
         }
-        if alertPreferences.masterEnabled {
-            checkChainNotification(fromPoll: false)
-        }
-        if !shouldRunLiveTimer {
-            liveTimer.stop()
+        if !liveTimer.isRunning {
+            guard startIfStopped else { return }
+            liveTimer.start(every: desired.interval, tolerance: desired.tolerance) { [weak self] in
+                self?.tick()
+            }
+        } else if liveTimer.interval != desired.interval {
+            liveTimer.start(every: desired.interval, tolerance: desired.tolerance) { [weak self] in
+                self?.tick()
+            }
         }
     }
 
     // Every countdown below reads `serverNow` / `serverFetchTime` (Torn's clock, not the Mac's):
     // `travel.timestamp`, `status.until` and `CooldownEnds.endsAt` are absolute server timestamps, so
     // comparing them against a local `Date()` would leak the machine's skew into the menu bar.
-    private func updateTravelSecondsRemaining() {
-        let next: Int
-        if let travel = player.data?.travel, travel.isTraveling {
-            next = travel.remainingSeconds(from: serverFetchTime, now: serverNow)
+    //
+    // Evaluates travel remaining, `MenuBarDisplay`, chain notifications, and required timer cadence
+    // in a single pass so `upcomingMenuBarEvent` and chain watch state are never computed twice.
+    private func performTick() -> LiveTimerCadence? {
+        let localNow = time.now
+        let now = player.serverClock.serverNow(localNow)
+        let nowUnix = player.serverClock.serverUnix(localNow)
+        let fetchTime = serverFetchTime
+
+        let display: MenuBarDisplay
+        let displayCadence: LiveTimerCadence?
+
+        if let data = player.data {
+            if let travel = data.travel, travel.isTraveling {
+                let secs = travel.remainingSeconds(from: fetchTime, now: now)
+                if secs != player.travelSecondsRemaining {
+                    player.travelSecondsRemaining = secs
+                }
+                display = .traveling(destination: travel.destination, seconds: secs)
+                displayCadence = secs > 0 ? .oneSecond : nil
+            } else {
+                if player.travelSecondsRemaining != 0 {
+                    player.travelSecondsRemaining = 0
+                }
+
+                if let status = data.status, status.isInHospital {
+                    let secs = status.timeRemaining(at: now)
+                    if let travel = data.travel, travel.isAbroad {
+                        display = .hospitalAbroad(destination: travel.destination, seconds: secs)
+                    } else {
+                        display = .hospitalAtHome(seconds: secs)
+                    }
+                    displayCadence = secs > 0 ? .oneSecond : nil
+                } else if let status = data.status, status.isInJail {
+                    let secs = status.timeRemaining(at: now)
+                    display = .jail(seconds: secs)
+                    displayCadence = secs > 0 ? .oneSecond : nil
+                } else if let ends = player.cooldownEnds,
+                          let soonest = ends.soonestActive(at: now) {
+                    display = .cooldown(kind: soonest.kind, seconds: soonest.seconds)
+                    displayCadence = .oneSecond
+                } else if let event = upcomingMenuBarEvent(at: nowUnix, localNow: localNow) {
+                    let quantized = MenuBarDisplay.quantizedNextEventSeconds(event.eta)
+                    display = .nextEvent(category: event.category, seconds: quantized)
+                    displayCadence = event.eta >= MenuBarDisplay.coarseNextEventThreshold
+                        ? .coarse
+                        : .oneSecond
+                } else {
+                    display = .fallbackIcon
+                    displayCadence = nil
+                }
+            }
         } else {
-            next = 0
+            if player.travelSecondsRemaining != 0 {
+                player.travelSecondsRemaining = 0
+            }
+            display = .fallbackIcon
+            displayCadence = nil
         }
-        if next != player.travelSecondsRemaining {
-            player.travelSecondsRemaining = next
+
+        if display != player.menuBarDisplay {
+            player.menuBarDisplay = display
         }
+
+        let chain = liveChain
+        let chainIsActive = chain?.isActive == true
+        let chainRemaining = chainIsActive ? (chain?.timeoutRemaining(at: now) ?? 0) : 0
+        let chainAlertsActive = alertPreferences.masterEnabled
+            && alertPreferences.chainExpiringEnabled
+            && !cachedEnabledChainThresholds.isEmpty
+
+        if chainAlertsActive, chainIsActive || hasLatchedChainDanger {
+            checkChainNotification(
+                fromPoll: false,
+                remaining: chainRemaining,
+                isActive: chainIsActive
+            )
+        }
+
+        let hasActiveChainWatch = chainAlertsActive && chainIsActive && chainRemaining > 0
+        if hasActiveChainWatch {
+            return .oneSecond
+        }
+        return displayCadence
     }
 
-    private func computeMenuBarDisplay() -> MenuBarDisplay {
-        guard let data = player.data else { return .fallbackIcon }
-        let now = serverNow
-
-        if let travel = data.travel, travel.isTraveling {
-            return .traveling(destination: travel.destination,
-                              seconds: travel.remainingSeconds(from: serverFetchTime, now: now))
-        }
-
-        if let status = data.status, status.isInHospital {
-            let secs = status.timeRemaining(at: now)
-            if let travel = data.travel, travel.isAbroad {
-                return .hospitalAbroad(destination: travel.destination, seconds: secs)
+    /// The event the menu bar may show when nothing else is counting down: opt-in, default off.
+    /// Ready-now states (refills, eta 0) are not countdowns, so they never reach the bar.
+    private func upcomingMenuBarEvent(at serverNowUnix: Int, localNow: Date) -> (category: NextActionCategory, eta: Int)? {
+        guard menuBarNextEventEnabled else { return nil }
+        ensureFutureNextEventsCache(localNow: localNow)
+        for deadline in cachedFutureNextEvents {
+            let eta = deadline.fireAt - serverNowUnix
+            if eta > 0 {
+                return (deadline.category, eta)
             }
-            return .hospitalAtHome(seconds: secs)
         }
+        return nil
+    }
 
-        if let status = data.status, status.isInJail {
-            return .jail(seconds: status.timeRemaining(at: now))
+    /// Rebuilds `cachedFutureNextEvents` only when underlying player/faction schedule inputs
+    /// or `hiddenNextActionCategories` have changed.
+    private func ensureFutureNextEventsCache(localNow: Date) {
+        let key = NextActionScheduleCacheKey(
+            playerID: ObjectIdentifier(player),
+            playerInputsVersion: player.nextActionInputsVersion,
+            factionInputsVersion: faction.chainInputsVersion,
+            hiddenCategoriesVersion: hiddenNextActionCategoriesVersion
+        )
+        guard nextActionScheduleCacheKey != key else { return }
+
+        let events = NextActionEngine().events(
+            from: makeNextActionSnapshot(now: localNow),
+            hidden: hiddenNextActionCategories
+        )
+        cachedFutureNextEvents = events.compactMap { event in
+            event.eta > 0 ? CachedNextEventDeadline(category: event.category, fireAt: event.fireAt) : nil
         }
-
-        if let ends = player.cooldownEnds,
-           let soonest = ends.soonestActive(at: now) {
-            return .cooldown(kind: soonest.kind, seconds: soonest.seconds)
-        }
-
-        if let event = upcomingMenuBarEvent() {
-            return .nextEvent(category: event.category, seconds: event.eta)
-        }
-
-        return .fallbackIcon
+        nextActionScheduleCacheKey = key
+        nextActionScheduleBuildCount += 1
     }
 
     func loadHiddenNextActionCategories() {

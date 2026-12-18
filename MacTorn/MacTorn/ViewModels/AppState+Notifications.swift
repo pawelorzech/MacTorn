@@ -112,19 +112,36 @@ extension AppState {
         )
     }
 
+    /// True while at least one chain threshold is currently latched in the danger window
+    /// and may still need to re-arm when the chain ends or expires.
+    var hasLatchedChainDanger: Bool {
+        !chainThresholdDangerState.isEmpty && chainThresholdDangerState.values.contains(true)
+    }
+
     /// Evaluates stepped chain-expiring thresholds against `serverNow`. Called both from
-    /// `fetchFactionData()` (`fromPoll: true`) and every second from `tick()` (`fromPoll: false`).
+    /// `fetchFactionData()` (`fromPoll: true`) and from `tick()` (`fromPoll: false`).
     ///
     /// Steady-state `tick()` calls check the in-memory `chainThresholdDangerState` map first so
     /// `notificationCoordinator.shouldFireOnEdge` (and its `UserDefaults` flush) is only invoked
     /// when a threshold enters or leaves danger, or during a faction poll.
     func checkChainNotification(fromPoll: Bool = true) {
-        guard alertPreferences.chainExpiringEnabled else { return }
-        let thresholds = alertPreferences.enabledChainThresholds
-        guard !thresholds.isEmpty else { return }
         let chain = liveChain
-        let remaining = chain?.timeoutRemaining(at: serverNow) ?? 0
         let isActive = chain?.isActive == true
+        let remaining = isActive ? (chain?.timeoutRemaining(at: serverNow) ?? 0) : 0
+        checkChainNotification(fromPoll: fromPoll, remaining: remaining, isActive: isActive)
+    }
+
+    /// Single-pass entry point used by `performTick()` so `liveChain` and `timeoutRemaining`
+    /// are computed once per tick and `cachedEnabledChainThresholds` is read without allocating.
+    func checkChainNotification(
+        fromPoll: Bool,
+        remaining: Int,
+        isActive: Bool
+    ) {
+        guard alertPreferences.chainExpiringEnabled else { return }
+        let thresholds = cachedEnabledChainThresholds
+        guard !thresholds.isEmpty else { return }
+        if !fromPoll && !isActive && !hasLatchedChainDanger { return }
 
         let needsCoordinatorUpdate = fromPoll || thresholds.contains { setting in
             let inDanger = isActive && remaining > 0 && remaining <= setting.secondsRemaining
@@ -143,7 +160,12 @@ extension AppState {
         var firedThresholds: [Int] = []
         notificationCoordinator.batched {
             for setting in thresholds {
-                if chainExpiringShouldFire(chain, threshold: setting.secondsRemaining, fromPoll: fromPoll) {
+                if chainExpiringShouldFire(
+                    remaining: remaining,
+                    isActive: isActive,
+                    threshold: setting.secondsRemaining,
+                    fromPoll: fromPoll
+                ) {
                     firedThresholds.append(setting.secondsRemaining)
                 }
             }
@@ -173,10 +195,23 @@ extension AppState {
         threshold: Int = AppState.chainWarningThreshold,
         fromPoll: Bool = true
     ) -> Bool {
-        let remaining = chain?.timeoutRemaining(at: serverNow) ?? 0
-        let inDanger = (chain?.isActive == true)
-            && remaining > 0
-            && remaining <= threshold
+        let isActive = chain?.isActive == true
+        let remaining = isActive ? (chain?.timeoutRemaining(at: serverNow) ?? 0) : 0
+        return chainExpiringShouldFire(
+            remaining: remaining,
+            isActive: isActive,
+            threshold: threshold,
+            fromPoll: fromPoll
+        )
+    }
+
+    private func chainExpiringShouldFire(
+        remaining: Int,
+        isActive: Bool,
+        threshold: Int,
+        fromPoll: Bool
+    ) -> Bool {
+        let inDanger = isActive && remaining > 0 && remaining <= threshold
 
         let previous = chainThresholdDangerState[threshold]
         if !fromPoll {

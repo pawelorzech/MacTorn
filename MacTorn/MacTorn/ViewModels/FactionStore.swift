@@ -5,9 +5,11 @@ import Observation
 @MainActor
 @Observable
 final class FactionStore {
-    var basic: FactionData?
+    var basic: FactionData? { didSet { chainInputsVersion &+= 1 } }
     var wars: [RankedWar] = []
     var news: [FactionNews] = []
+    /// Monotonic counter bumped whenever `basic` (and its live chain) changes.
+    @ObservationIgnored private(set) var chainInputsVersion: UInt = 0
 
     func reset() {
         basic = nil
