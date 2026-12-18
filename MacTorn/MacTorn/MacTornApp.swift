@@ -157,9 +157,10 @@ struct MenuBarLabel: View {
             case .nextEvent(let category, let seconds):
                 HStack(spacing: 4) {
                     Image(systemName: category.systemImage)
+                    let formatted = Self.formatNextEventTime(seconds)
                     Text(menuBarStyle == MenuBarStyle.verbose.rawValue
-                         ? "\(category.label) \(Self.formatShortTime(seconds))"
-                         : Self.formatShortTime(seconds))
+                         ? "\(category.label) \(formatted)"
+                         : formatted)
                 }
             case .fallbackIcon:
                 Image(systemName: idleState.icon)
@@ -230,5 +231,14 @@ struct MenuBarLabel: View {
     /// "Ready" — it must keep showing a time, not a word.
     private static func formatShortTime(_ seconds: Int) -> String {
         seconds <= 0 ? "0:00" : TornFormatter.clock(seconds)
+    }
+
+    /// Distant next events (>= 1 hour) render as calm coarse durations ("2h 15m", "2d 3h");
+    /// imminent events (< 1 hour) render as `M:SS` countdowns.
+    static func formatNextEventTime(_ seconds: Int) -> String {
+        if seconds >= MenuBarDisplay.coarseNextEventThreshold {
+            return TornFormatter.coarseDuration(seconds)
+        }
+        return formatShortTime(seconds)
     }
 }

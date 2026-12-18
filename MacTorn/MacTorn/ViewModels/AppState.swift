@@ -123,6 +123,9 @@ class AppState {
     var alertPreferences: AlertPreferences = AlertPreferences() {
         didSet {
             guard alertPreferences != oldValue else { return }
+            if alertPreferences.chainThresholds != oldValue.chainThresholds {
+                cachedEnabledChainThresholds = alertPreferences.enabledChainThresholds
+            }
             saveAlertPreferences()
             if alertPreferences.masterEnabled != oldValue.masterEnabled
                 || alertPreferences.sound != oldValue.sound {
@@ -136,6 +139,9 @@ class AppState {
             }
         }
     }
+    /// Pre-sorted enabled chain alert thresholds cached in memory so `tick()` and
+    /// `checkChainNotification` never re-filter or re-sort `alertPreferences.chainThresholds`.
+    @ObservationIgnored var cachedEnabledChainThresholds: [ChainAlertSetting] = AlertPreferences().enabledChainThresholds
 
     // MARK: - New Data Sources
     // Row-based, display-only data pulled on a slow cadence (see fetchActivityData). Kept off `data`
@@ -210,13 +216,34 @@ class AppState {
 
 
     // MARK: - Next Action
+    /// Whether the menu bar shows the soonest Next Action event when no higher-priority
+    /// timer is active. Cached in memory so `tick()` performs zero `UserDefaults` reads;
+    /// seeded from `defaults` in `init()` and kept in sync on preference mutations.
+    var menuBarNextEventEnabled: Bool = false {
+        didSet {
+            guard menuBarNextEventEnabled != oldValue else { return }
+            defaults.set(menuBarNextEventEnabled, forKey: StoredPreference.menuBarNextEvent)
+            manageLiveTimer()
+        }
+    }
     /// Categories the user has hidden from the Next Action timeline. Persisted.
     var hiddenNextActionCategories: Set<NextActionCategory> = [] {
         didSet {
             guard hiddenNextActionCategories != oldValue else { return }
+            hiddenNextActionCategoriesVersion &+= 1
             saveHiddenNextActionCategories()
+            if menuBarNextEventEnabled || liveTimer.isRunning {
+                manageLiveTimer()
+            }
         }
     }
+    @ObservationIgnored var hiddenNextActionCategoriesVersion: UInt = 0
+    /// Sorted future Next Action deadlines cached across ticks and rebuilt only when
+    /// player/faction schedule inputs or `hiddenNextActionCategories` change.
+    @ObservationIgnored var cachedFutureNextEvents: [CachedNextEventDeadline] = []
+    @ObservationIgnored var nextActionScheduleCacheKey: NextActionScheduleCacheKey?
+    /// Number of times `cachedFutureNextEvents` has been rebuilt (`internal` for `@testable` assertions).
+    @ObservationIgnored var nextActionScheduleBuildCount: Int = 0
 
     // MARK: - Live Travel Countdown
     @ObservationIgnored let liveTimer = RepeatingTimer()
@@ -371,10 +398,12 @@ class AppState {
         // here and kept in step by the didSet from then on.
         self.notificationCoordinator.refreshInterval = TimeInterval(self.refreshInterval)
 
-        // didSet does not fire on init, so alert preferences are seeded directly here.
+        // didSet does not fire on init, so alert preferences and cached flags are seeded directly here.
         if let storedAlerts = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
             self.alertPreferences = storedAlerts
         }
+        self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
+        self.menuBarNextEventEnabled = defaults.bool(forKey: StoredPreference.menuBarNextEvent)
         self.quickLinks = QuickLinks.load(from: defaults)
 
         loadNotificationRules()
@@ -439,6 +468,8 @@ class AppState {
         keyResumeTask = nil
         liveTimer.stop()
         chainThresholdDangerState.removeAll()
+        cachedFutureNextEvents.removeAll()
+        nextActionScheduleCacheKey = nil
     }
 
     // MARK: - Quick Links
