@@ -138,9 +138,4 @@ struct NextActionEngine {
             $0.fireAt != $1.fireAt ? $0.fireAt < $1.fireAt : $0.category.order < $1.category.order
         }
     }
-
-    /// The single soonest event (what to show on the dashboard / menu bar).
-    func nearest(from snapshot: NextActionSnapshot, hidden: Set<NextActionCategory> = []) -> NextEvent? {
-        events(from: snapshot, hidden: hidden).first
-    }
 }
