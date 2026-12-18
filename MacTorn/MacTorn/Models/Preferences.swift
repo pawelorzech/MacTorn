@@ -508,6 +508,63 @@ enum QuickLinks {
         return .success(url)
     }
 
+    /// Canonical comparison key for matching two quick link URLs (e.g. preset deduplication).
+    /// Normalizes via `normalizedURL(from:)`, lowercases scheme and host, and strips a bare
+    /// trailing slash on root URLs so `https://hub.tri.ovh` and `https://hub.tri.ovh/` match.
+    static func canonicalURLKey(for rawInput: String) -> String? {
+        guard case .success(let url) = normalizedURL(from: rawInput) else {
+            return nil
+        }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url.absoluteString
+        }
+        components.scheme = components.scheme?.lowercased()
+        components.host = components.host?.lowercased()
+        if components.path == "/" && components.query == nil && components.fragment == nil {
+            components.path = ""
+        }
+        return components.string ?? url.absoluteString
+    }
+
+    /// Returns whether `preset` already exists in `shortcuts` by normalized URL.
+    static func containsPreset(_ preset: QuickLinkPreset, in shortcuts: [KeyboardShortcut]) -> Bool {
+        guard let presetKey = canonicalURLKey(for: preset.url) else { return false }
+        return shortcuts.contains { canonicalURLKey(for: $0.url) == presetKey }
+    }
+
+    /// Validation error for the Add Custom Link form. Defers missing-URL and empty-label
+    /// errors until the user attempts to submit or finishes editing the URL field, while
+    /// validating non-empty URLs immediately.
+    static func customFormValidationError(
+        name: String,
+        url: String,
+        attemptedSubmit: Bool,
+        hasFinishedEditingURL: Bool
+    ) -> QuickLinkValidationError? {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if !trimmedURL.isEmpty {
+            if case .failure(let error) = normalizedURL(from: url) {
+                return error
+            }
+            if trimmedName.isEmpty && attemptedSubmit {
+                return .emptyName
+            }
+            return nil
+        }
+
+        if attemptedSubmit {
+            return trimmedName.isEmpty ? .emptyName : .invalidURL
+        }
+
+        if hasFinishedEditingURL && !trimmedName.isEmpty {
+            return .invalidURL
+        }
+
+        return nil
+    }
+
     /// Compact display string for the Quick Links editor subtitle.
     static func displayURL(for urlString: String) -> String {
         let tornPrefix = "https://www.torn.com/"
