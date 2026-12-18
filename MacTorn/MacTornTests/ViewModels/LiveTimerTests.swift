@@ -145,10 +145,19 @@ final class LiveTimerTests: XCTestCase {
         app.manageLiveTimer()
         XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
 
-        // Disabling chain alerts steps cadence back down to 60.0s for the remaining distant event.
+        // Disabling chain alerts alone keeps 1.0s cadence while the active chain countdown
+        // remains the soonest visible next event in the menu bar.
         app.alertPreferences.chainExpiringEnabled = false
         XCTAssertTrue(app.liveTimer.isRunning)
+        XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
+        XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .chain, seconds: 120))
+
+        // Clearing the active chain leaves only the distant energy event, stepping cadence back down to 60.0s.
+        app.faction.basic = nil
+        app.manageLiveTimer()
+        XCTAssertTrue(app.liveTimer.isRunning)
         XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+        XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 7140))
 
         app.liveTimer.stop()
     }
