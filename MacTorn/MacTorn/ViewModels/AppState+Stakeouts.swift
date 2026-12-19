@@ -11,7 +11,7 @@ extension AppState {
     func addStakeout(input: String, initialName: String? = nil) -> StakeoutService.AddResult {
         let result = stakeouts.add(input: input, initialName: initialName)
         if case .added(let playerID) = result {
-            fetchNewlyAddedStakeout(playerID: playerID)
+            fetchSingleStakeoutTarget(playerID: playerID)
         }
         return result
     }
@@ -20,22 +20,64 @@ extension AppState {
     func addStakeout(playerID: Int, name: String? = nil) -> StakeoutService.AddResult {
         let result = stakeouts.add(playerID: playerID, name: name)
         if case .added(let addedID) = result {
-            fetchNewlyAddedStakeout(playerID: addedID)
+            fetchSingleStakeoutTarget(playerID: addedID)
         }
         return result
     }
 
-    private func fetchNewlyAddedStakeout(playerID: Int) {
+    @discardableResult
+    func restoreStakeout(_ target: StakeoutTarget, at originalIndex: Int) -> Bool {
+        guard stakeouts.restore(target, at: originalIndex) else { return false }
+        fetchSingleStakeoutTarget(playerID: target.id)
+        return true
+    }
+
+    private func fetchSingleStakeoutTarget(playerID: Int) {
         syncStakeoutPolling()
-        guard canTalkToTorn else { return }
+        guard canTalkToTorn, !stakeouts.config.isPaused else { return }
         let identity = accountSession.identity
-        Task { [weak self] in
+        let stopGeneration = stakeoutStopGeneration
+        let targetGeneration = nextStakeoutTargetGeneration(for: playerID)
+        stakeoutSingleTargetTasks[playerID]?.cancel()
+        stakeoutSingleTargetTasks[playerID] = Task { [weak self] in
             guard let self else { return }
-            await self.checkStakeoutTarget(playerID)
-            if self.accountSession.isCurrent(identity) {
-                self.stakeouts.save()
+            defer {
+                if self.stakeoutTargetGenerations[playerID] == targetGeneration {
+                    self.stakeoutSingleTargetTasks.removeValue(forKey: playerID)
+                }
             }
+            let updated = await self.checkStakeoutTarget(
+                playerID,
+                expectedIdentity: identity,
+                expectedStopGeneration: stopGeneration,
+                targetGeneration: targetGeneration
+            )
+            guard updated,
+                  !Task.isCancelled,
+                  self.accountSession.isCurrent(identity),
+                  self.stakeoutStopGeneration == stopGeneration,
+                  self.stakeoutTargetGenerations[playerID] == targetGeneration,
+                  !self.stakeouts.config.isPaused else { return }
+            self.stakeouts.save()
         }
+    }
+
+    func handleStakeoutConfigChanged(from oldConfig: StakeoutConfig, to newConfig: StakeoutConfig) {
+        syncStakeoutPolling()
+        if oldConfig.isPaused && !newConfig.isPaused && isStakeoutPollingEligible {
+            refreshStakeouts()
+        }
+    }
+
+    func cancelStakeoutFetch(for playerID: Int) {
+        stakeoutTargetGenerations[playerID, default: 0] &+= 1
+        stakeoutSingleTargetTasks.removeValue(forKey: playerID)?.cancel()
+    }
+
+    private func nextStakeoutTargetGeneration(for playerID: Int) -> UInt {
+        let next = stakeoutTargetGenerations[playerID, default: 0] &+ 1
+        stakeoutTargetGenerations[playerID] = next
+        return next
     }
 
     func syncStakeoutPolling() {
@@ -72,50 +114,102 @@ extension AppState {
 
     func stopStakeoutPolling() {
         stakeoutTimer.stop()
+        stakeoutStopGeneration &+= 1
+        accountSession.cancelTask(.stakeouts)
+        for task in stakeoutSingleTargetTasks.values {
+            task.cancel()
+        }
+        stakeoutSingleTargetTasks.removeAll(keepingCapacity: true)
     }
 
     func refreshStakeouts() {
-        guard canTalkToTorn, !stakeouts.targets.isEmpty else {
-            if stakeouts.targets.isEmpty {
+        guard canTalkToTorn, !stakeouts.targets.isEmpty, !stakeouts.config.isPaused else {
+            if stakeouts.targets.isEmpty || stakeouts.config.isPaused {
                 stopStakeoutPolling()
             }
             return
         }
+        for task in stakeoutSingleTargetTasks.values {
+            task.cancel()
+        }
+        stakeoutSingleTargetTasks.removeAll(keepingCapacity: true)
         accountSession.startTask(.stakeouts) {
             await self.fetchStakeoutUpdates()
         }
     }
 
     private func fetchStakeoutUpdates() async {
-        guard canTalkToTorn else { return }
+        guard !Task.isCancelled, canTalkToTorn, !stakeouts.config.isPaused else { return }
         let playerIDs = stakeouts.targets.map(\.id)
         guard !playerIDs.isEmpty else {
             stopStakeoutPolling()
             return
         }
         let identity = accountSession.identity
+        let stopGeneration = stakeoutStopGeneration
         await BoundedTaskQueue.run(playerIDs, limit: 3) { [weak self] playerID in
-            await self?.checkStakeoutTarget(playerID)
+            await self?.checkStakeoutTarget(
+                playerID,
+                expectedIdentity: identity,
+                expectedStopGeneration: stopGeneration
+            )
         }
-        guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
+        guard !Task.isCancelled,
+              accountSession.isCurrent(identity),
+              stakeoutStopGeneration == stopGeneration,
+              canTalkToTorn,
+              !stakeouts.config.isPaused else { return }
         lastStakeoutFetchAt = time.now
         stakeouts.save()
     }
 
     /// Fetches one watched player's profile and evaluates persistent edge latches for
     /// Okay, Landed, and Online transitions.
-    func checkStakeoutTarget(_ playerID: Int) async {
-        switch await requester.fetch("user.stakeout", parameter: playerID, decode: StakeoutService.decodeProfile) {
+    @discardableResult
+    func checkStakeoutTarget(
+        _ playerID: Int,
+        expectedIdentity: AccountIdentity? = nil,
+        expectedStopGeneration: UInt? = nil,
+        targetGeneration: UInt? = nil
+    ) async -> Bool {
+        guard !Task.isCancelled, canTalkToTorn, !stakeouts.config.isPaused else { return false }
+        let identity = expectedIdentity ?? accountSession.identity
+        let stopGeneration = expectedStopGeneration ?? stakeoutStopGeneration
+        guard accountSession.isCurrent(identity), stakeoutStopGeneration == stopGeneration else {
+            return false
+        }
+        let generation = targetGeneration ?? nextStakeoutTargetGeneration(for: playerID)
+
+        let result = await requester.fetch(
+            "user.stakeout",
+            parameter: playerID,
+            decode: StakeoutService.decodeProfile
+        )
+
+        guard !Task.isCancelled,
+              accountSession.isCurrent(identity),
+              stakeoutStopGeneration == stopGeneration,
+              stakeoutTargetGenerations[playerID] == generation,
+              canTalkToTorn,
+              !stakeouts.config.isPaused else {
+            return false
+        }
+
+        switch result {
         case .loaded(let snapshot):
             if let context = stakeouts.apply(snapshot, to: playerID, at: time.now) {
                 evaluateStakeoutTransitions(for: context)
+                return true
             }
+            return false
         case .failed(let failure):
             stakeouts.setError(failure.userMessage, for: playerID)
+            return true
         case .skipped(let denial?):
             stakeouts.setError(denial.userExplanation, for: playerID)
+            return true
         case .skipped(nil), .nothingToServe, .superseded:
-            break
+            return false
         }
     }
 

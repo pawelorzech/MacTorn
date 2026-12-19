@@ -54,7 +54,7 @@ struct AttacksView: View {
                 IconButton(systemImage: "arrow.clockwise", label: "Refresh stakeouts") {
                     appState.refreshStakeouts()
                 }
-                .disabled(appState.stakeouts.targets.isEmpty)
+                .disabled(appState.stakeouts.targets.isEmpty || appState.stakeouts.config.isPaused)
 
                 IconButton(
                     systemImage: showAddTarget ? "minus" : "plus",
@@ -220,7 +220,7 @@ struct AttacksView: View {
 
     private func undoRemoval() {
         undo.undo(reduceMotion: reduceMotion) { removed in
-            appState.stakeouts.restore(removed.target, at: removed.index)
+            appState.restoreStakeout(removed.target, at: removed.index)
         }
     }
 

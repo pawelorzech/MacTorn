@@ -114,6 +114,10 @@ final class AccountSessionStore {
         tasks[kind] = Task { await operation() }
     }
 
+    func cancelTask(_ kind: AccountTaskKind) {
+        tasks.removeValue(forKey: kind)?.cancel()
+    }
+
     func cancelAllTasks() {
         for task in tasks.values {
             task.cancel()

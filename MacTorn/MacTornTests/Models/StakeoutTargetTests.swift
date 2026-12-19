@@ -169,6 +169,45 @@ final class StakeoutTargetTests: XCTestCase {
         XCTAssertEqual(v1?.lastActionStatus, "Online")
 
         XCTAssertNil(StakeoutService.decodeProfile(Data(), [:]))
+
+        // Name-only partial payload without status state must be rejected as malformed.
+        let nameOnlyV2: [String: Any] = ["profile": ["id": 4242, "name": "Duke"]]
+        let nameOnlyV1: [String: Any] = ["name": "Duke"]
+        XCTAssertNil(StakeoutService.decodeProfile(Data(), nameOnlyV2))
+        XCTAssertNil(StakeoutService.decodeProfile(Data(), nameOnlyV1))
+
+        // State-only payload without name or last_action is accepted.
+        let stateOnly: [String: Any] = ["profile": ["status": ["state": "Okay"]]]
+        let decodedStateOnly = StakeoutService.decodeProfile(Data(), stateOnly)
+        XCTAssertNil(decodedStateOnly?.name)
+        XCTAssertEqual(decodedStateOnly?.statusState, "Okay")
+        XCTAssertNil(decodedStateOnly?.lastActionStatus)
+    }
+
+    @MainActor
+    func testApply_stateOnlySnapshotPreservesPriorLastActionStatusAndName() throws {
+        let service = StakeoutService(defaults: .createMockDefaults())
+        service.targets = [
+            StakeoutTarget(
+                id: 4242,
+                name: "Duke",
+                statusState: "Hospital",
+                statusUntil: 1_700_000_720,
+                lastActionStatus: "Online"
+            )
+        ]
+
+        let snapshot = try XCTUnwrap(
+            StakeoutService.decodeProfile(Data(), ["profile": ["status": ["state": "Okay"]]])
+        )
+        let context = service.apply(snapshot, to: 4242, at: Date(timeIntervalSince1970: 1_700_000_800))
+
+        XCTAssertNotNil(context)
+        let target = try XCTUnwrap(service.targets.first)
+        XCTAssertEqual(target.name, "Duke")
+        XCTAssertEqual(target.statusState, "Okay")
+        XCTAssertNil(target.statusUntil)
+        XCTAssertEqual(target.lastActionStatus, "Online")
     }
 
     // MARK: - AlertPreferences Backward Compatibility

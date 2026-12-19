@@ -278,6 +278,15 @@ class AppState {
     @ObservationIgnored let stakeoutTimer = RepeatingTimer()
     @ObservationIgnored var lastForumFetchAt: Date?
     @ObservationIgnored var lastStakeoutFetchAt: Date?
+    /// Monotonic epoch bumped whenever stakeout polling stops (pause, empty list, key halt,
+    /// key clear, or account switch) so in-flight checks cannot publish after stopping.
+    @ObservationIgnored var stakeoutStopGeneration: UInt = 0
+    /// Per-target monotonic generation bumped on every started check or target removal so an
+    /// older add-triggered or batch response resolving late cannot regress a newer observation.
+    @ObservationIgnored var stakeoutTargetGenerations: [Int: UInt] = [:]
+    /// In-flight single-target fetches (from add or undo-restore), cancelled alongside
+    /// `.stakeouts` when polling stops, a full batch refresh starts, or the target is removed.
+    @ObservationIgnored var stakeoutSingleTargetTasks: [Int: Task<Void, Never>] = [:]
 
     /// Monotonic identity for accepted user snapshot polls. Deferred cleanup from an
     /// older, cancelled poll must never mutate the loading state owned by a newer one.
@@ -446,7 +455,12 @@ class AppState {
                   self.forumTimer.interval != Double(self.forumWatch.config.pollingIntervalSeconds) else { return }
             self.installForumTimer()
         }
-        stakeouts.onConfigChanged = { [weak self] in self?.syncStakeoutPolling() }
+        stakeouts.onConfigChanged = { [weak self] oldConfig, newConfig in
+            self?.handleStakeoutConfigChanged(from: oldConfig, to: newConfig)
+        }
+        stakeouts.onTargetRemoved = { [weak self] playerID in
+            self?.cancelStakeoutFetch(for: playerID)
+        }
         stakeouts.onTargetsChanged = { [weak self] in self?.syncStakeoutPolling() }
     }
 

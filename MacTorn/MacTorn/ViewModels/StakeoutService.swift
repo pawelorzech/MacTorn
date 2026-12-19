@@ -39,12 +39,13 @@ final class StakeoutService {
     var config = StakeoutConfig() {
         didSet {
             guard config != oldValue else { return }
-            onConfigChanged()
+            onConfigChanged(oldValue, config)
         }
     }
 
     /// AppState re-syncs the stakeout poll timer when cadence, pause state, or target count changes.
-    @ObservationIgnored var onConfigChanged: () -> Void = {}
+    @ObservationIgnored var onConfigChanged: (StakeoutConfig, StakeoutConfig) -> Void = { _, _ in }
+    @ObservationIgnored var onTargetRemoved: (Int) -> Void = { _ in }
     @ObservationIgnored var onTargetsChanged: () -> Void = {}
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -144,6 +145,7 @@ final class StakeoutService {
         guard targets.count != before else { return }
         allowPersistenceAfterUserEdit()
         save()
+        onTargetRemoved(playerID)
         onTargetsChanged()
     }
 
@@ -184,7 +186,9 @@ final class StakeoutService {
         targets[index].statusDescription = snapshot.statusDescription
         targets[index].statusDetails = snapshot.statusDetails
         targets[index].statusUntil = snapshot.statusUntil
-        targets[index].lastActionStatus = snapshot.lastActionStatus
+        if let lastActionStatus = snapshot.lastActionStatus {
+            targets[index].lastActionStatus = lastActionStatus
+        }
         targets[index].lastChecked = now
         targets[index].error = nil
 
@@ -243,9 +247,9 @@ final class StakeoutService {
         let lastAction = root["last_action"] as? [String: Any]
         let lastActionStatus = boundedText(lastAction?["status"], maxLength: 32)
 
-        // Require at least a status state or player name so an empty `{}` response is
-        // treated as malformed instead of overwriting a target's status with blanks.
-        guard statusState != nil || name != nil else {
+        // Require a status state so empty `{}` or name-only partial responses are treated
+        // as malformed instead of overwriting a target's last-known status with blanks.
+        guard statusState != nil else {
             return nil
         }
 
