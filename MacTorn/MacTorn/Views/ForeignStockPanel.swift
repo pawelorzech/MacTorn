@@ -26,14 +26,12 @@ struct ForeignStockPanel: View {
         let watchedOnly: Bool
         let watchedRulesVersion: UInt
         let selectedSort: ForeignStockSort
-        let usingCompanionShops: Bool
         let catalogLookupsVersion: UInt
         let watchlistPricesVersion: UInt
     }
 
     private var discreteInputs: DiscreteInputs {
-        let usingCompanionShops = !app.companion.shops.isEmpty
-        return DiscreteInputs(
+        DiscreteInputs(
             snapshotVersion: app.foreignStocks.snapshotVersion,
             capacity: app.foreignStocks.travelCapacity,
             flightMethodRawValue: flightMethodRawValue,
@@ -43,10 +41,7 @@ struct ForeignStockPanel: View {
             watchedOnly: watchedOnly,
             watchedRulesVersion: watchedOnly ? app.foreignStocks.watchRulesVersion : 0,
             selectedSort: selectedSort,
-            usingCompanionShops: usingCompanionShops,
-            catalogLookupsVersion: usingCompanionShops
-                ? app.companion.shopLookupsVersion
-                : app.itemCatalogLookupsVersion,
+            catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
             watchlistPricesVersion: app.watchlist.lowestPricesVersion
         )
     }
@@ -613,7 +608,7 @@ struct ForeignStockPanel: View {
     // MARK: - Helpers
 
     private var activeCatalogLookups: ItemCatalogLookups {
-        !app.companion.shops.isEmpty ? app.companion.shopLookups : app.itemCatalogLookups
+        app.referenceCatalog.itemCatalogLookups
     }
 
     private var currentFilterQuery: ForeignStockFilterQuery {
@@ -631,14 +626,10 @@ struct ForeignStockPanel: View {
     }
 
     private func scheduleRows(debounced: Bool) {
-        let usingCompanionShops = !app.companion.shops.isEmpty
         let catalogLookups = activeCatalogLookups
         let tokens = ForeignStockRowCoordinator.VersionTokens(
             snapshotVersion: app.foreignStocks.snapshotVersion,
-            usingCompanionShops: usingCompanionShops,
-            catalogLookupsVersion: usingCompanionShops
-                ? app.companion.shopLookupsVersion
-                : app.itemCatalogLookupsVersion,
+            catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
             watchlistPricesVersion: app.watchlist.lowestPricesVersion
         )
         coordinator.schedule(

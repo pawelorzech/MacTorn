@@ -4,12 +4,16 @@ import Observation
 /// The signed-in player's faction: identity and live chain, ranked wars, news.
 @MainActor
 @Observable
-final class FactionStore {
+final class FactionStore: AccountResettable {
     var basic: FactionData? { didSet { chainInputsVersion &+= 1 } }
     var wars: [RankedWar] = []
     var news: [FactionNews] = []
     /// Monotonic counter bumped whenever `basic` (and its live chain) changes.
     @ObservationIgnored private(set) var chainInputsVersion: UInt = 0
+
+    func resetForAccountChange() {
+        reset()
+    }
 
     func reset() {
         basic = nil

@@ -318,13 +318,12 @@ final class ForeignStockRowCoordinator {
 
     struct VersionTokens: Equatable {
         let snapshotVersion: UInt
-        let usingCompanionShops: Bool
         let catalogLookupsVersion: UInt
         let watchlistPricesVersion: UInt
     }
 
     private enum ClassificationKey: Equatable {
-        case versioned(snapshotVersion: UInt, usingCompanionShops: Bool, catalogLookupsVersion: UInt)
+        case versioned(snapshotVersion: UInt, catalogLookupsVersion: UInt)
         case unversioned(snapshot: ForeignStockSnapshot, catalogTypes: [Int: String])
     }
 
@@ -401,7 +400,6 @@ final class ForeignStockRowCoordinator {
             requestKey = .versioned(tokens: versionTokens, query: query)
             classificationKey = .versioned(
                 snapshotVersion: versionTokens.snapshotVersion,
-                usingCompanionShops: versionTokens.usingCompanionShops,
                 catalogLookupsVersion: versionTokens.catalogLookupsVersion
             )
         } else {

@@ -325,7 +325,7 @@ struct TradesPanel: View {
                             }
                             HStack(spacing: 6) {
                                 Button("Show offered items") {
-                                    Task { await app.companion.loadTrade(trade.id, app: app) }
+                                    Task { await app.companion.loadTrade(trade.id) }
                                 }
                                 .buttonStyle(.boardFill)
                                 .disabled(app.requester.isInFlight("user.trade"))
@@ -468,7 +468,7 @@ struct WarfarePanel: View {
                 if app.requester.isInFlight(endpoint) {
                     ProgressView().controlSize(.small).frame(width: 28)
                 }
-                Button("Load") { Task { await app.companion.loadWarfare(category, app: app) } }
+                Button("Load") { Task { await app.companion.loadWarfare(category) } }
                     .buttonStyle(.board)
                     .disabled(app.requester.isInFlight(endpoint))
             }
@@ -502,7 +502,7 @@ struct WarfarePanel: View {
                     }
                 }
                 if app.companion.nextWarPage[category] != nil {
-                    Button("Load older") { Task { await app.companion.loadWarfare(category, app: app, more: true) } }
+                    Button("Load older") { Task { await app.companion.loadWarfare(category, more: true) } }
                         .buttonStyle(.board)
                         .disabled(app.requester.isInFlight(endpoint))
                         .padding(.top, Board.Space.s)

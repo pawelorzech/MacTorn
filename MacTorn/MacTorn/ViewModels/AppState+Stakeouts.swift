@@ -94,7 +94,7 @@ extension AppState {
             return
         }
         let identity = accountSession.identity
-        await BoundedTaskQueue.run(playerIDs, limit: 3) { [weak self] playerID in
+        await ConcurrencyLimiter.run(playerIDs, limit: 3) { [weak self] playerID in
             await self?.checkStakeoutTarget(playerID)
         }
         guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }

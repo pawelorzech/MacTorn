@@ -13,28 +13,15 @@ extension AppState {
     }
 
     func startForumPolling() {
-        // A permanent key error holds until the key changes; the menu's onAppear must not
-        // quietly restart the forum timer, nor restart one that polled recently.
-        guard !keyHalted else { return }
-        if forumTimer.isRunning,
-           let last = lastForumFetchAt,
-           time.now.timeIntervalSince(last) < Double(forumWatch.config.pollingIntervalSeconds) / 2 {
-            return
-        }
-        forumTimer.stop()
-        guard !apiKey.isEmpty else { return }
-        refreshForumWatch()
-        installForumTimer()
+        polling.startForumPolling()
     }
 
     func installForumTimer() {
-        forumTimer.start(every: Double(forumWatch.config.pollingIntervalSeconds)) { [weak self] in
-            self?.refreshForumWatch()
-        }
+        polling.installForumTimer()
     }
 
     func stopForumPolling() {
-        forumTimer.stop()
+        polling.stopForumPolling()
     }
 
     func refreshForumWatch() {
@@ -51,7 +38,7 @@ extension AppState {
             return
         }
         let identity = accountSession.identity
-        await BoundedTaskQueue.run(forumWatch.threads.map(\.id), limit: 4) { [weak self] threadID in
+        await ConcurrencyLimiter.run(forumWatch.threads.map(\.id), limit: ConcurrencyLimiter.defaultLimit) { [weak self] threadID in
             await self?.checkThread(threadID)
         }
         await checkFactionForumForNewThreads()
