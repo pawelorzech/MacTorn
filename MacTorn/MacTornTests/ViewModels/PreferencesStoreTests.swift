@@ -165,11 +165,6 @@ final class PreferencesStoreTests: XCTestCase {
 private final class WriteCountingUserDefaults: UserDefaults {
     var writeCounts: [String: Int] = [:]
 
-    override func set(_ value: Bool, forKey defaultName: String) {
-        writeCounts[defaultName, default: 0] += 1
-        super.set(value, forKey: defaultName)
-    }
-
     override func set(_ value: Any?, forKey defaultName: String) {
         writeCounts[defaultName, default: 0] += 1
         super.set(value, forKey: defaultName)
