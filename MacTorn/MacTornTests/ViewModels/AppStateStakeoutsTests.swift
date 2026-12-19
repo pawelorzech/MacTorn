@@ -124,6 +124,76 @@ final class AppStateStakeoutsTests: XCTestCase {
         XCTAssertEqual(alert.type, .stakeout)
         XCTAssertEqual(alert.title, "Stakeout: Duke landed")
         XCTAssertEqual(alert.url, TornLink.attack(4242))
+        XCTAssertEqual(alert.identifier, "stakeout.4242.landed")
+    }
+
+    func testTravelingToHospitalToOkayResetsLandingLatchAndEmitsReleaseAlert() async throws {
+        appState.stakeouts.targets = [
+            StakeoutTarget(id: 4242, name: "Duke", alertOnOkay: true, alertOnLanded: true, alertOnOnline: false)
+        ]
+
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Traveling", description: "Traveling to Torn"))
+        await appState.checkStakeoutTarget(4242)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        clock.advance(30)
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Hospital", until: Int(clock.now.timeIntervalSince1970) + 60))
+        await appState.checkStakeoutTarget(4242)
+        XCTAssertTrue(notifier.sent.isEmpty, "entering Hospital after Traveling must reset the landing latch without alerting")
+
+        clock.advance(30)
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
+        await appState.checkStakeoutTarget(4242)
+
+        XCTAssertEqual(notifier.sent.count, 1, "Hospital -> Okay after Traveling must emit Okay/release, not Landed")
+        let releaseAlert = try XCTUnwrap(notifier.sent.first)
+        XCTAssertEqual(releaseAlert.type, .stakeout)
+        XCTAssertEqual(releaseAlert.title, "Stakeout: Duke is Okay")
+        XCTAssertEqual(releaseAlert.body, "Left hospital · Click to attack")
+        XCTAssertEqual(releaseAlert.url, TornLink.attack(4242))
+        XCTAssertEqual(releaseAlert.identifier, "stakeout.4242.okay")
+
+        // A later direct Traveling -> Okay still fires Landed.
+        clock.advance(30)
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Traveling", description: "Traveling to Torn"))
+        await appState.checkStakeoutTarget(4242)
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        clock.advance(30)
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
+        await appState.checkStakeoutTarget(4242)
+
+        XCTAssertEqual(notifier.sent.count, 2)
+        let landedAlert = try XCTUnwrap(notifier.sent.last)
+        XCTAssertEqual(landedAlert.title, "Stakeout: Duke landed")
+        XCTAssertEqual(landedAlert.identifier, "stakeout.4242.landed")
+    }
+
+    func testTravelingToJailToOkayResetsLandingLatchAndEmitsReleaseAlert() async throws {
+        appState.stakeouts.targets = [
+            StakeoutTarget(id: 4242, name: "Duke", alertOnOkay: true, alertOnLanded: true, alertOnOnline: false)
+        ]
+
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Abroad", description: "In Switzerland"))
+        await appState.checkStakeoutTarget(4242)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        clock.advance(30)
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Jail", until: Int(clock.now.timeIntervalSince1970) + 60))
+        await appState.checkStakeoutTarget(4242)
+        XCTAssertTrue(notifier.sent.isEmpty, "entering Jail after Abroad must reset the landing latch without alerting")
+
+        clock.advance(30)
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
+        await appState.checkStakeoutTarget(4242)
+
+        XCTAssertEqual(notifier.sent.count, 1, "Jail -> Okay after Abroad must emit Okay/release, not Landed")
+        let alert = try XCTUnwrap(notifier.sent.first)
+        XCTAssertEqual(alert.type, .stakeout)
+        XCTAssertEqual(alert.title, "Stakeout: Duke is Okay")
+        XCTAssertEqual(alert.body, "Left jail · Click to attack")
+        XCTAssertEqual(alert.url, TornLink.attack(4242))
+        XCTAssertEqual(alert.identifier, "stakeout.4242.okay")
     }
 
     func testOfflineToOnlineEmitsOnlineAlertWhenEnabled() async throws {

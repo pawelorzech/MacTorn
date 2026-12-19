@@ -138,16 +138,17 @@ extension AppState {
                     active: isOkay,
                     seedOnFirstSight: true
                 )
-            }
 
-            // Landed only tracks away-from-Torn (Traveling/Abroad) -> Okay in Torn, so
-            // Hospital/Jail releases never trigger a false landing alert.
-            if isOkay || isAwayFromTorn {
-                firedLanded = notificationCoordinator.shouldFireOnEdge(
+                // Landed only fires on a direct away-from-Torn (Traveling/Abroad) -> Okay
+                // transition. Any known non-away status (e.g. Hospital or Jail in Torn)
+                // latches the key as non-away without alerting, so a later release to Okay
+                // emits the expected Okay/release alert instead of a false landing.
+                let returnedFromAway = notificationCoordinator.shouldFireOnEdge(
                     AlertKey.stakeoutLanded(playerID),
-                    active: isOkay,
+                    active: !isAwayFromTorn,
                     seedOnFirstSight: true
                 )
+                firedLanded = isOkay && returnedFromAway
             }
 
             if let onlineStatus = context.snapshot.lastActionStatus {
