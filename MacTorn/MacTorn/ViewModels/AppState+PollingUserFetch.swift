@@ -535,6 +535,7 @@ extension AppState {
         if case .replace(let counts) = payload.notifications {
             player.notificationCounts = counts
             player.unreadMessages = counts.messages
+            checkInboxNotifications(counts)
         }
     }
 

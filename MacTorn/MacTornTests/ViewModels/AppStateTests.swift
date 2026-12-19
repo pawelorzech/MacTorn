@@ -2043,6 +2043,9 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertTrue(decoded.bountyOnMeEnabled)
         XCTAssertTrue(decoded.cityBankReadyEnabled)
         XCTAssertTrue(decoded.foreignStockRestockEnabled)
+        XCTAssertTrue(decoded.newMessagesEnabled)
+        XCTAssertTrue(decoded.newEventsEnabled)
+        XCTAssertTrue(decoded.menuBarUnreadBadgeEnabled)
         XCTAssertFalse(decoded.drugReadyEnabled)
     }
 
@@ -2052,7 +2055,9 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             (\.virusReadyEnabled, .virusReady),
             (\.bountyOnMeEnabled, .bountyOnMe),
             (\.cityBankReadyEnabled, .cityBankReady),
-            (\.foreignStockRestockEnabled, .foreignStockRestock)
+            (\.foreignStockRestockEnabled, .foreignStockRestock),
+            (\.newMessagesEnabled, .newMessage),
+            (\.newEventsEnabled, .newEvent)
         ]
         for (off, offType) in cases {
             let (app, notifier, _) = makeApp()
@@ -2808,5 +2813,106 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
         // Hidden via Display preferences: hidden even when idle.
         let hidden = NextUpSection.readyActions(events: [], player: player, hiddenCategories: [.education], now: now)
         XCTAssertFalse(hidden.contains(where: { $0.id == "education" }))
+    }
+
+    // MARK: - Unread messages & events alerts
+
+    private func makeNotificationsPayload(messages: Int = 0, events: Int = 0) -> UserV2Payload {
+        UserV2Payload(
+            organizedCrime: .unchanged,
+            refills: .unchanged,
+            education: .unchanged,
+            bounties: .unchanged,
+            bountiesTimestamp: nil,
+            bountiesDelay: nil,
+            notifications: .replace(TornNotifications(messages: messages, events: events)),
+            malformedSelections: []
+        )
+    }
+
+    func testUnreadMessagesAndEventsSeedSilentlyOnFirstLaunchAndAlertOnIncrease() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(clock: clock)
+
+        // First launch with pre-existing unread counts produces zero banner storms.
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 4))
+        XCTAssertTrue(notifier.sent.isEmpty, "first launch must seed unread baselines silently")
+        XCTAssertEqual(app.player.notificationCounts?.messages, 2)
+        XCTAssertEqual(app.player.notificationCounts?.events, 4)
+
+        // Same counts stay silent.
+        clock.advance(30)
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 4))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Messages increase 2 -> 3 posts one coalesced message banner.
+        clock.advance(30)
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 3, events: 4))
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .newMessage)
+        XCTAssertEqual(notifier.sent[0].identifier, NotificationType.newMessage.rawValue)
+        XCTAssertEqual(notifier.sent[0].title, "1 new message")
+        XCTAssertEqual(notifier.sent[0].body, "You have 3 unread messages in Torn. Click to open Messages.")
+
+        // Events increase 4 -> 7 posts one coalesced event banner showing the new count.
+        clock.advance(30)
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 3, events: 7))
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent[1].type, .newEvent)
+        XCTAssertEqual(notifier.sent[1].identifier, NotificationType.newEvent.rawValue)
+        XCTAssertEqual(notifier.sent[1].title, "3 new events")
+        XCTAssertEqual(notifier.sent[1].body, "You have 7 unread events in Torn. Click to open Events.")
+    }
+
+    func testUnreadCountsReArmAfterDropToZeroAndSeedAfterStalenessWindow() {
+        let store = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(defaults: store, clock: clock)
+
+        // Seed at 0, rise 0 -> 1 -> 2.
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 0, events: 0))
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 1, events: 0))
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 0))
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent.map(\.identifier), ["newMessage", "newMessage"])
+
+        // Drop 2 -> 0 re-arms, then rise 0 -> 1 fires again.
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 0, events: 0))
+        XCTAssertEqual(notifier.sent.count, 2)
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 1, events: 0))
+        XCTAssertEqual(notifier.sent.count, 3)
+
+        // Return after the staleness window seeds silently without posting banners.
+        clock.advance(app.notificationCoordinator.stalenessWindow + 60)
+        let (relaunched, relaunchedNotifier, _) = makeApp(defaults: store, clock: clock)
+        relaunched.applyUserV2Payload(makeNotificationsPayload(messages: 5, events: 3))
+        XCTAssertTrue(relaunchedNotifier.sent.isEmpty, "returning after staleness window must seed silently")
+    }
+
+    func testDisablingInboxOrMasterTogglesSuppressesBannersWhilePreservingCounts() {
+        let (app, notifier, _) = makeApp()
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 0, events: 0))
+
+        // Disable New messages only: messages suppressed, events still fire.
+        app.alertPreferences.newMessagesEnabled = false
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 3))
+        XCTAssertEqual(notifier.sent.map(\.type), [.newEvent])
+        XCTAssertEqual(app.player.notificationCounts?.messages, 2, "Waiting for you counts stay updated")
+        XCTAssertEqual(app.player.unreadMessages, 2)
+
+        // Disable New events only: events suppressed, messages fire on next increase.
+        app.alertPreferences.newMessagesEnabled = true
+        app.alertPreferences.newEventsEnabled = false
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 3, events: 5))
+        XCTAssertEqual(notifier.sent.map(\.type), [.newEvent, .newMessage])
+        XCTAssertEqual(app.player.notificationCounts?.events, 5)
+
+        // Master mute suppresses both while preserving counts.
+        app.alertPreferences.newEventsEnabled = true
+        app.alertPreferences.masterEnabled = false
+        app.applyUserV2Payload(makeNotificationsPayload(messages: 4, events: 6))
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(app.player.notificationCounts?.messages, 4)
+        XCTAssertEqual(app.player.notificationCounts?.events, 6)
     }
 }
