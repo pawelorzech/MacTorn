@@ -839,6 +839,113 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(notifier3.sent.map(\.type), [.tradeChanged])
     }
 
+    func testTradeSnapshotPersistsOnlyStableDigestNotRawDescriptionAndSkipsWhenAlertsOff() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let epochsStoreKey = ["notifications", "epochs", "v2"].joined(separator: ".")
+        let descriptionA = "Private trade note: 500x Xanax for Bob"
+        let descriptionB = "Second private trade memo"
+        let updatedDescriptionA = "Updated trade note: 600x Xanax for Bob"
+
+        let initialTrades = Data("""
+        {"trades":[
+          {"id":2,"user":{"id":1},"trader":{"id":3},"description":"\(descriptionB)","completed_at":null,"expires_at":600,"modified_at":100},
+          {"id":1,"user":{"id":1},"trader":{"id":2},"description":"\(descriptionA)","completed_at":null,"expires_at":500,"modified_at":100}
+        ]}
+        """.utf8)
+        let reorderedInitialTrades = Data("""
+        {"trades":[
+          {"id":1,"user":{"id":1},"trader":{"id":2},"description":"\(descriptionA)","completed_at":null,"expires_at":500,"modified_at":100},
+          {"id":2,"user":{"id":1},"trader":{"id":3},"description":"\(descriptionB)","completed_at":null,"expires_at":600,"modified_at":100}
+        ]}
+        """.utf8)
+        let changedDescriptionTrades = Data("""
+        {"trades":[
+          {"id":1,"user":{"id":1},"trader":{"id":2},"description":"\(updatedDescriptionA)","completed_at":null,"expires_at":500,"modified_at":100},
+          {"id":2,"user":{"id":1},"trader":{"id":3},"description":"\(descriptionB)","completed_at":null,"expires_at":600,"modified_at":100}
+        ]}
+        """.utf8)
+
+        // 1. With trade alerts OFF, polling trades must not write any trade snapshot to UserDefaults.
+        let offNotifier = RecordingNotifier()
+        let (storeOff, _) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: initialTrades),
+            defaults: defaults,
+            notifier: offNotifier
+        )
+        storeOff.setEnabled(.trades, true)
+        XCTAssertFalse(storeOff.alerts.contains(.trades))
+        storeOff.start()
+        await waitForStore(storeOff)
+        XCTAssertEqual(storeOff.trades.count, 2)
+        XCTAssertTrue(offNotifier.sent.isEmpty)
+        let epochsWhileOff = defaults.stringArray(forKey: epochsStoreKey) ?? []
+        XCTAssertFalse(
+            epochsWhileOff.contains { $0.hasPrefix("\(AlertKey.companionTrades)\u{1F}") },
+            "trade alerts off must not persist a trade snapshot entry"
+        )
+        XCTAssertFalse(
+            epochsWhileOff.joined(separator: "\n").contains(descriptionA),
+            "raw trade description must never be persisted when alerts are off"
+        )
+
+        // 2. With trade alerts ON, first poll seeds silently and persists only a 64-char hex digest.
+        storeOff.setAlerts(.trades, true)
+        let notifier1 = RecordingNotifier()
+        let (store1, _) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: initialTrades),
+            defaults: defaults,
+            notifier: notifier1
+        )
+        store1.start()
+        await waitForStore(store1)
+        XCTAssertTrue(notifier1.sent.isEmpty, "first poll with trade alerts enabled seeds silently")
+
+        let epochsAfterSeed = defaults.stringArray(forKey: epochsStoreKey) ?? []
+        let seededRow = try XCTUnwrap(
+            epochsAfterSeed.first { $0.hasPrefix("\(AlertKey.companionTrades)\u{1F}") },
+            "trade alerts enabled should persist a digest baseline"
+        )
+        XCTAssertFalse(seededRow.contains(descriptionA), "persisted payload must not contain raw trade description")
+        XCTAssertFalse(seededRow.contains(descriptionB), "persisted payload must not contain raw trade description")
+        let seededFields = seededRow.split(separator: "\u{1F}", omittingEmptySubsequences: false)
+        XCTAssertGreaterThanOrEqual(seededFields.count, 2)
+        let seededDigest = String(seededFields[1])
+        XCTAssertEqual(seededDigest.count, 64, "persisted snapshot must be a SHA-256 hex digest")
+        XCTAssertTrue(
+            seededDigest.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) },
+            "persisted snapshot digest must be lowercase hexadecimal"
+        )
+
+        // 3. Restart with the same trades in a different order -> canonical digest matches, no alert.
+        let notifier2 = RecordingNotifier()
+        let (store2, _) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: reorderedInitialTrades),
+            defaults: defaults,
+            notifier: notifier2
+        )
+        store2.start()
+        await waitForStore(store2)
+        XCTAssertTrue(notifier2.sent.isEmpty, "reordered identical trades must not fire after restart")
+
+        // 4. Restart when only a trade's description changes -> digest changes and alert fires.
+        let notifier3 = RecordingNotifier()
+        let (store3, _) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: changedDescriptionTrades),
+            defaults: defaults,
+            notifier: notifier3
+        )
+        store3.start()
+        await waitForStore(store3)
+        XCTAssertEqual(notifier3.sent.map(\.type), [.tradeChanged], "trade description change must still alert after restart")
+
+        let epochsAfterChange = defaults.stringArray(forKey: epochsStoreKey) ?? []
+        let updatedRow = try XCTUnwrap(epochsAfterChange.first { $0.hasPrefix("\(AlertKey.companionTrades)\u{1F}") })
+        XCTAssertFalse(updatedRow.contains(updatedDescriptionA), "updated payload must not contain raw trade description")
+        let updatedDigest = String(updatedRow.split(separator: "\u{1F}", omittingEmptySubsequences: false)[1])
+        XCTAssertEqual(updatedDigest.count, 64)
+        XCTAssertNotEqual(updatedDigest, seededDigest, "changing trade description must change the persisted digest")
+    }
+
     func testIsolatedCompanionStoreSkipsRecruitingAlertWhenAlreadyInActiveOC() async {
         let defaults = UserDefaults.createMockDefaults()
         let notifier = RecordingNotifier()

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -417,30 +418,29 @@ final class CompanionStore: AccountResettable {
               environment.requester.isDue("user.trades"),
               let value: TradesResponse = await request("user.trades", feature: .trades),
               isFeatureActive(.trades, token: token, resetToken: resetToken) else { return }
-        let snapshot = Self.tradesSnapshot(for: value.trades)
-        let changed = environment.alertDispatcher.hasSnapshotChanged(snapshot, forKey: AlertKey.companionTrades)
-        if alerts.contains(.trades), changed {
-            environment.alertDispatcher.sendAlert(
-                title: "Trades changed",
-                body: "Your active trades have changed. Open Torn to review them.",
-                type: .tradeChanged
-            )
+        if alerts.contains(.trades) {
+            let snapshot = Self.tradesSnapshotDigest(for: value.trades)
+            if environment.alertDispatcher.hasSnapshotChanged(snapshot, forKey: AlertKey.companionTrades) {
+                environment.alertDispatcher.sendAlert(
+                    title: "Trades changed",
+                    body: "Your active trades have changed. Open Torn to review them.",
+                    type: .tradeChanged
+                )
+            }
         }
         trades = value.trades
         tradeDetails = [:] // Details are point-in-time; refetch after trade changes.
     }
 
-    private static func tradesSnapshot(for trades: [TradeV2]) -> String {
+    private static func tradesSnapshotDigest(for trades: [TradeV2]) -> String {
         let byID = Dictionary(trades.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, new in new })
-        return byID
-            .sorted { $0.key < $1.key }
-            .map { id, signature in
-                let safe = signature
-                    .replacingOccurrences(of: "\u{1E}", with: " ")
-                    .replacingOccurrences(of: "\u{1F}", with: " ")
-                return "\(id)=\(safe)"
-            }
-            .joined(separator: "\u{1E}")
+        var hasher = SHA256()
+        for (id, signature) in byID.sorted(by: { $0.key < $1.key }) {
+            let entry = "\(id):\(signature.utf8.count):\(signature)\n"
+            hasher.update(data: Data(entry.utf8))
+        }
+        let digest = hasher.finalize()
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private func refreshShopsFeature(token: UInt, resetToken: UInt) async {
