@@ -91,7 +91,19 @@ enum PreferredBrowser: String, CaseIterable, Identifiable {
 final class BrowserManager {
     static let shared = BrowserManager()
 
-    private init() {}
+    private var defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func configure(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    func preferredBrowser() -> PreferredBrowser {
+        PreferredBrowser(storedValue: defaults.string(forKey: StoredPreference.preferredBrowser))
+    }
 
     /// True only for `http`/`https` with a non-empty host. Pure, so the policy is
     /// unit-testable without touching `NSWorkspace`.
@@ -108,10 +120,10 @@ final class BrowserManager {
     /// system: the URL can originate from a remote string (the GitHub release check's
     /// `GitHubRelease.htmlUrl`), and opening other schemes would make this a general "open anything"
     /// primitive.
-    func open(_ url: URL) {
+    func open(_ url: URL, preferredBrowser: PreferredBrowser? = nil) {
         guard Self.isWebURL(url) else { return }
 
-        let preference = PreferredBrowser(storedValue: UserDefaults.standard.string(forKey: StoredPreference.preferredBrowser))
+        let preference = preferredBrowser ?? self.preferredBrowser()
         guard let appURL = preference.installedApplicationURL else {
             NSWorkspace.shared.open(url)
             return

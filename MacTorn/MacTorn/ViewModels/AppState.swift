@@ -46,6 +46,7 @@ enum BoundedTaskQueue {
 class AppState {
     private static let appLogger = Logger(subsystem: TornConstants.logSubsystem, category: "AppState")
     var logger: Logger { Self.appLogger }
+    let preferences: PreferencesStore
     let companion: CompanionStore
     let foreignStocks: ForeignStockStore
     /// Torn data for the signed-in account. Replaced wholesale on an account change.
@@ -92,7 +93,7 @@ class AppState {
     }
     @ObservationIgnored var keyValidationGeneration: UInt = 0
 
-    // A stored property with a `didSet` write-through to UserDefaults (not `@AppStorage`), so
+    // A stored property with a `didSet` write-through to UserDefaults, so
     // `@Observable` change tracking sees it. The initial value is loaded in `init()`.
     var refreshInterval: Int = 30 {
         didSet {
@@ -218,14 +219,11 @@ class AppState {
 
     // MARK: - Next Action
     /// Whether the menu bar shows the soonest Next Action event when no higher-priority
-    /// timer is active. Cached in memory so `tick()` performs zero `UserDefaults` reads;
-    /// seeded from `defaults` in `init()` and kept in sync on preference mutations.
-    var menuBarNextEventEnabled: Bool = false {
-        didSet {
-            guard menuBarNextEventEnabled != oldValue else { return }
-            defaults.set(menuBarNextEventEnabled, forKey: StoredPreference.menuBarNextEvent)
-            manageLiveTimer()
-        }
+    /// timer is active. Cached in memory on `PreferencesStore` so `tick()` performs zero
+    /// `UserDefaults` reads; mutations write `UserDefaults` once and notify `manageLiveTimer()`.
+    var menuBarNextEventEnabled: Bool {
+        get { preferences.menuBarNextEvent }
+        set { preferences.menuBarNextEvent = newValue }
     }
     /// Categories the user has hidden from the Next Action timeline. Persisted.
     var hiddenNextActionCategories: Set<NextActionCategory> = [] {
@@ -373,32 +371,36 @@ class AppState {
     init(session: NetworkSession = URLSession.shared,
          connectivity: NetworkConnectivity? = nil,
          defaults: UserDefaults = .standard,
+         preferences: PreferencesStore? = nil,
          time: TimeSource = SystemTimeSource(),
          pollingCoordinator: PollingCoordinator? = nil,
          accountSession: AccountSessionStore? = nil,
          userSnapshotService: UserSnapshotServicing? = nil,
          notifier: Notifying = SilentNotifier()) {
-        self.companion = CompanionStore(defaults: defaults, notifier: notifier)
-        self.foreignStocks = ForeignStockStore(session: session, defaults: defaults, time: time)
+        let resolvedDefaults = preferences?.defaults ?? defaults
+        let resolvedPreferences = preferences ?? PreferencesStore(defaults: resolvedDefaults)
+        self.preferences = resolvedPreferences
+        self.companion = CompanionStore(defaults: resolvedDefaults, notifier: notifier)
+        self.foreignStocks = ForeignStockStore(session: session, preferences: resolvedPreferences, time: time)
         self.notifier = notifier
         self.updateManager = UpdateManager(session: session)
         self.connectivity = connectivity ?? NetworkMonitor.shared
-        self.defaults = defaults
+        self.defaults = resolvedDefaults
         self.time = time
         self.accountSession = accountSession
-            ?? AccountSessionStore(defaults: defaults, credentialStore: InMemoryAPIKeyStore())
+            ?? AccountSessionStore(defaults: resolvedDefaults, credentialStore: InMemoryAPIKeyStore())
         self.userSnapshotService = userSnapshotService ?? UserSnapshotService(session: session)
         self.faction = FactionStore()
-        self.watchlist = MarketWatchService(defaults: defaults)
-        self.forumWatch = ForumWatchService(defaults: defaults)
-        self.stakeouts = StakeoutService(defaults: defaults)
-        self.notificationCoordinator = NotificationCoordinator(defaults: defaults, time: time)
+        self.watchlist = MarketWatchService(defaults: resolvedDefaults)
+        self.forumWatch = ForumWatchService(defaults: resolvedDefaults)
+        self.stakeouts = StakeoutService(defaults: resolvedDefaults)
+        self.notificationCoordinator = NotificationCoordinator(defaults: resolvedDefaults, time: time)
         self.requester = TornRequester(session: session, time: time, account: self.accountSession,
                                        budget: pollingCoordinator)
 
         // Seeded by hand from UserDefaults; `didSet` does not fire during `init`, so these assignments do
         // not write back.
-        if let stored = defaults.object(forKey: "refreshInterval") as? Int,
+        if let stored = resolvedDefaults.object(forKey: "refreshInterval") as? Int,
            Self.refreshIntervals.contains(stored) {
             self.refreshInterval = stored
         }
@@ -407,12 +409,11 @@ class AppState {
         self.notificationCoordinator.refreshInterval = TimeInterval(self.refreshInterval)
 
         // didSet does not fire on init, so alert preferences and cached flags are seeded directly here.
-        if let storedAlerts = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
+        if let storedAlerts = resolvedDefaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
             self.alertPreferences = storedAlerts
         }
         self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
-        self.menuBarNextEventEnabled = defaults.bool(forKey: StoredPreference.menuBarNextEvent)
-        self.quickLinks = QuickLinks.load(from: defaults)
+        self.quickLinks = QuickLinks.load(from: resolvedDefaults)
 
         loadNotificationRules()
         loadTravelNotificationSettings()
@@ -423,6 +424,10 @@ class AppState {
         loadStocksMetadataFromCache()
         loadItemCatalogFromCache()
         loadHiddenNextActionCategories()
+
+        resolvedPreferences.onMenuBarNextEventChanged = { [weak self] _ in
+            self?.manageLiveTimer()
+        }
 
         // When the network comes back after an outage, refresh once immediately instead of waiting up to a
         // full refresh interval. `refreshNow` routes through the same throttled, budget-gated path, so this

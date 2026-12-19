@@ -18,29 +18,31 @@ enum SentryManager {
 
     private static var isStarted = false
 
-    static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: enabledKey)
+    static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: enabledKey)
     }
 
     /// The opt-in prompt is offered once per app version, and never once crash reporting is on.
-    static var isPromptDue: Bool {
-        !UITestConfiguration.isIsolated && !isEnabled && UserDefaults.standard.string(forKey: promptShownKey) != BuildInfo.appVersion
+    static func isPromptDue(in defaults: UserDefaults = .standard) -> Bool {
+        !UITestConfiguration.isIsolated
+            && !isEnabled(in: defaults)
+            && defaults.string(forKey: promptShownKey) != BuildInfo.appVersion
     }
 
-    static func markPromptShown() {
-        UserDefaults.standard.set(BuildInfo.appVersion, forKey: promptShownKey)
+    static func markPromptShown(in defaults: UserDefaults = .standard) {
+        defaults.set(BuildInfo.appVersion, forKey: promptShownKey)
     }
 
     /// Call once at app launch. Starts the SDK only if the user has opted in.
-    static func startIfEnabled() {
-        guard shouldStart(isEnabled: isEnabled, isUITesting: UITestConfiguration.isIsolated) else {
+    static func startIfEnabled(in defaults: UserDefaults = .standard) {
+        guard shouldStart(isEnabled: isEnabled(in: defaults), isUITesting: UITestConfiguration.isIsolated) else {
             return
         }
         start()
     }
 
     /// Apply current toggle state. Call after the user flips the Settings switch.
-    static func applyState() {
+    static func applyState(isEnabled: Bool) {
         // UI tests use fixture-backed networking and must remain completely hermetic,
         // including when a test happens to exercise the Settings toggle.
         guard !UITestConfiguration.isIsolated else { return }
@@ -50,6 +52,10 @@ enum SentryManager {
             SentrySDK.close()
             isStarted = false
         }
+    }
+
+    static func applyState(in defaults: UserDefaults = .standard) {
+        applyState(isEnabled: isEnabled(in: defaults))
     }
 
     private static func start() {

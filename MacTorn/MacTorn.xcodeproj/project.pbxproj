@@ -172,6 +172,18 @@
 		AAA0006B /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006B /* Controls.swift */; };
 		D4A1F2B3C4E5061728394A5B /* QuickLinksEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A1F2B3C4E5061728394A5C /* QuickLinksEditorView.swift */; };
 		D4A1F2B3C4E5061728394A5D /* QuickLinksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A1F2B3C4E5061728394A5E /* QuickLinksTests.swift */; };
+		9A8B7C6D5E4F302112030001 /* PreferencesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F302112031001 /* PreferencesStore.swift */; };
+		9A8B7C6D5E4F302112030002 /* SettingsCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F302112031002 /* SettingsCoordinator.swift */; };
+		9A8B7C6D5E4F302112030003 /* SettingChoiceRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F302112031003 /* SettingChoiceRow.swift */; };
+		9A8B7C6D5E4F302112030004 /* AccountSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F302112031004 /* AccountSettingsSection.swift */; };
+		9A8B7C6D5E4F302112030005 /* RefreshSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F302112031005 /* RefreshSettingsSection.swift */; };
+		9A8B7C6D5E4F302112030006 /* NotificationsSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F302112031006 /* NotificationsSettingsSection.swift */; };
+		9A8B7C6D5E4F302112030007 /* ModulesSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F302112031007 /* ModulesSettingsSection.swift */; };
+		9A8B7C6D5E4F302112030008 /* PrivacySettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F302112031008 /* PrivacySettingsSection.swift */; };
+		9A8B7C6D5E4F302112030009 /* GeneralSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F302112031009 /* GeneralSettingsSection.swift */; };
+		9A8B7C6D5E4F30211203000A /* DiagnosticsSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F30211203100A /* DiagnosticsSettingsSection.swift */; };
+		9A8B7C6D5E4F30211203000B /* PreferencesStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F30211203100B /* PreferencesStoreTests.swift */; };
+		9A8B7C6D5E4F30211203000C /* SettingsCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F30211203100C /* SettingsCoordinatorTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -380,6 +392,18 @@
 		AAA10069 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		AAA1006A /* Primitives.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Primitives.swift; sourceTree = "<group>"; };
 		AAA1006B /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F302112031001 /* PreferencesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesStore.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F302112031002 /* SettingsCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsCoordinator.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F302112031003 /* SettingChoiceRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingChoiceRow.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F302112031004 /* AccountSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSettingsSection.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F302112031005 /* RefreshSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefreshSettingsSection.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F302112031006 /* NotificationsSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationsSettingsSection.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F302112031007 /* ModulesSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModulesSettingsSection.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F302112031008 /* PrivacySettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacySettingsSection.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F302112031009 /* GeneralSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralSettingsSection.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F30211203100A /* DiagnosticsSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsSettingsSection.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F30211203100B /* PreferencesStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesStoreTests.swift; sourceTree = "<group>"; };
+		9A8B7C6D5E4F30211203100C /* SettingsCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsCoordinatorTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -509,6 +533,8 @@
 				A7EF41C5F1C79C16B30EC304 /* AppState+Notifications.swift */,
 				730EDF751996AFCFB6ADE02E /* AppState+ReferenceData.swift */,
 				F532C521C0EDD5772B67773D /* AppState+Watchlist.swift */,
+				9A8B7C6D5E4F302112031001 /* PreferencesStore.swift */,
+				9A8B7C6D5E4F302112031002 /* SettingsCoordinator.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -535,10 +561,26 @@
 				AAA10036 /* DiagnosticsView.swift */,
 				AAA30006 /* Components */,
 				AAA3000A /* Design */,
+				9A8B7C6D5E4F302112032001 /* Settings */,
 				92DF634C5EBE4EB3A6927D0B /* AppRoot.swift */,
 				B3E426F61328CF1462BC13E8 /* Navigation.swift */,
 			);
 			path = Views;
+			sourceTree = "<group>";
+		};
+		9A8B7C6D5E4F302112032001 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				9A8B7C6D5E4F302112031003 /* SettingChoiceRow.swift */,
+				9A8B7C6D5E4F302112031004 /* AccountSettingsSection.swift */,
+				9A8B7C6D5E4F302112031005 /* RefreshSettingsSection.swift */,
+				9A8B7C6D5E4F302112031006 /* NotificationsSettingsSection.swift */,
+				9A8B7C6D5E4F302112031007 /* ModulesSettingsSection.swift */,
+				9A8B7C6D5E4F302112031008 /* PrivacySettingsSection.swift */,
+				9A8B7C6D5E4F302112031009 /* GeneralSettingsSection.swift */,
+				9A8B7C6D5E4F30211203100A /* DiagnosticsSettingsSection.swift */,
+			);
+			path = Settings;
 			sourceTree = "<group>";
 		};
 		AAA3000A /* Design */ = {
@@ -722,6 +764,8 @@
 				ADD85E9523C992FBE1C69B85 /* WidgetSnapshotTests.swift */,
 				B06B534EF520C2F8C8298DC3 /* LiveTimerTests.swift */,
 				A1B2C3D4E5F60718293A4B5D /* MenuBarNextEventTests.swift */,
+				9A8B7C6D5E4F30211203100B /* PreferencesStoreTests.swift */,
+				9A8B7C6D5E4F30211203100C /* SettingsCoordinatorTests.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -1014,6 +1058,16 @@
 				1BC7BCBF3367632E2AB8F6BE /* UndoController.swift in Sources */,
 				9D80975BCAD44DDEDC23C112 /* RepeatingTimer.swift in Sources */,
 				29895B64A3874C584CDDC1CF /* Persistence.swift in Sources */,
+				9A8B7C6D5E4F302112030001 /* PreferencesStore.swift in Sources */,
+				9A8B7C6D5E4F302112030002 /* SettingsCoordinator.swift in Sources */,
+				9A8B7C6D5E4F302112030003 /* SettingChoiceRow.swift in Sources */,
+				9A8B7C6D5E4F302112030004 /* AccountSettingsSection.swift in Sources */,
+				9A8B7C6D5E4F302112030005 /* RefreshSettingsSection.swift in Sources */,
+				9A8B7C6D5E4F302112030006 /* NotificationsSettingsSection.swift in Sources */,
+				9A8B7C6D5E4F302112030007 /* ModulesSettingsSection.swift in Sources */,
+				9A8B7C6D5E4F302112030008 /* PrivacySettingsSection.swift in Sources */,
+				9A8B7C6D5E4F302112030009 /* GeneralSettingsSection.swift in Sources */,
+				9A8B7C6D5E4F30211203000A /* DiagnosticsSettingsSection.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1078,6 +1132,8 @@
 				A1B2C3D4E5F60718293A4B5C /* MenuBarNextEventTests.swift in Sources */,
 				E1A4C8B29F3D47E6A51B2C3D /* TornLinkTests.swift in Sources */,
 				D4A1F2B3C4E5061728394A5D /* QuickLinksTests.swift in Sources */,
+				9A8B7C6D5E4F30211203000B /* PreferencesStoreTests.swift in Sources */,
+				9A8B7C6D5E4F30211203000C /* SettingsCoordinatorTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

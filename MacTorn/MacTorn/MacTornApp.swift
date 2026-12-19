@@ -24,9 +24,14 @@ struct MacTornApp: App {
             return
         }
         #endif
-        SentryManager.startIfEnabled()
+        let defaults = UserDefaults.standard
+        let preferences = PreferencesStore(defaults: defaults)
+        BrowserManager.shared.configure(defaults: defaults)
+        SentryManager.startIfEnabled(in: defaults)
         let state = AppState(
-            accountSession: AccountSessionStore(defaults: .standard, credentialStore: KeychainAPIKeyStore()),
+            defaults: defaults,
+            preferences: preferences,
+            accountSession: AccountSessionStore(defaults: defaults, credentialStore: KeychainAPIKeyStore()),
             notifier: NotificationManager.shared
         )
         if WidgetSnapshotStore.groupID != nil { state.widgetStore = .shared }
@@ -59,7 +64,8 @@ struct MacTornApp: App {
                 .frame(height: Board.panelHeight)
                 .macTornRoot(appState, navigation: navigation)
         } label: {
-            MenuBarLabel(appState: appState)
+            MenuBarLabel(appState: appState, preferences: appState.preferences)
+                .environment(appState.preferences)
         }
         .menuBarExtraStyle(.window)
         .commands {
@@ -134,12 +140,16 @@ struct MenuBarLabel: View {
     // would also work since SwiftUI tracks property reads in body for @Observable
     // types, but @Bindable keeps the call-site identical to before.
     @Bindable var appState: AppState
-    @AppStorage(StoredPreference.privateIsland) private var hasPrivateIsland = false
-    @AppStorage(StoredPreference.menuBarStyle) private var menuBarStyle = MenuBarStyle.compact.rawValue
+    let preferences: PreferencesStore
 
     #if DEBUG
     @Environment(\.openWindow) private var openWindow
     #endif
+
+    init(appState: AppState, preferences: PreferencesStore? = nil) {
+        self.appState = appState
+        self.preferences = preferences ?? appState.preferences
+    }
 
     var body: some View {
         labelContent
@@ -190,7 +200,7 @@ struct MenuBarLabel: View {
             HStack(spacing: 4) {
                 Image(systemName: category.systemImage)
                 let formatted = Self.formatNextEventTime(seconds)
-                Text(menuBarStyle == MenuBarStyle.verbose.rawValue
+                Text(preferences.menuBarStyle == .verbose
                      ? "\(category.label) \(formatted)"
                      : formatted)
             }
@@ -295,7 +305,7 @@ struct MenuBarLabel: View {
     /// Presentation-only mapping. `MenuBarDisplay` carries the destination *name*; the
     /// flag glyph is derived here so the model stays speakable (see `MenuBarDisplay`).
     private func flag(for destination: String?) -> String {
-        TornDestination.flag(for: destination ?? "?", hasPrivateIsland: hasPrivateIsland)
+        TornDestination.flag(for: destination ?? "?", hasPrivateIsland: preferences.privateIsland)
     }
 
     /// Menu-bar label is the one surface where a zero countdown means "0:00" rather than
