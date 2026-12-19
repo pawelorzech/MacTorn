@@ -57,6 +57,7 @@ struct ContentView: View {
         .onAppear {
             appState.startPolling()
             appState.startForumPolling()
+            appState.startStakeoutPolling()
             checkSentryOptInPrompt()
         }
         .task {

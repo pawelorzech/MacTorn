@@ -63,6 +63,11 @@ struct NotificationsSettingsSection: View {
                     detail: "When a watched foreign item restocks.",
                     isOn: $appState.alertPreferences.foreignStockRestockEnabled
                 )
+                SwitchRow(
+                    title: "Player stakeouts",
+                    detail: "When a watched player becomes okay, lands, or comes online.",
+                    isOn: $appState.alertPreferences.stakeoutEnabled
+                )
 
                 alertGroupHeading("Chain watcher")
                 chainWatcherGroup(

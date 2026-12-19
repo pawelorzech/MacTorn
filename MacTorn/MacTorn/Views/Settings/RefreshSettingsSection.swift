@@ -43,6 +43,26 @@ struct RefreshSettingsSection: View {
                 .frame(maxWidth: .infinity)
             }
 
+            SettingChoiceRow(
+                title: "Stakeout check",
+                detail: "Only polls while at least one player is staked out."
+            ) {
+                Picker("Stakeout check", selection: $coordinator.stakeoutPollingInterval) {
+                    ForEach(StakeoutConfig.pollingIntervals, id: \.self) { seconds in
+                        Text(Self.intervalLabel(seconds)).tag(seconds)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
+            }
+
+            SwitchRow(
+                title: "Pause stakeout polling",
+                detail: "Keep your watched players saved without sending stakeout requests.",
+                isOn: $coordinator.stakeoutPollingPaused
+            )
+
             SwitchRow(
                 title: "Alert on new threads in a forum category",
                 isOn: $coordinator.forumCategoryMonitoring

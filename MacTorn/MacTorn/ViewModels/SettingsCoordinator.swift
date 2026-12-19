@@ -100,6 +100,16 @@ final class SettingsCoordinator {
         set { appState.forumWatch.setCategory(PositiveIntegerInput.value(from: newValue)) }
     }
 
+    var stakeoutPollingInterval: Int {
+        get { appState.stakeouts.config.pollingIntervalSeconds }
+        set { appState.stakeouts.setPollingInterval(newValue) }
+    }
+
+    var stakeoutPollingPaused: Bool {
+        get { appState.stakeouts.config.isPaused }
+        set { appState.stakeouts.setPaused(newValue) }
+    }
+
     // MARK: - Modules & Privacy
 
     var liveForeignStocksEnabled: Bool {

@@ -151,6 +151,20 @@ final class SettingsCoordinatorTests: XCTestCase {
         await coordinator.requestNotificationPermission()
         XCTAssertEqual(coordinator.notificationAuthStatus, "authorized")
     }
+
+    func testStakeoutPollingAdaptersUpdateStakeoutService() {
+        let (appState, _, coordinator, _, _) = makeHarness()
+        XCTAssertEqual(coordinator.stakeoutPollingInterval, StakeoutConfig.defaultPollingInterval)
+        XCTAssertFalse(coordinator.stakeoutPollingPaused)
+
+        coordinator.stakeoutPollingInterval = 60
+        XCTAssertEqual(appState.stakeouts.config.pollingIntervalSeconds, 60)
+        XCTAssertEqual(coordinator.stakeoutPollingInterval, 60)
+
+        coordinator.stakeoutPollingPaused = true
+        XCTAssertTrue(appState.stakeouts.config.isPaused)
+        XCTAssertTrue(coordinator.stakeoutPollingPaused)
+    }
 }
 
 private struct FailingAPIKeyStore: APIKeyStoring {
