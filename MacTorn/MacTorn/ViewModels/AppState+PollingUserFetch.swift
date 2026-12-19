@@ -79,9 +79,10 @@ extension AppState {
                 self.fetchData()
                 self.triggerReferenceDataFetchIfNeeded()
             }
-        // Every path that starts polling comes through here, so the price-alert timer is
-        // started alongside in one place.
+        // Every path that starts polling comes through here, so the price-alert and
+        // foreign-stock timers are started alongside in one place.
         syncPriceAlertPolling()
+        syncForeignStockPolling()
     }
 
     private func triggerReferenceDataFetchIfNeeded() {
@@ -92,6 +93,7 @@ extension AppState {
     func stopPolling() {
         pollTimer.stop()
         stopPriceAlertPolling()
+        stopForeignStockPolling(cancelInFlight: true)
         updateCheckTask?.cancel()
     }
 

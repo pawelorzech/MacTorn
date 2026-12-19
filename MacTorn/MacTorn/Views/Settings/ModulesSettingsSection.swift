@@ -15,7 +15,7 @@ struct ModulesSettingsSection: View {
 
             SwitchRow(
                 title: "Live foreign stocks",
-                detail: "Live quantities, update age, and trip profit in Travel from public community feeds (YATA, Prometheus). Off by default; never sends your Torn API key or account data.",
+                detail: "Live quantities, update age, and trip profit in Travel from public community feeds (YATA, Prometheus). While a restock alert is enabled, MacTorn refreshes the public feeds about every 5 minutes in the background; off by default and never sends your Torn API key or account data.",
                 isOn: $coordinator.liveForeignStocksEnabled
             )
         }

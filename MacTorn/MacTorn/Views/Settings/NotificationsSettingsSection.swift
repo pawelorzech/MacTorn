@@ -44,6 +44,11 @@ struct NotificationsSettingsSection: View {
                 SwitchRow(title: "City Bank ready", isOn: $appState.alertPreferences.cityBankReadyEnabled)
                 SwitchRow(title: "Education complete", isOn: $appState.alertPreferences.educationCompleteEnabled)
                 SwitchRow(title: "Bounty on you", isOn: $appState.alertPreferences.bountyOnMeEnabled)
+                SwitchRow(
+                    title: "Foreign stock restocks",
+                    detail: "When a watched foreign item restocks.",
+                    isOn: $appState.alertPreferences.foreignStockRestockEnabled
+                )
 
                 alertGroupHeading("Chain watcher")
                 chainWatcherGroup(

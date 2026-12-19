@@ -2042,6 +2042,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertTrue(decoded.virusReadyEnabled)
         XCTAssertTrue(decoded.bountyOnMeEnabled)
         XCTAssertTrue(decoded.cityBankReadyEnabled)
+        XCTAssertTrue(decoded.foreignStockRestockEnabled)
         XCTAssertFalse(decoded.drugReadyEnabled)
     }
 
@@ -2050,7 +2051,8 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             (\.ocReadyEnabled, .ocReady),
             (\.virusReadyEnabled, .virusReady),
             (\.bountyOnMeEnabled, .bountyOnMe),
-            (\.cityBankReadyEnabled, .cityBankReady)
+            (\.cityBankReadyEnabled, .cityBankReady),
+            (\.foreignStockRestockEnabled, .foreignStockRestock)
         ]
         for (off, offType) in cases {
             let (app, notifier, _) = makeApp()

@@ -305,6 +305,7 @@ extension AppState {
         case .educationComplete: guard alertPreferences.educationCompleteEnabled else { return }
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
         case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
+        case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }
         default: break
         }
         notifier.send(
@@ -422,5 +423,120 @@ extension AppState {
                 )
             }
         }
+    }
+
+    // MARK: - Foreign stock restock alerts & background polling
+
+    static let foreignStockPollInterval: TimeInterval = 300
+
+    var isForeignStockBackgroundPollingEligible: Bool {
+        foreignStocks.isEnabled
+            && foreignStocks.hasActiveWatchRules
+            && alertPreferences.masterEnabled
+            && alertPreferences.foreignStockRestockEnabled
+    }
+
+    /// Background foreign stock polling runs only while app polling is active, live foreign
+    /// stocks are opted in, at least one watch rule is enabled, and restock alerts are enabled.
+    /// Turning any of these off stops the timer and cancels any in-flight polling-owned fetch
+    /// without interrupting an open panel's initial load or manual refresh.
+    func syncForeignStockPolling() {
+        guard pollTimer.isRunning, isForeignStockBackgroundPollingEligible else {
+            let shouldCancel = !isForeignStockBackgroundPollingEligible
+            stopForeignStockPolling(cancelInFlight: shouldCancel)
+            return
+        }
+        guard !foreignStockTimer.isRunning else { return }
+        foreignStockTimer.start(every: Self.foreignStockPollInterval) { [weak self] in
+            self?.refreshForeignStocksInBackground()
+        }
+    }
+
+    func stopForeignStockPolling(cancelInFlight: Bool = false) {
+        foreignStockTimer.stop()
+        if cancelInFlight {
+            foreignStocks.cancelBackgroundPollingFetch()
+        }
+    }
+
+    func refreshForeignStocksInBackground() {
+        guard isForeignStockBackgroundPollingEligible else {
+            stopForeignStockPolling(cancelInFlight: true)
+            return
+        }
+        Task { [weak self] in
+            guard let self, self.isForeignStockBackgroundPollingEligible else { return }
+            await self.foreignStocks.refreshIfDue(
+                isConnected: self.connectivity.isConnected,
+                origin: .backgroundPolling
+            )
+        }
+    }
+
+    /// Seeds a watch rule's rising-edge latch against the currently displayed snapshot (if any)
+    /// without posting a banner, so adding or adjusting a rule while stock is below threshold
+    /// fires cleanly on the next restock and adding while already in stock stays silent.
+    func seedForeignStockRestockLatch(for rule: ForeignStockWatchRule) {
+        guard rule.enabled,
+              let entry = foreignStocks.snapshot?.entries.first(where: { $0.id == rule.id }) else { return }
+        let isAboveThreshold = entry.quantity >= rule.minimumQuantity
+        _ = notificationCoordinator.shouldFireOnEdge(
+            AlertKey.foreignStockRestock(country: rule.country, itemId: rule.itemId),
+            active: isAboveThreshold,
+            seedOnFirstSight: true
+        )
+    }
+
+    /// Evaluates an updated foreign stock snapshot against all enabled watch rules using
+    /// rising-edge latches (`seedOnFirstSight: true`), collapsing multiple restocks from the
+    /// same snapshot into one summary notification.
+    func evaluateForeignStockRestockAlerts(for snapshot: ForeignStockSnapshot) {
+        let enabledRules = foreignStocks.watchRules.filter(\.enabled)
+        guard !enabledRules.isEmpty else { return }
+
+        let entriesByID = Dictionary(
+            snapshot.entries.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+
+        var triggered: [ForeignStockRestockAlert] = []
+        notificationCoordinator.batched {
+            for rule in enabledRules {
+                // A missing row can mean a partial or fallback feed, not an observed zero.
+                guard let entry = entriesByID[rule.id] else { continue }
+                let isAboveThreshold = entry.quantity >= rule.minimumQuantity
+                let shouldFire = notificationCoordinator.shouldFireOnEdge(
+                    AlertKey.foreignStockRestock(country: rule.country, itemId: rule.itemId),
+                    active: isAboveThreshold,
+                    seedOnFirstSight: true
+                )
+                if shouldFire {
+                    triggered.append(ForeignStockRestockAlert(rule: rule, entry: entry))
+                }
+            }
+        }
+
+        postForeignStockRestockAlerts(triggered)
+    }
+
+    /// One banner for a single restock, a summary banner for two or more in the same poll.
+    func postForeignStockRestockAlerts(_ alerts: [ForeignStockRestockAlert]) {
+        guard let first = alerts.first else { return }
+        if alerts.count == 1 {
+            let entry = first.entry
+            sendAlert(
+                title: "Restock Alert: \(entry.name)",
+                body: "\(entry.country.rawValue) has \(TornFormatter.formatNumber(entry.quantity)) in stock (Buy \(TornFormatter.formatMoney(entry.buyPrice)))",
+                type: .foreignStockRestock
+            )
+            return
+        }
+        let preview = alerts.prefix(3).map { "\($0.entry.name) (\($0.entry.country.rawValue))" }.joined(separator: ", ")
+        let extra = alerts.count > 3 ? " +\(alerts.count - 3) more" : ""
+        sendAlert(
+            title: "\(alerts.count) foreign stock restocks",
+            body: "\(preview)\(extra)",
+            type: .foreignStockRestock
+        )
     }
 }

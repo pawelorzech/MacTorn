@@ -37,7 +37,7 @@ struct PrivacySettingsSection: View {
                     )
                     SettingsDisclosureLine(
                         "globe",
-                        "Live foreign stocks is **opt-in** and off by default. When enabled, MacTorn fetches public stock counts from **yata.yt** and **prombot.co.uk** without sending your Torn API key, player ID, or account data."
+                        "Live foreign stocks is **opt-in** and off by default. When enabled, MacTorn fetches public stock counts from **yata.yt** and **prombot.co.uk** (and refreshes them about every 5 minutes in the background while a restock alert is enabled), without sending your Torn API key, player ID, or account data."
                     )
 
                     Text("Selections requested")
