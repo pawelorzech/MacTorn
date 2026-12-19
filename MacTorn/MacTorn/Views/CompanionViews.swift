@@ -126,17 +126,7 @@ struct ShopPricesPanel: View {
     }
 
     private var hasFilter: Bool {
-        country != Self.anyCountry || !search.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    private func filteredMatches() -> [ShopItem] {
-        let query = search.trimmingCharacters(in: .whitespaces)
-        let anyCountry = country == Self.anyCountry
-        return app.companion.shops.filter { item in
-            let matchesName = query.isEmpty || item.name.localizedCaseInsensitiveContains(query)
-            guard matchesName else { return false }
-            return anyCountry ? !item.value.shops.isEmpty : item.value.shops.contains { $0.country == country }
-        }
+        country != Self.anyCountry || !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -166,8 +156,13 @@ struct ShopPricesPanel: View {
                     BoardEmptyState(title: "\(TornFormatter.formatNumber(app.companion.shops.count)) items in Torn's shops",
                                     detail: "Type a name or pick a country to see what is sold there and for how much.")
                 } else {
-                    let currentMatches = filteredMatches()
-                    if currentMatches.isEmpty {
+                    let selectedCountry = country == Self.anyCountry ? nil : country
+                    let currentMatches = app.companion.searchShops(
+                        query: search,
+                        country: selectedCountry,
+                        limit: Self.rowCap
+                    )
+                    if currentMatches.totalCount == 0 {
                         BoardEmptyState(title: "Nothing sold matches that")
                     } else {
                         results(currentMatches)
@@ -199,11 +194,8 @@ struct ShopPricesPanel: View {
         country = destination
     }
 
-    private func results(_ matches: [ShopItem]) -> some View {
-        let watchedPrices: [Int: Int] = Dictionary(
-            app.watchlist.items.compactMap { $0.lowestPrice > 0 ? ($0.id, $0.lowestPrice) : nil },
-            uniquingKeysWith: { first, _ in first }
-        )
+    private func results(_ matches: ShopSearchResult) -> some View {
+        let watchedPrices = app.watchlist.lowestPricesByItemID
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Text("Item")
@@ -218,11 +210,11 @@ struct ShopPricesPanel: View {
 
             Board.hairline.frame(height: 1)
 
-            ForEach(matches.prefix(Self.rowCap)) { item in
+            ForEach(matches.items) { item in
                 row(item, watchedPrice: watchedPrices[item.id])
             }
 
-            Text(footnote(totalCount: matches.count))
+            Text(footnote(totalCount: matches.totalCount))
                 .font(.boardDetail)
                 .foregroundStyle(Board.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)

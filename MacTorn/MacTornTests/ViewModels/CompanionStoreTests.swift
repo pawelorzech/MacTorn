@@ -856,6 +856,170 @@ final class CompanionStoreTests: XCTestCase {
         await waitForStore(store)
         XCTAssertTrue(notifier.sent.isEmpty, "recruiting alerts must be suppressed while user is already in an active OC")
     }
+
+    // MARK: - Shop search index and bounded search
+
+    private static func legacyFilterShops(_ shops: [ShopItem], query: String, country: String?) -> [ShopItem] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return shops.filter { item in
+            let matchesName = trimmed.isEmpty || item.name.localizedCaseInsensitiveContains(trimmed)
+            guard matchesName else { return false }
+            guard let country else { return !item.value.shops.isEmpty }
+            return item.value.shops.contains { $0.country == country }
+        }
+    }
+
+    private static func makeBenchmarkShopItems(count: Int) -> [ShopItem] {
+        let countries = ["Torn", "Mexico", "Canada", "Japan", "Switzerland", "UK", "UAE", "China", "Argentina", "South Africa"]
+        return (0..<count).map { idx in
+            let primary = countries[idx % countries.count]
+            var shops = [
+                ShopItem.Shop(country: primary, shop: "Shop \(idx % 17)", buyPrice: 100 + idx, sellPrice: nil)
+            ]
+            if idx.isMultiple(of: 5) {
+                shops.append(ShopItem.Shop(country: primary, shop: "Outlet \(idx % 7)", buyPrice: 90 + idx, sellPrice: nil))
+            }
+            if idx.isMultiple(of: 3) {
+                let secondary = countries[(idx + 3) % countries.count]
+                shops.append(ShopItem.Shop(country: secondary, shop: "Market \(idx % 11)", buyPrice: 120 + idx, sellPrice: nil))
+            }
+            return ShopItem(
+                id: idx + 1,
+                name: idx.isMultiple(of: 20) ? "Travel Plushie \(idx)" : "Catalog Item \(idx)",
+                value: ShopItem.Value(marketPrice: 500 + idx, shops: shops)
+            )
+        }
+    }
+
+    func testSearchShopsMatchesLegacyFilteringAcrossQueriesCountriesAndEdgeCases() {
+        let (store, _) = makeIsolatedStore()
+        let fixtures: [ShopItem] = [
+            ShopItem(id: 1, name: "No Shop Item", value: .init(marketPrice: 10, shops: [])),
+            ShopItem(id: 2, name: "Xanax", value: .init(marketPrice: 834_500, shops: [
+                .init(country: "South Africa", shop: "Pharmacy A", buyPrice: 752_000, sellPrice: nil),
+                .init(country: "South Africa", shop: "Pharmacy B", buyPrice: 755_000, sellPrice: nil),
+                .init(country: "Japan", shop: "Clinic", buyPrice: 760_000, sellPrice: nil)
+            ])),
+            ShopItem(id: 3, name: "Café Mocha", value: .init(marketPrice: 400, shops: [
+                .init(country: "Switzerland", shop: "Roastery", buyPrice: 150, sellPrice: nil),
+                .init(country: "Switzerland", shop: "Bistro", buyPrice: 175, sellPrice: nil)
+            ])),
+            ShopItem(id: 4, name: "Crème Brûlée", value: .init(marketPrice: 900, shops: [
+                .init(country: "Switzerland", shop: "Bakery", buyPrice: 300, sellPrice: nil)
+            ])),
+            ShopItem(id: 5, name: "Camel Plushie", value: .init(marketPrice: 61_250, shops: [
+                .init(country: "UAE", shop: "Toy Shop", buyPrice: 14_000, sellPrice: nil)
+            ])),
+            ShopItem(id: 6, name: "Panda Plushie", value: .init(marketPrice: 2_500, shops: [
+                .init(country: "China", shop: "Souvenirs", buyPrice: 400, sellPrice: nil)
+            ])),
+            ShopItem(id: 7, name: "Jaguar Plushie", value: .init(marketPrice: 15_000, shops: [
+                .init(country: "Mexico", shop: "Market", buyPrice: 10_000, sellPrice: nil),
+                .init(country: "Mexico", shop: "Kiosk", buyPrice: 10_500, sellPrice: nil)
+            ]))
+        ]
+        store.shops = fixtures
+
+        let cases: [(query: String, country: String?, limit: Int)] = [
+            ("", nil, 12),
+            ("   \n\t ", nil, 12),
+            ("", "Switzerland", 12),
+            ("", "South Africa", 12),
+            ("", "Unknown Country", 12),
+            ("plushie", nil, 12),
+            ("PLUSHIE", nil, 2),
+            ("xan", "South Africa", 12),
+            ("xan", "Japan", 12),
+            ("xan", "Mexico", 12),
+            ("café", nil, 12),
+            ("CAFÉ", "Switzerland", 12),
+            ("brûlée", nil, 12),
+            ("mocha", "Switzerland", 12),
+            ("No Shop", nil, 12),
+            ("plushie", nil, 0),
+            ("plushie", nil, -5)
+        ]
+
+        for testCase in cases {
+            let expected = Self.legacyFilterShops(fixtures, query: testCase.query, country: testCase.country)
+            let actual = store.searchShops(query: testCase.query, country: testCase.country, limit: testCase.limit)
+            let expectedSlice = testCase.limit > 0 ? Array(expected.prefix(testCase.limit)) : []
+            XCTAssertEqual(actual.totalCount, expected.count,
+                           "totalCount mismatch for query='\(testCase.query)' country=\(testCase.country ?? "nil")")
+            XCTAssertEqual(actual.items.map(\.id), expectedSlice.map(\.id),
+                           "items mismatch for query='\(testCase.query)' country=\(testCase.country ?? "nil") limit=\(testCase.limit)")
+        }
+
+        // Duplicate-country shops must appear only once in each country bucket.
+        XCTAssertEqual(store.shopSearchIndex.entriesByCountry["South Africa"]?.map(\.item.id), [2])
+        XCTAssertEqual(store.shopSearchIndex.entriesByCountry["Switzerland"]?.map(\.item.id), [3, 4])
+        XCTAssertEqual(store.shopSearchIndex.entriesByCountry["Mexico"]?.map(\.item.id), [7])
+        XCTAssertEqual(store.shopSearchIndex.allEntries.map(\.item.id), [2, 3, 4, 5, 6, 7])
+    }
+
+    func testRefreshShopsPrebuildsIndexOffMainActorAndDirectAssignmentRebuildsLazily() async {
+        let payload = Data(#"{"items":[{"id":1,"name":"Xanax","value":{"market_price":834500,"shops":[{"country":"South Africa","shop":"Pharmacy","buy_price":752000,"sell_price":null}]}},{"id":2,"name":"Dahlia","value":{"market_price":3120,"shops":[{"country":"Mexico","shop":"Flowers","buy_price":300,"sell_price":null}]}},{"id":3,"name":"No Shops","value":{"market_price":100,"shops":[]}}]}"#.utf8)
+        let session = MockNetworkSession(mockData: payload)
+        let app = makeApp(session)
+
+        // Empty store starts clean and returns empty results.
+        XCTAssertFalse(app.companion.shopSearchIndexDirty)
+        XCTAssertEqual(app.companion.searchShops(query: "xan", country: nil, limit: 12).totalCount, 0)
+
+        // refreshShops prebuilds the index off MainActor before installing shops.
+        app.companion.setEnabled(.shops, true)
+        app.companion.start()
+        await waitForCompanion(app)
+
+        XCTAssertEqual(app.companion.shops.count, 2)
+        XCTAssertFalse(app.companion.shopSearchIndexDirty,
+                       "refreshShops must prebuild shopSearchIndex off MainActor")
+        XCTAssertEqual(app.companion.shopSearchIndex.allEntries.count, 2)
+        XCTAssertEqual(app.companion.searchShops(query: "dahlia", country: "Mexico", limit: 12).items.map(\.id), [2])
+
+        // Direct shops assignment marks the index dirty and rebuilds lazily on first search.
+        app.companion.shops = [
+            ShopItem(id: 10, name: "Camel Plushie", value: .init(marketPrice: 61_250, shops: [
+                .init(country: "UAE", shop: "Toy Shop", buyPrice: 14_000, sellPrice: nil)
+            ]))
+        ]
+        XCTAssertTrue(app.companion.shopSearchIndexDirty)
+        XCTAssertTrue(app.companion.shopSearchIndex.allEntries.isEmpty)
+
+        let lazyResult = app.companion.searchShops(query: "camel", country: "UAE", limit: 12)
+        XCTAssertFalse(app.companion.shopSearchIndexDirty)
+        XCTAssertEqual(lazyResult.totalCount, 1)
+        XCTAssertEqual(lazyResult.items.map(\.id), [10])
+
+        // reset() clears both shops and search index cleanly.
+        app.companion.reset()
+        XCTAssertFalse(app.companion.shopSearchIndexDirty)
+        XCTAssertTrue(app.companion.shopSearchIndex.allEntries.isEmpty)
+        XCTAssertTrue(app.companion.shopSearchIndex.entriesByCountry.isEmpty)
+    }
+
+    func testShopSearchBaselineICUScanFiveThousandItems() {
+        let items = Self.makeBenchmarkShopItems(count: 5_000)
+        measure {
+            let matches = Self.legacyFilterShops(items, query: "plushie", country: "Japan")
+            XCTAssertGreaterThan(matches.count, 12)
+            XCTAssertEqual(matches.prefix(12).count, 12)
+        }
+    }
+
+    func testShopSearchIndexedFiveThousandItems() {
+        let (store, _) = makeIsolatedStore()
+        store.shops = Self.makeBenchmarkShopItems(count: 5_000)
+        store.rebuildShopSearchIndex()
+        XCTAssertFalse(store.shopSearchIndexDirty)
+
+        measure {
+            XCTAssertFalse(store.shopSearchIndexDirty)
+            let result = store.searchShops(query: "plushie", country: "Japan", limit: 12)
+            XCTAssertGreaterThan(result.totalCount, 12)
+            XCTAssertEqual(result.items.count, 12)
+        }
+    }
 }
 
 @MainActor

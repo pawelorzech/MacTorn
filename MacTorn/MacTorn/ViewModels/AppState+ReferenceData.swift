@@ -155,6 +155,10 @@ extension AppState {
         referenceCatalog.searchItems(query, limit: limit)
     }
 
+    nonisolated static func utf8Contains(_ haystack: String, needle: [UInt8]) -> Bool {
+        ReferenceCatalogStore.utf8Contains(haystack, needle: needle)
+    }
+
     func rebuildItemSearchIndex() {
         referenceCatalog.rebuildItemSearchIndex()
     }
