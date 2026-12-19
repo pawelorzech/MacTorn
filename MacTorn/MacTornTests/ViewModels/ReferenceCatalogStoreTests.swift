@@ -38,8 +38,8 @@ final class ReferenceCatalogStoreTests: XCTestCase {
 
         XCTAssertEqual(store.itemCatalog[260], "Dahlia")
         XCTAssertEqual(store.itemCatalog[261], "Wolverine Plushie")
-        XCTAssertEqual(store.itemCatalogLookups.marketPrice(for: 260), 2500)
-        XCTAssertEqual(store.itemCatalogLookups.type(for: 261), "Plushie")
+        XCTAssertEqual(store.itemCatalogLookups.prices[260], 2500)
+        XCTAssertEqual(store.itemCatalogLookups.types[261], "Plushie")
         XCTAssertGreaterThan(store.itemCatalogLookupsVersion, initialVersion)
         XCTAssertEqual(callbackCount, 1)
 
@@ -54,12 +54,16 @@ final class ReferenceCatalogStoreTests: XCTestCase {
         let defaults = UserDefaults.createMockDefaults()
         let store = makeStore(session: session, defaults: defaults)
 
-        let first = await store.shopCatalogRefreshingIfNeeded()
-        XCTAssertEqual(first?.map(\.id), [2])
+        guard case .success(let first) = await store.shopCatalogRefreshingIfNeeded() else {
+            return XCTFail("Expected .success on initial shop catalog fetch")
+        }
+        XCTAssertEqual(first.map(\.id), [2])
         XCTAssertEqual(session.requestedURLs.count, 1)
 
-        let second = await store.shopCatalogRefreshingIfNeeded()
-        XCTAssertEqual(second?.map(\.id), [2])
+        guard case .success(let second) = await store.shopCatalogRefreshingIfNeeded() else {
+            return XCTFail("Expected .success on cached shop catalog read")
+        }
+        XCTAssertEqual(second.map(\.id), [2])
         XCTAssertEqual(session.requestedURLs.count, 1, "fresh cached shop catalog must not re-fetch")
     }
 
@@ -72,15 +76,15 @@ final class ReferenceCatalogStoreTests: XCTestCase {
             4: "Lollipop"
         ]
 
-        let matches = store.searchItems(matching: "xanax")
+        let matches = store.searchItems("xanax")
         XCTAssertEqual(matches.map(\.id), [1, 2, 3])
-        XCTAssertTrue(store.searchItems(matching: "   ").isEmpty)
+        XCTAssertTrue(store.searchItems("   ").isEmpty)
     }
 
     func testLoadItemCatalogFromCacheHydratesOffMainActorAndBumpsVersion() async throws {
         let defaults = UserDefaults.createMockDefaults()
         let cached: [Int: CachedCatalogItem] = [
-            18: CachedCatalogItem(name: "Serrated Blade", marketPrice: 45_000, type: "Melee", shops: [])
+            18: CachedCatalogItem(name: "Serrated Blade", marketPrice: 45_000, shops: [], type: "Melee")
         ]
         defaults.set(try JSONEncoder().encode(cached), forKey: "itemCatalogCache")
         defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
@@ -91,8 +95,8 @@ final class ReferenceCatalogStoreTests: XCTestCase {
         await store.itemCatalogHydrationTask?.value
 
         XCTAssertEqual(store.itemCatalog[18], "Serrated Blade")
-        XCTAssertEqual(store.itemCatalogLookups.marketPrice(for: 18), 45_000)
-        XCTAssertEqual(store.itemCatalogLookups.type(for: 18), "Melee")
+        XCTAssertEqual(store.itemCatalogLookups.prices[18], 45_000)
+        XCTAssertEqual(store.itemCatalogLookups.types[18], "Melee")
         XCTAssertGreaterThan(store.itemCatalogLookupsVersion, initialVersion)
     }
 

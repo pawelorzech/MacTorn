@@ -836,7 +836,7 @@ final class CompanionStoreTests: XCTestCase {
         )
         store3.start()
         await waitForStore(store3)
-        XCTAssertEqual(notifier3.sent.map(\.type), [.tradeUpdate])
+        XCTAssertEqual(notifier3.sent.map(\.type), [.tradeChanged])
     }
 
     func testIsolatedCompanionStoreSkipsRecruitingAlertWhenAlreadyInActiveOC() async {
