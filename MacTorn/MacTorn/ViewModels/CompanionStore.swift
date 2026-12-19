@@ -1,6 +1,26 @@
 import Foundation
 import Observation
 
+struct ShopSearchIndexEntry: Sendable {
+    let item: ShopItem
+    let lowered: String
+    let isASCII: Bool
+}
+
+struct ShopSearchIndex: Sendable {
+    let allEntries: [ShopSearchIndexEntry]
+    let entriesByCountry: [String: [ShopSearchIndexEntry]]
+
+    static let empty = ShopSearchIndex(allEntries: [], entriesByCountry: [:])
+}
+
+struct ShopSearchResult: Sendable {
+    let items: [ShopItem]
+    let totalCount: Int
+
+    static let empty = ShopSearchResult(items: [], totalCount: 0)
+}
+
 /// Limits concurrent companion network requests across all active feature tasks so
 /// parallel refreshes do not burst Torn API rate limits.
 @MainActor
@@ -153,6 +173,8 @@ final class CompanionStore {
                 shopLookups = updatedLookups
                 shopLookupsVersion &+= 1
             }
+            shopSearchIndex = .empty
+            shopSearchIndexDirty = !shops.isEmpty
         }
     }
     /// Sorted unique countries present in `shops`, cached to avoid scanning all items per keystroke.
@@ -161,6 +183,12 @@ final class CompanionStore {
     private(set) var shopLookups: ItemCatalogLookups = .empty
     /// Monotonic version bumped whenever `shopLookups` changes.
     private(set) var shopLookupsVersion: UInt = 0
+    /// Prebuilt lowercased and country-bucketed search mirror of `shops`. Built off `@MainActor`
+    /// during `refreshShops`, or rebuilt lazily on the first `searchShops` call after a direct
+    /// `shops` assignment.
+    @ObservationIgnored var shopSearchIndex: ShopSearchIndex = .empty
+    /// Tracks whether `shopSearchIndex` needs to be rebuilt on the next `searchShops` call.
+    @ObservationIgnored var shopSearchIndexDirty = false
     var tradeDetails: [Int: [TradeDetailItem]] = [:]
     var warfare: [WarfareCategory: [WarfareEntry]] = [:]
     var nextWarPage: [WarfareCategory: Int] = [:]
@@ -414,6 +442,96 @@ final class CompanionStore {
         await refreshShops(app: app, isActive: { self.isFeatureActive(.shops, token: token, resetToken: resetToken) })
     }
 
+    /// Builds a lowercased, country-bucketed search index from `shops`, preserving item order,
+    /// skipping items without shops, and deduplicating repeated countries per item.
+    /// `nonisolated` so `refreshShops` builds the index off `@MainActor`.
+    nonisolated static func buildShopSearchIndex(from shops: [ShopItem]) -> ShopSearchIndex {
+        var allEntries: [ShopSearchIndexEntry] = []
+        allEntries.reserveCapacity(shops.count)
+        var entriesByCountry: [String: [ShopSearchIndexEntry]] = [:]
+
+        for item in shops {
+            guard !item.value.shops.isEmpty else { continue }
+            let entry = ShopSearchIndexEntry(
+                item: item,
+                lowered: item.name.lowercased(),
+                isASCII: item.name.utf8.allSatisfy { $0 < 0x80 }
+            )
+            allEntries.append(entry)
+
+            if item.value.shops.count == 1 {
+                entriesByCountry[item.value.shops[0].country, default: []].append(entry)
+            } else {
+                var seenCountries = Set<String>()
+                for shop in item.value.shops where seenCountries.insert(shop.country).inserted {
+                    entriesByCountry[shop.country, default: []].append(entry)
+                }
+            }
+        }
+
+        return ShopSearchIndex(allEntries: allEntries, entriesByCountry: entriesByCountry)
+    }
+
+    private func installShops(_ value: [ShopItem], searchIndex: ShopSearchIndex) {
+        shops = value
+        shopSearchIndex = searchIndex
+        shopSearchIndexDirty = false
+    }
+
+    /// Rebuilds the shop search index synchronously. Called lazily on the first `searchShops`
+    /// call after a direct `shops` assignment.
+    func rebuildShopSearchIndex() {
+        shopSearchIndex = Self.buildShopSearchIndex(from: shops)
+        shopSearchIndexDirty = false
+    }
+
+    /// Searches `shops` using the prebuilt lowercased, country-bucketed index, returning at most
+    /// `limit` items while preserving the exact `totalCount` and original item order.
+    func searchShops(query: String, country: String? = nil, limit: Int) -> ShopSearchResult {
+        if shopSearchIndexDirty, !shops.isEmpty {
+            rebuildShopSearchIndex()
+        }
+
+        let candidates: [ShopSearchIndexEntry]
+        if let country {
+            candidates = shopSearchIndex.entriesByCountry[country] ?? []
+        } else {
+            candidates = shopSearchIndex.allEntries
+        }
+        guard !candidates.isEmpty else { return .empty }
+
+        let cap = max(0, limit)
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedQuery.isEmpty {
+            let items = cap > 0 ? candidates.prefix(cap).map(\.item) : []
+            return ShopSearchResult(items: items, totalCount: candidates.count)
+        }
+
+        let queryIsASCII = trimmedQuery.utf8.allSatisfy { $0 < 0x80 }
+        let needleBytes = queryIsASCII ? Array(trimmedQuery.lowercased().utf8) : []
+
+        var items: [ShopItem] = []
+        items.reserveCapacity(min(cap, candidates.count))
+        var totalCount = 0
+
+        for entry in candidates {
+            let matched: Bool
+            if queryIsASCII && entry.isASCII {
+                matched = AppState.utf8Contains(entry.lowered, needle: needleBytes)
+            } else {
+                matched = entry.item.name.localizedCaseInsensitiveContains(trimmedQuery)
+            }
+            if matched {
+                totalCount += 1
+                if items.count < cap {
+                    items.append(entry.item)
+                }
+            }
+        }
+
+        return ShopSearchResult(items: items, totalCount: totalCount)
+    }
+
     /// The shop module reads the same public catalogue (and cache) as item-name search,
     /// so a fresh catalogue never costs a second full download.
     private func refreshShops(app: AppState, isActive: () -> Bool) async {
@@ -424,21 +542,35 @@ final class CompanionStore {
             return await app.shopCatalogRefreshingIfNeeded()
         }), let result = wrappedResult else { return }
         guard isActive(), app.accountSession.isCurrent(identity) else { return }
+        let value: [ShopItem]
         switch result {
-        case .success(let value):
-            shops = value
+        case .success(let items), .pending(let items), .denied(_, let items), .failed(let items):
+            value = items
+        }
+        let searchIndex: ShopSearchIndex
+        if value.isEmpty {
+            searchIndex = .empty
+        } else {
+            searchIndex = await Task.detached(priority: .utility) {
+                Self.buildShopSearchIndex(from: value)
+            }.value
+        }
+        guard isActive(), app.accountSession.isCurrent(identity) else { return }
+        switch result {
+        case .success:
+            installShops(value, searchIndex: searchIndex)
             fetchedAt["torn.items"] = app.time.now
             errors["torn.items"] = nil
-        case .pending(let value):
-            shops = value
+        case .pending:
+            installShops(value, searchIndex: searchIndex)
             // Ask again next tick, so the module notices when the shared request lands.
             shopsLoadedAt = nil
-        case .denied(let message, let value):
-            shops = value
+        case .denied(let message, _):
+            installShops(value, searchIndex: searchIndex)
             errors["torn.items"] = message
             shopsLoadedAt = nil
-        case .failed(let value):
-            shops = value
+        case .failed:
+            installShops(value, searchIndex: searchIndex)
             errors["torn.items"] = "Could not refresh the item catalog. Previous shop data may be out of date."
             shopsLoadedAt = nil
         }

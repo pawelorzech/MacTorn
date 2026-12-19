@@ -91,8 +91,8 @@ struct StatusView: View {
         let counts = appState.player.notificationCounts
         let messages = counts?.messages ?? appState.player.unreadMessages
         let items: [(count: Int, noun: String, url: URL)] = [
-            (messages, "message", TornLink.page("messages.php")),
-            (counts?.events ?? 0, "event", TornLink.page("events.php")),
+            (messages, "message", TornLink.messages),
+            (counts?.events ?? 0, "event", TornLink.events),
             (counts?.awards ?? 0, "award", TornLink.page("awards.php")),
             (counts?.competition ?? 0, "competition", TornLink.page("competition.php")),
         ].filter { $0.count > 0 }

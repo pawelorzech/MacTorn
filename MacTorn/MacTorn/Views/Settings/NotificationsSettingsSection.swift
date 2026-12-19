@@ -20,6 +20,20 @@ struct NotificationsSettingsSection: View {
             VStack(alignment: .leading, spacing: 0) {
                 alertSoundRow(sound: $appState.alertPreferences.sound)
 
+                alertGroupHeading("Inbox")
+                SwitchRow(
+                    title: "New messages",
+                    detail: "Alert when unread message count increases.",
+                    isOn: $appState.alertPreferences.newMessagesEnabled
+                )
+                .uiTestID("uitest.alerts.newMessages")
+                SwitchRow(
+                    title: "New events",
+                    detail: "Alert when unread event count increases.",
+                    isOn: $appState.alertPreferences.newEventsEnabled
+                )
+                .uiTestID("uitest.alerts.newEvents")
+
                 alertGroupHeading("Bars")
                 ForEach(appState.notificationRules) { rule in
                     barRuleRow(rule)
@@ -67,6 +81,12 @@ struct NotificationsSettingsSection: View {
             .opacity(appState.alertPreferences.masterEnabled ? 1 : 0.55)
 
             alertGroupHeading("Display")
+            SwitchRow(
+                title: "Menu bar unread badge",
+                detail: "Show unread indicator beside the menu bar timer.",
+                isOn: $appState.alertPreferences.menuBarUnreadBadgeEnabled
+            )
+            .uiTestID("uitest.alerts.menuBarUnreadBadge")
             nextActionConfigSection
         }
         .task {
