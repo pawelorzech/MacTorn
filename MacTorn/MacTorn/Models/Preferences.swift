@@ -233,6 +233,9 @@ struct AlertPreferences: Codable, Equatable {
     var cityBankReadyEnabled: Bool = true
     var foreignStockRestockEnabled: Bool = true
     var stakeoutEnabled: Bool = true
+    var newMessagesEnabled: Bool = true
+    var newEventsEnabled: Bool = true
+    var menuBarUnreadBadgeEnabled: Bool = true
 
     /// Enabled chain thresholds sorted descending (e.g. 180, 120, 60, 30) so higher
     /// stepped warnings are evaluated in chronological countdown order.
@@ -275,6 +278,9 @@ extension AlertPreferences {
         cityBankReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .cityBankReadyEnabled) ?? true
         foreignStockRestockEnabled = try container.decodeIfPresent(Bool.self, forKey: .foreignStockRestockEnabled) ?? true
         stakeoutEnabled = try container.decodeIfPresent(Bool.self, forKey: .stakeoutEnabled) ?? true
+        newMessagesEnabled = try container.decodeIfPresent(Bool.self, forKey: .newMessagesEnabled) ?? true
+        newEventsEnabled = try container.decodeIfPresent(Bool.self, forKey: .newEventsEnabled) ?? true
+        menuBarUnreadBadgeEnabled = try container.decodeIfPresent(Bool.self, forKey: .menuBarUnreadBadgeEnabled) ?? true
     }
 }
 

@@ -58,4 +58,11 @@ final class TornLinkTests: XCTestCase {
         XCTAssertEqual(url.absoluteString, "https://www.torn.com/loader.php?sid=attack&user2ID=123456")
         XCTAssertTrue(BrowserManager.isWebURL(url))
     }
+
+    func testInboxNotificationLinks_matchMessagesAndEventsPages() {
+        XCTAssertEqual(TornLink.messages.absoluteString, "https://www.torn.com/messages.php")
+        XCTAssertEqual(TornLink.events.absoluteString, "https://www.torn.com/events.php")
+        XCTAssertEqual(NotificationType.newMessage.url, TornLink.messages)
+        XCTAssertEqual(NotificationType.newEvent.url, TornLink.events)
+    }
 }

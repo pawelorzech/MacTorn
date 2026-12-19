@@ -146,6 +146,40 @@ final class NotificationCoordinator {
         return fire
     }
 
+    /// Persisted count-increase check. Returns the positive delta (`current - previous`) when
+    /// `current` exceeds the persisted baseline, or `nil` otherwise.
+    ///
+    /// Always records `current` (clamped to `>= 0`) with the current observation instant so
+    /// subsequent decreases re-arm alerts and continuous polling keeps the baseline fresh.
+    ///
+    /// - Parameter seedOnFirstSight: when true, a first-ever observation, a stale observation
+    ///   (older than `stalenessWindow(for:)`), or a non-integer/negative persisted value seeds
+    ///   the baseline silently and returns `nil`.
+    @discardableResult
+    func countIncrease(for key: String, current: Int, seedOnFirstSight: Bool = true) -> Int? {
+        let sanitizedCurrent = max(0, current)
+        let now = time.now
+        let observed = latches.entry(for: key)
+        let previousCount: Int?
+        if let observed,
+           !isStale(observed.observedAt, now: now, window: stalenessWindow(for: key)),
+           let parsed = Int(observed.value),
+           parsed >= 0 {
+            previousCount = parsed
+        } else {
+            previousCount = nil
+        }
+
+        latches.record(key, as: String(sanitizedCurrent), at: now)
+        latchesDirty = true
+        if batchDepth == 0 { flush() }
+
+        if let previousCount {
+            return sanitizedCurrent > previousCount ? sanitizedCurrent - previousCount : nil
+        }
+        return (!seedOnFirstSight && sanitizedCurrent > 0) ? sanitizedCurrent : nil
+    }
+
     /// Fires (returns true) once per distinct `epoch` for `key`. A new epoch re-alerts;
     /// the same epoch is suppressed, even across app restarts. A suppressed call still
     /// refreshes the key's recency, so anything polled regularly is never evicted.
@@ -296,6 +330,8 @@ enum AlertKey {
     static let ocReady = "oc.ready"
     static let cityBankReady = "cityBank.ready"
     static let educationComplete = "education.complete"
+    static let unreadMessages = "inbox.unreadMessages"
+    static let unreadEvents = "inbox.unreadEvents"
 
     static func chainExpiring(seconds: Int) -> String { "\(chainExpiring).\(seconds)" }
     static func cooldownReady(_ kind: CooldownKind) -> String { cooldownPrefix + kind.displayName }

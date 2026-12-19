@@ -28,6 +28,8 @@ enum NotificationType: String {
     case educationComplete
     case foreignStockRestock
     case stakeout
+    case newMessage
+    case newEvent
 
     var url: URL {
         switch self {
@@ -67,6 +69,10 @@ enum NotificationType: String {
             return TornLink.travelAgency
         case .stakeout:
             return TornLink.hospital
+        case .newMessage:
+            return TornLink.messages
+        case .newEvent:
+            return TornLink.events
         }
     }
 }

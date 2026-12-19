@@ -307,6 +307,8 @@ extension AppState {
         case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
         case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }
         case .stakeout: guard alertPreferences.stakeoutEnabled else { return }
+        case .newMessage: guard alertPreferences.newMessagesEnabled else { return }
+        case .newEvent: guard alertPreferences.newEventsEnabled else { return }
         default: break
         }
         notifier.send(
@@ -317,6 +319,67 @@ extension AppState {
             sound: sound ?? alertPreferences.sound,
             identifier: identifier
         )
+    }
+
+    // MARK: - Unread messages & events (v2 /user?selections=notifications)
+
+    /// Evaluates unread message and event counts against persisted baselines, firing a single
+    /// coalesced banner per category whenever its count increases. Baselines are always updated
+    /// (even when muted) so reading items re-arms alerts and unmuting later never triggers stale
+    /// banners.
+    func checkInboxNotifications(_ counts: TornNotifications) {
+        let messageCount = max(0, counts.messages)
+        let eventCount = max(0, counts.events)
+        let (messageDelta, eventDelta) = notificationCoordinator.batched {
+            (
+                notificationCoordinator.countIncrease(
+                    for: AlertKey.unreadMessages,
+                    current: messageCount,
+                    seedOnFirstSight: true
+                ),
+                notificationCoordinator.countIncrease(
+                    for: AlertKey.unreadEvents,
+                    current: eventCount,
+                    seedOnFirstSight: true
+                )
+            )
+        }
+
+        if let delta = messageDelta {
+            let banner = Self.inboxMessageBanner(delta: delta, total: messageCount)
+            sendAlert(
+                title: banner.title,
+                body: banner.body,
+                type: .newMessage,
+                identifier: NotificationType.newMessage.rawValue
+            )
+        }
+
+        if let delta = eventDelta {
+            let banner = Self.inboxEventBanner(delta: delta, total: eventCount)
+            sendAlert(
+                title: banner.title,
+                body: banner.body,
+                type: .newEvent,
+                identifier: NotificationType.newEvent.rawValue
+            )
+        }
+    }
+
+    static func inboxMessageBanner(delta: Int, total: Int) -> (title: String, body: String) {
+        let title = delta == 1 ? "1 new message" : "\(delta) new messages"
+        let body = total == 1
+            ? "You have 1 unread message in Torn. Click to open Messages."
+            : "You have \(total) unread messages in Torn. Click to open Messages."
+        return (title, body)
+    }
+
+    static func inboxEventBanner(delta: Int, total: Int) -> (title: String, body: String) {
+        let title = delta == 1 ? "1 new event" : "\(delta) new events"
+        let body = total == 1
+            ? "You have 1 unread event in Torn. Click to open Events."
+            : "You have \(total) unread events in Torn. Click to open Events."
+        return (title, body)
     }
 }
 

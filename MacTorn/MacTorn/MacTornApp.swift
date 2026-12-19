@@ -142,45 +142,74 @@ struct MenuBarLabel: View {
     #endif
 
     var body: some View {
-        Group {
-            switch appState.player.menuBarDisplay {
-            case .traveling(let destination, let seconds):
-                Text("✈️\(flag(for: destination))\(Self.formatShortTime(seconds))")
-            case .hospitalAbroad(let destination, let seconds):
-                Text("🏥\(flag(for: destination))\(Self.formatShortTime(seconds))")
-            case .hospitalAtHome(let seconds):
-                Text("🏥\(Self.formatShortTime(seconds))")
-            case .jail(let seconds):
-                Text("🚓\(Self.formatShortTime(seconds))")
-            case .cooldown(let kind, let seconds):
-                Text("\(kind.emoji)\(Self.formatShortTime(seconds))")
-            case .nextEvent(let category, let seconds):
-                HStack(spacing: 4) {
-                    Image(systemName: category.systemImage)
-                    let formatted = Self.formatNextEventTime(seconds)
-                    Text(menuBarStyle == MenuBarStyle.verbose.rawValue
-                         ? "\(category.label) \(formatted)"
-                         : formatted)
+        labelContent
+            .transaction { $0.animation = nil }
+            // The menu-bar label is the only surface of this app that is always on screen.
+            // Without this, VoiceOver reads the raw glyphs ("airplane, flag of United
+            // Kingdom, 2 colon 35") instead of the state they stand for.
+            .accessibilityLabel(accessibilityText)
+            #if DEBUG
+            // The menu-bar label renders at launch even for an accessory app, so it's the one
+            // reliable place to explicitly open the UI-test window (a MenuBarExtra's own content
+            // only appears on click, which XCUITest can't trigger). Inert on a normal launch.
+            .onAppear {
+                if UITestConfiguration.showsTestWindow {
+                    openWindow(id: "uitest-window")
                 }
-            case .fallbackIcon:
-                Image(systemName: idleState.icon)
             }
-        }
-        .transaction { $0.animation = nil }
-        // The menu-bar label is the only surface of this app that is always on screen.
-        // Without this, VoiceOver reads the raw glyphs ("airplane, flag of United
-        // Kingdom, 2 colon 35") instead of the state they stand for.
-        .accessibilityLabel(accessibilityText)
-        #if DEBUG
-        // The menu-bar label renders at launch even for an accessory app, so it's the one
-        // reliable place to explicitly open the UI-test window (a MenuBarExtra's own content
-        // only appears on click, which XCUITest can't trigger). Inert on a normal launch.
-        .onAppear {
-            if UITestConfiguration.showsTestWindow {
-                openWindow(id: "uitest-window")
+            #endif
+    }
+
+    @ViewBuilder
+    private var labelContent: some View {
+        if let badgeText = unreadBadgeText {
+            HStack(spacing: 4) {
+                primaryLabel
+                Text(badgeText)
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
             }
+        } else {
+            primaryLabel
         }
-        #endif
+    }
+
+    @ViewBuilder
+    private var primaryLabel: some View {
+        switch appState.player.menuBarDisplay {
+        case .traveling(let destination, let seconds):
+            Text("✈️\(flag(for: destination))\(Self.formatShortTime(seconds))")
+        case .hospitalAbroad(let destination, let seconds):
+            Text("🏥\(flag(for: destination))\(Self.formatShortTime(seconds))")
+        case .hospitalAtHome(let seconds):
+            Text("🏥\(Self.formatShortTime(seconds))")
+        case .jail(let seconds):
+            Text("🚓\(Self.formatShortTime(seconds))")
+        case .cooldown(let kind, let seconds):
+            Text("\(kind.emoji)\(Self.formatShortTime(seconds))")
+        case .nextEvent(let category, let seconds):
+            HStack(spacing: 4) {
+                Image(systemName: category.systemImage)
+                let formatted = Self.formatNextEventTime(seconds)
+                Text(menuBarStyle == MenuBarStyle.verbose.rawValue
+                     ? "\(category.label) \(formatted)"
+                     : formatted)
+            }
+        case .fallbackIcon:
+            Image(systemName: idleState.icon)
+        }
+    }
+
+    private var unreadMessagesCount: Int {
+        max(0, appState.player.notificationCounts?.messages ?? appState.player.unreadMessages)
+    }
+
+    private var unreadEventsCount: Int {
+        max(0, appState.player.notificationCounts?.events ?? 0)
+    }
+
+    private var unreadBadgeText: String? {
+        guard appState.alertPreferences.menuBarUnreadBadgeEnabled else { return nil }
+        return Self.formatUnreadBadge(messages: unreadMessagesCount, events: unreadEventsCount)
     }
 
     /// With no timer running, the icon still says something: an error, being abroad, or
@@ -214,11 +243,53 @@ struct MenuBarLabel: View {
         return .idle
     }
 
-    private var accessibilityText: String {
+    private var baseAccessibilityText: String {
         guard case .fallbackIcon = appState.player.menuBarDisplay, let spoken = idleState.spoken else {
             return appState.player.menuBarDisplay.accessibilityDescription
         }
         return spoken
+    }
+
+    private var accessibilityText: String {
+        Self.accessibilityText(
+            base: baseAccessibilityText,
+            unreadMessages: unreadMessagesCount,
+            unreadEvents: unreadEventsCount,
+            showBadge: appState.alertPreferences.menuBarUnreadBadgeEnabled
+        )
+    }
+
+    /// Compact unread count badge (`•3`, capped at `•99+`) for messages + events.
+    static func formatUnreadBadge(messages: Int, events: Int) -> String? {
+        let clampedMessages = max(0, messages)
+        let clampedEvents = max(0, events)
+        guard clampedMessages > 0 || clampedEvents > 0 else { return nil }
+        if clampedMessages > 99 || clampedEvents > 99 || clampedMessages + clampedEvents > 99 {
+            return "•99+"
+        }
+        return "•\(clampedMessages + clampedEvents)"
+    }
+
+    /// Appends spoken unread message/event counts to the base menu bar accessibility label
+    /// when the unread badge is enabled and non-zero.
+    static func accessibilityText(
+        base: String,
+        unreadMessages: Int,
+        unreadEvents: Int,
+        showBadge: Bool
+    ) -> String {
+        guard showBadge else { return base }
+        let messages = max(0, unreadMessages)
+        let events = max(0, unreadEvents)
+        var parts: [String] = []
+        if messages > 0 {
+            parts.append("\(messages) unread message\(messages == 1 ? "" : "s")")
+        }
+        if events > 0 {
+            parts.append("\(events) unread event\(events == 1 ? "" : "s")")
+        }
+        guard !parts.isEmpty else { return base }
+        return "\(base), \(parts.joined(separator: ", "))"
     }
 
     /// Presentation-only mapping. `MenuBarDisplay` carries the destination *name*; the
