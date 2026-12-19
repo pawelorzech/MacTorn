@@ -1,27 +1,254 @@
 import SwiftUI
 
-/// Where you stand and what happened lately: battle stats led by their total, then the
-/// latest fights, each opening the opponent's profile.
+/// Live target stakeouts, recent fights with one-click watch, and battle stats.
 struct AttacksView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showAddTarget = true
+    @State private var targetInput = ""
+    @State private var targetInputError: String?
+    @State private var undo = UndoController<RemovedStakeoutTarget>()
 
     var body: some View {
         BoardPage {
             ModuleStateView(
-                state: appState.presentationState(for: .attacks, hasContent: appState.player.battleStats != nil || appState.player.recentAttacks != nil),
+                state: appState.presentationState(
+                    for: .attacks,
+                    hasContent: appState.player.battleStats != nil
+                        || appState.player.recentAttacks != nil
+                        || !appState.stakeouts.targets.isEmpty
+                ),
                 onRetry: appState.refreshNow
             )
 
-            battleStatsSection
+            stakeoutsSection
+
+            PendingUndoBanner(controller: undo, message: { "\($0.target.name) removed" }) {
+                undoRemoval()
+            }
+
             recentAttacksSection
+            battleStatsSection
 
             BoardSection("Open in Torn") {
                 TornLinks(links: [
-                    TornLinks.Link(title: "Attack", url: TornLink.page("loader.php?sid=attack&user2ID=")),
                     TornLinks.Link(title: "Hospital", url: TornLink.hospital),
                     TornLinks.Link(title: "Bounties", url: TornLink.bounties),
-                ])
+                ], columns: 2)
                 .padding(.top, Board.Space.s)
+            }
+        }
+        .onDisappear {
+            undo.reset()
+        }
+    }
+
+    // MARK: - Stakeouts
+
+    @ViewBuilder
+    private var stakeoutsSection: some View {
+        BoardSection(title: "Stakeouts", trailing: {
+            HStack(spacing: 2) {
+                stakeoutCadenceMenu
+
+                IconButton(systemImage: "arrow.clockwise", label: "Refresh stakeouts") {
+                    appState.refreshStakeouts()
+                }
+                .disabled(appState.stakeouts.targets.isEmpty)
+
+                IconButton(
+                    systemImage: showAddTarget ? "minus" : "plus",
+                    label: showAddTarget ? "Close add target form" : "Add stakeout target"
+                ) {
+                    withAnimation(reduceMotion ? nil : .default) {
+                        showAddTarget.toggle()
+                    }
+                }
+            }
+        }) {
+            if showAddTarget {
+                addTargetPanel
+            }
+
+            if appState.stakeouts.targets.isEmpty {
+                BoardEmptyState(
+                    title: "No targets staked out",
+                    detail: "Paste a player ID or profile URL above, or click the eye icon on a recent opponent."
+                )
+            } else {
+                stakeoutRows
+            }
+        }
+    }
+
+    private var stakeoutCadenceMenu: some View {
+        let config = appState.stakeouts.config
+        let label = config.isPaused ? "Paused" : "\(Self.intervalLabel(config.pollingIntervalSeconds)) poll"
+
+        return Menu {
+            Button(config.isPaused ? "Resume polling" : "Pause polling") {
+                appState.stakeouts.setPaused(!config.isPaused)
+            }
+            Divider()
+            ForEach(StakeoutConfig.pollingIntervals, id: \.self) { seconds in
+                Button {
+                    appState.stakeouts.setPollingInterval(seconds)
+                    if appState.stakeouts.config.isPaused {
+                        appState.stakeouts.setPaused(false)
+                    }
+                } label: {
+                    let text = "\(Self.intervalLabel(seconds)) poll"
+                    if !config.isPaused && config.pollingIntervalSeconds == seconds {
+                        Label(text, systemImage: "checkmark")
+                    } else {
+                        Text(text)
+                    }
+                }
+            }
+        } label: {
+            Text(label)
+                .font(.boardDetail)
+                .foregroundStyle(config.isPaused ? Board.Tone.counting.ink : Board.inkSecondary)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("Stakeout polling cadence: \(label)")
+    }
+
+    private var addTargetPanel: some View {
+        VStack(alignment: .leading, spacing: Board.Space.s) {
+            HStack(spacing: 6) {
+                TextField("Player ID or profile URL", text: $targetInput)
+                    .accessibilityLabel("Player ID or profile URL")
+                    .textFieldStyle(.board)
+                    .onChange(of: targetInput) { _, _ in
+                        targetInputError = nil
+                    }
+                    .onSubmit {
+                        addTarget()
+                    }
+                    .uiTestID("uitest.stakeouts.input")
+
+                Button("Add") {
+                    addTarget()
+                }
+                .buttonStyle(.boardPrimary)
+                .disabled(targetInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .uiTestID("uitest.stakeouts.add")
+            }
+
+            if let targetInputError {
+                BoardNotice(tone: .alert, message: targetInputError)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Stakeout input error: \(targetInputError)")
+            }
+        }
+        .padding(.top, Board.Space.s)
+        .padding(.bottom, Board.Space.s)
+        .overlay(alignment: .bottom) {
+            Board.hairline.frame(height: 1)
+        }
+    }
+
+    @ViewBuilder
+    private var stakeoutRows: some View {
+        let needsLiveCountdown = appState.stakeouts.targets.contains {
+            $0.hasActiveCountdown(at: appState.serverNow)
+        }
+        if needsLiveCountdown {
+            TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                let serverNow = appState.player.serverClock.serverNow(context.date)
+                stakeoutRowsList(at: serverNow)
+            }
+        } else {
+            stakeoutRowsList(at: appState.serverNow)
+        }
+    }
+
+    private func stakeoutRowsList(at now: Date) -> some View {
+        ForEach(appState.stakeouts.targets) { target in
+            StakeoutRow(
+                target: target,
+                now: now,
+                onAttack: { openTorn(TornLink.attack(target.id)) },
+                onProfile: { openTorn(TornLink.profile(target.id)) },
+                onToggleTrigger: { trigger in
+                    appState.stakeouts.toggleAlert(trigger, for: target.id)
+                },
+                onRemove: { removeWithUndo(target) }
+            )
+        }
+    }
+
+    private func addTarget() {
+        switch appState.addStakeout(input: targetInput) {
+        case .added:
+            targetInput = ""
+            targetInputError = nil
+        case .invalidInput:
+            targetInputError = "Enter a positive player ID or Torn profile URL."
+        case .duplicate:
+            targetInputError = "This player is already being staked out."
+        case .limitReached(let max):
+            targetInputError = "Stakeout list is full (maximum \(max) players)."
+        }
+    }
+
+    private func stakeOutOpponent(id: Int, name: String) {
+        switch appState.addStakeout(playerID: id, name: name) {
+        case .added:
+            targetInputError = nil
+        case .limitReached(let max):
+            showAddTarget = true
+            targetInputError = "Stakeout list is full (maximum \(max) players)."
+        case .duplicate, .invalidInput:
+            break
+        }
+    }
+
+    private func removeWithUndo(_ target: StakeoutTarget) {
+        guard let index = appState.stakeouts.targets.firstIndex(where: { $0.id == target.id }) else {
+            return
+        }
+        let removedTarget = appState.stakeouts.targets[index]
+        undo.schedule(RemovedStakeoutTarget(target: removedTarget, index: index), reduceMotion: reduceMotion) {
+            appState.stakeouts.remove(playerID: target.id)
+        }
+    }
+
+    private func undoRemoval() {
+        undo.undo(reduceMotion: reduceMotion) { removed in
+            appState.stakeouts.restore(removed.target, at: removed.index)
+        }
+    }
+
+    // MARK: - Recent attacks
+
+    @ViewBuilder
+    private var recentAttacksSection: some View {
+        BoardSection("Recent attacks") {
+            if let attacks = appState.player.recentAttacks, !attacks.isEmpty,
+               let userId = appState.player.data?.playerId {
+                ForEach(attacks.prefix(5)) { attack in
+                    let opponentId = attack.opponentId(forUserId: userId)
+                    let isWatched = opponentId.map { appState.stakeouts.isWatching($0) } ?? false
+                    AttackRow(
+                        attack: attack,
+                        userId: userId,
+                        now: appState.serverNow,
+                        isStakedOut: isWatched,
+                        onStakeOut: opponentId.map { id in
+                            { stakeOutOpponent(id: id, name: attack.opponentName(forUserId: userId)) }
+                        }
+                    )
+                }
+            } else {
+                BoardEmptyState(
+                    title: "No recent attacks",
+                    detail: "Fights you start or take part in show up here."
+                )
             }
         }
     }
@@ -72,25 +299,6 @@ struct AttacksView: View {
             .uiTestID("uitest.battleStats.\(label)")
     }
 
-    // MARK: - Recent attacks
-
-    @ViewBuilder
-    private var recentAttacksSection: some View {
-        BoardSection("Recent attacks") {
-            if let attacks = appState.player.recentAttacks, !attacks.isEmpty,
-               let userId = appState.player.data?.playerId {
-                ForEach(attacks.prefix(5)) { attack in
-                    AttackRow(attack: attack, userId: userId, now: appState.serverNow)
-                }
-            } else {
-                BoardEmptyState(
-                    title: "No recent attacks",
-                    detail: "Fights you start or take part in show up here."
-                )
-            }
-        }
-    }
-
     private func formatStat(_ value: Int) -> String {
         if value >= 1_000_000_000 {
             return String(format: "%.1fB", Double(value) / 1_000_000_000)
@@ -101,7 +309,179 @@ struct AttacksView: View {
         }
         return "\(value)"
     }
+
+    private static func intervalLabel(_ seconds: Int) -> String {
+        seconds < 120 ? "\(seconds)s" : "\(seconds / 60)m"
+    }
 }
+
+private struct RemovedStakeoutTarget {
+    let target: StakeoutTarget
+    let index: Int
+}
+
+// MARK: - Stakeout Row
+
+private struct StakeoutRow: View {
+    let target: StakeoutTarget
+    let now: Date
+    let onAttack: () -> Void
+    let onProfile: () -> Void
+    let onToggleTrigger: (StakeoutTrigger) -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        let tone = target.statusTone
+        let remaining = target.releaseTimeRemaining(at: now)
+        let attackStyle: BoardButtonStyle = target.isOkay ? .board(.ready, fillsWidth: false) : .board
+
+        BoardRow {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: Board.Space.s) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Button(action: onProfile) {
+                            Text(target.displayName)
+                                .font(.boardStrong)
+                                .foregroundStyle(Board.ink)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open \(target.displayName) profile in Torn")
+
+                        HStack(spacing: 6) {
+                            statusBadge(tone: tone, remaining: remaining)
+                            triggerToggles
+                        }
+                    }
+
+                    Spacer(minLength: Board.Space.xs)
+
+                    HStack(spacing: 2) {
+                        Button("Attack", action: onAttack)
+                            .buttonStyle(attackStyle)
+                            .accessibilityLabel("Attack \(target.name) in Torn")
+
+                        IconButton(
+                            systemImage: "person.crop.circle",
+                            label: "Open \(target.name) profile in Torn",
+                            action: onProfile
+                        )
+
+                        IconButton(
+                            systemImage: "xmark",
+                            label: "Remove \(target.name) from stakeouts",
+                            action: onRemove
+                        )
+                    }
+                }
+
+                if let error = target.error {
+                    BoardNotice(tone: .alert, message: error)
+                        .padding(.vertical, 2)
+                }
+            }
+        }
+        .transaction { $0.animation = nil }
+        .uiTestID("uitest.stakeout.\(target.id)")
+    }
+
+    @ViewBuilder
+    private func statusBadge(tone: Board.Tone, remaining: Int) -> some View {
+        HStack(spacing: 4) {
+            StateDot(tone: tone)
+            if target.isConfined, remaining > 0 {
+                HStack(spacing: 3) {
+                    Text("\(target.isInHospital ? "Hospital" : "Jail") ·")
+                        .font(.boardDetail)
+                    Text(TornFormatter.clock(remaining))
+                        .font(.figure(12, weight: .medium))
+                }
+                .foregroundStyle(tone.ink)
+                .lineLimit(1)
+            } else {
+                Text(target.statusText(at: now))
+                    .font(.boardDetail)
+                    .foregroundStyle(tone.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenStatus(remaining: remaining))
+    }
+
+    private var triggerToggles: some View {
+        HStack(spacing: 2) {
+            triggerButton(
+                trigger: .okay,
+                systemImage: target.alertOnOkay ? "checkmark.circle.fill" : "checkmark.circle",
+                title: "Okay alert",
+                activeTone: .ready
+            )
+            triggerButton(
+                trigger: .landed,
+                systemImage: "airplane.arrival",
+                title: "Landed alert",
+                activeTone: .counting
+            )
+            triggerButton(
+                trigger: .online,
+                systemImage: target.alertOnOnline ? "bolt.fill" : "bolt",
+                title: "Online alert",
+                activeTone: .ready
+            )
+        }
+    }
+
+    private func triggerButton(
+        trigger: StakeoutTrigger,
+        systemImage: String,
+        title: String,
+        activeTone: Board.Tone
+    ) -> some View {
+        let isOn = target.isAlertEnabled(trigger)
+        return Button {
+            onToggleTrigger(trigger)
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isOn ? activeTone.ink : Board.inkSecondary.opacity(0.45))
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) for \(target.name)")
+        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityAddTraits(isOn ? [.isToggle, .isSelected] : .isToggle)
+        .help("\(title): \(isOn ? "On" : "Off")")
+    }
+
+    private func spokenStatus(remaining: Int) -> String {
+        if target.isConfined, remaining > 0 {
+            let place = target.isInHospital ? "Hospital" : "Jail"
+            return "\(place), \(TornFormatter.spokenDuration(remaining)) remaining"
+        }
+        return target.statusText(at: now)
+    }
+}
+
+extension StakeoutTarget {
+    var statusTone: Board.Tone {
+        if error != nil || statusState == "Fallen" || statusState == "Federal" {
+            return .alert
+        }
+        if isOkay {
+            return .ready
+        }
+        if isConfined || isAwayFromTorn {
+            return .counting
+        }
+        return .idle
+    }
+}
+
+// MARK: - Attack Row
 
 /// One fight: what happened to whom, which way it went, and how long ago. A hit against
 /// the player reads in the alert tone, a win in the ready tone; the words and the symbol
@@ -110,6 +490,8 @@ private struct AttackRow: View {
     let attack: AttackResult
     let userId: Int
     let now: Date
+    let isStakedOut: Bool
+    let onStakeOut: (() -> Void)?
 
     var body: some View {
         let result = attack.result.flatMap { $0.isEmpty ? nil : $0 } ?? "Result unavailable"
@@ -122,45 +504,59 @@ private struct AttackRow: View {
             : timeAgo == "now" ? ", just now"
             : ", \(timeAgo) ago"
 
-        Button {
-            if let opponentId = attack.opponentId(forUserId: userId) {
-                BrowserManager.shared.open(TornLink.profile(opponentId))
-            }
-        } label: {
-            BoardRow {
-                HStack(alignment: .center, spacing: Board.Space.m) {
-                    Image(systemName: attack.resultIcon(forUserId: userId))
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(tone.ink)
-                        .frame(width: 20)
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(opponentName)
-                            .font(.boardStrong)
-                            .foregroundStyle(Board.ink)
-                            .lineLimit(1)
-                        Text("\(result), \(userWasAttacker ? "you attacked" : "attacked you")")
-                            .font(.boardDetail)
+        BoardRow {
+            HStack(alignment: .center, spacing: Board.Space.s) {
+                Button {
+                    if let opponentId = attack.opponentId(forUserId: userId) {
+                        BrowserManager.shared.open(TornLink.profile(opponentId))
+                    }
+                } label: {
+                    HStack(alignment: .center, spacing: Board.Space.m) {
+                        Image(systemName: attack.resultIcon(forUserId: userId))
+                            .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(tone.ink)
+                            .frame(width: 20)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(opponentName)
+                                .font(.boardStrong)
+                                .foregroundStyle(Board.ink)
+                                .lineLimit(1)
+                            Text("\(result), \(userWasAttacker ? "you attacked" : "attacked you")")
+                                .font(.boardDetail)
+                                .foregroundStyle(tone.ink)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: Board.Space.s)
+
+                        Text(timeAgo)
+                            .font(.figure(14, weight: .medium))
+                            .foregroundStyle(Board.inkSecondary)
                             .lineLimit(1)
                     }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(result), \(direction) \(opponentName)\(timeDescription)")
+                .disabled(attack.opponentId(forUserId: userId) == nil)
+                .uiTestID("uitest.attack.\(attack.id)")
 
-                    Spacer(minLength: Board.Space.s)
-
-                    Text(timeAgo)
-                        .font(.figure(14, weight: .medium))
-                        .foregroundStyle(Board.inkSecondary)
-                        .lineLimit(1)
+                if let onStakeOut {
+                    IconButton(
+                        systemImage: isStakedOut ? "eye.fill" : "eye",
+                        label: isStakedOut
+                            ? "Already staking out \(opponentName)"
+                            : "Stake out \(opponentName)",
+                        tone: isStakedOut ? .ready : .idle,
+                        action: onStakeOut
+                    )
+                    .disabled(isStakedOut)
                 }
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(result), \(direction) \(opponentName)\(timeDescription)")
-        .disabled(attack.opponentId(forUserId: userId) == nil)
-        .uiTestID("uitest.attack.\(attack.id)")
     }
 }
 

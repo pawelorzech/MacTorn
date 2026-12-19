@@ -306,6 +306,7 @@ extension AppState {
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
         case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
         case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }
+        case .stakeout: guard alertPreferences.stakeoutEnabled else { return }
         default: break
         }
         notifier.send(

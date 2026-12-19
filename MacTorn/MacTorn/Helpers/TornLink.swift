@@ -50,6 +50,8 @@ enum TornLink {
 
     static func profile(_ playerID: Int) -> URL { page("profiles.php?XID=\(playerID)") }
 
+    static func attack(_ playerID: Int) -> URL { page("loader.php?sid=attack&user2ID=\(playerID)") }
+
     static func factionProfile(_ factionID: Int) -> URL { page("factions.php?step=profile&ID=\(factionID)") }
 
     static func forumThread(_ threadID: Int) -> URL { page("forums.php#/p=threads&t=\(threadID)") }

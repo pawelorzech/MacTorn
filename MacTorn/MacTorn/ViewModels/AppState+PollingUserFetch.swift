@@ -83,6 +83,7 @@ extension AppState {
         // foreign-stock timers are started alongside in one place.
         syncPriceAlertPolling()
         syncForeignStockPolling()
+        syncStakeoutPolling()
     }
 
     private func triggerReferenceDataFetchIfNeeded() {
@@ -94,6 +95,7 @@ extension AppState {
         pollTimer.stop()
         stopPriceAlertPolling()
         stopForeignStockPolling(cancelInFlight: true)
+        stopStakeoutPolling()
         updateCheckTask?.cancel()
     }
 
@@ -165,8 +167,9 @@ extension AppState {
         keyValidation = .failure(error.userMessage)
         errorMsg = error.userMessage
         stopPolling()
-        // Forum Watch runs on its own timer and would keep spending the rejected key.
+        // Forum Watch and Stakeouts run on their own timers and would keep spending the rejected key.
         stopForumPolling()
+        stopStakeoutPolling()
         logger.error("Polling halted on permanent key error (code \(error.tornCode ?? -1))")
     }
 

@@ -65,6 +65,7 @@ class AppState {
             if newValue.isEmpty {
                 stopPolling()
                 stopForumPolling()
+                stopStakeoutPolling()
             }
             keyValidation = .idle
         }
@@ -264,6 +265,7 @@ class AppState {
     @ObservationIgnored let faction: FactionStore
     @ObservationIgnored let watchlist: MarketWatchService
     @ObservationIgnored let forumWatch: ForumWatchService
+    @ObservationIgnored let stakeouts: StakeoutService
 
     // MARK: - Timer
     @ObservationIgnored let pollTimer = RepeatingTimer()
@@ -272,7 +274,10 @@ class AppState {
     @ObservationIgnored let priceAlertTimer = RepeatingTimer()
     /// Runs only while polling does, live foreign stocks are enabled, and at least one watch rule is enabled.
     @ObservationIgnored let foreignStockTimer = RepeatingTimer()
+    /// Runs only while authenticated, unpaused, and at least one player is staked out.
+    @ObservationIgnored let stakeoutTimer = RepeatingTimer()
     @ObservationIgnored var lastForumFetchAt: Date?
+    @ObservationIgnored var lastStakeoutFetchAt: Date?
 
     /// Monotonic identity for accepted user snapshot polls. Deferred cleanup from an
     /// older, cancelled poll must never mutate the loading state owned by a newer one.
@@ -386,6 +391,7 @@ class AppState {
         self.faction = FactionStore()
         self.watchlist = MarketWatchService(defaults: defaults)
         self.forumWatch = ForumWatchService(defaults: defaults)
+        self.stakeouts = StakeoutService(defaults: defaults)
         self.notificationCoordinator = NotificationCoordinator(defaults: defaults, time: time)
         self.requester = TornRequester(session: session, time: time, account: self.accountSession,
                                        budget: pollingCoordinator)
@@ -412,6 +418,7 @@ class AppState {
         loadTravelNotificationSettings()
         watchlist.load()
         forumWatch.load()
+        stakeouts.load()
         loadFeedbackState()
         loadStocksMetadataFromCache()
         loadItemCatalogFromCache()
@@ -439,6 +446,8 @@ class AppState {
                   self.forumTimer.interval != Double(self.forumWatch.config.pollingIntervalSeconds) else { return }
             self.installForumTimer()
         }
+        stakeouts.onConfigChanged = { [weak self] in self?.syncStakeoutPolling() }
+        stakeouts.onTargetsChanged = { [weak self] in self?.syncStakeoutPolling() }
     }
 
     /// The main poll cadences Settings offers, fastest first.
@@ -473,6 +482,7 @@ class AppState {
         pollTimer.stop()
         stopPriceAlertPolling()
         stopForeignStockPolling(cancelInFlight: true)
+        stopStakeoutPolling()
         accountSession.cancelAllTasks()
         keyResumeTask?.cancel()
         keyResumeTask = nil

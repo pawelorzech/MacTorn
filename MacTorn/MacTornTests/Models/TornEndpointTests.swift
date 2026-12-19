@@ -83,6 +83,18 @@ final class TornEndpointTests: XCTestCase {
         XCTAssertEqual(tornURL("forum.thread", key: key, parameter: 567).path, "/v2/forum/567/thread")
     }
 
+    func testStakeoutProfileEndpointIsPublicPointInTimeAndParameterized() throws {
+        let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.stakeout"))
+        XCTAssertEqual(endpoint.version, .v2)
+        XCTAssertEqual(endpoint.minimumAccessLevel, .publicOnly)
+        XCTAssertEqual(endpoint.dataShape, .pointInTime)
+        XCTAssertEqual(endpoint.recordsPerCall, 0)
+        XCTAssertNil(endpoint.recordLimit)
+        XCTAssertNil(endpoint.url(key: key), "parameterized endpoint must return nil without a player ID")
+        let url = try XCTUnwrap(endpoint.url(key: key, parameter: sampleId))
+        XCTAssertEqual(url.path, "/v2/user/4242/profile")
+    }
+
     func testMarketUsesTheCanonicalItemMarketPath() throws {
         let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "market.item"))
         let url = try XCTUnwrap(endpoint.url(key: key, parameter: sampleId))

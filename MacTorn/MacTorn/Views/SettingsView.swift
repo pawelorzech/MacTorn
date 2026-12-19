@@ -394,6 +394,26 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity)
             }
 
+            SettingChoiceRow(
+                title: "Stakeout check",
+                detail: "Only polls while at least one player is staked out."
+            ) {
+                Picker("Stakeout check", selection: stakeoutPollingBinding) {
+                    ForEach(StakeoutConfig.pollingIntervals, id: \.self) { seconds in
+                        Text(Self.intervalLabel(seconds)).tag(seconds)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
+            }
+
+            SwitchRow(
+                title: "Pause stakeout polling",
+                detail: "Keep your watched players saved without sending stakeout requests.",
+                isOn: stakeoutPausedBinding
+            )
+
             SwitchRow(title: "Alert on new threads in a forum category", isOn: forumCategoryMonitorBinding)
 
             if appState.forumWatch.config.factionForumAutoMonitor {
@@ -471,6 +491,11 @@ struct SettingsView: View {
                     title: "Foreign stock restocks",
                     detail: "When a watched foreign item restocks.",
                     isOn: alertPreferenceBinding(\.foreignStockRestockEnabled)
+                )
+                SwitchRow(
+                    title: "Player stakeouts",
+                    detail: "When a watched player becomes okay, lands, or comes online.",
+                    isOn: alertPreferenceBinding(\.stakeoutEnabled)
                 )
 
                 alertGroupHeading("Chain watcher")
@@ -886,6 +911,24 @@ struct SettingsView: View {
             get: { appState.forumWatch.config.pollingIntervalSeconds },
             set: { newValue in
                 appState.forumWatch.setPollingInterval(newValue)
+            }
+        )
+    }
+
+    private var stakeoutPollingBinding: Binding<Int> {
+        Binding(
+            get: { appState.stakeouts.config.pollingIntervalSeconds },
+            set: { newValue in
+                appState.stakeouts.setPollingInterval(newValue)
+            }
+        )
+    }
+
+    private var stakeoutPausedBinding: Binding<Bool> {
+        Binding(
+            get: { appState.stakeouts.config.isPaused },
+            set: { newValue in
+                appState.stakeouts.setPaused(newValue)
             }
         )
     }

@@ -304,6 +304,9 @@ enum AlertKey {
     static func foreignStockRestock(country: TornDestination, itemId: Int) -> String {
         "foreignStock.restock.\(country.rawValue).\(itemId)"
     }
+    static func stakeoutOkay(_ playerID: Int) -> String { "stakeout.okay.\(playerID)" }
+    static func stakeoutLanded(_ playerID: Int) -> String { "stakeout.landed.\(playerID)" }
+    static func stakeoutOnline(_ playerID: Int) -> String { "stakeout.online.\(playerID)" }
 
     /// Cooldowns run for many hours, so a ready edge stays news far longer than a bar's.
     static func isCooldown(_ key: String) -> Bool { key.hasPrefix(cooldownPrefix) }

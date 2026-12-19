@@ -245,6 +245,7 @@ in an `Authorization` header instead of the URL.
 | Item catalog | v2 | — | point-in-time | Rarely (cached for a week; refreshed on demand) | — | metadata | no | Names for every Torn item, so the watchlist can be searched by name and priced items are labelled rather than numbered. |
 | Forum thread | v2 | — | point-in-time | Forum poll (opt-in feature) | — | forum | no | Post count of a watched forum thread, to alert on new replies. |
 | Forum category threads | v2 | — | row-based | Forum poll (opt-in feature) | 20 | forum | no | Thread list of a watched forum category, to alert on new threads. |
+| Player stakeout | v2 | — | point-in-time | Stakeout poll (opt-in; 30s/60s/120s while targets are watched) | — | core | no | Another player's live status, hospital/jail release timer, and online state for Stakeouts. |
 | Key info | v2 | — | point-in-time | On demand (Test Connection / key change) | — | core | no | One-off validation of the API key: its access level/type, the owner's ID, and which selections it can read, for onboarding's Test Connection. Never polled. |
 | Open OC slots | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Recruiting crimes and empty roles matching your CPR filter. |
 | Stock bonuses | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Holdings, cost basis and collectible stock bonuses. |

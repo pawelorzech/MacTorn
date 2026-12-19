@@ -232,6 +232,7 @@ struct AlertPreferences: Codable, Equatable {
     var bountyOnMeEnabled: Bool = true
     var cityBankReadyEnabled: Bool = true
     var foreignStockRestockEnabled: Bool = true
+    var stakeoutEnabled: Bool = true
 
     /// Enabled chain thresholds sorted descending (e.g. 180, 120, 60, 30) so higher
     /// stepped warnings are evaluated in chronological countdown order.
@@ -273,6 +274,7 @@ extension AlertPreferences {
         bountyOnMeEnabled = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMeEnabled) ?? true
         cityBankReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .cityBankReadyEnabled) ?? true
         foreignStockRestockEnabled = try container.decodeIfPresent(Bool.self, forKey: .foreignStockRestockEnabled) ?? true
+        stakeoutEnabled = try container.decodeIfPresent(Bool.self, forKey: .stakeoutEnabled) ?? true
     }
 }
 
