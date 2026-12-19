@@ -6,6 +6,10 @@ struct TravelView: View {
     @Environment(AppState.self) private var appState
     @Environment(PreferencesStore.self) private var preferences
 
+    private var selectedFlightMethod: TornDestination.FlightMethod {
+        preferences.travelFlightMethod
+    }
+
     var body: some View {
         @Bindable var preferences = preferences
         BoardPage {
@@ -76,7 +80,6 @@ struct TravelView: View {
 
     private var flightTimesSection: some View {
         @Bindable var preferences = preferences
-        let selectedFlightMethod = preferences.travelFlightMethod
         return BoardSection(title: "Flight times", trailing: {
             Picker("Estimate method", selection: $preferences.travelFlightMethod) {
                 ForEach(TornDestination.FlightMethod.allCases, id: \.self) { method in
