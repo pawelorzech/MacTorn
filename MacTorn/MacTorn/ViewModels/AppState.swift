@@ -74,6 +74,7 @@ class AppState {
     var pollTimer: RepeatingTimer { polling.pollTimer }
     var forumTimer: RepeatingTimer { polling.forumTimer }
     var priceAlertTimer: RepeatingTimer { polling.priceAlertTimer }
+    var foreignStockTimer: RepeatingTimer { polling.foreignStockTimer }
     var lastForumFetchAt: Date? {
         get { polling.lastForumFetchAt }
         set { polling.lastForumFetchAt = newValue }
@@ -396,6 +397,9 @@ class AppState {
                 self.manageLiveTimer()
             }
         }
+        notificationStore.onForeignStockAlertPreferencesChanged = { [weak self] in
+            self?.syncForeignStockPolling()
+        }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
         }
@@ -417,6 +421,12 @@ class AppState {
         pollingStore.onRefreshPriceAlerts = { [weak self] in
             self?.refreshPriceAlerts()
         }
+        pollingStore.onSyncForeignStockPolling = { [weak self] in
+            self?.syncForeignStockPolling()
+        }
+        pollingStore.onStopForeignStockPolling = { [weak self] cancelInFlight in
+            self?.stopForeignStockPolling(cancelInFlight: cancelInFlight)
+        }
 
         watchlist.load()
         forumWatch.load()
@@ -431,6 +441,13 @@ class AppState {
             self?.handleAccountError(error, for: endpointID)
         }
         watchlist.onItemsChanged = { [weak self] in self?.syncPriceAlertPolling() }
+        foreignStocks.onWatchStateChanged = { [weak self] in self?.syncForeignStockPolling() }
+        foreignStocks.onWatchRuleUpserted = { [weak self] rule in
+            self?.seedForeignStockRestockLatch(for: rule)
+        }
+        foreignStocks.onSnapshotUpdated = { [weak self] snapshot in
+            self?.evaluateForeignStockRestockAlerts(for: snapshot)
+        }
         forumWatch.onConfigChanged = { [weak self] in
             guard let self, self.forumTimer.isRunning,
                   self.forumTimer.interval != Double(self.forumWatch.config.pollingIntervalSeconds) else { return }

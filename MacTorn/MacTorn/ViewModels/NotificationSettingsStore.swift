@@ -61,6 +61,10 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.chainThresholds != oldValue.chainThresholds {
                 onChainAlertPreferencesChanged?()
             }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.foreignStockRestockEnabled != oldValue.foreignStockRestockEnabled {
+                onForeignStockAlertPreferencesChanged?()
+            }
         }
     }
 
@@ -77,6 +81,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
     @ObservationIgnored var onTravelNotificationSettingsChanged: (() -> Void)?
     @ObservationIgnored var onChainAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var onForeignStockAlertPreferencesChanged: (() -> Void)?
 
     init(
         defaults: UserDefaults,
@@ -132,6 +137,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .educationComplete: guard alertPreferences.educationCompleteEnabled else { return }
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
         case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
+        case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }
         default: break
         }
         notifier.send(

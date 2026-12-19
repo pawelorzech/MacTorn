@@ -872,6 +872,615 @@ final class ForeignStockTests: XCTestCase {
             "Reading precomputed rows (\(precomputedDuration)) must be faster than synchronous 2,000-entry sort (\(syncDuration))"
         )
     }
+
+    // MARK: - Watch Rules, Background Polling & Restock Alerts
+
+    func testWatchRuleTolerantDecodingAndClamping() throws {
+        let minimal = Data(#"{"country":"South Africa","itemId":206}"#.utf8)
+        let decodedMinimal = try JSONDecoder().decode(ForeignStockWatchRule.self, from: minimal)
+        XCTAssertEqual(decodedMinimal.country, .southAfrica)
+        XCTAssertEqual(decodedMinimal.itemId, 206)
+        XCTAssertEqual(decodedMinimal.itemName, "Item #206")
+        XCTAssertEqual(decodedMinimal.minimumQuantity, 1)
+        XCTAssertTrue(decodedMinimal.enabled)
+        XCTAssertEqual(decodedMinimal.id, "South Africa:206")
+
+        let feedCodeAndOutOfBounds = Data(#"{"country":"sou","itemId":206,"itemName":"  ","minimumQuantity":0,"enabled":false}"#.utf8)
+        let decodedClampedLow = try JSONDecoder().decode(ForeignStockWatchRule.self, from: feedCodeAndOutOfBounds)
+        XCTAssertEqual(decodedClampedLow.country, .southAfrica)
+        XCTAssertEqual(decodedClampedLow.itemName, "Item #206")
+        XCTAssertEqual(decodedClampedLow.minimumQuantity, ForeignStockLimits.minWatchQuantity)
+        XCTAssertFalse(decodedClampedLow.enabled)
+
+        let overflowQty = Data(#"{"country":"UAE","itemId":384,"itemName":"Camel Plushie","minimumQuantity":9999999}"#.utf8)
+        let decodedClampedHigh = try JSONDecoder().decode(ForeignStockWatchRule.self, from: overflowQty)
+        XCTAssertEqual(decodedClampedHigh.minimumQuantity, ForeignStockLimits.maxQuantity)
+
+        let badCountry = Data(#"{"country":"Atlantis","itemId":206}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(ForeignStockWatchRule.self, from: badCountry))
+
+        let badItemId = Data(#"{"country":"UAE","itemId":0}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(ForeignStockWatchRule.self, from: badItemId))
+    }
+
+    func testWatchRulesCRUDAndPersistenceAcrossStoreRelaunch() {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = ForeignStockStore(session: ForeignStockMockSession(), defaults: defaults, time: MutableTimeSource())
+        XCTAssertTrue(store.watchRules.isEmpty)
+        XCTAssertFalse(store.hasActiveWatchRules)
+
+        let added = store.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax")
+        XCTAssertEqual(added.minimumQuantity, 1)
+        XCTAssertTrue(added.enabled)
+        XCTAssertTrue(store.hasActiveWatchRules)
+        XCTAssertEqual(store.watchRule(id: added.id), added)
+
+        store.updateWatchRule(id: added.id, minimumQuantity: 100)
+        XCTAssertEqual(store.watchRule(id: added.id)?.minimumQuantity, 100)
+
+        store.updateWatchRule(id: added.id, enabled: false)
+        XCTAssertFalse(store.hasActiveWatchRules)
+
+        let reloaded = ForeignStockStore(session: ForeignStockMockSession(), defaults: defaults, time: MutableTimeSource())
+        XCTAssertEqual(reloaded.watchRules.count, 1)
+        XCTAssertEqual(reloaded.watchRule(id: added.id)?.minimumQuantity, 100)
+        XCTAssertEqual(reloaded.watchRule(id: added.id)?.enabled, false)
+        XCTAssertFalse(reloaded.hasActiveWatchRules)
+
+        reloaded.removeWatchRule(id: added.id)
+        XCTAssertTrue(reloaded.watchRules.isEmpty)
+        let afterRemoval = ForeignStockStore(session: ForeignStockMockSession(), defaults: defaults, time: MutableTimeSource())
+        XCTAssertTrue(afterRemoval.watchRules.isEmpty)
+    }
+
+    func testWatchedOnlyFilterInCatalogAndCoordinator() async throws {
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        let xanaxID = ForeignStockWatchRule.makeID(country: .southAfrica, itemId: 206)
+        let watchedRows = ForeignStockCatalog.rows(
+            from: snapshot,
+            catalogPrices: [206: 830_000, 258: 20_000],
+            watchlistPrices: [:],
+            catalogTypes: [206: "Drug", 258: "Plushie"],
+            capacity: 10,
+            flightMethod: .standard,
+            watchedOnly: true,
+            watchedRuleIDs: [xanaxID]
+        )
+        XCTAssertEqual(watchedRows.map(\.id), [xanaxID])
+
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero)
+        let query = ForeignStockFilterQuery(
+            watchedOnly: true,
+            watchedRuleIDs: [xanaxID]
+        )
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: ItemCatalogLookups(prices: [206: 830_000], types: [206: "Drug"]),
+            watchlistPrices: [:],
+            query: query,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertEqual(coordinator.rows.map(\.id), [xanaxID])
+    }
+
+    func testBackgroundPollingLifecycleAndCancelsInFlightFetchWhenDisabled() async {
+        let session = ForeignStockMockSession()
+        let started = expectation(description: "background fetch started")
+        session.setHandler(for: ForeignStockProvider.yata.hostLabel) { _ in
+            started.fulfill()
+            try await Task.sleep(for: .seconds(5))
+            return (Self.sampleYATAPayload, HTTPURLResponse(
+                url: ForeignStockProvider.yata.url, statusCode: 200, httpVersion: nil, headerFields: nil
+            )!)
+        }
+
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        defer { app.stopPolling() }
+
+        // Polling active, but live foreign stocks disabled -> timer must stay off.
+        app.installPollingTimer()
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertTrue(session.requests.isEmpty)
+
+        // Enabling live foreign stocks with zero watch rules -> timer stays off.
+        app.foreignStocks.setEnabled(true)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertTrue(session.requests.isEmpty)
+
+        // Adding a watch rule starts the background timer at a 5-minute (300 s) cadence.
+        let rule = app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        XCTAssertEqual(app.foreignStockTimer.interval, AppState.foreignStockPollInterval)
+
+        // Trigger a background fetch and verify disabling all rules stops timer & cancels fetch.
+        app.refreshForeignStocksInBackground()
+        await fulfillment(of: [started], timeout: 2)
+        XCTAssertTrue(app.foreignStocks.isLoading)
+
+        app.foreignStocks.updateWatchRule(id: rule.id, enabled: false)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertFalse(app.foreignStocks.isLoading)
+        XCTAssertNil(app.foreignStocks.fetchTask)
+
+        // Re-enabling starts timer again; turning off live foreign stocks stops it immediately.
+        app.foreignStocks.updateWatchRule(id: rule.id, enabled: true)
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        app.foreignStocks.setEnabled(false)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+    }
+
+    func testBackgroundPollingIntervalIs300Seconds() {
+        XCTAssertEqual(AppState.foreignStockPollInterval, 300)
+        XCTAssertEqual(ForeignStockStore.minimumRefreshCooldown, 60)
+
+        let app = AppState(
+            session: ForeignStockMockSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        defer { app.stopPolling() }
+
+        app.installPollingTimer()
+        app.foreignStocks.setEnabled(true)
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
+
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        XCTAssertEqual(app.foreignStockTimer.interval, 300)
+    }
+
+    func testRestockAlertSeedsSilentlyFiresOnRisingEdgeDeduplicatesAndRearms() async {
+        let session = ForeignStockMockSession()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: clock,
+            notifier: notifier
+        )
+        defer { app.stopPolling() }
+
+        app.foreignStocks.setEnabled(true)
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
+        app.foreignStocks.addWatchRule(country: .uae, itemId: 384, itemName: "Camel Plushie", minimumQuantity: 50)
+
+        // Poll 1 (launch): Xanax already above threshold (142), Camel Plushie out of stock (0).
+        // Both seed silently with zero banners.
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 142, camelQty: 0, timestamp: 1_700_000_000)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertTrue(notifier.sent.isEmpty, "initial poll must seed existing in-stock states silently")
+
+        // Poll 2 (+60s): Xanax stays >= 100 (no alert), Camel Plushie rises 0 -> 60 (fires once).
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 142, camelQty: 60, timestamp: 1_700_000_060)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .foreignStockRestock)
+        XCTAssertEqual(notifier.sent[0].title, "Restock Alert: Camel Plushie")
+        XCTAssertTrue(notifier.sent[0].body.contains("UAE"))
+        XCTAssertTrue(notifier.sent[0].body.contains("60"))
+
+        // Poll 3 (+60s): Camel Plushie remains above threshold (75) -> zero duplicate banners.
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 142, camelQty: 75, timestamp: 1_700_000_120)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertEqual(notifier.sent.count, 1, "staying above threshold must not produce duplicate alerts")
+
+        // Poll 4 (+60s): Camel Plushie drops below threshold (20) -> re-arms latch silently.
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 142, camelQty: 20, timestamp: 1_700_000_180)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Poll 5 (+60s): Camel Plushie crosses threshold again (50) -> fires again.
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 142, camelQty: 50, timestamp: 1_700_000_240)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent[1].title, "Restock Alert: Camel Plushie")
+    }
+
+    func testMissingWatchRowDoesNotRearmRestockAlert() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: ForeignStockMockSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource(now),
+            notifier: notifier
+        )
+        defer { app.stopPolling() }
+
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
+        let inStock = try XCTUnwrap(ForeignStockFeedParser.parse(
+            data: Self.makeYATAPayload(xanaxQty: 142, camelQty: 10, timestamp: 1_700_000_000),
+            provider: .yata,
+            fetchedAt: now
+        ))
+        XCTAssertNotNil(inStock.countryUpdatedAt[.southAfrica])
+        let omitted = ForeignStockSnapshot(
+            provider: inStock.provider,
+            fetchedAt: now,
+            entries: inStock.entries.filter { $0.itemId != 206 },
+            countryUpdatedAt: inStock.countryUpdatedAt
+        )
+
+        app.evaluateForeignStockRestockAlerts(for: inStock)
+        app.evaluateForeignStockRestockAlerts(for: omitted)
+        app.evaluateForeignStockRestockAlerts(for: inStock)
+        XCTAssertTrue(notifier.sent.isEmpty, "A missing row must not create a false restock")
+    }
+
+    func testSimultaneousRestocksCollapseIntoSingleSummaryBanner() async {
+        let session = ForeignStockMockSession()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: clock,
+            notifier: notifier
+        )
+        defer { app.stopPolling() }
+
+        app.foreignStocks.setEnabled(true)
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
+        app.foreignStocks.addWatchRule(country: .uae, itemId: 384, itemName: "Camel Plushie", minimumQuantity: 50)
+
+        // Seed both below threshold.
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 0, camelQty: 0, timestamp: 1_700_000_000)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Both restock in the same poll -> single summary banner.
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 142, camelQty: 60, timestamp: 1_700_000_060)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .foreignStockRestock)
+        XCTAssertEqual(notifier.sent[0].title, "2 foreign stock restocks")
+        XCTAssertTrue(notifier.sent[0].body.contains("Xanax"))
+        XCTAssertTrue(notifier.sent[0].body.contains("Camel Plushie"))
+    }
+
+    func testForeignStockRestockNotificationTypeLinksToTravelAgencyAndHonoursPreference() async {
+        XCTAssertEqual(NotificationType.foreignStockRestock.url, TornLink.travelAgency)
+
+        let session = ForeignStockMockSession()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: clock,
+            notifier: notifier
+        )
+        defer { app.stopPolling() }
+
+        app.alertPreferences.foreignStockRestockEnabled = false
+        app.foreignStocks.setEnabled(true)
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
+
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 0, camelQty: 0, timestamp: 1_700_000_000)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 150, camelQty: 0, timestamp: 1_700_000_060)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertTrue(notifier.sent.isEmpty, "disabling foreignStockRestockEnabled must suppress restock banners")
+    }
+
+    func testPersistedWatchRulesSkipsCorruptEntriesAndDeduplicatesByID() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let mixedPayload = Data("""
+        [
+          {"country":"South Africa","itemId":206,"itemName":"Xanax","minimumQuantity":50,"enabled":true},
+          {"country":"Atlantis","itemId":999,"itemName":"Trident","minimumQuantity":10,"enabled":true},
+          {"country":"UAE","itemId":0,"itemName":"Invalid ID","minimumQuantity":5,"enabled":true},
+          {"country":"sou","itemId":206,"itemName":"Xanax","minimumQuantity":75,"enabled":true}
+        ]
+        """.utf8)
+        defaults.set(mixedPayload, forKey: StoredPreference.foreignStockWatchRules)
+
+        let store = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: defaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertEqual(store.watchRules.count, 1)
+        let loaded = try XCTUnwrap(store.watchRules.first)
+        XCTAssertEqual(loaded.country, .southAfrica)
+        XCTAssertEqual(loaded.itemId, 206)
+        XCTAssertEqual(loaded.itemName, "Xanax")
+        XCTAssertEqual(loaded.minimumQuantity, 75)
+        XCTAssertTrue(loaded.enabled)
+
+        // Adding another rule persists alongside the valid loaded rule.
+        store.addWatchRule(country: .uae, itemId: 384, itemName: "Camel Plushie", minimumQuantity: 25)
+        let reloaded = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: defaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertEqual(reloaded.watchRules.count, 2)
+        XCTAssertNotNil(reloaded.watchRule(id: ForeignStockWatchRule.makeID(country: .southAfrica, itemId: 206)))
+        XCTAssertNotNil(reloaded.watchRule(id: ForeignStockWatchRule.makeID(country: .uae, itemId: 384)))
+
+        // Top-level non-array corrupt JSON still backs up to `.unreadable` and loads empty.
+        let corruptDefaults = UserDefaults.createMockDefaults()
+        let corruptData = Data("not-json".utf8)
+        corruptDefaults.set(corruptData, forKey: StoredPreference.foreignStockWatchRules)
+        let corruptStore = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: corruptDefaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertTrue(corruptStore.watchRules.isEmpty)
+        XCTAssertEqual(
+            corruptDefaults.data(forKey: "\(StoredPreference.foreignStockWatchRules).unreadable"),
+            corruptData
+        )
+    }
+
+    func testOrphanedWatchRuleVisibleAndRemovableInWatchedOnlyModeAndStopsPolling() async throws {
+        let session = ForeignStockMockSession()
+        session.setResponse(for: ForeignStockProvider.yata.hostLabel, body: Self.sampleYATAPayload)
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        defer { app.stopPolling() }
+
+        app.installPollingTimer()
+        app.foreignStocks.setEnabled(true)
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        let snapshot = try XCTUnwrap(app.foreignStocks.snapshot)
+
+        // Add a watch rule for an item absent from the current snapshot.
+        let orphan = app.foreignStocks.addWatchRule(
+            country: .japan,
+            itemId: 9999,
+            itemName: "Retired Souvenir",
+            minimumQuantity: 10
+        )
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        let watchedQuery = ForeignStockFilterQuery(
+            watchedOnly: true,
+            watchedRuleIDs: app.foreignStocks.watchedRuleIDs
+        )
+        let snapshotRows = ForeignStockCatalog.rows(
+            from: snapshot,
+            catalogPrices: [:],
+            watchlistPrices: [:],
+            catalogTypes: [:],
+            capacity: 10,
+            flightMethod: .standard,
+            watchedOnly: true,
+            watchedRuleIDs: app.foreignStocks.watchedRuleIDs
+        )
+        XCTAssertTrue(snapshotRows.isEmpty)
+
+        // Orphaned rule is surfaced in watched-only mode and hidden when watchedOnly is false.
+        let orphanedInWatched = ForeignStockCatalog.orphanedWatchRules(
+            from: app.foreignStocks.watchRules,
+            snapshot: snapshot,
+            query: watchedQuery
+        )
+        XCTAssertEqual(orphanedInWatched, [orphan])
+        XCTAssertTrue(
+            ForeignStockCatalog.orphanedWatchRules(
+                from: app.foreignStocks.watchRules,
+                snapshot: snapshot,
+                query: ForeignStockFilterQuery(watchedOnly: false)
+            ).isEmpty
+        )
+
+        // Country and search filters apply to orphaned rules as well.
+        XCTAssertEqual(
+            ForeignStockCatalog.orphanedWatchRules(
+                from: app.foreignStocks.watchRules,
+                snapshot: snapshot,
+                query: ForeignStockFilterQuery(country: .japan, search: "retired", watchedOnly: true)
+            ),
+            [orphan]
+        )
+        XCTAssertTrue(
+            ForeignStockCatalog.orphanedWatchRules(
+                from: app.foreignStocks.watchRules,
+                snapshot: snapshot,
+                query: ForeignStockFilterQuery(country: .mexico, watchedOnly: true)
+            ).isEmpty
+        )
+
+        // Removing the orphaned rule stops background polling immediately.
+        app.foreignStocks.removeWatchRule(id: orphan.id)
+        XCTAssertTrue(app.foreignStocks.watchRules.isEmpty)
+        XCTAssertTrue(
+            ForeignStockCatalog.orphanedWatchRules(
+                from: app.foreignStocks.watchRules,
+                snapshot: snapshot,
+                query: watchedQuery
+            ).isEmpty
+        )
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+    }
+
+    func testBackgroundPollingStopsWhenRestockAlertPreferenceOrMasterDisabled() {
+        let app = AppState(
+            session: ForeignStockMockSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        defer { app.stopPolling() }
+
+        app.installPollingTimer()
+        app.foreignStocks.setEnabled(true)
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.foreignStockRestockEnabled = false
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.foreignStockRestockEnabled = true
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.masterEnabled = false
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.masterEnabled = true
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+    }
+
+    func testDisablingAlertsOrRemovingLastWatchDoesNotCancelInFlightPanelRefresh() async {
+        let session = ForeignStockMockSession()
+        let initialLoadGate = SuspendedWorkerGate()
+        let manualRefreshGate = SuspendedWorkerGate()
+        let initialPayload = Self.makeYATAPayload(xanaxQty: 142, camelQty: 20, timestamp: 1_700_000_000)
+        let manualPayload = Self.makeYATAPayload(xanaxQty: 180, camelQty: 30, timestamp: 1_700_000_060)
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: clock,
+            notifier: notifier
+        )
+        defer { app.stopPolling() }
+
+        app.installPollingTimer()
+        app.foreignStocks.setEnabled(true)
+        let rule = app.foreignStocks.addWatchRule(
+            country: .southAfrica,
+            itemId: 206,
+            itemName: "Xanax",
+            minimumQuantity: 100
+        )
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        // 1. Panel initial load (`refreshIfDue`) in flight: disabling restock alerts stops polling
+        //    without aborting the foreground load.
+        session.setHandler(for: ForeignStockProvider.yata.hostLabel) { _ in
+            await initialLoadGate.waitForRelease()
+            return (initialPayload, HTTPURLResponse(
+                url: ForeignStockProvider.yata.url, statusCode: 200, httpVersion: nil, headerFields: nil
+            )!)
+        }
+
+        let panelLoadTask = Task { @MainActor in
+            await app.foreignStocks.refreshIfDue(isConnected: true)
+        }
+        await initialLoadGate.waitUntilEntered()
+        XCTAssertTrue(app.foreignStocks.isLoading)
+        XCTAssertEqual(app.foreignStocks.activeFetchOrigin, .foreground)
+
+        app.alertPreferences.foreignStockRestockEnabled = false
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertTrue(app.foreignStocks.isLoading, "disabling restock alerts must not abort a panel load")
+        XCTAssertNotNil(app.foreignStocks.fetchTask)
+
+        await initialLoadGate.release()
+        await panelLoadTask.value
+        XCTAssertFalse(app.foreignStocks.isLoading)
+        XCTAssertNil(app.foreignStocks.activeFetchOrigin)
+        XCTAssertEqual(app.foreignStocks.snapshot?.entries.first(where: { $0.itemId == 206 })?.quantity, 142)
+
+        // 2. Panel manual refresh (`refreshManually`) in flight: removing the last watch rule stops
+        //    polling without aborting the manual refresh.
+        app.alertPreferences.foreignStockRestockEnabled = true
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+
+        session.setHandler(for: ForeignStockProvider.yata.hostLabel) { _ in
+            await manualRefreshGate.waitForRelease()
+            return (manualPayload, HTTPURLResponse(
+                url: ForeignStockProvider.yata.url, statusCode: 200, httpVersion: nil, headerFields: nil
+            )!)
+        }
+
+        app.foreignStocks.refreshManually(isConnected: true)
+        await manualRefreshGate.waitUntilEntered()
+        XCTAssertTrue(app.foreignStocks.isLoading)
+        XCTAssertEqual(app.foreignStocks.activeFetchOrigin, .foreground)
+
+        app.foreignStocks.removeWatchRule(id: rule.id)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertTrue(app.foreignStocks.isLoading, "removing the last watch rule must not abort a manual refresh")
+        XCTAssertNotNil(app.foreignStocks.fetchTask)
+
+        await manualRefreshGate.release()
+        await app.foreignStocks.fetchTask?.value
+        XCTAssertFalse(app.foreignStocks.isLoading)
+        XCTAssertNil(app.foreignStocks.activeFetchOrigin)
+        XCTAssertEqual(app.foreignStocks.snapshot?.entries.first(where: { $0.itemId == 206 })?.quantity, 180)
+        XCTAssertTrue(notifier.sent.isEmpty)
+    }
+
+    private static func makeYATAPayload(xanaxQty: Int, camelQty: Int, timestamp: Int) -> Data {
+        Data("""
+        {
+          "stocks": {
+            "sou": {
+              "update": \(timestamp),
+              "stocks": [
+                {"id": 206, "name": "Xanax", "quantity": \(xanaxQty), "cost": 740000}
+              ]
+            },
+            "uae": {
+              "update": \(timestamp),
+              "stocks": [
+                {"id": 384, "name": "Camel Plushie", "quantity": \(camelQty), "cost": 14000}
+              ]
+            }
+          },
+          "timestamp": \(timestamp)
+        }
+        """.utf8)
+    }
 }
 
 private actor ComputationRecorder {

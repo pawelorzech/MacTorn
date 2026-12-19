@@ -41,6 +41,8 @@ final class PollingSessionCoordinator: AccountResettable {
     @ObservationIgnored let pollTimer = RepeatingTimer()
     @ObservationIgnored let forumTimer = RepeatingTimer()
     @ObservationIgnored let priceAlertTimer = RepeatingTimer()
+    /// Runs only while polling does, live foreign stocks are enabled, and at least one watch rule is enabled.
+    @ObservationIgnored let foreignStockTimer = RepeatingTimer()
     @ObservationIgnored var lastForumFetchAt: Date?
     @ObservationIgnored var pollSequence: UInt = 0
     @ObservationIgnored var lastManualRefreshAt: Date?
@@ -66,6 +68,8 @@ final class PollingSessionCoordinator: AccountResettable {
     @ObservationIgnored var onResetAccountScopedState: (() -> Void)?
     @ObservationIgnored var onRefreshForumWatch: (() -> Void)?
     @ObservationIgnored var onRefreshPriceAlerts: (() -> Void)?
+    @ObservationIgnored var onSyncForeignStockPolling: (() -> Void)?
+    @ObservationIgnored var onStopForeignStockPolling: ((Bool) -> Void)?
     @ObservationIgnored var lastFetchTimeProvider: () -> Date
 
     init(
@@ -112,6 +116,8 @@ final class PollingSessionCoordinator: AccountResettable {
         awaitingFirstKeyInfo = false
         pollTimer.stop()
         stopPriceAlertPolling()
+        foreignStockTimer.stop()
+        onStopForeignStockPolling?(true)
         keyResumeTask?.cancel()
         keyResumeTask = nil
     }
@@ -178,11 +184,14 @@ final class PollingSessionCoordinator: AccountResettable {
             self.onTriggerReferenceData?()
         }
         syncPriceAlertPolling()
+        onSyncForeignStockPolling?()
     }
 
     func stopPolling() {
         pollTimer.stop()
         stopPriceAlertPolling()
+        foreignStockTimer.stop()
+        onStopForeignStockPolling?(true)
         updateCheckTask?.cancel()
     }
 

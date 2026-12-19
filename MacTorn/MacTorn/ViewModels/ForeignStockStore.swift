@@ -6,6 +6,11 @@ import Observation
 /// until the user opts in via Settings › Modules.
 @MainActor @Observable
 final class ForeignStockStore {
+    enum FetchOrigin: Equatable, Sendable {
+        case foreground
+        case backgroundPolling
+    }
+
     static let minimumRefreshCooldown: TimeInterval = 60
 
     @ObservationIgnored private let service: ForeignStockService
@@ -13,6 +18,13 @@ final class ForeignStockStore {
     @ObservationIgnored private let time: TimeSource
     @ObservationIgnored private var generation: UInt = 0
     @ObservationIgnored private(set) var fetchTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var activeFetchOrigin: FetchOrigin?
+    @ObservationIgnored private var watchRulesStorage = PersistedList<ForeignStockWatchRule>(
+        key: StoredPreference.foreignStockWatchRules
+    )
+    @ObservationIgnored var onWatchStateChanged: (() -> Void)?
+    @ObservationIgnored var onWatchRuleUpserted: ((ForeignStockWatchRule) -> Void)?
+    @ObservationIgnored var onSnapshotUpdated: ((ForeignStockSnapshot) -> Void)?
 
     private(set) var isEnabled: Bool
     var travelCapacity: Int {
@@ -24,6 +36,22 @@ final class ForeignStockStore {
             }
             defaults.set(clamped, forKey: StoredPreference.travelItemCapacity)
         }
+    }
+
+    private(set) var watchRules: [ForeignStockWatchRule] = [] {
+        didSet {
+            watchRulesVersion &+= 1
+        }
+    }
+    /// Monotonic version bumped whenever `watchRules` updates, enabling O(1) change detection.
+    private(set) var watchRulesVersion: UInt = 0
+
+    var hasActiveWatchRules: Bool {
+        watchRules.contains(where: \.enabled)
+    }
+
+    var watchedRuleIDs: Set<String> {
+        Set(watchRules.map(\.id))
     }
 
     private(set) var snapshot: ForeignStockSnapshot? {
@@ -53,6 +81,113 @@ final class ForeignStockStore {
         } else {
             self.travelCapacity = ForeignStockLimits.defaultCapacity
         }
+
+        loadWatchRules()
+    }
+
+    // MARK: - Watch Rules
+
+    func loadWatchRules() {
+        guard let data = defaults.data(forKey: StoredPreference.foreignStockWatchRules) else {
+            watchRulesStorage.userEdited()
+            watchRules = []
+            return
+        }
+        if let saved = ForeignStockWatchRule.decodeLossyList(from: data) {
+            watchRulesStorage.userEdited()
+            watchRules = saved
+        } else {
+            // Top-level JSON is not a valid array; let PersistedList lock and back it up.
+            _ = watchRulesStorage.load(from: defaults)
+            watchRules = []
+        }
+    }
+
+    func saveWatchRules() {
+        watchRulesStorage.save(watchRules, to: defaults)
+    }
+
+    func watchRule(id: String) -> ForeignStockWatchRule? {
+        watchRules.first { $0.id == id }
+    }
+
+    func watchRule(for entry: ForeignStockEntry) -> ForeignStockWatchRule? {
+        watchRule(id: entry.id)
+    }
+
+    @discardableResult
+    func addWatchRule(
+        country: TornDestination,
+        itemId: Int,
+        itemName: String,
+        minimumQuantity: Int = ForeignStockLimits.minWatchQuantity,
+        enabled: Bool = true
+    ) -> ForeignStockWatchRule {
+        let rule = ForeignStockWatchRule(
+            country: country,
+            itemId: itemId,
+            itemName: itemName,
+            minimumQuantity: minimumQuantity,
+            enabled: enabled
+        )
+        watchRulesStorage.userEdited()
+        if let index = watchRules.firstIndex(where: { $0.id == rule.id }) {
+            watchRules[index] = rule
+        } else {
+            watchRules.append(rule)
+        }
+        saveWatchRules()
+        onWatchRuleUpserted?(rule)
+        onWatchStateChanged?()
+        return rule
+    }
+
+    @discardableResult
+    func addWatchRule(
+        for entry: ForeignStockEntry,
+        minimumQuantity: Int = ForeignStockLimits.minWatchQuantity
+    ) -> ForeignStockWatchRule {
+        addWatchRule(
+            country: entry.country,
+            itemId: entry.itemId,
+            itemName: entry.name,
+            minimumQuantity: minimumQuantity,
+            enabled: true
+        )
+    }
+
+    func updateWatchRule(
+        id: String,
+        minimumQuantity: Int? = nil,
+        enabled: Bool? = nil,
+        itemName: String? = nil
+    ) {
+        guard let index = watchRules.firstIndex(where: { $0.id == id }) else { return }
+        watchRulesStorage.userEdited()
+        if let minimumQuantity {
+            watchRules[index].minimumQuantity = ForeignStockLimits.clampedWatchQuantity(minimumQuantity)
+        }
+        if let enabled {
+            watchRules[index].enabled = enabled
+        }
+        if let itemName {
+            let trimmed = itemName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                watchRules[index].itemName = trimmed
+            }
+        }
+        let updated = watchRules[index]
+        saveWatchRules()
+        onWatchRuleUpserted?(updated)
+        onWatchStateChanged?()
+    }
+
+    func removeWatchRule(id: String) {
+        guard let index = watchRules.firstIndex(where: { $0.id == id }) else { return }
+        watchRulesStorage.userEdited()
+        watchRules.remove(at: index)
+        saveWatchRules()
+        onWatchStateChanged?()
     }
 
     /// Enables or disables live foreign stock fetching. Disabling immediately cancels any
@@ -65,6 +200,7 @@ final class ForeignStockStore {
             cancel()
             statusNotice = nil
         }
+        onWatchStateChanged?()
     }
 
     var canRefreshNow: Bool {
@@ -81,9 +217,9 @@ final class ForeignStockStore {
     }
 
     /// Refreshes live foreign stocks if enabled, connected, idle, and past the cooldown.
-    func refreshIfDue(isConnected: Bool) async {
+    func refreshIfDue(isConnected: Bool, origin: FetchOrigin = .foreground) async {
         guard isEnabled, isConnected, !isLoading, canRefreshNow else { return }
-        await startAndAwaitFetch()
+        await startAndAwaitFetch(origin: origin)
     }
 
     /// Triggered by the user's manual refresh button; respects the minimum cooldown.
@@ -96,27 +232,36 @@ final class ForeignStockStore {
             return
         }
         guard canRefreshNow else { return }
-        startFetchTask()
+        startFetchTask(origin: .foreground)
+    }
+
+    /// Cancels an in-flight fetch only if it was started by background restock polling,
+    /// leaving panel-initiated initial loads and manual refreshes untouched.
+    func cancelBackgroundPollingFetch() {
+        guard activeFetchOrigin == .backgroundPolling else { return }
+        cancel()
     }
 
     func cancel() {
         generation &+= 1
         fetchTask?.cancel()
         fetchTask = nil
+        activeFetchOrigin = nil
         isLoading = false
     }
 
-    private func startAndAwaitFetch() async {
-        let task = startFetchTask()
+    private func startAndAwaitFetch(origin: FetchOrigin) async {
+        let task = startFetchTask(origin: origin)
         await task?.value
     }
 
     @discardableResult
-    private func startFetchTask() -> Task<Void, Never>? {
+    private func startFetchTask(origin: FetchOrigin) -> Task<Void, Never>? {
         guard isEnabled, !isLoading else { return nil }
         generation &+= 1
         let token = generation
         isLoading = true
+        activeFetchOrigin = origin
         lastAttemptAt = time.now
 
         let task = Task { [weak self] in
@@ -124,10 +269,12 @@ final class ForeignStockStore {
             let outcome = await self.service.fetchLatest(now: self.time.now)
             guard self.generation == token, self.isEnabled, !Task.isCancelled else { return }
 
+            var loadedSnapshot: ForeignStockSnapshot?
             switch outcome {
             case .loaded(let newSnapshot, let fallbackNotice):
                 self.snapshot = newSnapshot
                 self.statusNotice = fallbackNotice
+                loadedSnapshot = newSnapshot
             case .failed(let message):
                 if self.snapshot != nil {
                     self.statusNotice = "\(message) Showing the last valid snapshot."
@@ -137,6 +284,10 @@ final class ForeignStockStore {
             }
             self.isLoading = false
             self.fetchTask = nil
+            self.activeFetchOrigin = nil
+            if let loadedSnapshot {
+                self.onSnapshotUpdated?(loadedSnapshot)
+            }
         }
         fetchTask = task
         return task

@@ -357,6 +357,9 @@ enum AlertKey {
     static func cooldownReady(_ kind: CooldownKind) -> String { cooldownPrefix + kind.displayName }
     static func bar(_ rule: NotificationRule) -> String { "bar.\(rule.barType.rawValue).\(rule.id).\(rule.threshold)" }
     static func bounty(_ id: String) -> String { "bounty.\(id)" }
+    static func foreignStockRestock(country: TornDestination, itemId: Int) -> String {
+        "foreignStock.restock.\(country.rawValue).\(itemId)"
+    }
 
     /// Cooldowns run for many hours, so a ready edge stays news far longer than a bar's.
     static func isCooldown(_ key: String) -> Bool { key.hasPrefix(cooldownPrefix) }

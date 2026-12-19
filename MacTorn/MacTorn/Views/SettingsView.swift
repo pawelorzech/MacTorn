@@ -467,6 +467,11 @@ struct SettingsView: View {
                 SwitchRow(title: "City Bank ready", isOn: alertPreferenceBinding(\.cityBankReadyEnabled))
                 SwitchRow(title: "Education complete", isOn: alertPreferenceBinding(\.educationCompleteEnabled))
                 SwitchRow(title: "Bounty on you", isOn: alertPreferenceBinding(\.bountyOnMeEnabled))
+                SwitchRow(
+                    title: "Foreign stock restocks",
+                    detail: "When a watched foreign item restocks.",
+                    isOn: alertPreferenceBinding(\.foreignStockRestockEnabled)
+                )
 
                 alertGroupHeading("Chain watcher")
                 chainWatcherGroup
@@ -687,7 +692,7 @@ struct SettingsView: View {
 
             SwitchRow(
                 title: "Live foreign stocks",
-                detail: "Live quantities, update age, and trip profit in Travel from public community feeds (YATA, Prometheus). Off by default; never sends your Torn API key or account data.",
+                detail: "Live quantities, update age, and trip profit in Travel from public community feeds (YATA, Prometheus). While a restock alert is enabled, MacTorn refreshes the public feeds about every 5 minutes in the background; off by default and never sends your Torn API key or account data.",
                 isOn: Binding(
                     get: { appState.foreignStocks.isEnabled },
                     set: { appState.foreignStocks.setEnabled($0) }
@@ -1084,7 +1089,7 @@ struct SettingsView: View {
                     )
                     disclosureLine(
                         "globe",
-                        "Live foreign stocks is **opt-in** and off by default. When enabled, MacTorn fetches public stock counts from **yata.yt** and **prombot.co.uk** without sending your Torn API key, player ID, or account data."
+                        "Live foreign stocks is **opt-in** and off by default. When enabled, MacTorn fetches public stock counts from **yata.yt** and **prombot.co.uk** (and refreshes them about every 5 minutes in the background while a restock alert is enabled), without sending your Torn API key, player ID, or account data."
                     )
 
                     Text("Selections requested")
