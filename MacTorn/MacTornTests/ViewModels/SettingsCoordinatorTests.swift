@@ -69,10 +69,10 @@ final class SettingsCoordinatorTests: XCTestCase {
             "player_id": 12345
         ])
 
-        coordinator.inputKey = "  VALID_KEY_123  \n"
+        coordinator.inputKey = "  valid_key  \n"
         coordinator.saveAndConnect()
 
-        XCTAssertEqual(appState.apiKey, "VALID_KEY_123")
+        XCTAssertEqual(appState.apiKey, "valid_key")
         XCTAssertNil(appState.accountSession.persistenceError)
         XCTAssertNotNil(appState.firstFetchTask)
 
