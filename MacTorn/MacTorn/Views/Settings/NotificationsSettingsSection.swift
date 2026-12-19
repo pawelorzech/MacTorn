@@ -1,0 +1,306 @@
+import AppKit
+import SwiftUI
+
+struct NotificationsSettingsSection: View {
+    @Environment(AppState.self) private var appState
+    let coordinator: SettingsCoordinator
+
+    var body: some View {
+        @Bindable var appState = appState
+        VStack(alignment: .leading, spacing: 0) {
+            notificationPermissionBanner
+
+            SwitchRow(
+                title: "Enable alerts",
+                detail: "Pause all MacTorn notifications without losing your settings below.",
+                isOn: $appState.alertPreferences.masterEnabled
+            )
+            .uiTestID("uitest.alerts.master")
+
+            VStack(alignment: .leading, spacing: 0) {
+                alertSoundRow(sound: $appState.alertPreferences.sound)
+
+                alertGroupHeading("Bars")
+                ForEach(appState.notificationRules) { rule in
+                    barRuleRow(rule)
+                }
+
+                alertGroupHeading("Cooldowns & status")
+                SwitchRow(title: "Drug ready", isOn: $appState.alertPreferences.drugReadyEnabled)
+                SwitchRow(title: "Medical ready", isOn: $appState.alertPreferences.medicalReadyEnabled)
+                SwitchRow(title: "Booster ready", isOn: $appState.alertPreferences.boosterReadyEnabled)
+                SwitchRow(
+                    title: "Released",
+                    detail: "When hospital or jail ends.",
+                    isOn: $appState.alertPreferences.releasedEnabled
+                )
+                SwitchRow(
+                    title: "Landed",
+                    detail: "When a flight arrives.",
+                    isOn: $appState.alertPreferences.landedEnabled
+                )
+                SwitchRow(title: "OC ready", isOn: $appState.alertPreferences.ocReadyEnabled)
+                SwitchRow(title: "Virus ready", isOn: $appState.alertPreferences.virusReadyEnabled)
+                SwitchRow(title: "City Bank ready", isOn: $appState.alertPreferences.cityBankReadyEnabled)
+                SwitchRow(title: "Education complete", isOn: $appState.alertPreferences.educationCompleteEnabled)
+                SwitchRow(title: "Bounty on you", isOn: $appState.alertPreferences.bountyOnMeEnabled)
+
+                alertGroupHeading("Chain watcher")
+                chainWatcherGroup(
+                    chainExpiringEnabled: $appState.alertPreferences.chainExpiringEnabled,
+                    chainSound: $appState.alertPreferences.chainSound
+                )
+
+                SettingChoiceRow(
+                    title: "Before landing",
+                    detail: "Scheduled reminders while flying."
+                ) {
+                    LandingAlertChips()
+                }
+            }
+            .disabled(!appState.alertPreferences.masterEnabled)
+            .opacity(appState.alertPreferences.masterEnabled ? 1 : 0.55)
+
+            alertGroupHeading("Display")
+            nextActionConfigSection
+        }
+        .task {
+            await coordinator.refreshNotificationAuthStatus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await coordinator.refreshNotificationAuthStatus() }
+        }
+    }
+
+    @ViewBuilder
+    private var notificationPermissionBanner: some View {
+        switch coordinator.notificationAuthStatus {
+        case "not requested":
+            BoardNotice(
+                tone: .counting,
+                message: "Notifications not enabled"
+            ) {
+                Button("Enable Notifications") {
+                    Task { await coordinator.requestNotificationPermission() }
+                }
+                .buttonStyle(.board(.counting, fillsWidth: false))
+            }
+            .padding(.top, Board.Space.m)
+            .padding(.bottom, Board.Space.s)
+            .uiTestID("uitest.alerts.permissionBanner")
+        case "denied":
+            BoardNotice(
+                tone: .alert,
+                message: "macOS notifications are off"
+            ) {
+                Button("Open System Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.board(.alert, fillsWidth: false))
+            }
+            .padding(.top, Board.Space.m)
+            .padding(.bottom, Board.Space.s)
+            .uiTestID("uitest.alerts.permissionBanner")
+        default:
+            EmptyView()
+        }
+    }
+
+    private func alertSoundRow(sound: Binding<NotificationSound>) -> some View {
+        BoardRow {
+            HStack(spacing: Board.Space.s) {
+                Text("Alert sound")
+                    .font(.boardBody)
+                    .foregroundStyle(Board.ink)
+                Spacer(minLength: Board.Space.s)
+                Picker("Alert sound", selection: sound) {
+                    ForEach(NotificationSound.allCases, id: \.self) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityLabel("Alert sound")
+
+                IconButton(systemImage: "speaker.wave.2", label: "Preview alert sound") {
+                    appState.notifier.play(appState.alertPreferences.sound)
+                }
+                .disabled(appState.alertPreferences.sound == .none)
+            }
+        }
+    }
+
+    private func chainWatcherGroup(
+        chainExpiringEnabled: Binding<Bool>,
+        chainSound: Binding<NotificationSound?>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SwitchRow(
+                title: "Chain expiring",
+                detail: "Checks every second while a faction chain is active.",
+                isOn: chainExpiringEnabled
+            )
+            .uiTestID("uitest.alerts.chainExpiring")
+
+            VStack(alignment: .leading, spacing: 0) {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Warn at")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+
+                        HStack(spacing: 4) {
+                            ForEach(appState.alertPreferences.chainThresholds) { setting in
+                                ToggleChip(
+                                    title: setting.shortDisplayName,
+                                    isOn: Binding(
+                                        get: {
+                                            appState.alertPreferences.chainThresholds
+                                                .first { $0.id == setting.id }?.enabled ?? setting.enabled
+                                        },
+                                        set: { newValue in
+                                            appState.updateChainThreshold(id: setting.id, enabled: newValue)
+                                        }
+                                    )
+                                )
+                                .accessibilityLabel("Warn at \(setting.displayName)")
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Chain warning thresholds")
+
+                        // Without at least one enabled threshold, `hasActiveChainWatch` stays
+                        // false while the switch reads as armed. Say so.
+                        if appState.alertPreferences.chainExpiringEnabled
+                            && appState.alertPreferences.enabledChainThresholds.isEmpty {
+                            BoardNotice(
+                                tone: .counting,
+                                message: "Select at least one threshold, chain alerts are inactive."
+                            )
+                        }
+
+                        Text("Stepped alerts fire once per drop and re-arm after a hit.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                HStack(spacing: Board.Space.s) {
+                    Text("Chain alert sound")
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+                    Spacer(minLength: Board.Space.s)
+                    Picker("Chain alert sound", selection: chainSound) {
+                        Text("Use Global Sound").tag(Optional<NotificationSound>.none)
+                        ForEach(NotificationSound.allCases, id: \.self) { sound in
+                            Text(sound.displayName).tag(Optional(sound))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Chain alert sound")
+
+                    let previewSound = appState.alertPreferences.effectiveChainSound ?? appState.alertPreferences.sound
+                    IconButton(systemImage: "speaker.wave.2", label: "Preview chain alert sound") {
+                        appState.notifier.play(previewSound)
+                    }
+                    .disabled(previewSound == .none)
+                }
+                .padding(.vertical, 8)
+            }
+            .disabled(!appState.alertPreferences.chainExpiringEnabled)
+            .opacity(appState.alertPreferences.chainExpiringEnabled ? 1 : 0.55)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
+    }
+
+    private func alertGroupHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.boardCaption.weight(.semibold))
+            .foregroundStyle(Board.inkSecondary)
+            .padding(.top, Board.Space.m)
+            .padding(.bottom, Board.Space.xs)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func barRuleRow(_ rule: NotificationRule) -> some View {
+        BoardRow {
+            HStack(spacing: Board.Space.s) {
+                Text(rule.displayTitle)
+                    .font(.boardBody)
+                    .foregroundStyle(Board.ink)
+                    .lineLimit(1)
+
+                Spacer(minLength: Board.Space.xs)
+
+                Text("\(rule.isFallingThreshold ? "≤" : "≥") \(rule.threshold)%")
+                    .font(.figureValue)
+                    .foregroundStyle(Board.inkSecondary)
+
+                Stepper("", value: Binding(
+                    get: { appState.notificationRules.first { $0.id == rule.id }?.threshold ?? rule.threshold },
+                    set: { appState.updateNotificationRule(id: rule.id, threshold: $0) }
+                ), in: 1...100)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .accessibilityLabel("\(rule.displayTitle) threshold")
+                    .accessibilityValue("\(rule.threshold) percent")
+
+                Toggle("", isOn: Binding(
+                    get: { appState.notificationRules.first { $0.id == rule.id }?.enabled ?? rule.enabled },
+                    set: { appState.updateNotificationRule(id: rule.id, enabled: $0) }
+                ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .accessibilityLabel("\(rule.displayTitle) alert")
+            }
+        }
+    }
+
+    private var nextActionConfigSection: some View {
+        BoardRow {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Choose which countdowns appear under Next up on Status and in the widgets. A hidden one is not counted down anywhere on Status; Drug, Medical and Booster still show under Ready now once they are over.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+
+                    ForEach(NextActionCategory.allCases, id: \.self) { category in
+                        Toggle(isOn: Binding(
+                            get: { !appState.hiddenNextActionCategories.contains(category) },
+                            set: { show in
+                                if show {
+                                    appState.hiddenNextActionCategories.remove(category)
+                                } else {
+                                    appState.hiddenNextActionCategories.insert(category)
+                                }
+                            }
+                        )) {
+                            Label(category.label, systemImage: category.systemImage)
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                }
+                .padding(.top, Board.Space.s)
+            } label: {
+                Text("Status & widget countdowns")
+                    .font(.boardStrong)
+                    .foregroundStyle(Board.ink)
+            }
+        }
+    }
+}

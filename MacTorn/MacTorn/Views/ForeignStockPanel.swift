@@ -5,7 +5,7 @@ import SwiftUI
 /// Settings › Modules.
 struct ForeignStockPanel: View {
     @Environment(AppState.self) private var app
-    @Binding var flightMethodRawValue: String
+    @Binding var flightMethod: TornDestination.FlightMethod
 
     @State private var selectedCountry: TornDestination?
     @State private var search = ""
@@ -17,7 +17,7 @@ struct ForeignStockPanel: View {
     private struct DiscreteInputs: Equatable {
         let snapshotVersion: UInt
         let capacity: Int
-        let flightMethodRawValue: String
+        let flightMethod: TornDestination.FlightMethod
         let selectedCountry: TornDestination?
         let selectedItemType: ForeignStockItemType
         let inStockOnly: Bool
@@ -32,7 +32,7 @@ struct ForeignStockPanel: View {
         return DiscreteInputs(
             snapshotVersion: app.foreignStocks.snapshotVersion,
             capacity: app.foreignStocks.travelCapacity,
-            flightMethodRawValue: flightMethodRawValue,
+            flightMethod: flightMethod,
             selectedCountry: selectedCountry,
             selectedItemType: selectedItemType,
             inStockOnly: inStockOnly,
@@ -43,10 +43,6 @@ struct ForeignStockPanel: View {
                 : app.itemCatalogLookupsVersion,
             watchlistPricesVersion: app.watchlist.lowestPricesVersion
         )
-    }
-
-    private var selectedFlightMethod: TornDestination.FlightMethod {
-        TornDestination.FlightMethod(rawValue: flightMethodRawValue) ?? .standard
     }
 
     private var capacityBinding: Binding<Int> {
@@ -163,9 +159,9 @@ struct ForeignStockPanel: View {
 
                 Spacer(minLength: 4)
 
-                Picker("Flight method", selection: $flightMethodRawValue) {
+                Picker("Flight method", selection: $flightMethod) {
                     ForEach(TornDestination.FlightMethod.allCases, id: \.self) { method in
-                        Text(method.rawValue).tag(method.rawValue)
+                        Text(method.rawValue).tag(method)
                     }
                 }
                 .labelsHidden()
@@ -367,7 +363,7 @@ struct ForeignStockPanel: View {
         )
         let query = ForeignStockFilterQuery(
             capacity: app.foreignStocks.travelCapacity,
-            flightMethod: selectedFlightMethod,
+            flightMethod: flightMethod,
             country: selectedCountry,
             search: search,
             itemType: selectedItemType,

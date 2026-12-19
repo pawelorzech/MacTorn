@@ -1,0 +1,159 @@
+import XCTest
+@testable import MacTorn
+
+@MainActor
+final class SettingsCoordinatorTests: XCTestCase {
+
+    private func makeHarness(
+        apiKey: String = "",
+        credentialStore: APIKeyStoring? = nil,
+        availableBrowsers: [PreferredBrowser] = [.system, .safari, .firefox]
+    ) -> (AppState, PreferencesStore, SettingsCoordinator, MockNetworkSession, RecordingNotifier) {
+        let defaults = UserDefaults.createMockDefaults()
+        let preferences = PreferencesStore(defaults: defaults)
+        let session = MockNetworkSession()
+        let connectivity = ControllableConnectivity(connected: true)
+        let notifier = RecordingNotifier()
+        let store = credentialStore ?? InMemoryAPIKeyStore(apiKey.isEmpty ? nil : apiKey)
+        let account = AccountSessionStore(defaults: defaults, credentialStore: store)
+        let appState = AppState(
+            session: session,
+            connectivity: connectivity,
+            defaults: defaults,
+            preferences: preferences,
+            time: MutableTimeSource(),
+            accountSession: account,
+            notifier: notifier
+        )
+        let coordinator = SettingsCoordinator(
+            appState: appState,
+            preferences: preferences,
+            availableBrowsersProvider: { availableBrowsers }
+        )
+        return (appState, preferences, coordinator, session, notifier)
+    }
+
+    func testTrimmedInputKeyAndCanSaveKeyGuards() {
+        let (appState, _, coordinator, _, _) = makeHarness(apiKey: "EXISTING_KEY")
+
+        coordinator.inputKey = "   \n\t  "
+        XCTAssertEqual(coordinator.trimmedInputKey, "")
+        XCTAssertFalse(coordinator.canSaveKey)
+
+        // Same key while idle is saveable.
+        coordinator.inputKey = "  EXISTING_KEY \n"
+        XCTAssertEqual(coordinator.trimmedInputKey, "EXISTING_KEY")
+        XCTAssertTrue(coordinator.canSaveKey)
+
+        // Repeated save for the same key is blocked while a refresh is in flight.
+        appState.isLoading = true
+        XCTAssertFalse(coordinator.canSaveKey)
+
+        // Switching to a different account key remains allowed while an old request is in flight.
+        coordinator.inputKey = "  NEW_ACCOUNT_KEY  "
+        XCTAssertTrue(coordinator.canSaveKey)
+    }
+
+    func testEditingInputKeyClearsStaleKeyValidation() {
+        let (appState, _, coordinator, _, _) = makeHarness(apiKey: "KEY_A")
+        appState.keyValidation = .failure("Invalid key")
+
+        coordinator.inputKey = "KEY_B"
+        XCTAssertEqual(appState.keyValidation, .idle)
+    }
+
+    func testSaveAndConnectTrimsPersistsAndStartsRefresh() async {
+        let (appState, _, coordinator, session, _) = makeHarness()
+        try? session.setSuccessResponse(json: [
+            "name": "TestPlayer",
+            "player_id": 12345
+        ])
+
+        coordinator.inputKey = "  VALID_KEY_123  \n"
+        coordinator.saveAndConnect()
+
+        XCTAssertEqual(appState.apiKey, "VALID_KEY_123")
+        XCTAssertNil(appState.accountSession.persistenceError)
+        XCTAssertNotNil(appState.firstFetchTask)
+
+        appState.stopPolling()
+        appState.firstFetchTask?.cancel()
+    }
+
+    func testSaveAndConnectSuppressesRefreshWhenPersistenceFails() {
+        let (appState, _, coordinator, session, _) = makeHarness(
+            credentialStore: FailingAPIKeyStore()
+        )
+
+        coordinator.inputKey = "  KEY_THAT_FAILS_KEYCHAIN  "
+        coordinator.saveAndConnect()
+
+        XCTAssertNotNil(appState.accountSession.persistenceError)
+        XCTAssertNil(appState.firstFetchTask)
+        XCTAssertTrue(session.seenRequests.isEmpty)
+    }
+
+    func testRefreshAvailableBrowsersFallsBackToSystemWhenUninstalled() {
+        var installed: [PreferredBrowser] = [.system, .safari, .firefox]
+        let defaults = UserDefaults.createMockDefaults()
+        let preferences = PreferencesStore(defaults: defaults)
+        preferences.preferredBrowser = .firefox
+
+        let appState = AppState(defaults: defaults, preferences: preferences, time: MutableTimeSource())
+        let coordinator = SettingsCoordinator(
+            appState: appState,
+            preferences: preferences,
+            availableBrowsersProvider: { installed }
+        )
+
+        // Still installed: preference is preserved.
+        coordinator.refreshAvailableBrowsers()
+        XCTAssertEqual(coordinator.availableBrowsers, [.system, .safari, .firefox])
+        XCTAssertEqual(preferences.preferredBrowser, .firefox)
+
+        // Uninstalled: falls back to .system and persists the fallback.
+        installed = [.system, .safari]
+        coordinator.refreshAvailableBrowsers()
+        XCTAssertEqual(coordinator.availableBrowsers, [.system, .safari])
+        XCTAssertEqual(preferences.preferredBrowser, .system)
+        XCTAssertEqual(
+            defaults.string(forKey: StoredPreference.preferredBrowser),
+            PreferredBrowser.system.rawValue
+        )
+    }
+
+    func testRefreshIntervalUpdatesAppStateAndStartsPolling() {
+        let (appState, _, coordinator, _, _) = makeHarness(apiKey: "POLL_KEY")
+        XCTAssertFalse(appState.pollTimer.isRunning)
+
+        coordinator.refreshInterval = 60
+
+        XCTAssertEqual(appState.refreshInterval, 60)
+        XCTAssertTrue(appState.pollTimer.isRunning)
+        XCTAssertEqual(appState.pollTimer.interval, 60)
+
+        // Updating cadence again while running reinstalls timer at the new interval.
+        coordinator.refreshInterval = 120
+        XCTAssertEqual(appState.refreshInterval, 120)
+        XCTAssertEqual(appState.pollTimer.interval, 120)
+
+        appState.stopPolling()
+    }
+
+    func testRefreshNotificationAuthStatusReadsFromNotifier() async {
+        let (_, _, coordinator, _, notifier) = makeHarness()
+        notifier.authorizationStatus = "denied"
+
+        await coordinator.refreshNotificationAuthStatus()
+        XCTAssertEqual(coordinator.notificationAuthStatus, "denied")
+
+        notifier.authorizationStatus = "authorized"
+        await coordinator.requestNotificationPermission()
+        XCTAssertEqual(coordinator.notificationAuthStatus, "authorized")
+    }
+}
+
+private struct FailingAPIKeyStore: APIKeyStoring {
+    func get() -> String? { nil }
+    func set(_ value: String) -> Bool { false }
+}

@@ -4,17 +4,10 @@ import SwiftUI
 /// times, landing alerts and shop prices.
 struct TravelView: View {
     @Environment(AppState.self) private var appState
-    // Deliberately separate from the legacy `privateIsland` preference: owning or
-    // renting a PI does not prove that its Airstrip upgrade exists or that a pilot
-    // is currently hired.
-    @AppStorage("travelFlightMethod")
-    private var flightMethodRawValue = TornDestination.FlightMethod.standard.rawValue
-
-    private var selectedFlightMethod: TornDestination.FlightMethod {
-        TornDestination.FlightMethod(rawValue: flightMethodRawValue) ?? .standard
-    }
+    @Environment(PreferencesStore.self) private var preferences
 
     var body: some View {
+        @Bindable var preferences = preferences
         BoardPage {
             ModuleStateView(
                 state: appState.presentationState(for: .travel, hasContent: appState.player.data?.travel != nil),
@@ -42,7 +35,7 @@ struct TravelView: View {
             }
 
             if appState.foreignStocks.isEnabled {
-                ForeignStockPanel(flightMethodRawValue: $flightMethodRawValue)
+                ForeignStockPanel(flightMethod: $preferences.travelFlightMethod)
             }
             // The catalog lookup covers every Torn shop, not only abroad; the live feed adds to it.
             ShopPricesPanel()
@@ -82,10 +75,12 @@ struct TravelView: View {
     // MARK: - Flight times
 
     private var flightTimesSection: some View {
-        BoardSection(title: "Flight times", trailing: {
-            Picker("Estimate method", selection: $flightMethodRawValue) {
+        @Bindable var preferences = preferences
+        let selectedFlightMethod = preferences.travelFlightMethod
+        return BoardSection(title: "Flight times", trailing: {
+            Picker("Estimate method", selection: $preferences.travelFlightMethod) {
                 ForEach(TornDestination.FlightMethod.allCases, id: \.self) { method in
-                    Text(method.rawValue).tag(method.rawValue)
+                    Text(method.rawValue).tag(method)
                 }
             }
             .labelsHidden()

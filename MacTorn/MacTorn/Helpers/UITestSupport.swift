@@ -90,6 +90,7 @@ enum UITestConfiguration {
     @MainActor
     static func makeUnitTestHostState() -> AppState {
         let defaults = UserDefaults(suiteName: "com.mactorn.unit-host.\(ProcessInfo.processInfo.processIdentifier)")!
+        BrowserManager.shared.configure(defaults: defaults)
         let account = AccountSessionStore(defaults: defaults, credentialStore: InMemoryAPIKeyStore())
         return AppState(session: FixtureNetworkSession(scenario: .empty),
                         connectivity: UITestConnectivity(connected: false), defaults: defaults,
@@ -105,6 +106,7 @@ enum UITestConfiguration {
         let suiteName = "com.mactorn.uitests"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
+        BrowserManager.shared.configure(defaults: defaults)
 
         let session = FixtureNetworkSession(scenario: scenario)
         let connectivity = UITestConnectivity(connected: startsOnline)

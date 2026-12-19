@@ -1,0 +1,23 @@
+import SwiftUI
+
+struct ModulesSettingsSection: View {
+    @Bindable var coordinator: SettingsCoordinator
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Board.Space.s) {
+            Text("Optional extras that appear inside their tabs. Torn API modules use your API budget; live foreign stocks use public community feeds.")
+                .font(.boardDetail)
+                .foregroundStyle(Board.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, Board.Space.s)
+
+            ModuleSwitchList()
+
+            SwitchRow(
+                title: "Live foreign stocks",
+                detail: "Live quantities, update age, and trip profit in Travel from public community feeds (YATA, Prometheus). Off by default; never sends your Torn API key or account data.",
+                isOn: $coordinator.liveForeignStocksEnabled
+            )
+        }
+    }
+}

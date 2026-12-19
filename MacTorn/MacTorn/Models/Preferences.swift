@@ -1,7 +1,7 @@
 import Foundation
 
-/// UserDefaults keys that more than one type reads (`@AppStorage` in views, direct reads
-/// elsewhere). A key that only one type touches stays private to that type.
+/// UserDefaults keys shared across views, stores, and utilities via `PreferencesStore`.
+/// A key that only one type touches stays private to that type.
 enum StoredPreference {
     static let appearanceMode = "appearanceMode"
     static let reduceTransparency = "reduceTransparency"
@@ -12,6 +12,7 @@ enum StoredPreference {
     static let travelItemCapacity = "travelItemCapacity"
     static let menuBarNextEvent = "menuBarNextEvent"
     static let menuBarStyle = "menuBarStyle"
+    static let travelFlightMethod = "travelFlightMethod"
 }
 
 /// How much the menu-bar label says when it shows the next Next Action event.
