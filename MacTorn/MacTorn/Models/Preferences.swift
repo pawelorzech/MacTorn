@@ -232,6 +232,7 @@ struct AlertPreferences: Codable, Equatable {
     var bountyOnMeEnabled: Bool = true
     var cityBankReadyEnabled: Bool = true
     var foreignStockRestockEnabled: Bool = true
+    var stakeoutEnabled: Bool = true
     var newMessagesEnabled: Bool = true
     var newEventsEnabled: Bool = true
     var menuBarUnreadBadgeEnabled: Bool = true
@@ -276,6 +277,7 @@ extension AlertPreferences {
         bountyOnMeEnabled = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMeEnabled) ?? true
         cityBankReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .cityBankReadyEnabled) ?? true
         foreignStockRestockEnabled = try container.decodeIfPresent(Bool.self, forKey: .foreignStockRestockEnabled) ?? true
+        stakeoutEnabled = try container.decodeIfPresent(Bool.self, forKey: .stakeoutEnabled) ?? true
         newMessagesEnabled = try container.decodeIfPresent(Bool.self, forKey: .newMessagesEnabled) ?? true
         newEventsEnabled = try container.decodeIfPresent(Bool.self, forKey: .newEventsEnabled) ?? true
         menuBarUnreadBadgeEnabled = try container.decodeIfPresent(Bool.self, forKey: .menuBarUnreadBadgeEnabled) ?? true

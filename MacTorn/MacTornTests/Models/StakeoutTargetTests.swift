@@ -1,0 +1,183 @@
+import XCTest
+@testable import MacTorn
+
+final class StakeoutTargetTests: XCTestCase {
+
+    // MARK: - Model & Countdown Formatting
+
+    func testStakeoutTarget_tolerantDecodingProvidesDefaultsForMissingFields() throws {
+        let json = """
+        {"id": 234567}
+        """
+        let decoded = try decode(StakeoutTarget.self, from: json)
+        XCTAssertEqual(decoded.id, 234567)
+        XCTAssertEqual(decoded.name, "Player #234567")
+        XCTAssertTrue(decoded.alertOnOkay)
+        XCTAssertFalse(decoded.alertOnLanded)
+        XCTAssertFalse(decoded.alertOnOnline)
+        XCTAssertNil(decoded.statusState)
+        XCTAssertNil(decoded.statusUntil)
+    }
+
+    func testStakeoutConfig_tolerantDecodingFallsBackForUnknownInterval() throws {
+        let json = """
+        {"pollingIntervalSeconds": 999, "isPaused": true}
+        """
+        let decoded = try decode(StakeoutConfig.self, from: json)
+        XCTAssertEqual(decoded.pollingIntervalSeconds, StakeoutConfig.defaultPollingInterval)
+        XCTAssertTrue(decoded.isPaused)
+    }
+
+    func testStatusTextAndReleaseCountdown_usesServerTimestamp() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let hospitalTarget = StakeoutTarget(
+            id: 1,
+            name: "Duke",
+            statusState: "Hospital",
+            statusUntil: 1_700_000_125
+        )
+        XCTAssertTrue(hospitalTarget.hasActiveCountdown(at: now))
+        XCTAssertEqual(hospitalTarget.releaseTimeRemaining(at: now), 125)
+        XCTAssertEqual(hospitalTarget.statusText(at: now), "Hospital · \(TornFormatter.clock(125))")
+
+        let jailTarget = StakeoutTarget(
+            id: 2,
+            name: "Tiny",
+            statusState: "Jail",
+            statusUntil: 1_700_000_045
+        )
+        XCTAssertTrue(jailTarget.hasActiveCountdown(at: now))
+        XCTAssertEqual(jailTarget.statusText(at: now), "Jail · \(TornFormatter.clock(45))")
+
+        let okayOnline = StakeoutTarget(
+            id: 3,
+            name: "Chedburn",
+            statusState: "Okay",
+            lastActionStatus: "Online"
+        )
+        XCTAssertFalse(okayOnline.hasActiveCountdown(at: now))
+        XCTAssertEqual(okayOnline.statusText(at: now), "Okay · Online")
+
+        let traveling = StakeoutTarget(
+            id: 4,
+            name: "Pilot",
+            statusState: "Traveling",
+            statusDescription: "Traveling to Switzerland"
+        )
+        XCTAssertEqual(traveling.statusText(at: now), "Traveling to Switzerland")
+    }
+
+    // MARK: - Input Parsing & List Management
+
+    @MainActor
+    func testParsePlayerInput_acceptsNumericIDsProfileURLsAndAttackURLs() {
+        let service = StakeoutService(defaults: .createMockDefaults())
+
+        XCTAssertEqual(service.parsePlayerInput("123456"), 123456)
+        XCTAssertEqual(service.parsePlayerInput("  987654  "), 987654)
+        XCTAssertEqual(service.parsePlayerInput("https://www.torn.com/profiles.php?XID=2105060"), 2105060)
+        XCTAssertEqual(service.parsePlayerInput("https://www.torn.com/profiles.php?xid=2105060&foo=bar"), 2105060)
+        XCTAssertEqual(service.parsePlayerInput("https://www.torn.com/loader.php?sid=attack&user2ID=445566"), 445566)
+        XCTAssertEqual(service.parsePlayerInput("XID=778899"), 778899)
+
+        XCTAssertNil(service.parsePlayerInput(""))
+        XCTAssertNil(service.parsePlayerInput("0"))
+        XCTAssertNil(service.parsePlayerInput("-42"))
+        XCTAssertNil(service.parsePlayerInput("not-a-player"))
+        XCTAssertNil(service.parsePlayerInput("https://www.torn.com/index.php"))
+    }
+
+    @MainActor
+    func testStakeoutService_enforcesDuplicatesCapRestoreAndToggles() {
+        let defaults = UserDefaults.createMockDefaults()
+        let service = StakeoutService(defaults: defaults)
+
+        XCTAssertEqual(service.add(input: "101", initialName: "Alpha"), .added(101))
+        XCTAssertEqual(service.add(input: "101"), .duplicate(101))
+        XCTAssertEqual(service.add(input: "bad-input"), .invalidInput)
+        XCTAssertTrue(service.isWatching(101))
+
+        service.toggleAlert(.landed, for: 101)
+        service.toggleAlert(.online, for: 101)
+        service.toggleAlert(.okay, for: 101)
+        XCTAssertEqual(service.targets.first?.alertOnOkay, false)
+        XCTAssertEqual(service.targets.first?.alertOnLanded, true)
+        XCTAssertEqual(service.targets.first?.alertOnOnline, true)
+
+        for id in 102..<(101 + StakeoutConfig.maxTargets) {
+            XCTAssertEqual(service.add(playerID: id), .added(id))
+        }
+        XCTAssertEqual(service.targets.count, StakeoutConfig.maxTargets)
+        XCTAssertEqual(service.add(playerID: 9999), .limitReached(StakeoutConfig.maxTargets))
+
+        let removed = service.targets[0]
+        service.remove(playerID: removed.id)
+        XCTAssertFalse(service.isWatching(removed.id))
+        XCTAssertTrue(service.restore(removed, at: 0))
+        XCTAssertEqual(service.targets.first?.id, removed.id)
+
+        let reloaded = StakeoutService(defaults: defaults)
+        reloaded.load()
+        XCTAssertEqual(reloaded.targets.count, StakeoutConfig.maxTargets)
+        XCTAssertEqual(reloaded.targets.first?.alertOnLanded, true)
+    }
+
+    // MARK: - Profile Decoding
+
+    func testDecodeProfile_supportsV2NestedAndV1TopLevelPayloads() {
+        let v2JSON: [String: Any] = [
+            "profile": [
+                "id": 4242,
+                "name": "Duke",
+                "status": [
+                    "description": "In hospital for 12 mins",
+                    "details": "Mugged by <b>Someone</b>",
+                    "state": "Hospital",
+                    "until": 1_700_000_720
+                ],
+                "last_action": [
+                    "status": "Offline"
+                ]
+            ]
+        ]
+
+        let v2 = StakeoutService.decodeProfile(Data(), v2JSON)
+        XCTAssertEqual(v2?.name, "Duke")
+        XCTAssertEqual(v2?.statusState, "Hospital")
+        XCTAssertEqual(v2?.statusDescription, "In hospital for 12 mins")
+        XCTAssertEqual(v2?.statusDetails, "Mugged by Someone")
+        XCTAssertEqual(v2?.statusUntil, 1_700_000_720)
+        XCTAssertEqual(v2?.lastActionStatus, "Offline")
+
+        let v1JSON: [String: Any] = [
+            "name": "Tiny",
+            "status": [
+                "description": "Okay",
+                "state": "Okay",
+                "until": 0
+            ],
+            "last_action": [
+                "status": "Online"
+            ]
+        ]
+
+        let v1 = StakeoutService.decodeProfile(Data(), v1JSON)
+        XCTAssertEqual(v1?.name, "Tiny")
+        XCTAssertEqual(v1?.statusState, "Okay")
+        XCTAssertNil(v1?.statusUntil)
+        XCTAssertEqual(v1?.lastActionStatus, "Online")
+
+        XCTAssertNil(StakeoutService.decodeProfile(Data(), [:]))
+    }
+
+    // MARK: - AlertPreferences Backward Compatibility
+
+    func testAlertPreferences_decodesStakeoutEnabledDefaultTrueWhenAbsent() throws {
+        let legacyJSON = """
+        {"masterEnabled": true, "energyFullEnabled": true}
+        """
+        let prefs = try decode(AlertPreferences.self, from: legacyJSON)
+        XCTAssertTrue(prefs.stakeoutEnabled)
+    }
+}

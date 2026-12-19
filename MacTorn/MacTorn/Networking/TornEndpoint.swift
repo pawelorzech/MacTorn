@@ -327,6 +327,18 @@ enum TornEndpointRegistry {
             requiredCapabilities: ["threads"]
         ),
         TornEndpoint(
+            id: "user.stakeout",
+            name: "Player stakeout",
+            version: .v2,
+            path: "https://api.torn.com/v2/user/{param}/profile",
+            minimumAccessLevel: .publicOnly,
+            purpose: "Another player's live status, hospital/jail release timer, and online state for Stakeouts.",
+            cadence: "Stakeout poll (opt-in; 30s/60s/120s while targets are watched)",
+            budget: .core,
+            critical: false,
+            requiredCapabilities: ["profile"]
+        ),
+        TornEndpoint(
             id: "key.info",
             name: "Key info",
             version: .v2,

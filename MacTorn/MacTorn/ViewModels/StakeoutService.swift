@@ -1,0 +1,261 @@
+import Foundation
+import Observation
+
+/// Parsed subset of another player's `/v2/user/{id}/profile` (or v1 fallback) response.
+struct StakeoutSnapshot: Equatable, Sendable {
+    let name: String?
+    let statusState: String?
+    let statusDescription: String?
+    let statusDetails: String?
+    let statusUntil: Int?
+    let lastActionStatus: String?
+}
+
+/// Previous status captured right before applying a fresh snapshot, used to phrase
+/// transition notification banners ("Left hospital", "Left jail", "Arrived in Torn").
+struct StakeoutTransitionContext: Equatable, Sendable {
+    let playerID: Int
+    let playerName: String
+    let previousState: String?
+    let snapshot: StakeoutSnapshot
+    let alertOnOkay: Bool
+    let alertOnLanded: Bool
+    let alertOnOnline: Bool
+}
+
+/// Owns player-stakeout state, config, persistence, input parsing, and response decoding.
+/// Poll timers, bounded fan-out, account cancellation, budgets, and notifications stay in `AppState`.
+@MainActor
+@Observable
+final class StakeoutService {
+    enum AddResult: Equatable {
+        case added(Int)
+        case invalidInput
+        case duplicate(Int)
+        case limitReached(Int)
+    }
+
+    var targets: [StakeoutTarget] = []
+    var config = StakeoutConfig() {
+        didSet {
+            guard config != oldValue else { return }
+            onConfigChanged()
+        }
+    }
+
+    /// AppState re-syncs the stakeout poll timer when cadence, pause state, or target count changes.
+    @ObservationIgnored var onConfigChanged: () -> Void = {}
+    @ObservationIgnored var onTargetsChanged: () -> Void = {}
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var storedTargets = PersistedList<StakeoutTarget>(key: "stakeoutTargets")
+    private static let configKey = "stakeoutConfig"
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    func load() {
+        if let saved = storedTargets.load(from: defaults) {
+            targets = Array(saved.prefix(StakeoutConfig.maxTargets))
+        }
+        if let decoded = defaults.decoded(StakeoutConfig.self, forKey: Self.configKey) {
+            config = decoded
+        }
+    }
+
+    func save() {
+        storedTargets.save(targets, to: defaults)
+        defaults.setEncoded(config, forKey: Self.configKey)
+    }
+
+    private func allowPersistenceAfterUserEdit() {
+        storedTargets.userEdited()
+    }
+
+    func setPollingInterval(_ seconds: Int) {
+        guard StakeoutConfig.pollingIntervals.contains(seconds) else { return }
+        config.pollingIntervalSeconds = seconds
+        save()
+    }
+
+    func setPaused(_ paused: Bool) {
+        config.isPaused = paused
+        save()
+    }
+
+    func isWatching(_ playerID: Int) -> Bool {
+        targets.contains { $0.id == playerID }
+    }
+
+    /// Parses a positive numeric player ID, a Torn profile URL (`XID=<id>`),
+    /// or a Torn attack URL (`user2ID=<id>`).
+    func parsePlayerInput(_ input: String) -> Int? {
+        func valid(_ id: Int?) -> Int? {
+            guard let id, id > 0 else { return nil }
+            return id
+        }
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let id = Int(trimmed) {
+            return valid(id)
+        }
+        if let range = trimmed.range(
+            of: #"(?:[?&#]|^)(?:xid|user2id)=(\d+)"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) {
+            let match = trimmed[range]
+            if let eq = match.lastIndex(of: "=") {
+                let digits = match[match.index(after: eq)...]
+                return valid(Int(digits))
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    func add(input: String, initialName: String? = nil) -> AddResult {
+        guard let playerID = parsePlayerInput(input) else {
+            return .invalidInput
+        }
+        return add(playerID: playerID, name: initialName)
+    }
+
+    @discardableResult
+    func add(playerID: Int, name: String? = nil) -> AddResult {
+        guard playerID > 0 else { return .invalidInput }
+        if targets.contains(where: { $0.id == playerID }) {
+            return .duplicate(playerID)
+        }
+        guard targets.count < StakeoutConfig.maxTargets else {
+            return .limitReached(StakeoutConfig.maxTargets)
+        }
+        let displayName = Self.boundedText(name) ?? "Loading..."
+        targets.append(StakeoutTarget(id: playerID, name: displayName))
+        allowPersistenceAfterUserEdit()
+        save()
+        onTargetsChanged()
+        return .added(playerID)
+    }
+
+    func remove(playerID: Int) {
+        let before = targets.count
+        targets.removeAll { $0.id == playerID }
+        guard targets.count != before else { return }
+        allowPersistenceAfterUserEdit()
+        save()
+        onTargetsChanged()
+    }
+
+    @discardableResult
+    func restore(_ target: StakeoutTarget, at originalIndex: Int) -> Bool {
+        guard targets.count < StakeoutConfig.maxTargets else { return false }
+        guard targets.reinsert(target, at: originalIndex) else { return false }
+        allowPersistenceAfterUserEdit()
+        save()
+        onTargetsChanged()
+        return true
+    }
+
+    func toggleAlert(_ trigger: StakeoutTrigger, for playerID: Int) {
+        guard let index = targets.firstIndex(where: { $0.id == playerID }) else { return }
+        switch trigger {
+        case .okay:
+            targets[index].alertOnOkay.toggle()
+        case .landed:
+            targets[index].alertOnLanded.toggle()
+        case .online:
+            targets[index].alertOnOnline.toggle()
+        }
+        allowPersistenceAfterUserEdit()
+        save()
+    }
+
+    func apply(_ snapshot: StakeoutSnapshot, to playerID: Int, at now: Date = Date()) -> StakeoutTransitionContext? {
+        guard let index = targets.firstIndex(where: { $0.id == playerID }) else { return nil }
+        let previousState = targets[index].statusState
+
+        if let name = snapshot.name {
+            targets[index].name = name
+        } else if targets[index].name == "Loading..." {
+            targets[index].name = "Player #\(playerID)"
+        }
+        targets[index].statusState = snapshot.statusState
+        targets[index].statusDescription = snapshot.statusDescription
+        targets[index].statusDetails = snapshot.statusDetails
+        targets[index].statusUntil = snapshot.statusUntil
+        targets[index].lastActionStatus = snapshot.lastActionStatus
+        targets[index].lastChecked = now
+        targets[index].error = nil
+
+        let updated = targets[index]
+        return StakeoutTransitionContext(
+            playerID: playerID,
+            playerName: updated.name,
+            previousState: previousState,
+            snapshot: snapshot,
+            alertOnOkay: updated.alertOnOkay,
+            alertOnLanded: updated.alertOnLanded,
+            alertOnOnline: updated.alertOnOnline
+        )
+    }
+
+    func setError(_ error: String, for playerID: Int) {
+        guard let index = targets.firstIndex(where: { $0.id == playerID }) else { return }
+        targets[index].error = error
+        if targets[index].lastChecked == nil, targets[index].name == "Loading..." {
+            targets[index].name = "Player #\(playerID)"
+        }
+    }
+
+    // MARK: - Response decoding
+
+    nonisolated static func boundedText(_ raw: Any?, maxLength: Int = WatchlistItem.maximumNameLength) -> String? {
+        guard let text = raw as? String else { return nil }
+        let cleaned = String(
+            text.strippedHTMLAndDecodedEntities
+                .sanitizedForDisplay(limit: maxLength)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .prefix(maxLength)
+        )
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// Decodes Torn v2 `/v2/user/{id}/profile` (`{"profile": { ... }}`) as well as
+    /// top-level v1-style user profile responses.
+    nonisolated static func decodeProfile(_ data: Data, _ json: [String: Any]) -> StakeoutSnapshot? {
+        let root = (json["profile"] as? [String: Any]) ?? json
+        let name = boundedText(root["name"])
+        let status = root["status"] as? [String: Any]
+        let statusState = boundedText(status?["state"], maxLength: 32)
+        let statusDescription = boundedText(status?["description"], maxLength: 120)
+        let statusDetails = boundedText(status?["details"], maxLength: 160)
+
+        let statusUntil: Int?
+        if let rawUntil = status?["until"] as? Int {
+            statusUntil = rawUntil > 0 ? rawUntil : nil
+        } else if let text = status?["until"] as? String, let parsed = Int(text) {
+            statusUntil = parsed > 0 ? parsed : nil
+        } else {
+            statusUntil = nil
+        }
+
+        let lastAction = root["last_action"] as? [String: Any]
+        let lastActionStatus = boundedText(lastAction?["status"], maxLength: 32)
+
+        // Require at least a status state or player name so an empty `{}` response is
+        // treated as malformed instead of overwriting a target's status with blanks.
+        guard statusState != nil || name != nil else {
+            return nil
+        }
+
+        return StakeoutSnapshot(
+            name: name,
+            statusState: statusState,
+            statusDescription: statusDescription,
+            statusDetails: statusDetails,
+            statusUntil: statusUntil,
+            lastActionStatus: lastActionStatus
+        )
+    }
+}
