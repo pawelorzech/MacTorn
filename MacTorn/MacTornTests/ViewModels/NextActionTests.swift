@@ -25,14 +25,6 @@ final class NextActionTests: XCTestCase {
         XCTAssertEqual(events.first?.eta, 45)
     }
 
-    func testNearestIsTheSoonest() {
-        let s = snapshot {
-            $0.energyFullAt = now + 300
-            $0.drugReadyAt = now + 60
-        }
-        XCTAssertEqual(engine.nearest(from: s)?.category, .drug)
-    }
-
     func testPastAndPresentTimedEventsAreDropped() {
         let s = snapshot {
             $0.drugReadyAt = now - 10   // cooldown already ended
@@ -77,7 +69,6 @@ final class NextActionTests: XCTestCase {
 
     func testEmptySnapshotYieldsNoEvents() {
         XCTAssertTrue(engine.events(from: snapshot { _ in }).isEmpty)
-        XCTAssertNil(engine.nearest(from: snapshot { _ in }))
     }
 
     @MainActor
@@ -141,6 +132,92 @@ final class NextActionTests: XCTestCase {
         let eventsAtT50 = appState.nextEvents(now: t50)
         XCTAssertEqual(eventsAtT50.first?.category, .travel)
         XCTAssertEqual(eventsAtT50.first?.eta, 70)
+    }
+
+    func testCityBankMaturesOrderedSoonestFirstAndCanBeHidden() {
+        let s = snapshot {
+            $0.energyFullAt = now + 600
+            $0.cityBankMaturesAt = now + 240
+            $0.drugReadyAt = now + 120
+        }
+        let events = engine.events(from: s)
+        XCTAssertEqual(events.map(\.category), [.drug, .cityBank, .energy])
+        let bankEvent = events[1]
+        XCTAssertEqual(bankEvent.title, "City Bank matures")
+        XCTAssertEqual(bankEvent.systemImage, "building.columns.fill")
+        XCTAssertEqual(bankEvent.eta, 240)
+        XCTAssertFalse(bankEvent.isReady)
+
+        let filtered = engine.events(from: s, hidden: [.cityBank])
+        XCTAssertEqual(filtered.map(\.category), [.drug, .energy])
+    }
+
+    func testCityBankReadyAppearsAsReadyAndDoesNotDuplicateFutureEvent() {
+        let readySnapshot = snapshot { $0.cityBankReady = true }
+        let readyEvents = engine.events(from: readySnapshot)
+        XCTAssertEqual(readyEvents.map(\.category), [.cityBank])
+        XCTAssertTrue(readyEvents.first?.isReady == true)
+        XCTAssertEqual(readyEvents.first?.eta, 0)
+        XCTAssertTrue(engine.events(from: readySnapshot, hidden: [.cityBank]).isEmpty)
+
+        let bothSet = snapshot {
+            $0.cityBankMaturesAt = now + 300
+            $0.cityBankReady = true
+        }
+        let bothEvents = engine.events(from: bothSet)
+        XCTAssertEqual(bothEvents.filter { $0.category == .cityBank }.count, 1)
+        XCTAssertEqual(bothEvents.first?.eta, 300)
+    }
+
+    @MainActor
+    func testAppStateMakeNextActionSnapshot_cityBankAnchoredToServerClockAndTransitionsToReady() {
+        let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
+        defer { appState.stopPolling() }
+
+        let fetchTime = Date(timeIntervalSince1970: 1_700_000_000)
+        // Simulate a +90s server clock skew: Torn is 90s ahead of the Mac.
+        appState.player.serverClock = ServerClock(anchor: 1_700_000_090, localNow: fetchTime)
+        appState.player.lastFetchTime = fetchTime
+        let versionBeforeMoneyUpdate = appState.player.nextActionInputsVersion
+        appState.player.moneyData = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 600)
+        XCTAssertEqual(appState.player.nextActionInputsVersion, versionBeforeMoneyUpdate &+ 1)
+
+        let snapAtT0 = appState.makeNextActionSnapshot(now: fetchTime)
+        XCTAssertEqual(snapAtT0.cityBankMaturesAt, 1_700_000_690)
+        XCTAssertFalse(snapAtT0.cityBankReady)
+        let eventsAtT0 = appState.nextEvents(now: fetchTime)
+        XCTAssertEqual(eventsAtT0.first?.category, .cityBank)
+        XCTAssertEqual(eventsAtT0.first?.eta, 600)
+
+        // 250s later on the Mac clock, ETA drops to 350s despite clock skew.
+        let t250 = fetchTime.addingTimeInterval(250)
+        XCTAssertEqual(appState.nextEvents(now: t250).first?.eta, 350)
+
+        // At maturity (600s later), it transitions to Ready without waiting for a poll.
+        let t600 = fetchTime.addingTimeInterval(600)
+        let snapAtT600 = appState.makeNextActionSnapshot(now: t600)
+        XCTAssertNil(snapAtT600.cityBankMaturesAt)
+        XCTAssertTrue(snapAtT600.cityBankReady)
+        XCTAssertTrue(appState.nextEvents(now: t600).first?.isReady == true)
+
+        // Zero balance produces no City Bank event.
+        appState.player.moneyData = MoneyData(cityBankAmount: 0, cityBankTimeLeft: 0)
+        let emptySnap = appState.makeNextActionSnapshot(now: fetchTime)
+        XCTAssertNil(emptySnap.cityBankMaturesAt)
+        XCTAssertFalse(emptySnap.cityBankReady)
+
+        // Overflowing time_left does not falsely mark ready.
+        appState.player.moneyData = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: Int.max)
+        let overflowSnap = appState.makeNextActionSnapshot(now: fetchTime)
+        XCTAssertNil(overflowSnap.cityBankMaturesAt)
+        XCTAssertFalse(overflowSnap.cityBankReady)
+
+        // Positive balance with missing/invalid time_left stays unconfirmed (never marked ready).
+        appState.player.moneyData = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: nil)
+        let unknownTimerSnap = appState.makeNextActionSnapshot(now: fetchTime)
+        XCTAssertNil(unknownTimerSnap.cityBankMaturesAt)
+        XCTAssertFalse(unknownTimerSnap.cityBankReady)
+        XCTAssertTrue(appState.nextEvents(now: fetchTime).filter { $0.category == .cityBank }.isEmpty)
     }
 }
 

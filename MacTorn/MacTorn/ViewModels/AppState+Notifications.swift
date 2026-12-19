@@ -8,15 +8,15 @@ extension AppState {
     /// state, so the first observation of a key seeds silently instead of producing a banner storm on a
     /// fresh install, and they remember *when* they were written, so a pre-quit state older than the
     /// coordinator's staleness window seeds too.
-    func checkNotifications(newData: TornResponse) {
-        // ~9 latch predicates are evaluated below; the batch collapses their persistence into one
+    func checkNotifications(newData: TornResponse, money: MoneyData? = nil) {
+        // ~10 latch predicates are evaluated below; the batch collapses their persistence into one
         // UserDefaults write instead of one per predicate.
         notificationCoordinator.batched {
-            evaluateNotifications(newData: newData)
+            evaluateNotifications(newData: newData, money: money)
         }
     }
 
-    private func evaluateNotifications(newData: TornResponse) {
+    private func evaluateNotifications(newData: TornResponse, money: MoneyData?) {
         if let current = newData.bars {
             checkBarNotifications(bar: current.energy, barType: .energy)
             checkBarNotifications(bar: current.nerve, barType: .nerve)
@@ -59,6 +59,14 @@ extension AppState {
 
         if shouldFireReleased(newData.status), alertPreferences.releasedEnabled {
             sendAlert(title: "Released! 🎉", body: "You are now free", type: .released)
+        }
+
+        if let money, shouldFireCityBankReady(money), alertPreferences.cityBankReadyEnabled {
+            sendAlert(
+                title: "City Bank Ready!",
+                body: "\(TornFormatter.formatMoney(money.cityBankAmount)) investment matured. Click to open Bank.",
+                type: .cityBankReady
+            )
         }
     }
 
@@ -112,19 +120,58 @@ extension AppState {
         )
     }
 
+    /// Whether the "City Bank Ready!" alert should fire for `money`. Rising edge when an
+    /// active City Bank investment matures (`cityBankAmount > 0 && cityBankTimeLeft == 0`),
+    /// re-armed when withdrawn (`cityBankAmount <= 0`) or reinvested (`cityBankTimeLeft > 0`).
+    /// A `nil` snapshot — or a funded balance with a missing/invalid `time_left` (`nil`) —
+    /// leaves the latch untouched so partial payloads never fire false maturity alerts.
+    func shouldFireCityBankReady(_ money: MoneyData?) -> Bool {
+        guard let money else { return false }
+        let active: Bool
+        if money.cityBankAmount <= 0 {
+            active = false
+        } else if let timeLeft = money.cityBankTimeLeft {
+            active = timeLeft <= 0
+        } else {
+            return false
+        }
+        return notificationCoordinator.shouldFireOnEdge(
+            AlertKey.cityBankReady,
+            active: active,
+            seedOnFirstSight: true
+        )
+    }
+
+    /// True while at least one chain threshold is currently latched in the danger window
+    /// and may still need to re-arm when the chain ends or expires.
+    var hasLatchedChainDanger: Bool {
+        !chainThresholdDangerState.isEmpty && chainThresholdDangerState.values.contains(true)
+    }
+
     /// Evaluates stepped chain-expiring thresholds against `serverNow`. Called both from
-    /// `fetchFactionData()` (`fromPoll: true`) and every second from `tick()` (`fromPoll: false`).
+    /// `fetchFactionData()` (`fromPoll: true`) and from `tick()` (`fromPoll: false`).
     ///
     /// Steady-state `tick()` calls check the in-memory `chainThresholdDangerState` map first so
     /// `notificationCoordinator.shouldFireOnEdge` (and its `UserDefaults` flush) is only invoked
     /// when a threshold enters or leaves danger, or during a faction poll.
     func checkChainNotification(fromPoll: Bool = true) {
-        guard alertPreferences.chainExpiringEnabled else { return }
-        let thresholds = alertPreferences.enabledChainThresholds
-        guard !thresholds.isEmpty else { return }
         let chain = liveChain
-        let remaining = chain?.timeoutRemaining(at: serverNow) ?? 0
         let isActive = chain?.isActive == true
+        let remaining = isActive ? (chain?.timeoutRemaining(at: serverNow) ?? 0) : 0
+        checkChainNotification(fromPoll: fromPoll, remaining: remaining, isActive: isActive)
+    }
+
+    /// Single-pass entry point used by `performTick()` so `liveChain` and `timeoutRemaining`
+    /// are computed once per tick and `cachedEnabledChainThresholds` is read without allocating.
+    func checkChainNotification(
+        fromPoll: Bool,
+        remaining: Int,
+        isActive: Bool
+    ) {
+        guard alertPreferences.chainExpiringEnabled else { return }
+        let thresholds = cachedEnabledChainThresholds
+        guard !thresholds.isEmpty else { return }
+        if !fromPoll && !isActive && !hasLatchedChainDanger { return }
 
         let needsCoordinatorUpdate = fromPoll || thresholds.contains { setting in
             let inDanger = isActive && remaining > 0 && remaining <= setting.secondsRemaining
@@ -143,7 +190,12 @@ extension AppState {
         var firedThresholds: [Int] = []
         notificationCoordinator.batched {
             for setting in thresholds {
-                if chainExpiringShouldFire(chain, threshold: setting.secondsRemaining, fromPoll: fromPoll) {
+                if chainExpiringShouldFire(
+                    remaining: remaining,
+                    isActive: isActive,
+                    threshold: setting.secondsRemaining,
+                    fromPoll: fromPoll
+                ) {
                     firedThresholds.append(setting.secondsRemaining)
                 }
             }
@@ -173,10 +225,23 @@ extension AppState {
         threshold: Int = AppState.chainWarningThreshold,
         fromPoll: Bool = true
     ) -> Bool {
-        let remaining = chain?.timeoutRemaining(at: serverNow) ?? 0
-        let inDanger = (chain?.isActive == true)
-            && remaining > 0
-            && remaining <= threshold
+        let isActive = chain?.isActive == true
+        let remaining = isActive ? (chain?.timeoutRemaining(at: serverNow) ?? 0) : 0
+        return chainExpiringShouldFire(
+            remaining: remaining,
+            isActive: isActive,
+            threshold: threshold,
+            fromPoll: fromPoll
+        )
+    }
+
+    private func chainExpiringShouldFire(
+        remaining: Int,
+        isActive: Bool,
+        threshold: Int,
+        fromPoll: Bool
+    ) -> Bool {
+        let inDanger = isActive && remaining > 0 && remaining <= threshold
 
         let previous = chainThresholdDangerState[threshold]
         if !fromPoll {
@@ -239,6 +304,7 @@ extension AppState {
         case .virusReady: guard alertPreferences.virusReadyEnabled else { return }
         case .educationComplete: guard alertPreferences.educationCompleteEnabled else { return }
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
+        case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
         case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }
         default: break
         }

@@ -464,6 +464,7 @@ struct SettingsView: View {
                 )
                 SwitchRow(title: "OC ready", isOn: alertPreferenceBinding(\.ocReadyEnabled))
                 SwitchRow(title: "Virus ready", isOn: alertPreferenceBinding(\.virusReadyEnabled))
+                SwitchRow(title: "City Bank ready", isOn: alertPreferenceBinding(\.cityBankReadyEnabled))
                 SwitchRow(title: "Education complete", isOn: alertPreferenceBinding(\.educationCompleteEnabled))
                 SwitchRow(title: "Bounty on you", isOn: alertPreferenceBinding(\.bountyOnMeEnabled))
                 SwitchRow(
@@ -768,7 +769,9 @@ struct SettingsView: View {
                 detail: "When no travel, hospital, jail or cooldown timer is running, the menu bar shows the soonest Next up event. Off by default.",
                 isOn: $menuBarNextEvent
             )
-            .onChange(of: menuBarNextEvent) { _, _ in appState.manageLiveTimer() }
+            .onChange(of: menuBarNextEvent) { _, newValue in
+                appState.menuBarNextEventEnabled = newValue
+            }
 
             if menuBarNextEvent {
                 SettingChoiceRow(title: "Menu bar detail") {

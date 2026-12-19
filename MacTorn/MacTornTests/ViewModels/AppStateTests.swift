@@ -193,7 +193,7 @@ final class AppStateTests: XCTestCase {
         let fullData = try TornAPIFixtures.toData(fullJSON)
         app.player.data = try JSONDecoder().decode(TornResponse.self, from: fullData)
         app.player.moneyData = MoneyData(cash: 1_000, vault: 2_000)
-        app.player.activityEvents = try XCTUnwrap(UserSnapshotService.decodeActivity(fullData, fullJSON)?.events)
+        app.player.activityEvents = try XCTUnwrap(try JSONDecoder().decode(UserActivityPayload.self, from: fullData).events)
         XCTAssertFalse(app.player.activityEvents.isEmpty)
         app.player.lastUpdated = Date()
 
@@ -2041,6 +2041,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertTrue(decoded.ocReadyEnabled)
         XCTAssertTrue(decoded.virusReadyEnabled)
         XCTAssertTrue(decoded.bountyOnMeEnabled)
+        XCTAssertTrue(decoded.cityBankReadyEnabled)
         XCTAssertTrue(decoded.foreignStockRestockEnabled)
         XCTAssertFalse(decoded.drugReadyEnabled)
     }
@@ -2050,6 +2051,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             (\.ocReadyEnabled, .ocReady),
             (\.virusReadyEnabled, .virusReady),
             (\.bountyOnMeEnabled, .bountyOnMe),
+            (\.cityBankReadyEnabled, .cityBankReady),
             (\.foreignStockRestockEnabled, .foreignStockRestock)
         ]
         for (off, offType) in cases {
@@ -2061,6 +2063,42 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             XCTAssertFalse(sent.contains(offType), "\(offType) should be suppressed")
             XCTAssertEqual(sent.count, cases.count, "other alerts must still fire for \(offType)")
         }
+    }
+
+    func testCityBankReadyNotificationFiresOnceAndRespectsToggles() {
+        XCTAssertEqual(NotificationType.cityBankReady.url, TornLink.bank)
+
+        let (app, notifier, _) = makeApp()
+        let emptySnapshot = makeSnapshot()
+        let active = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 388_800)
+        let matured = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 0)
+
+        // Seed active investment, then mature -> fires once with bank.php type.
+        app.checkNotifications(newData: emptySnapshot, money: active)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        app.checkNotifications(newData: emptySnapshot, money: matured)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.first?.type, .cityBankReady)
+        XCTAssertEqual(notifier.sent.first?.title, "City Bank Ready!")
+        XCTAssertEqual(notifier.sent.first?.body, "$2,000,000,000 investment matured. Click to open Bank.")
+
+        // Repeated poll while matured does not duplicate.
+        app.checkNotifications(newData: emptySnapshot, money: matured)
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Respects cityBankReadyEnabled = false on a fresh edge.
+        app.alertPreferences.cityBankReadyEnabled = false
+        app.checkNotifications(newData: emptySnapshot, money: active)
+        app.checkNotifications(newData: emptySnapshot, money: matured)
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Respects masterEnabled = false on a fresh edge.
+        app.alertPreferences.cityBankReadyEnabled = true
+        app.alertPreferences.masterEnabled = false
+        app.checkNotifications(newData: emptySnapshot, money: active)
+        app.checkNotifications(newData: emptySnapshot, money: matured)
+        XCTAssertEqual(notifier.sent.count, 1)
     }
 
     // MARK: - Master mute gating

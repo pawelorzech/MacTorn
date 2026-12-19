@@ -407,7 +407,7 @@ extension AppState {
         let derivedClock = ServerClock(anchor: decoded.anchorTimestamp, localNow: receivedAt)
         player.serverClock = player.serverClock.merged(with: derivedClock)
 
-        checkNotifications(newData: decoded)
+        checkNotifications(newData: decoded, money: payload.money)
         player.data = decoded
 
         if let cooldowns = decoded.cooldowns {
@@ -460,6 +460,9 @@ extension AppState {
         else { return }
         let wasProgramming = player.virus
         player.virus = value
+        if menuBarNextEventEnabled {
+            manageLiveTimer()
+        }
         publishWidgets()
         if let wasProgramming, value == nil || value?.itemID != wasProgramming.itemID,
            notificationCoordinator.shouldFireOnce(AlertKey.virusReady, epoch: "\(wasProgramming.until)") {
@@ -487,23 +490,27 @@ extension AppState {
     /// last good value.
     func applyUserV2Payload(_ payload: UserV2Payload) {
         defer { publishWidgets() }
+        var scheduleChanged = false
         switch payload.organizedCrime {
         case .unchanged:
             break
         case .replace(let value):
             player.organizedCrime = value
             player.organizedCrimeUnavailableReason = nil
+            scheduleChanged = true
             if shouldNotifyOCReady(value), let value {
                 sendAlert(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
             }
         case .unavailable(let message):
             player.organizedCrime = nil
             player.organizedCrimeUnavailableReason = message
+            scheduleChanged = true
         }
         if case .replace(let value) = payload.refills { player.refills = value }
         if case .replace(let value) = payload.education {
             let previousCourse = player.education?.current
             player.education = value
+            scheduleChanged = true
             if shouldNotifyEducationComplete(previous: previousCourse, current: value.current) {
                 sendAlert(
                     title: "Education complete",
@@ -511,6 +518,9 @@ extension AppState {
                     type: .educationComplete
                 )
             }
+        }
+        if scheduleChanged && menuBarNextEventEnabled {
+            manageLiveTimer()
         }
         if case .replace(let value) = payload.bounties {
             let incoming = payload.bountiesTimestamp.map { Date(timeIntervalSince1970: TimeInterval($0)) }

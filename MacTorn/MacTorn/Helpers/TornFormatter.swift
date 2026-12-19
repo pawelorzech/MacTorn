@@ -135,15 +135,6 @@ enum TornFormatter {
         }
     }
 
-    /// Compact human countdown for the Next Action strip: "45s", "4:32", "2h 05m", "1d 3h".
-    static func compactETA(_ seconds: Int) -> String {
-        let s = max(0, seconds)
-        if s < 60 { return "\(s)s" }
-        if s < 3600 { return String(format: "%d:%02d", s / 60, s % 60) }
-        if s < 86_400 { return String(format: "%dh %02dm", s / 3600, (s % 3600) / 60) }
-        return String(format: "%dd %dh", s / 86_400, (s % 86_400) / 3600)
-    }
-
     /// "now" under a minute, then "5m" / "3h" / "2d". `nil` for a timestamp that cannot be
     /// trusted (see `NumericSafety.elapsed`), so each caller picks its own placeholder.
     static func timeAgo(since timestamp: Int, now: Int) -> String? {

@@ -8,7 +8,7 @@ import Foundation
 enum NextActionCategory: String, CaseIterable, Codable, Sendable {
     case energy, nerve, happy, life
     case drug, medical, booster
-    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus
+    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank
 
     var label: String {
         switch self {
@@ -28,6 +28,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .refills: return "Refills available"
         case .stockBonus: return "Stock bonus ready"
         case .virus: return "Virus ready"
+        case .cityBank: return "City Bank matures"
         }
     }
 
@@ -49,6 +50,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .refills: return "arrow.clockwise.circle.fill"
         case .stockBonus: return "gift.fill"
         case .virus: return "externaldrive.badge.checkmark"
+        case .cityBank: return "building.columns.fill"
         }
     }
 
@@ -91,6 +93,8 @@ struct NextActionSnapshot: Equatable {
     var ocReadyAt: Int?
     var chainTimeoutAt: Int?
     var virusFinishesAt: Int?
+    var cityBankMaturesAt: Int?
+    var cityBankReady = false
     var stockBonusReady = false
     var refillsAvailable: Bool
 
@@ -125,6 +129,7 @@ struct NextActionEngine {
         addFuture(.organizedCrime, s.ocReadyAt)
         addFuture(.chain, s.chainTimeoutAt)
         addFuture(.virus, s.virusFinishesAt)
+        addFuture(.cityBank, s.cityBankMaturesAt)
 
         if s.refillsAvailable && !hidden.contains(.refills) {
             out.append(NextEvent(category: .refills, title: NextActionCategory.refills.label, fireAt: s.now, eta: 0))
@@ -134,13 +139,12 @@ struct NextActionEngine {
             out.append(NextEvent(category: .stockBonus, title: NextActionCategory.stockBonus.label, fireAt: s.now, eta: 0))
         }
 
+        if s.cityBankReady && !hidden.contains(.cityBank) && !out.contains(where: { $0.category == .cityBank }) {
+            out.append(NextEvent(category: .cityBank, title: NextActionCategory.cityBank.label, fireAt: s.now, eta: 0))
+        }
+
         return out.sorted {
             $0.fireAt != $1.fireAt ? $0.fireAt < $1.fireAt : $0.category.order < $1.category.order
         }
-    }
-
-    /// The single soonest event (what to show on the dashboard / menu bar).
-    func nearest(from snapshot: NextActionSnapshot, hidden: Set<NextActionCategory> = []) -> NextEvent? {
-        events(from: snapshot, hidden: hidden).first
     }
 }
