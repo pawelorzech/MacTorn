@@ -590,7 +590,7 @@ extension AppState {
         }
     }
 
-    private static func utf8Contains(_ haystack: String, needle: [UInt8]) -> Bool {
+    nonisolated static func utf8Contains(_ haystack: String, needle: [UInt8]) -> Bool {
         var copy = haystack
         return copy.withUTF8 { buf in
             let n = buf.count
