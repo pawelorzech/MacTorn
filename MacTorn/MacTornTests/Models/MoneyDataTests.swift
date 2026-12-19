@@ -71,4 +71,65 @@ final class MoneyDataTests: XCTestCase {
         XCTAssertEqual(money.tokens, 50000)
         XCTAssertEqual(money.cayman, 99999999999999)
     }
+
+    func testDecodesCityBankInvestment() async throws {
+        let active = try await decodeMoney([
+            "money_onhand": 1_840_500,
+            "city_bank": ["amount": 2_000_000_000, "time_left": 388_800],
+        ])
+        XCTAssertEqual(active.cityBankAmount, 2_000_000_000)
+        XCTAssertEqual(active.cityBankTimeLeft, 388_800)
+
+        let matured = try await decodeMoney([
+            "city_bank": ["amount": 2_000_000_000, "time_left": 0],
+        ])
+        XCTAssertEqual(matured.cityBankAmount, 2_000_000_000)
+        XCTAssertEqual(matured.cityBankTimeLeft, 0)
+    }
+
+    func testMissingOrMalformedCityBankLeavesTimeLeftUnconfirmed() async throws {
+        let missing = try await decodeMoney(["money_onhand": 500_000])
+        XCTAssertEqual(missing.cityBankAmount, 0)
+        XCTAssertNil(missing.cityBankTimeLeft)
+
+        let nullBank = try await decodeMoney(["money_onhand": 500_000, "city_bank": NSNull()])
+        XCTAssertEqual(nullBank.cityBankAmount, 0)
+        XCTAssertNil(nullBank.cityBankTimeLeft)
+
+        let malformedFields = try await decodeMoney([
+            "money_onhand": 500_000,
+            "city_bank": ["amount": "not-a-number", "time_left": "bad"],
+        ])
+        XCTAssertEqual(malformedFields.cityBankAmount, 0)
+        XCTAssertNil(malformedFields.cityBankTimeLeft)
+
+        let negativeTimeLeft = try await decodeMoney([
+            "city_bank": ["amount": 1_000_000, "time_left": -42],
+        ])
+        XCTAssertEqual(negativeTimeLeft.cityBankAmount, 1_000_000)
+        XCTAssertEqual(negativeTimeLeft.cityBankTimeLeft, 0)
+    }
+
+    func testPositiveCityBankAmountWithMissingOrInvalidTimeLeftStaysUnconfirmed() async throws {
+        let omittedTimeLeft = try await decodeMoney([
+            "money_onhand": 500_000,
+            "city_bank": ["amount": 2_000_000_000],
+        ])
+        XCTAssertEqual(omittedTimeLeft.cityBankAmount, 2_000_000_000)
+        XCTAssertNil(omittedTimeLeft.cityBankTimeLeft)
+
+        let nullTimeLeft = try await decodeMoney([
+            "money_onhand": 500_000,
+            "city_bank": ["amount": 2_000_000_000, "time_left": NSNull()],
+        ])
+        XCTAssertEqual(nullTimeLeft.cityBankAmount, 2_000_000_000)
+        XCTAssertNil(nullTimeLeft.cityBankTimeLeft)
+
+        let stringTimeLeft = try await decodeMoney([
+            "money_onhand": 500_000,
+            "city_bank": ["amount": 2_000_000_000, "time_left": "invalid"],
+        ])
+        XCTAssertEqual(stringTimeLeft.cityBankAmount, 2_000_000_000)
+        XCTAssertNil(stringTimeLeft.cityBankTimeLeft)
+    }
 }

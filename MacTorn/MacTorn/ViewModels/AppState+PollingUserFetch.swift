@@ -405,7 +405,7 @@ extension AppState {
         let derivedClock = ServerClock(anchor: decoded.anchorTimestamp, localNow: receivedAt)
         player.serverClock = player.serverClock.merged(with: derivedClock)
 
-        checkNotifications(newData: decoded)
+        checkNotifications(newData: decoded, money: payload.money)
         player.data = decoded
 
         if let cooldowns = decoded.cooldowns {

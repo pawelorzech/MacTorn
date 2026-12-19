@@ -8,15 +8,15 @@ extension AppState {
     /// state, so the first observation of a key seeds silently instead of producing a banner storm on a
     /// fresh install, and they remember *when* they were written, so a pre-quit state older than the
     /// coordinator's staleness window seeds too.
-    func checkNotifications(newData: TornResponse) {
-        // ~9 latch predicates are evaluated below; the batch collapses their persistence into one
+    func checkNotifications(newData: TornResponse, money: MoneyData? = nil) {
+        // ~10 latch predicates are evaluated below; the batch collapses their persistence into one
         // UserDefaults write instead of one per predicate.
         notificationCoordinator.batched {
-            evaluateNotifications(newData: newData)
+            evaluateNotifications(newData: newData, money: money)
         }
     }
 
-    private func evaluateNotifications(newData: TornResponse) {
+    private func evaluateNotifications(newData: TornResponse, money: MoneyData?) {
         if let current = newData.bars {
             checkBarNotifications(bar: current.energy, barType: .energy)
             checkBarNotifications(bar: current.nerve, barType: .nerve)
@@ -59,6 +59,14 @@ extension AppState {
 
         if shouldFireReleased(newData.status), alertPreferences.releasedEnabled {
             sendAlert(title: "Released! 🎉", body: "You are now free", type: .released)
+        }
+
+        if let money, shouldFireCityBankReady(money), alertPreferences.cityBankReadyEnabled {
+            sendAlert(
+                title: "City Bank Ready!",
+                body: "\(TornFormatter.formatMoney(money.cityBankAmount)) investment matured. Click to open Bank.",
+                type: .cityBankReady
+            )
         }
     }
 
@@ -108,6 +116,28 @@ extension AppState {
         return notificationCoordinator.shouldFireOnEdge(
             AlertKey.released,
             active: status.isOkay,
+            seedOnFirstSight: true
+        )
+    }
+
+    /// Whether the "City Bank Ready!" alert should fire for `money`. Rising edge when an
+    /// active City Bank investment matures (`cityBankAmount > 0 && cityBankTimeLeft == 0`),
+    /// re-armed when withdrawn (`cityBankAmount <= 0`) or reinvested (`cityBankTimeLeft > 0`).
+    /// A `nil` snapshot — or a funded balance with a missing/invalid `time_left` (`nil`) —
+    /// leaves the latch untouched so partial payloads never fire false maturity alerts.
+    func shouldFireCityBankReady(_ money: MoneyData?) -> Bool {
+        guard let money else { return false }
+        let active: Bool
+        if money.cityBankAmount <= 0 {
+            active = false
+        } else if let timeLeft = money.cityBankTimeLeft {
+            active = timeLeft <= 0
+        } else {
+            return false
+        }
+        return notificationCoordinator.shouldFireOnEdge(
+            AlertKey.cityBankReady,
+            active: active,
             seedOnFirstSight: true
         )
     }
@@ -274,6 +304,7 @@ extension AppState {
         case .virusReady: guard alertPreferences.virusReadyEnabled else { return }
         case .educationComplete: guard alertPreferences.educationCompleteEnabled else { return }
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
+        case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
         default: break
         }
         notifier.send(

@@ -67,10 +67,10 @@ final class NotificationCoordinator {
         max(Self.minimumStalenessWindow, 4 * refreshInterval)
     }
 
-    /// Per-category window. Cooldown readiness gets the long one; status releases and
+    /// Per-category window. Cooldown and City Bank readiness get the long one; status releases and
     /// bar thresholds really are stale news after a long gap, so they keep the default.
     func stalenessWindow(for key: String) -> TimeInterval {
-        AlertKey.isCooldown(key)
+        AlertKey.isCooldown(key) || key == AlertKey.cityBankReady
             ? max(Self.cooldownStalenessWindow, stalenessWindow)
             : stalenessWindow
     }
@@ -294,6 +294,7 @@ enum AlertKey {
     static let released = "status.released"
     static let virusReady = "virus.ready"
     static let ocReady = "oc.ready"
+    static let cityBankReady = "cityBank.ready"
     static let educationComplete = "education.complete"
 
     static func chainExpiring(seconds: Int) -> String { "\(chainExpiring).\(seconds)" }

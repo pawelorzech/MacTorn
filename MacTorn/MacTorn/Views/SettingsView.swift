@@ -464,6 +464,7 @@ struct SettingsView: View {
                 )
                 SwitchRow(title: "OC ready", isOn: alertPreferenceBinding(\.ocReadyEnabled))
                 SwitchRow(title: "Virus ready", isOn: alertPreferenceBinding(\.virusReadyEnabled))
+                SwitchRow(title: "City Bank ready", isOn: alertPreferenceBinding(\.cityBankReadyEnabled))
                 SwitchRow(title: "Education complete", isOn: alertPreferenceBinding(\.educationCompleteEnabled))
                 SwitchRow(title: "Bounty on you", isOn: alertPreferenceBinding(\.bountyOnMeEnabled))
 

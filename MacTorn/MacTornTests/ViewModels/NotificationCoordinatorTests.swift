@@ -772,4 +772,79 @@ final class NotificationRestartTests: XCTestCase {
             "the previous launch already seeded medical as ready — no alert on relaunch"
         )
     }
+
+    // MARK: - City Bank
+
+    func testCityBankReadySeedsOnFirstSightFiresOnceAndReArms() {
+        // Fresh install seeing an already-matured investment seeds silently.
+        let freshInstall = launch()
+        let matured = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 0)
+        XCTAssertFalse(freshInstall.shouldFireCityBankReady(matured), "seed on first sight")
+
+        // Relaunch while still matured stays silent.
+        let relaunched = launch()
+        XCTAssertFalse(relaunched.shouldFireCityBankReady(matured), "already seeded as ready")
+
+        // Withdrawing (amount 0) or starting a new term re-arms the latch.
+        let active = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 388_800)
+        XCTAssertFalse(relaunched.shouldFireCityBankReady(active), "active term re-arms latch")
+        XCTAssertFalse(relaunched.shouldFireCityBankReady(nil), "nil money leaves latch untouched")
+
+        // Maturing fires exactly once.
+        XCTAssertTrue(relaunched.shouldFireCityBankReady(matured), "active→ready edge fires once")
+        XCTAssertFalse(relaunched.shouldFireCityBankReady(matured), "still matured — suppressed")
+
+        // Relaunching while matured stays silent.
+        let thirdRun = launch()
+        XCTAssertFalse(thirdRun.shouldFireCityBankReady(matured), "persisted latch suppresses relaunch")
+
+        // Collecting (amount 0) never fires and re-arms for the next investment.
+        XCTAssertFalse(thirdRun.shouldFireCityBankReady(MoneyData(cityBankAmount: 0, cityBankTimeLeft: 0)))
+        XCTAssertFalse(thirdRun.shouldFireCityBankReady(active))
+        XCTAssertTrue(thirdRun.shouldFireCityBankReady(matured), "new investment maturing fires again")
+    }
+
+    func testCityBankReadyUsesCooldownStalenessWindow() {
+        let clock = MutableTimeSource()
+        let firstRun = launch(clock: clock)
+        let active = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 3_600)
+        let matured = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 0)
+
+        XCTAssertFalse(firstRun.shouldFireCityBankReady(active))
+        clock.advance(2 * 60 * 60) // 2 hours later, inside 24h cooldown staleness window
+        let secondRun = launch(clock: clock)
+        XCTAssertTrue(secondRun.shouldFireCityBankReady(matured),
+                      "City Bank maturing during a 2-hour quit still alerts")
+
+        // Beyond 24 hours away seeds silently instead of firing stale news.
+        let staleClock = MutableTimeSource()
+        installStore = .createMockDefaults()
+        let beforeHoliday = launch(clock: staleClock)
+        XCTAssertFalse(beforeHoliday.shouldFireCityBankReady(active))
+        staleClock.advance(NotificationCoordinator.cooldownStalenessWindow + 1)
+        let afterHoliday = launch(clock: staleClock)
+        XCTAssertFalse(afterHoliday.shouldFireCityBankReady(matured),
+                       "more than 24h away seeds silently")
+    }
+
+    func testCityBankUnknownTimeLeftWithPositiveAmountDoesNotFireOrResetLatch() {
+        let app = launch()
+        let active = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 388_800)
+        let unknownTimer = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: nil)
+        let matured = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 0)
+
+        // Seed an active investment, then receive a partial payload with positive amount and nil time_left.
+        XCTAssertFalse(app.shouldFireCityBankReady(active))
+        XCTAssertFalse(app.shouldFireCityBankReady(unknownTimer),
+                       "missing/invalid time_left with positive amount must not fire a false maturity alert")
+
+        // When the confirmed time_left == 0 arrives later, the pending edge still fires once.
+        XCTAssertTrue(app.shouldFireCityBankReady(matured),
+                      "unknown timer must leave the armed latch intact for the real maturity edge")
+
+        // A subsequent partial payload while matured must not clear/re-arm the latch.
+        XCTAssertFalse(app.shouldFireCityBankReady(unknownTimer))
+        XCTAssertFalse(app.shouldFireCityBankReady(matured),
+                       "unknown timer while matured must not re-arm and double-fire")
+    }
 }
