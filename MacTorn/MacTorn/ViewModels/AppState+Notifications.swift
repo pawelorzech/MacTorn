@@ -73,6 +73,18 @@ extension AppState {
         )
     }
 
+    func checkInboxNotifications(_ counts: TornNotifications) {
+        notifications.checkInboxNotifications(counts)
+    }
+
+    static func inboxMessageBanner(delta: Int, total: Int) -> (title: String, body: String) {
+        NotificationSettingsStore.inboxMessageBanner(delta: delta, total: total)
+    }
+
+    static func inboxEventBanner(delta: Int, total: Int) -> (title: String, body: String) {
+        NotificationSettingsStore.inboxEventBanner(delta: delta, total: total)
+    }
+
     func saveAlertPreferences() {
         notifications.saveAlertPreferences()
     }

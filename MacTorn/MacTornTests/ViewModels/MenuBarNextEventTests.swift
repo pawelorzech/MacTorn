@@ -167,6 +167,38 @@ final class MenuBarNextEventTests: XCTestCase {
         XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
         XCTAssertFalse(app.liveTimer.isRunning)
     }
+
+    @MainActor
+    func testUnreadBadgeFormattingAndVoiceOverAccessibilityText() {
+        XCTAssertNil(MenuBarLabel.formatUnreadBadge(messages: 0, events: 0))
+        XCTAssertNil(MenuBarLabel.formatUnreadBadge(messages: -2, events: -1))
+        XCTAssertEqual(MenuBarLabel.formatUnreadBadge(messages: 1, events: 0), "•1")
+        XCTAssertEqual(MenuBarLabel.formatUnreadBadge(messages: 1, events: 2), "•3")
+        XCTAssertEqual(MenuBarLabel.formatUnreadBadge(messages: 60, events: 50), "•99+")
+        XCTAssertEqual(MenuBarLabel.formatUnreadBadge(messages: Int.max, events: 1), "•99+")
+
+        let base = "Drug cooldown, 14 minutes remaining"
+        XCTAssertEqual(
+            MenuBarLabel.accessibilityText(base: base, unreadMessages: 0, unreadEvents: 0, showBadge: true),
+            base
+        )
+        XCTAssertEqual(
+            MenuBarLabel.accessibilityText(base: base, unreadMessages: 2, unreadEvents: 3, showBadge: false),
+            base
+        )
+        XCTAssertEqual(
+            MenuBarLabel.accessibilityText(base: base, unreadMessages: 1, unreadEvents: 0, showBadge: true),
+            "\(base), 1 unread message"
+        )
+        XCTAssertEqual(
+            MenuBarLabel.accessibilityText(base: base, unreadMessages: 0, unreadEvents: 3, showBadge: true),
+            "\(base), 3 unread events"
+        )
+        XCTAssertEqual(
+            MenuBarLabel.accessibilityText(base: base, unreadMessages: 2, unreadEvents: 1, showBadge: true),
+            "\(base), 2 unread messages, 1 unread event"
+        )
+    }
 }
 
 private final class CountingUserDefaults: UserDefaults {

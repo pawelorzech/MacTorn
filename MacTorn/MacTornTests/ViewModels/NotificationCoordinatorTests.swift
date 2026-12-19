@@ -400,6 +400,71 @@ final class NotificationCoordinatorTests: XCTestCase {
         XCTAssertFalse(relaunched.hasSnapshotChanged(forKey: AlertKey.companionTrades, snapshot: "1:300"),
                        "reset clears persisted snapshot so the next observation seeds silently")
     }
+
+    // MARK: - Count-increase baseline tracking
+
+    func testCountIncreaseSeedsSilentlyOnFirstSightAndDetectsIncreases() {
+        let coord = NotificationCoordinator(defaults: defaults)
+
+        XCTAssertNil(coord.countIncrease(for: AlertKey.unreadMessages, current: 2),
+                     "first sight with pre-existing unread items seeds silently")
+        XCTAssertNil(coord.countIncrease(for: AlertKey.unreadMessages, current: 2),
+                     "unchanged count stays silent")
+        XCTAssertEqual(coord.countIncrease(for: AlertKey.unreadMessages, current: 3), 1,
+                       "increase from 2 to 3 returns delta 1")
+        XCTAssertNil(coord.countIncrease(for: AlertKey.unreadMessages, current: 3),
+                     "same count after alert stays silent")
+        XCTAssertEqual(coord.countIncrease(for: AlertKey.unreadMessages, current: 6), 3,
+                       "increase from 3 to 6 returns delta 3")
+    }
+
+    func testCountIncreaseReArmsAfterDecreaseAndClampsNegativeInputs() {
+        let coord = NotificationCoordinator(defaults: defaults)
+
+        XCTAssertNil(coord.countIncrease(for: AlertKey.unreadMessages, current: 0), "seed at 0")
+        XCTAssertEqual(coord.countIncrease(for: AlertKey.unreadMessages, current: 2), 2)
+        XCTAssertNil(coord.countIncrease(for: AlertKey.unreadMessages, current: 0), "drop to 0 re-arms")
+        XCTAssertEqual(coord.countIncrease(for: AlertKey.unreadMessages, current: 1), 1, "rise to 1 fires again")
+        XCTAssertNil(coord.countIncrease(for: AlertKey.unreadMessages, current: -5), "negative count clamps to 0")
+        XCTAssertEqual(coord.countIncrease(for: AlertKey.unreadMessages, current: 1), 1, "rise from clamped 0 fires")
+    }
+
+    func testCountIncreasePersistsAcrossRestartRespectsStalenessAndRefreshesRecency() {
+        let clock = MutableTimeSource()
+        let first = NotificationCoordinator(defaults: defaults, time: clock)
+        XCTAssertNil(first.countIncrease(for: AlertKey.unreadEvents, current: 0))
+
+        // Inside the staleness window: relaunch still detects the increase.
+        clock.advance(first.stalenessWindow * 0.7)
+        let second = NotificationCoordinator(defaults: defaults, time: clock)
+        XCTAssertNil(second.countIncrease(for: AlertKey.unreadEvents, current: 0), "refreshes recency")
+        clock.advance(second.stalenessWindow * 0.7)
+        XCTAssertEqual(second.countIncrease(for: AlertKey.unreadEvents, current: 3), 3,
+                       "recency refresh kept baseline alive across 1.4x window")
+
+        // Beyond the staleness window: seeds silently instead of alerting on stale news.
+        clock.advance(second.stalenessWindow + 1)
+        let afterHoliday = NotificationCoordinator(defaults: defaults, time: clock)
+        XCTAssertNil(afterHoliday.countIncrease(for: AlertKey.unreadEvents, current: 10),
+                     "stale baseline re-seeds silently")
+        XCTAssertEqual(afterHoliday.countIncrease(for: AlertKey.unreadEvents, current: 11), 1,
+                       "next genuine increase after re-seeding fires")
+    }
+
+    func testCountIncreaseHandlesCorruptStoredValuesResetAndNonSeedingMode() {
+        let latchStore = ["notifications", "latched", "v2"].joined(separator: ".")
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        defaults.set(["\(AlertKey.unreadMessages)\u{1F}not-an-int\u{1F}\(now.timeIntervalSince1970)"], forKey: latchStore)
+
+        let coord = NotificationCoordinator(defaults: defaults, time: MutableTimeSource(now))
+        XCTAssertNil(coord.countIncrease(for: AlertKey.unreadMessages, current: 4),
+                     "corrupt stored value is treated as first sight and seeds silently")
+        XCTAssertEqual(coord.countIncrease(for: AlertKey.unreadMessages, current: 5), 1)
+
+        coord.reset()
+        XCTAssertEqual(coord.countIncrease(for: AlertKey.unreadMessages, current: 2, seedOnFirstSight: false), 2,
+                       "non-seeding mode returns positive count after reset")
+    }
 }
 
 // MARK: - Restart-survival of threshold / cooldown / status alerts (#47)

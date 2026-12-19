@@ -52,4 +52,11 @@ final class TornLinkTests: XCTestCase {
         XCTAssertEqual(BoosterCooldownTarget.boosters.itemsURL, TornLink.boosterItems)
         XCTAssertEqual(BoosterCooldownTarget.alcohol.itemsURL, TornLink.alcoholItems)
     }
+
+    func testInboxNotificationLinks_matchMessagesAndEventsPages() {
+        XCTAssertEqual(TornLink.messages.absoluteString, "https://www.torn.com/messages.php")
+        XCTAssertEqual(TornLink.events.absoluteString, "https://www.torn.com/events.php")
+        XCTAssertEqual(NotificationType.newMessage.url, TornLink.messages)
+        XCTAssertEqual(NotificationType.newEvent.url, TornLink.events)
+    }
 }
