@@ -6,6 +6,11 @@ import Observation
 /// until the user opts in via Settings › Modules.
 @MainActor @Observable
 final class ForeignStockStore {
+    enum FetchOrigin: Equatable, Sendable {
+        case foreground
+        case backgroundPolling
+    }
+
     static let minimumRefreshCooldown: TimeInterval = 60
 
     @ObservationIgnored private let service: ForeignStockService
@@ -13,6 +18,7 @@ final class ForeignStockStore {
     @ObservationIgnored private let time: TimeSource
     @ObservationIgnored private var generation: UInt = 0
     @ObservationIgnored private(set) var fetchTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var activeFetchOrigin: FetchOrigin?
     @ObservationIgnored private var watchRulesStorage = PersistedList<ForeignStockWatchRule>(
         key: StoredPreference.foreignStockWatchRules
     )
@@ -211,9 +217,9 @@ final class ForeignStockStore {
     }
 
     /// Refreshes live foreign stocks if enabled, connected, idle, and past the cooldown.
-    func refreshIfDue(isConnected: Bool) async {
+    func refreshIfDue(isConnected: Bool, origin: FetchOrigin = .foreground) async {
         guard isEnabled, isConnected, !isLoading, canRefreshNow else { return }
-        await startAndAwaitFetch()
+        await startAndAwaitFetch(origin: origin)
     }
 
     /// Triggered by the user's manual refresh button; respects the minimum cooldown.
@@ -226,27 +232,36 @@ final class ForeignStockStore {
             return
         }
         guard canRefreshNow else { return }
-        startFetchTask()
+        startFetchTask(origin: .foreground)
+    }
+
+    /// Cancels an in-flight fetch only if it was started by background restock polling,
+    /// leaving panel-initiated initial loads and manual refreshes untouched.
+    func cancelBackgroundPollingFetch() {
+        guard activeFetchOrigin == .backgroundPolling else { return }
+        cancel()
     }
 
     func cancel() {
         generation &+= 1
         fetchTask?.cancel()
         fetchTask = nil
+        activeFetchOrigin = nil
         isLoading = false
     }
 
-    private func startAndAwaitFetch() async {
-        let task = startFetchTask()
+    private func startAndAwaitFetch(origin: FetchOrigin) async {
+        let task = startFetchTask(origin: origin)
         await task?.value
     }
 
     @discardableResult
-    private func startFetchTask() -> Task<Void, Never>? {
+    private func startFetchTask(origin: FetchOrigin) -> Task<Void, Never>? {
         guard isEnabled, !isLoading else { return nil }
         generation &+= 1
         let token = generation
         isLoading = true
+        activeFetchOrigin = origin
         lastAttemptAt = time.now
 
         let task = Task { [weak self] in
@@ -269,6 +284,7 @@ final class ForeignStockStore {
             }
             self.isLoading = false
             self.fetchTask = nil
+            self.activeFetchOrigin = nil
             if let loadedSnapshot {
                 self.onSnapshotUpdated?(loadedSnapshot)
             }

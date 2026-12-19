@@ -1376,6 +1376,91 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(app.foreignStockTimer.isRunning)
     }
 
+    func testDisablingAlertsOrRemovingLastWatchDoesNotCancelInFlightPanelRefresh() async {
+        let session = ForeignStockMockSession()
+        let initialLoadGate = SuspendedWorkerGate()
+        let manualRefreshGate = SuspendedWorkerGate()
+        let initialPayload = Self.makeYATAPayload(xanaxQty: 142, camelQty: 20, timestamp: 1_700_000_000)
+        let manualPayload = Self.makeYATAPayload(xanaxQty: 180, camelQty: 30, timestamp: 1_700_000_060)
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: clock,
+            notifier: notifier
+        )
+        defer { app.stopPolling() }
+
+        app.installPollingTimer()
+        app.foreignStocks.setEnabled(true)
+        let rule = app.foreignStocks.addWatchRule(
+            country: .southAfrica,
+            itemId: 206,
+            itemName: "Xanax",
+            minimumQuantity: 100
+        )
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        // 1. Panel initial load (`refreshIfDue`) in flight: disabling restock alerts stops polling
+        //    without aborting the foreground load.
+        session.setHandler(for: ForeignStockProvider.yata.hostLabel) { _ in
+            await initialLoadGate.waitForRelease()
+            return (initialPayload, HTTPURLResponse(
+                url: ForeignStockProvider.yata.url, statusCode: 200, httpVersion: nil, headerFields: nil
+            )!)
+        }
+
+        let panelLoadTask = Task { @MainActor in
+            await app.foreignStocks.refreshIfDue(isConnected: true)
+        }
+        await initialLoadGate.waitUntilEntered()
+        XCTAssertTrue(app.foreignStocks.isLoading)
+        XCTAssertEqual(app.foreignStocks.activeFetchOrigin, .foreground)
+
+        app.alertPreferences.foreignStockRestockEnabled = false
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertTrue(app.foreignStocks.isLoading, "disabling restock alerts must not abort a panel load")
+        XCTAssertNotNil(app.foreignStocks.fetchTask)
+
+        await initialLoadGate.release()
+        await panelLoadTask.value
+        XCTAssertFalse(app.foreignStocks.isLoading)
+        XCTAssertNil(app.foreignStocks.activeFetchOrigin)
+        XCTAssertEqual(app.foreignStocks.snapshot?.entries.first(where: { $0.itemId == 206 })?.quantity, 142)
+
+        // 2. Panel manual refresh (`refreshManually`) in flight: removing the last watch rule stops
+        //    polling without aborting the manual refresh.
+        app.alertPreferences.foreignStockRestockEnabled = true
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+
+        session.setHandler(for: ForeignStockProvider.yata.hostLabel) { _ in
+            await manualRefreshGate.waitForRelease()
+            return (manualPayload, HTTPURLResponse(
+                url: ForeignStockProvider.yata.url, statusCode: 200, httpVersion: nil, headerFields: nil
+            )!)
+        }
+
+        app.foreignStocks.refreshManually(isConnected: true)
+        await manualRefreshGate.waitUntilEntered()
+        XCTAssertTrue(app.foreignStocks.isLoading)
+        XCTAssertEqual(app.foreignStocks.activeFetchOrigin, .foreground)
+
+        app.foreignStocks.removeWatchRule(id: rule.id)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertTrue(app.foreignStocks.isLoading, "removing the last watch rule must not abort a manual refresh")
+        XCTAssertNotNil(app.foreignStocks.fetchTask)
+
+        await manualRefreshGate.release()
+        await app.foreignStocks.fetchTask?.value
+        XCTAssertFalse(app.foreignStocks.isLoading)
+        XCTAssertNil(app.foreignStocks.activeFetchOrigin)
+        XCTAssertEqual(app.foreignStocks.snapshot?.entries.first(where: { $0.itemId == 206 })?.quantity, 180)
+        XCTAssertTrue(notifier.sent.isEmpty)
+    }
+
     private static func makeYATAPayload(xanaxQty: Int, camelQty: Int, timestamp: Int) -> Data {
         Data("""
         {
