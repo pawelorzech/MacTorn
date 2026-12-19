@@ -61,7 +61,7 @@ struct Travel: Codable, Equatable {
     }
 }
 
-enum TornDestination: String, CaseIterable, Identifiable, Hashable, Sendable {
+enum TornDestination: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
     case mexico = "Mexico"
     case caymanIslands = "Cayman Islands"
     case canada = "Canada"

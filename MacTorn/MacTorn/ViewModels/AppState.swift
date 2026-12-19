@@ -136,6 +136,10 @@ class AppState {
                liveChain?.isActive == true || liveTimer.isRunning {
                 manageLiveTimer()
             }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.foreignStockRestockEnabled != oldValue.foreignStockRestockEnabled {
+                syncForeignStockPolling()
+            }
         }
     }
     /// Pre-sorted enabled chain alert thresholds cached in memory so `tick()` and
@@ -266,6 +270,8 @@ class AppState {
     @ObservationIgnored let forumTimer = RepeatingTimer()
     /// Runs only while polling does and at least one watchlist item has a threshold.
     @ObservationIgnored let priceAlertTimer = RepeatingTimer()
+    /// Runs only while polling does, live foreign stocks are enabled, and at least one watch rule is enabled.
+    @ObservationIgnored let foreignStockTimer = RepeatingTimer()
     @ObservationIgnored var lastForumFetchAt: Date?
 
     /// Monotonic identity for accepted user snapshot polls. Deferred cleanup from an
@@ -421,6 +427,13 @@ class AppState {
             self?.handleAccountError(error, for: endpointID)
         }
         watchlist.onItemsChanged = { [weak self] in self?.syncPriceAlertPolling() }
+        foreignStocks.onWatchStateChanged = { [weak self] in self?.syncForeignStockPolling() }
+        foreignStocks.onWatchRuleUpserted = { [weak self] rule in
+            self?.seedForeignStockRestockLatch(for: rule)
+        }
+        foreignStocks.onSnapshotUpdated = { [weak self] snapshot in
+            self?.evaluateForeignStockRestockAlerts(for: snapshot)
+        }
         forumWatch.onConfigChanged = { [weak self] in
             guard let self, self.forumTimer.isRunning,
                   self.forumTimer.interval != Double(self.forumWatch.config.pollingIntervalSeconds) else { return }
@@ -459,6 +472,7 @@ class AppState {
         // `lastFetchTime`, which an account change would otherwise leave untouched.
         pollTimer.stop()
         stopPriceAlertPolling()
+        stopForeignStockPolling(cancelInFlight: true)
         accountSession.cancelAllTasks()
         keyResumeTask?.cancel()
         keyResumeTask = nil
