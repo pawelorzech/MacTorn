@@ -60,7 +60,7 @@ extension AppState {
         let now = time.now
         let due = items.filter { $0.isRefreshDue(at: now) }.map(\.id)
         let batch = PriceAlertBatch()
-        await BoundedTaskQueue.run(due, limit: 4) { [weak self] itemID in
+        await ConcurrencyLimiter.run(due, limit: ConcurrencyLimiter.defaultLimit) { [weak self] itemID in
             await self?.fetchPrice(itemID: itemID, into: batch)
         }
         guard accountSession.isCurrent(identity) else { return }
@@ -126,27 +126,18 @@ extension AppState {
     /// Torn's item-market cache changes once an hour, and `WatchlistItem.isRefreshDue`
     /// leaves an item alone until a newer snapshot can exist. The tick only bounds how
     /// soon after that change MacTorn notices it.
-    static let priceAlertPollInterval: TimeInterval = 300
+    static let priceAlertPollInterval: TimeInterval = PollingSessionCoordinator.priceAlertPollInterval
 
     var hasPriceThresholds: Bool {
-        watchlist.items.contains { $0.priceThreshold != nil }
+        polling.hasPriceThresholds
     }
 
-    /// The price-alert timer runs only while user polling does and at least one item has a
-    /// threshold, so a watchlist with no alerts spends nothing.
     func syncPriceAlertPolling() {
-        guard pollTimer.isRunning, !keyHalted, !apiKey.isEmpty, hasPriceThresholds else {
-            stopPriceAlertPolling()
-            return
-        }
-        guard !priceAlertTimer.isRunning else { return }
-        priceAlertTimer.start(every: Self.priceAlertPollInterval) { [weak self] in
-            self?.refreshPriceAlerts()
-        }
+        polling.syncPriceAlertPolling()
     }
 
     func stopPriceAlertPolling() {
-        priceAlertTimer.stop()
+        polling.stopPriceAlertPolling()
     }
 
     func refreshPriceAlerts() {

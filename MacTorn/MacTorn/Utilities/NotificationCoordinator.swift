@@ -162,6 +162,50 @@ final class NotificationCoordinator {
         return !alreadyAlerted
     }
 
+    /// Seeds silently on first sight; on subsequent calls (including across app restarts),
+    /// returns only values that were not present in the previously recorded set and persists
+    /// the current set.
+    @discardableResult
+    func newlyAvailable(forKey key: String, values: Set<String>) -> Set<String> {
+        let encoded = Self.encodeSet(values)
+        let previous = epochs.entry(for: key)?.value
+        epochs.record(key, as: encoded, at: time.now)
+        epochsDirty = true
+        if batchDepth == 0 { flush() }
+        guard let previous else { return [] }
+        return values.subtracting(Self.decodeSet(previous))
+    }
+
+    /// Seeds silently on first sight; on subsequent calls (including across app restarts),
+    /// returns `true` only when `snapshot` differs from the previously recorded value.
+    @discardableResult
+    func hasSnapshotChanged(forKey key: String, snapshot: String) -> Bool {
+        let previous = epochs.entry(for: key)?.value
+        epochs.record(key, as: snapshot, at: time.now)
+        epochsDirty = true
+        if batchDepth == 0 { flush() }
+        guard let previous else { return false }
+        return previous != snapshot
+    }
+
+    /// Removes a single epoch key so the next observation seeds a fresh baseline.
+    func forgetEpoch(forKey key: String) {
+        guard epochs.remove(key) else { return }
+        epochsDirty = true
+        if batchDepth == 0 { flush() }
+    }
+
+    private static let setSeparator = "\u{1E}"
+
+    private static func encodeSet(_ values: Set<String>) -> String {
+        values.sorted().joined(separator: setSeparator)
+    }
+
+    private static func decodeSet(_ encoded: String) -> Set<String> {
+        guard !encoded.isEmpty else { return [] }
+        return Set(encoded.split(separator: "\u{1E}").map(String.init))
+    }
+
     /// Whether an observation recorded at `observedAt` is too old to count as the
     /// previous state. A `nil` instant (row from before timestamps existed) is unknown
     /// and therefore stale; an instant in the future (clock moved backwards) is not.
@@ -264,6 +308,15 @@ private struct BoundedRecencyStore {
         trim()
     }
 
+    @discardableResult
+    mutating func remove(_ name: String) -> Bool {
+        guard entries.removeValue(forKey: name) != nil else { return false }
+        if let existing = order.firstIndex(of: name) {
+            order.remove(at: existing)
+        }
+        return true
+    }
+
     mutating func removeAll() {
         order.removeAll()
         entries.removeAll()
@@ -296,6 +349,9 @@ enum AlertKey {
     static let ocReady = "oc.ready"
     static let cityBankReady = "cityBank.ready"
     static let educationComplete = "education.complete"
+    static let companionRecruiting = "companion.recruiting"
+    static let companionStockBonuses = "companion.stockBonuses"
+    static let companionTrades = "companion.trades"
 
     static func chainExpiring(seconds: Int) -> String { "\(chainExpiring).\(seconds)" }
     static func cooldownReady(_ kind: CooldownKind) -> String { cooldownPrefix + kind.displayName }

@@ -28,11 +28,11 @@ struct ModuleFreshness: View {
     }
 
     var body: some View {
-        if app.companion.isLoading(feature, app: app) {
+        if app.companion.isLoading(feature) {
             ProgressView().controlSize(.mini)
         } else {
             Button {
-                app.companion.retry(feature, app: app)
+                app.companion.retry(feature)
             } label: {
                 HStack(spacing: 4) {
                     if let checked = feature.endpointIDs.compactMap({ app.companion.fetchedAt[$0] }).min() {
@@ -118,8 +118,8 @@ struct ModuleSwitchList: View {
 
     private func enabled(_ feature: CompanionStore.Feature) -> Binding<Bool> {
         Binding(get: { app.companion.enabled.contains(feature) }, set: {
-            app.companion.setEnabled(feature, $0, app: app)
-            app.companion.start(app: app)
+            app.companion.setEnabled(feature, $0)
+            app.companion.start()
         })
     }
 

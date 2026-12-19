@@ -1,71 +1,62 @@
 import Foundation
 import Observation
 
-/// Limits concurrent companion network requests across all active feature tasks so
-/// parallel refreshes do not burst Torn API rate limits.
+/// Narrow environment seam injected into `CompanionStore`, eliminating any direct
+/// dependency on `AppState` and allowing isolated testing with a mock environment.
 @MainActor
-private final class CompanionConcurrencyGate {
-    private let limit: Int
-    private var active = 0
-    private var waiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+protocol CompanionEnvironment: AnyObject {
+    var requester: TornRequester { get }
+    var canTalkToTorn: Bool { get }
+    var connectivity: NetworkConnectivity { get }
+    var time: TimeSource { get }
+    var accountSession: AccountSessionStore { get }
+    var hasActiveOrganizedCrime: Bool { get }
+    var catalogStore: ReferenceCatalogStore { get }
+    var alertDispatcher: any AlertDispatching { get }
+}
 
-    init(limit: Int) {
-        precondition(limit > 0)
-        self.limit = limit
+/// Production `CompanionEnvironment` backed by the focused domain stores composed in `AppState`.
+@MainActor
+final class DefaultCompanionEnvironment: CompanionEnvironment {
+    let requester: TornRequester
+    let connectivity: NetworkConnectivity
+    let time: TimeSource
+    let accountSession: AccountSessionStore
+    let catalogStore: ReferenceCatalogStore
+    let alertDispatcher: any AlertDispatching
+    var hasActiveOrganizedCrimeProvider: @MainActor () -> Bool
+
+    init(
+        requester: TornRequester,
+        connectivity: NetworkConnectivity,
+        time: TimeSource,
+        accountSession: AccountSessionStore,
+        catalogStore: ReferenceCatalogStore,
+        alertDispatcher: any AlertDispatching,
+        hasActiveOrganizedCrime: @escaping @MainActor () -> Bool = { false }
+    ) {
+        self.requester = requester
+        self.connectivity = connectivity
+        self.time = time
+        self.accountSession = accountSession
+        self.catalogStore = catalogStore
+        self.alertDispatcher = alertDispatcher
+        self.hasActiveOrganizedCrimeProvider = hasActiveOrganizedCrime
     }
 
-    func withPermit<T>(_ operation: @MainActor () async -> T) async -> T? {
-        guard await acquire() else { return nil }
-        defer { release() }
-        guard !Task.isCancelled else { return nil }
-        return await operation()
+    var canTalkToTorn: Bool {
+        !accountSession.apiKey.isEmpty && !accountSession.isHalted && connectivity.isConnected
     }
 
-    private func acquire() async -> Bool {
-        guard !Task.isCancelled else { return false }
-        if active < limit {
-            active += 1
-            return true
-        }
-        let id = UUID()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if Task.isCancelled {
-                    continuation.resume(returning: false)
-                } else if active < limit {
-                    active += 1
-                    continuation.resume(returning: true)
-                } else {
-                    waiters.append((id, continuation))
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.cancelWaiter(id: id)
-            }
-        }
-    }
-
-    private func release() {
-        if !waiters.isEmpty {
-            let next = waiters.removeFirst()
-            next.continuation.resume(returning: true)
-            return
-        }
-        active = max(0, active - 1)
-    }
-
-    private func cancelWaiter(id: UUID) {
-        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
-        let waiter = waiters.remove(at: index)
-        waiter.continuation.resume(returning: false)
+    var hasActiveOrganizedCrime: Bool {
+        hasActiveOrganizedCrimeProvider()
     }
 }
 
 /// Optional modules share the application's request pipeline and account boundary.
-/// Only preferences persist; private responses and alert baselines are session scoped.
+/// Only preferences and alert deduplication keys persist; private responses are session scoped.
 @MainActor @Observable
-final class CompanionStore {
+final class CompanionStore: AccountResettable {
     enum Feature: String, CaseIterable {
         case recruiting, stocks, competition, trades, shops
         var title: String {
@@ -91,6 +82,16 @@ final class CompanionStore {
 
         var canAlert: Bool { [.recruiting, .stocks, .trades].contains(self) }
 
+        /// Persistent `NotificationCoordinator` key for this feature's alert baseline.
+        var alertKey: String? {
+            switch self {
+            case .recruiting: return AlertKey.companionRecruiting
+            case .stocks: return AlertKey.companionStockBonuses
+            case .trades: return AlertKey.companionTrades
+            case .competition, .shops: return nil
+            }
+        }
+
         static func forEndpoint(_ id: String) -> Feature? {
             if id == "user.trade" { return .trades }
             return allCases.first { $0.endpointIDs.contains(id) }
@@ -99,11 +100,9 @@ final class CompanionStore {
 
     /// Torn's answer when a competition or elimination round is not running (code 33).
     private static let noCompetitionCode = 33
-    /// Shared concurrency cap across all companion feature tasks, matching `BoundedTaskQueue`.
-    private static let maxConcurrentRequests = 4
 
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let notifier: Notifying
+    @ObservationIgnored private let environment: any CompanionEnvironment
     var enabled: Set<Feature>
     var alerts: Set<Feature>
     var minimumCPR: Int { didSet { defaults.set(minimumCPR, forKey: "companion.minimumCPR") } }
@@ -132,35 +131,16 @@ final class CompanionStore {
     var shops: [ShopItem] = [] {
         didSet {
             var unique = Set<String>()
-            var prices: [Int: Int] = [:]
-            var types: [Int: String] = [:]
-            prices.reserveCapacity(shops.count)
-            types.reserveCapacity(shops.count)
             for item in shops {
                 for shop in item.value.shops {
                     unique.insert(shop.country)
                 }
-                if item.value.marketPrice > 0 {
-                    prices[item.id] = item.value.marketPrice
-                }
-                if let type = item.type, !type.isEmpty {
-                    types[item.id] = type
-                }
             }
             shopCountries = unique.sorted()
-            let updatedLookups = ItemCatalogLookups(prices: prices, types: types)
-            if updatedLookups != shopLookups {
-                shopLookups = updatedLookups
-                shopLookupsVersion &+= 1
-            }
         }
     }
     /// Sorted unique countries present in `shops`, cached to avoid scanning all items per keystroke.
     private(set) var shopCountries: [String] = []
-    /// Cached market prices and item types extracted from `shops`, rebuilt only when `shops` changes.
-    private(set) var shopLookups: ItemCatalogLookups = .empty
-    /// Monotonic version bumped whenever `shopLookups` changes.
-    private(set) var shopLookupsVersion: UInt = 0
     var tradeDetails: [Int: [TradeDetailItem]] = [:]
     var warfare: [WarfareCategory: [WarfareEntry]] = [:]
     var nextWarPage: [WarfareCategory: Int] = [:]
@@ -170,24 +150,22 @@ final class CompanionStore {
     var isRefreshing: Bool { !featureTasks.isEmpty }
     @ObservationIgnored private var featureGenerations: [Feature: UInt] = [:]
     @ObservationIgnored private var resetGeneration: UInt = 0
-    @ObservationIgnored private let concurrencyGate = CompanionConcurrencyGate(limit: maxConcurrentRequests)
+    @ObservationIgnored private let concurrencyGate = ConcurrencyLimiter(limit: ConcurrencyLimiter.defaultLimit)
     @ObservationIgnored private var shopsLoadedAt: Date?
-    @ObservationIgnored private var fingerprints: [Feature: Set<String>] = [:]
-    @ObservationIgnored private var previousTrades: [Int: String]?
 
-    init(defaults: UserDefaults, notifier: Notifying) {
+    init(defaults: UserDefaults, environment: any CompanionEnvironment) {
         self.defaults = defaults
-        self.notifier = notifier
+        self.environment = environment
         enabled = Set((defaults.stringArray(forKey: "companion.enabled") ?? []).compactMap(Feature.init))
         alerts = Set((defaults.stringArray(forKey: "companion.alerts") ?? []).compactMap(Feature.init))
         minimumCPR = min(100, max(0, defaults.integer(forKey: "companion.minimumCPR")))
     }
 
-    func setEnabled(_ feature: Feature, _ value: Bool, app: AppState) {
+    func setEnabled(_ feature: Feature, _ value: Bool) {
         if value { enabled.insert(feature) } else { enabled.remove(feature) }
         defaults.set(enabled.map(\.rawValue), forKey: "companion.enabled")
         // An in-flight response from before this preference change must not publish.
-        invalidate(feature, app: app)
+        invalidate(feature)
         forgetAlertBaseline(feature)
     }
 
@@ -198,8 +176,8 @@ final class CompanionStore {
     }
 
     private func forgetAlertBaseline(_ feature: Feature) {
-        fingerprints[feature] = nil
-        if feature == .trades { previousTrades = nil }
+        guard let key = feature.alertKey else { return }
+        environment.alertDispatcher.forgetBaseline(forKey: key)
     }
 
     private func generation(for feature: Feature) -> UInt {
@@ -210,11 +188,15 @@ final class CompanionStore {
         featureGenerations[feature, default: 0] &+= 1
     }
 
-    private func invalidate(_ feature: Feature, app: AppState) {
+    private func invalidate(_ feature: Feature) {
         bumpGeneration(for: feature)
         featureTasks.removeValue(forKey: feature)?.cancel()
         if feature == .shops { shopsLoadedAt = nil }
-        app.requester.makeDue(feature.endpointIDs)
+        environment.requester.makeDue(feature.endpointIDs)
+    }
+
+    func resetForAccountChange() {
+        reset()
     }
 
     func reset() {
@@ -231,23 +213,23 @@ final class CompanionStore {
         recruiting = []; stocks = []; stockReferences = []; competition = nil
         calendarActivities = []; calendarStartTime = nil; notAvailable = [:]
         teams = []; trades = []; tradeDetails = [:]; shops = []; warfare = [:]; nextWarPage = [:]
-        errors = [:]; fetchedAt = [:]; fingerprints = [:]; previousTrades = nil
+        errors = [:]; fetchedAt = [:]
     }
 
-    func start(app: AppState) {
-        guard !enabled.isEmpty, app.canTalkToTorn else { return }
+    func start() {
+        guard !enabled.isEmpty, environment.canTalkToTorn else { return }
         for feature in Feature.allCases where enabled.contains(feature) {
-            start(feature, app: app)
+            start(feature)
         }
     }
 
-    private func start(_ feature: Feature, app: AppState) {
-        guard featureTasks[feature] == nil, enabled.contains(feature), app.canTalkToTorn else { return }
+    private func start(_ feature: Feature) {
+        guard featureTasks[feature] == nil, enabled.contains(feature), environment.canTalkToTorn else { return }
         let token = generation(for: feature)
         let resetToken = resetGeneration
-        featureTasks[feature] = Task { [weak self, weak app] in
-            guard let self, let app else { return }
-            await self.refresh(feature, app: app, token: token, resetToken: resetToken)
+        featureTasks[feature] = Task { [weak self] in
+            guard let self else { return }
+            await self.refresh(feature, token: token, resetToken: resetToken)
             if self.resetGeneration == resetToken && self.generation(for: feature) == token {
                 self.featureTasks[feature] = nil
             }
@@ -255,10 +237,10 @@ final class CompanionStore {
     }
 
     /// Seeds without alerting; only edges since a successful prior read are announced.
+    /// Persisted via `AlertDispatching` (`NotificationCoordinator`) so restarts do not re-alert.
     func newlyAvailable(_ values: Set<String>, feature: Feature) -> Set<String> {
-        let old = fingerprints.updateValue(values, forKey: feature)
-        guard let old else { return [] }
-        return values.subtracting(old)
+        guard let key = feature.alertKey else { return [] }
+        return environment.alertDispatcher.newlyAvailable(values, forKey: key)
     }
 
     var eligibleSlots: [(crime: RecruitingCrime, slot: RecruitingCrime.Slot)] {
@@ -271,91 +253,99 @@ final class CompanionStore {
         featureTasks[feature] != nil
     }
 
-    func isLoading(_ feature: Feature, app: AppState) -> Bool {
-        feature.endpointIDs.contains(where: app.requester.isInFlight)
+    func isLoading(_ feature: Feature) -> Bool {
+        feature.endpointIDs.contains(where: environment.requester.isInFlight)
     }
 
-    func retry(_ feature: Feature, app: AppState) {
+    func retry(_ feature: Feature) {
         guard featureTasks[feature] == nil else { return }
         // A refresh within thirty seconds of the last read just waits for that read.
-        app.requester.makeDue(feature.endpointIDs.filter { app.requester.isDue($0, every: 30) })
+        environment.requester.makeDue(feature.endpointIDs.filter { environment.requester.isDue($0, every: 30) })
         if feature == .shops { shopsLoadedAt = nil }
-        start(feature, app: app)
+        start(feature)
     }
 
     private func isFeatureActive(_ feature: Feature, token: UInt, resetToken: UInt) -> Bool {
         resetGeneration == resetToken && generation(for: feature) == token && !Task.isCancelled && enabled.contains(feature)
     }
 
-    private func refresh(_ feature: Feature, app: AppState, token: UInt, resetToken: UInt) async {
+    private func refresh(_ feature: Feature, token: UInt, resetToken: UInt) async {
         switch feature {
         case .recruiting:
-            await refreshRecruiting(app: app, token: token, resetToken: resetToken)
+            await refreshRecruiting(token: token, resetToken: resetToken)
         case .stocks:
-            await refreshStocks(app: app, token: token, resetToken: resetToken)
+            await refreshStocks(token: token, resetToken: resetToken)
         case .competition:
-            await refreshCompetition(app: app, token: token, resetToken: resetToken)
+            await refreshCompetition(token: token, resetToken: resetToken)
         case .trades:
-            await refreshTrades(app: app, token: token, resetToken: resetToken)
+            await refreshTrades(token: token, resetToken: resetToken)
         case .shops:
-            await refreshShopsFeature(app: app, token: token, resetToken: resetToken)
+            await refreshShopsFeature(token: token, resetToken: resetToken)
         }
     }
 
-    private func refreshRecruiting(app: AppState, token: UInt, resetToken: UInt) async {
+    private func refreshRecruiting(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.recruiting, token: token, resetToken: resetToken),
-              app.player.organizedCrime == nil,
-              app.requester.isDue("user.recruiting"),
-              let value: RecruitingResponse = await request("user.recruiting", app: app, feature: .recruiting),
+              !environment.hasActiveOrganizedCrime,
+              environment.requester.isDue("user.recruiting"),
+              let value: RecruitingResponse = await request("user.recruiting", feature: .recruiting),
               isFeatureActive(.recruiting, token: token, resetToken: resetToken) else { return }
         recruiting = value.organizedcrimes
         let fresh = newlyAvailable(Set(eligibleSlots.map { "\($0.crime.id):\($0.slot.positionInfo.id)" }), feature: .recruiting)
         if alerts.contains(.recruiting), !fresh.isEmpty {
-            app.sendAlert(title: "Open OC slots", body: "\(fresh.count) new slots meet your CPR filter.", type: .ocOpportunity)
+            environment.alertDispatcher.sendAlert(
+                title: "Open OC slots",
+                body: "\(fresh.count) new slots meet your CPR filter.",
+                type: .ocOpportunity
+            )
         }
     }
 
-    private func refreshStocks(app: AppState, token: UInt, resetToken: UInt) async {
+    private func refreshStocks(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.stocks, token: token, resetToken: resetToken) else { return }
-        async let referencesTask: Void = refreshStockReferences(app: app, token: token, resetToken: resetToken)
-        async let holdingsTask: Void = refreshUserStocks(app: app, token: token, resetToken: resetToken)
+        async let referencesTask: Void = refreshStockReferences(token: token, resetToken: resetToken)
+        async let holdingsTask: Void = refreshUserStocks(token: token, resetToken: resetToken)
         _ = await (referencesTask, holdingsTask)
     }
 
-    private func refreshStockReferences(app: AppState, token: UInt, resetToken: UInt) async {
+    private func refreshStockReferences(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.stocks, token: token, resetToken: resetToken),
-              app.requester.isDue("torn.stocksv2"),
-              let value: StockReferencesResponse = await request("torn.stocksv2", app: app, feature: .stocks),
+              environment.requester.isDue("torn.stocksv2"),
+              let value: StockReferencesResponse = await request("torn.stocksv2", feature: .stocks),
               isFeatureActive(.stocks, token: token, resetToken: resetToken) else { return }
         stockReferences = value.stocks
     }
 
-    private func refreshUserStocks(app: AppState, token: UInt, resetToken: UInt) async {
+    private func refreshUserStocks(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.stocks, token: token, resetToken: resetToken),
-              app.requester.isDue("user.stocksv2"),
-              let value: StocksV2Response = await request("user.stocksv2", app: app, feature: .stocks),
+              environment.requester.isDue("user.stocksv2"),
+              let value: StocksV2Response = await request("user.stocksv2", feature: .stocks),
               isFeatureActive(.stocks, token: token, resetToken: resetToken) else { return }
         stocks = value.stocks
         let fresh = newlyAvailable(Set(stocks.filter { $0.bonus.available }.map { String($0.id) }), feature: .stocks)
         if alerts.contains(.stocks), !fresh.isEmpty {
-            app.sendAlert(title: "Stock bonus ready", body: "\(fresh.count) stock bonuses can be collected in Torn.", type: .stockBonus)
+            environment.alertDispatcher.sendAlert(
+                title: "Stock bonus ready",
+                body: "\(fresh.count) stock bonuses can be collected in Torn.",
+                type: .stockBonus
+            )
         }
     }
 
-    private func refreshCompetition(app: AppState, token: UInt, resetToken: UInt) async {
+    private func refreshCompetition(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
-        async let statusAndElimination: Void = refreshCompetitionStatusAndElimination(app: app, token: token, resetToken: resetToken)
-        async let tornCalendar: Void = refreshTornCalendar(app: app, token: token, resetToken: resetToken)
-        async let userCalendar: Void = refreshUserCalendar(app: app, token: token, resetToken: resetToken)
+        async let statusAndElimination: Void = refreshCompetitionStatusAndElimination(token: token, resetToken: resetToken)
+        async let tornCalendar: Void = refreshTornCalendar(token: token, resetToken: resetToken)
+        async let userCalendar: Void = refreshUserCalendar(token: token, resetToken: resetToken)
         _ = await (statusAndElimination, tornCalendar, userCalendar)
     }
 
-    private func refreshCompetitionStatusAndElimination(app: AppState, token: UInt, resetToken: UInt) async {
+    private func refreshCompetitionStatusAndElimination(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
         // Elimination changes by the minute; other competitions slowly; none rarely.
         let cadence: TimeInterval = competition.map { $0.isElimination ? 60 : 300 } ?? 3600
-        if app.requester.isDue("user.competition", every: cadence) {
-            if let value: CompetitionResponse = await request("user.competition", app: app, feature: .competition) {
+        if environment.requester.isDue("user.competition", every: cadence) {
+            if let value: CompetitionResponse = await request("user.competition", feature: .competition) {
                 guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
                 competition = value.competition
                 if competition?.isElimination != true { teams = [] }
@@ -366,8 +356,8 @@ final class CompanionStore {
         }
         if isFeatureActive(.competition, token: token, resetToken: resetToken),
            competition?.isElimination == true,
-           app.requester.isDue("torn.elimination") {
-            if let value: EliminationResponse = await request("torn.elimination", app: app, feature: .competition) {
+           environment.requester.isDue("torn.elimination") {
+            if let value: EliminationResponse = await request("torn.elimination", feature: .competition) {
                 guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
                 teams = value.elimination.sorted { $0.position < $1.position }
             } else if isFeatureActive(.competition, token: token, resetToken: resetToken),
@@ -377,57 +367,74 @@ final class CompanionStore {
         }
     }
 
-    private func refreshTornCalendar(app: AppState, token: UInt, resetToken: UInt) async {
+    private func refreshTornCalendar(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.competition, token: token, resetToken: resetToken),
-              app.requester.isDue("torn.calendar"),
-              let value: TornCalendarResponse = await request("torn.calendar", app: app, feature: .competition),
+              environment.requester.isDue("torn.calendar"),
+              let value: TornCalendarResponse = await request("torn.calendar", feature: .competition),
               isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
         calendarActivities = value.calendar.competitions.map { ($0, true) } + value.calendar.events.map { ($0, false) }
     }
 
-    private func refreshUserCalendar(app: AppState, token: UInt, resetToken: UInt) async {
+    private func refreshUserCalendar(token: UInt, resetToken: UInt) async {
         // Optional: without it non-fixed events just keep the 00:00 TCT start.
         guard isFeatureActive(.competition, token: token, resetToken: resetToken),
-              app.requester.isDue("user.calendar"),
-              let value: UserCalendarResponse = await request("user.calendar", app: app, feature: .competition),
+              environment.requester.isDue("user.calendar"),
+              let value: UserCalendarResponse = await request("user.calendar", feature: .competition),
               isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
         calendarStartTime = value.calendar.startTime
     }
 
-    private func refreshTrades(app: AppState, token: UInt, resetToken: UInt) async {
+    private func refreshTrades(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.trades, token: token, resetToken: resetToken),
-              app.requester.isDue("user.trades"),
-              let value: TradesResponse = await request("user.trades", app: app, feature: .trades),
+              environment.requester.isDue("user.trades"),
+              let value: TradesResponse = await request("user.trades", feature: .trades),
               isFeatureActive(.trades, token: token, resetToken: resetToken) else { return }
-        let current = Dictionary(value.trades.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, new in new })
-        if let previousTrades, alerts.contains(.trades), previousTrades != current {
-            app.sendAlert(title: "Trades changed", body: "Your active trades have changed. Open Torn to review them.", type: .tradeChanged)
+        let snapshot = Self.tradesSnapshot(for: value.trades)
+        let changed = environment.alertDispatcher.hasSnapshotChanged(snapshot, forKey: AlertKey.companionTrades)
+        if alerts.contains(.trades), changed {
+            environment.alertDispatcher.sendAlert(
+                title: "Trades changed",
+                body: "Your active trades have changed. Open Torn to review them.",
+                type: .tradeChanged
+            )
         }
-        previousTrades = current
         trades = value.trades
         tradeDetails = [:] // Details are point-in-time; refetch after trade changes.
     }
 
-    private func refreshShopsFeature(app: AppState, token: UInt, resetToken: UInt) async {
+    private static func tradesSnapshot(for trades: [TradeV2]) -> String {
+        let byID = Dictionary(trades.map { ($0.id, $0.signature) }, uniquingKeysWith: { _, new in new })
+        return byID
+            .sorted { $0.key < $1.key }
+            .map { id, signature in
+                let safe = signature
+                    .replacingOccurrences(of: "\u{1E}", with: " ")
+                    .replacingOccurrences(of: "\u{1F}", with: " ")
+                return "\(id)=\(safe)"
+            }
+            .joined(separator: "\u{1E}")
+    }
+
+    private func refreshShopsFeature(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.shops, token: token, resetToken: resetToken),
-              shopsLoadedAt.map({ app.time.now.timeIntervalSince($0) >= AppState.itemCatalogMaxAge }) ?? true else { return }
-        await refreshShops(app: app, isActive: { self.isFeatureActive(.shops, token: token, resetToken: resetToken) })
+              shopsLoadedAt.map({ environment.time.now.timeIntervalSince($0) >= ReferenceCatalogStore.itemCatalogMaxAge }) ?? true else { return }
+        await refreshShops(isActive: { self.isFeatureActive(.shops, token: token, resetToken: resetToken) })
     }
 
     /// The shop module reads the same public catalogue (and cache) as item-name search,
     /// so a fresh catalogue never costs a second full download.
-    private func refreshShops(app: AppState, isActive: () -> Bool) async {
-        let identity = app.accountSession.identity
-        shopsLoadedAt = app.time.now
+    private func refreshShops(isActive: () -> Bool) async {
+        let identity = environment.accountSession.identity
+        shopsLoadedAt = environment.time.now
         guard let wrappedResult = await concurrencyGate.withPermit({
-            guard isActive(), app.accountSession.isCurrent(identity) else { return nil as ShopCatalogRefreshResult? }
-            return await app.shopCatalogRefreshingIfNeeded()
+            guard isActive(), self.environment.accountSession.isCurrent(identity) else { return nil as ShopCatalogRefreshResult? }
+            return await self.environment.catalogStore.shopCatalogRefreshingIfNeeded()
         }), let result = wrappedResult else { return }
-        guard isActive(), app.accountSession.isCurrent(identity) else { return }
+        guard isActive(), environment.accountSession.isCurrent(identity) else { return }
         switch result {
         case .success(let value):
             shops = value
-            fetchedAt["torn.items"] = app.time.now
+            fetchedAt["torn.items"] = environment.time.now
             errors["torn.items"] = nil
         case .pending(let value):
             shops = value
@@ -455,35 +462,35 @@ final class CompanionStore {
         }
     }
 
-    func request<Value: Decodable>(_ id: String, app: AppState, feature: Feature? = nil) async -> Value? {
-        await loadDecodable(id, app: app, feature: feature)
+    func request<Value: Decodable>(_ id: String, feature: Feature? = nil) async -> Value? {
+        await loadDecodable(id, feature: feature)
     }
 
-    private func loadDecodable<Value: Decodable>(_ id: String, app: AppState, to: Int? = nil, parameter: Int? = nil,
+    private func loadDecodable<Value: Decodable>(_ id: String, to: Int? = nil, parameter: Int? = nil,
                                                  feature: Feature? = nil) async -> Value? {
-        await performLoad(id, app: app, to: to, parameter: parameter, feature: feature) { requester, query in
+        await performLoad(id, to: to, parameter: parameter, feature: feature) { requester, query in
             await requester.fetchDecodable(id, as: Value.self, parameter: parameter, query: query)
         }
     }
 
-    private func load<Value>(_ id: String, app: AppState, to: Int? = nil, parameter: Int? = nil,
+    private func load<Value>(_ id: String, to: Int? = nil, parameter: Int? = nil,
                              feature: Feature? = nil,
                              parse: @escaping @Sendable (Data, [String: Any]) -> Value?) async -> Value? {
-        await performLoad(id, app: app, to: to, parameter: parameter, feature: feature) { requester, query in
+        await performLoad(id, to: to, parameter: parameter, feature: feature) { requester, query in
             await requester.fetch(id, parameter: parameter, query: query, decode: parse)
         }
     }
 
-    private func performLoad<Value>(_ id: String, app: AppState, to: Int? = nil, parameter: Int? = nil,
+    private func performLoad<Value>(_ id: String, to: Int? = nil, parameter: Int? = nil,
                                     feature: Feature? = nil,
                                     execute: @MainActor (TornRequester, [URLQueryItem]) async -> TornFetch<Value>) async -> Value? {
-        let requester = app.requester
+        let requester = environment.requester
         guard !Task.isCancelled, !requester.isInFlight(id) else { return nil }
-        guard !app.apiKey.isEmpty, !app.keyHalted else {
+        guard !environment.accountSession.apiKey.isEmpty, !environment.accountSession.isHalted else {
             errors[id] = "Connect a valid API key in Settings to load this data."
             return nil
         }
-        guard app.connectivity.isConnected else {
+        guard environment.connectivity.isConnected else {
             errors[id] = "No internet connection. Reconnect and try again."
             return nil
         }
@@ -509,14 +516,14 @@ final class CompanionStore {
         if let resolvedFeature, generation(for: resolvedFeature) != featureToken { return nil }
         switch result {
         case .loaded(let value):
-            fetchedAt[id] = app.time.now
+            fetchedAt[id] = environment.time.now
             errors[id] = nil
             notAvailable[id] = nil
             return value
         case .nothingToServe(let code):
             errors[id] = nil
             notAvailable[id] = code
-            fetchedAt[id] = app.time.now
+            fetchedAt[id] = environment.time.now
             return nil
         case .failed(let failure):
             errors[id] = failure.userMessage
@@ -526,18 +533,18 @@ final class CompanionStore {
         }
     }
 
-    func loadTrade(_ tradeID: Int, app: AppState) async {
+    func loadTrade(_ tradeID: Int) async {
         guard enabled.contains(.trades) else { return }
-        guard let detail: TradeDetailResponse = await loadDecodable("user.trade", app: app, parameter: tradeID, feature: .trades) else { return }
+        guard let detail: TradeDetailResponse = await loadDecodable("user.trade", parameter: tradeID, feature: .trades) else { return }
         guard detail.trade.id == tradeID else { errors["user.trade"] = "Unexpected trade returned by Torn."; return }
         tradeDetails[tradeID] = detail.trade.items
     }
 
-    func loadWarfare(_ category: WarfareCategory, app: AppState, more: Bool = false) async {
+    func loadWarfare(_ category: WarfareCategory, more: Bool = false) async {
         let id = category.endpointID
         let cursor = more ? nextWarPage[category] : nil
         if more && cursor == nil { return }
-        guard let page: WarfarePage = await load(id, app: app, to: cursor, parse: { _, json in
+        guard let page: WarfarePage = await load(id, to: cursor, parse: { _, json in
             WarfarePage.parse(json, category: category)
         }) else { return }
         var seen = Set<Int>()

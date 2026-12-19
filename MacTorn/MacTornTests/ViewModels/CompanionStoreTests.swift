@@ -8,7 +8,7 @@ final class CompanionStoreTests: XCTestCase {
         let session = MockNetworkSession()
         let app = makeApp(session)
         (app.connectivity as? ControllableConnectivity)?.goOffline()
-        await app.companion.loadWarfare(.ranked, app: app)
+        await app.companion.loadWarfare(.ranked)
         XCTAssertTrue(app.companion.errors["faction.warfareranked"]?.contains("No internet connection") == true)
         XCTAssertTrue(session.requestedURLs.isEmpty)
         XCTAssertTrue(app.requester.inFlight.isEmpty)
@@ -23,7 +23,7 @@ final class CompanionStoreTests: XCTestCase {
             selections: .init(user: ["bars"], faction: [], market: [], property: [], torn: [],
                               racing: [], forum: [], key: ["info"], company: [])
         )
-        let value: CompetitionResponse? = await app.companion.request("user.competition", app: app)
+        let value: CompetitionResponse? = await app.companion.request("user.competition")
         XCTAssertNil(value)
         XCTAssertNotNil(app.companion.errors["user.competition"])
         XCTAssertTrue(session.requestedURLs.isEmpty)
@@ -49,7 +49,7 @@ final class CompanionStoreTests: XCTestCase {
     }
     func testRecruitingFiltersOccupiedSlotsAndCPRWithoutDeprecatedNumber() throws {
         let response = try JSONDecoder().decode(RecruitingResponse.self, from: Data(#"{"organizedcrimes":[{"id":1,"name":"Test crime","status":"Recruiting","slots":[{"position":"Muscle","position_info":{"id":"P1","label":"Muscle #1"},"checkpoint_pass_rate":90,"user":null},{"position":"Driver","position_info":{"id":"P2","label":"Driver"},"checkpoint_pass_rate":40,"user":null},{"position":"Thief","position_info":{"id":"P3","label":"Thief"},"checkpoint_pass_rate":99,"user":{"id":2}}]}]}"#.utf8))
-        let store = CompanionStore(defaults: .createMockDefaults(), notifier: SilentNotifier())
+        let (store, _) = makeIsolatedStore()
         store.minimumCPR = 70
         store.recruiting = response.organizedcrimes
         XCTAssertEqual(store.eligibleSlots.count, 1)
@@ -81,16 +81,16 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(app.itemCatalog[3], "Name only",
                        "an item without optional shop details must remain usable for names")
 
-        app.companion.setEnabled(.shops, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.shops, true)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertEqual(session.requestedURLs.count, 1,
                        "enabling shops must reuse the fresh full-catalog response")
         XCTAssertEqual(app.companion.shops.first?.value.shops.first?.buyPrice, 50)
 
         app.companion.reset()
-        app.companion.setEnabled(.shops, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.shops, true)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertEqual(session.requestedURLs.count, 1,
                        "account-scoped reset must reload the public cache without downloading it")
@@ -116,15 +116,15 @@ final class CompanionStoreTests: XCTestCase {
         let catalog = Task { await app.fetchItemCatalog() }
         await session.waitForRequest()
 
-        app.companion.setEnabled(.shops, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.shops, true)
+        app.companion.start()
         await waitForCompanion(app)
         let countWhilePending = await session.requestCount
         XCTAssertEqual(countWhilePending, 1)
 
         await session.finish()
         await catalog.value
-        app.companion.start(app: app)
+        app.companion.start()
         await waitForCompanion(app)
         let finalCount = await session.requestCount
         XCTAssertEqual(finalCount, 1)
@@ -145,8 +145,8 @@ final class CompanionStoreTests: XCTestCase {
             ]
         ])
         app.requester.testKeyInfo = try JSONDecoder().decode(TornKeyInfo.Response.self, from: infoData).info
-        app.companion.setEnabled(.shops, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.shops, true)
+        app.companion.start()
         await waitForCompanion(app)
 
         XCTAssertTrue(session.requestedURLs.isEmpty)
@@ -156,7 +156,7 @@ final class CompanionStoreTests: XCTestCase {
 
         // A subsequent tick evaluates the gate again; denial never becomes the normal
         // one-week successful cadence.
-        app.companion.start(app: app)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertNotNil(app.companion.errors["torn.items"])
         XCTAssertNil(app.companion.fetchedAt["torn.items"])
@@ -174,9 +174,9 @@ final class CompanionStoreTests: XCTestCase {
         app.alertPreferences.masterEnabled = master
         app.companion.minimumCPR = 70
         app.companion.setAlerts(.recruiting, true)
-        app.companion.setEnabled(.recruiting, true, app: app)
+        app.companion.setEnabled(.recruiting, true)
         _ = app.companion.newlyAvailable([], feature: .recruiting)
-        app.companion.start(app: app)
+        app.companion.start()
         await waitForCompanion(app)
         app.companion.reset()
         return notifier.sent
@@ -190,16 +190,22 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(sent.isEmpty, "Enable alerts off must cover module alerts too")
     }
     func testAlertBaselinesAndResetAreAccountScoped() {
-        let store = CompanionStore(defaults: .createMockDefaults(), notifier: SilentNotifier())
+        let defaults = UserDefaults.createMockDefaults()
+        let (store, env) = makeIsolatedStore(defaults: defaults)
         XCTAssertTrue(store.newlyAvailable(["1"], feature: .stocks).isEmpty)
         XCTAssertTrue(store.newlyAvailable(["1"], feature: .stocks).isEmpty)
         XCTAssertEqual(store.newlyAvailable(["1", "2"], feature: .stocks), ["2"])
+        // Session reset (e.g. transient permanent-key error) preserves persisted dedup baselines.
         store.reset()
         XCTAssertTrue(store.newlyAvailable(["1", "2"], feature: .stocks).isEmpty)
+        // Genuine API key change resets NotificationCoordinator so the next poll seeds silently.
+        env.notificationSettings.resetDeduplicationForAPIKeyChange()
+        XCTAssertTrue(store.newlyAvailable(["1", "2"], feature: .stocks).isEmpty)
+        XCTAssertEqual(store.newlyAvailable(["1", "2", "3"], feature: .stocks), ["3"])
     }
 
     func testDerivedCachesUpdateAndClearOnReset() {
-        let store = CompanionStore(defaults: .createMockDefaults(), notifier: SilentNotifier())
+        let (store, _) = makeIsolatedStore()
         store.shops = [
             ShopItem(id: 1, name: "A", value: .init(marketPrice: 100, shops: [
                 .init(country: "Japan", shop: "S1", buyPrice: 50, sellPrice: nil),
@@ -232,14 +238,14 @@ final class CompanionStoreTests: XCTestCase {
     func testNoRequestsUntilOptedInAndNoDuplicatePollWithinCadence() async throws {
         let session = MockNetworkSession(mockData: Data(#"{"trades":[]}"#.utf8))
         let app = makeApp(session)
-        app.companion.start(app: app)
+        app.companion.start()
         XCTAssertTrue(app.companion.featureTasks.isEmpty)
         XCTAssertFalse(app.companion.isRefreshing)
-        app.companion.setEnabled(.trades, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.trades, true)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertEqual(session.requestedURLs.count, 1)
-        app.companion.start(app: app)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertEqual(session.requestedURLs.count, 1)
         app.companion.reset()
@@ -247,8 +253,8 @@ final class CompanionStoreTests: XCTestCase {
     func testCompetitionOutsideEliminationDoesNotFetchTeams() async {
         let session = MockNetworkSession(mockData: Data(#"{"competition":{"name":"Halloween"}}"#.utf8))
         let app = makeApp(session)
-        app.companion.setEnabled(.competition, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.competition, true)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertEqual(Set(session.requestedURLs.map(\.path)), ["/v2/user/competition", "/v2/torn/calendar", "/v2/user/calendar"])
         XCTAssertEqual(session.requestedURLs.count, 3)
@@ -285,8 +291,8 @@ final class CompanionStoreTests: XCTestCase {
         let session = MockNetworkSession(mockData: Data(#"{"error":{"code":33,"error":"No competition available"}}"#.utf8))
         let app = makeApp(session)
         try seedElimination(app)
-        app.companion.setEnabled(.competition, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.competition, true)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertNil(app.companion.competition)
         XCTAssertTrue(app.companion.teams.isEmpty)
@@ -301,8 +307,8 @@ final class CompanionStoreTests: XCTestCase {
         let session = MockNetworkSession(mockData: Data(#"{"error":{"code":32,"error":"Closed"}}"#.utf8))
         let app = makeApp(session)
         try seedElimination(app)
-        app.companion.setEnabled(.competition, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.competition, true)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertNotNil(app.companion.competition)
         XCTAssertEqual(app.companion.teams.count, 1)
@@ -315,8 +321,8 @@ final class CompanionStoreTests: XCTestCase {
         let session = MockNetworkSession(mockData: Data(#"{"competition":null}"#.utf8))
         let app = makeApp(session)
         try seedElimination(app)
-        app.companion.setEnabled(.competition, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.competition, true)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertNil(app.companion.competition)
         XCTAssertTrue(app.companion.teams.isEmpty)
@@ -384,8 +390,8 @@ final class CompanionStoreTests: XCTestCase {
         let session = MockNetworkSession(mockData: try JSONEncoder().encode(
             ["calendar": ["competitions": [String](), "events": [String]()]]))
         let app = makeApp(session)
-        app.companion.setEnabled(.competition, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.competition, true)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertNotNil(app.companion.fetchedAt["torn.calendar"])
         XCTAssertNil(app.companion.calendarStartTime)
@@ -395,12 +401,12 @@ final class CompanionStoreTests: XCTestCase {
     func testMalformedResponsePreservesLastGoodDataAndShowsError() async throws {
         let session = MockNetworkSession(mockData: Data(#"{"trades":[{"id":1,"user":{"id":1},"trader":{"id":2},"description":"Exchange","completed_at":null,"expires_at":500,"modified_at":100}]}"#.utf8))
         let app = makeApp(session)
-        app.companion.setEnabled(.trades, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.trades, true)
+        app.companion.start()
         await waitForCompanion(app)
         XCTAssertEqual(app.companion.trades.count, 1)
         session.mockData = Data(#"{"trades":"broken"}"#.utf8)
-        let result: TradesResponse? = await app.companion.request("user.trades", app: app)
+        let result: TradesResponse? = await app.companion.request("user.trades")
         XCTAssertNil(result)
         XCTAssertEqual(app.companion.trades.count, 1)
         XCTAssertNotNil(app.companion.errors["user.trades"])
@@ -410,7 +416,7 @@ final class CompanionStoreTests: XCTestCase {
         let session = MockNetworkSession()
         let app = makeApp(session)
         app.apiKey = "valid_key"
-        app.companion.setEnabled(.stocks, true, app: app)
+        app.companion.setEnabled(.stocks, true)
         var json = TornAPIFixtures.validFullResponse()
         json["stocks"] = TornAPIFixtures.stocksData["stocks"]
         try session.setSuccessResponse(json: json)
@@ -449,11 +455,11 @@ final class CompanionStoreTests: XCTestCase {
     func testShopDisableDuringFetchCannotRepublishSuccess() async {
         let session = CompanionSuspendedSession(responseData: Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":100,"shops":[{"country":"Mexico","shop":"Shop","buy_price":50,"sell_price":null}]}}]}"#.utf8))
         let app = makeApp(session)
-        app.companion.setEnabled(.shops, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.shops, true)
+        app.companion.start()
         let pending = app.companion.featureTasks[.shops]
         await session.waitForRequest()
-        app.companion.setEnabled(.shops, false, app: app)
+        app.companion.setEnabled(.shops, false)
         await session.finish()
         await pending?.value
         XCTAssertTrue(app.companion.shops.isEmpty)
@@ -465,8 +471,8 @@ final class CompanionStoreTests: XCTestCase {
     func testShopAccountChangeDuringFetchCannotRepublishSuccess() async {
         let session = CompanionSuspendedSession(responseData: Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":100,"shops":[]}}]}"#.utf8))
         let app = makeApp(session)
-        app.companion.setEnabled(.shops, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.shops, true)
+        app.companion.start()
         let pending = app.companion.featureTasks[.shops]
         await session.waitForRequest()
         app.apiKey = "other-account"
@@ -480,7 +486,7 @@ final class CompanionStoreTests: XCTestCase {
     func testAccountSwitchDiscardsInFlightResponse() async {
         let session = CompanionSuspendedSession()
         let app = makeApp(session)
-        let pending = Task { () -> TradesResponse? in await app.companion.request("user.trades", app: app) }
+        let pending = Task { () -> TradesResponse? in await app.companion.request("user.trades") }
         await session.waitForRequest()
         app.apiKey = "other-test-key"
         await session.finish()
@@ -492,10 +498,10 @@ final class CompanionStoreTests: XCTestCase {
     func testDisableFeatureDiscardsInFlightResponse() async {
         let session = CompanionSuspendedSession()
         let app = makeApp(session)
-        app.companion.setEnabled(.trades, true, app: app)
-        let pending = Task { () -> TradesResponse? in await app.companion.request("user.trades", app: app) }
+        app.companion.setEnabled(.trades, true)
+        let pending = Task { () -> TradesResponse? in await app.companion.request("user.trades") }
         await session.waitForRequest()
-        app.companion.setEnabled(.trades, false, app: app)
+        app.companion.setEnabled(.trades, false)
         await session.finish()
         let result = await pending.value
         XCTAssertNil(result)
@@ -511,9 +517,9 @@ final class CompanionStoreTests: XCTestCase {
         )
         let app = makeApp(session)
         for feature in CompanionStore.Feature.allCases {
-            app.companion.setEnabled(feature, true, app: app)
+            app.companion.setEnabled(feature, true)
         }
-        app.companion.start(app: app)
+        app.companion.start()
         XCTAssertTrue(app.companion.isRefreshing)
         XCTAssertEqual(app.companion.featureTasks.count, CompanionStore.Feature.allCases.count)
         await waitForCompanion(app)
@@ -545,8 +551,8 @@ final class CompanionStoreTests: XCTestCase {
             payloads: ["/v2/user/competition": Data(eliminationJSON.utf8)]
         )
         let app = makeApp(session)
-        app.companion.setEnabled(.competition, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.competition, true)
+        app.companion.start()
         await waitForCompanion(app)
 
         let events = await session.events
@@ -567,9 +573,9 @@ final class CompanionStoreTests: XCTestCase {
         let clock = MutableTimeSource()
         let session = CompanionConcurrencySession(suspendedPaths: ["/v2/user/competition"])
         let app = makeApp(session, time: clock)
-        app.companion.setEnabled(.competition, true, app: app)
-        app.companion.setEnabled(.trades, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.competition, true)
+        app.companion.setEnabled(.trades, true)
+        app.companion.start()
 
         await session.waitForSuspended("/v2/user/competition")
         await app.companion.featureTasks[.trades]?.value
@@ -581,7 +587,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(initialTradesCount, 1)
 
         clock.advance(31)
-        app.companion.retry(.trades, app: app)
+        app.companion.retry(.trades)
         XCTAssertTrue(app.companion.isRefreshing(.trades))
         await app.companion.featureTasks[.trades]?.value
 
@@ -599,16 +605,16 @@ final class CompanionStoreTests: XCTestCase {
             suspendedPaths: ["/v2/user/trades", "/v2/user/organizedcrimes"]
         )
         let app = makeApp(session)
-        app.companion.setEnabled(.trades, true, app: app)
-        app.companion.setEnabled(.recruiting, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.trades, true)
+        app.companion.setEnabled(.recruiting, true)
+        app.companion.start()
 
         let tradesTask = app.companion.featureTasks[.trades]
         let recruitingTask = app.companion.featureTasks[.recruiting]
         await session.waitForSuspended("/v2/user/trades")
         await session.waitForSuspended("/v2/user/organizedcrimes")
 
-        app.companion.setEnabled(.trades, false, app: app)
+        app.companion.setEnabled(.trades, false)
         XCTAssertNil(app.companion.featureTasks[.trades])
         XCTAssertNotNil(app.companion.featureTasks[.recruiting])
 
@@ -628,9 +634,9 @@ final class CompanionStoreTests: XCTestCase {
             suspendedPaths: ["/v2/user/trades", "/v2/user/organizedcrimes"]
         )
         let app = makeApp(session)
-        app.companion.setEnabled(.trades, true, app: app)
-        app.companion.setEnabled(.recruiting, true, app: app)
-        app.companion.start(app: app)
+        app.companion.setEnabled(.trades, true)
+        app.companion.setEnabled(.recruiting, true)
+        app.companion.start()
 
         let pendingTasks = Array(app.companion.featureTasks.values)
         await session.waitForSuspended("/v2/user/trades")
@@ -658,11 +664,11 @@ final class CompanionStoreTests: XCTestCase {
         )
         let app = makeApp(session)
         for feature in CompanionStore.Feature.allCases {
-            app.companion.setEnabled(feature, true, app: app)
+            app.companion.setEnabled(feature, true)
         }
 
         let start = Date()
-        app.companion.start(app: app)
+        app.companion.start()
         await waitForCompanion(app)
         let elapsed = Date().timeIntervalSince(start)
 
@@ -672,6 +678,222 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertLessThan(elapsed, sequentialBaseline * 0.5,
                           "concurrent refresh (\(elapsed)s) must be >50% faster than sequential baseline (\(sequentialBaseline)s)")
         app.companion.reset()
+    }
+
+    // MARK: - Isolated CompanionStore (MockCompanionEnvironment) & Restart-Safe Deduplication
+
+    private func makeIsolatedStore(
+        session: NetworkSession = MockNetworkSession(),
+        defaults: UserDefaults = .createMockDefaults(),
+        time: TimeSource = SystemTimeSource(),
+        notifier: Notifying = SilentNotifier(),
+        hasActiveOrganizedCrime: Bool = false
+    ) -> (CompanionStore, MockCompanionEnvironment) {
+        let env = MockCompanionEnvironment(
+            session: session,
+            defaults: defaults,
+            time: time,
+            notifier: notifier,
+            hasActiveOrganizedCrime: hasActiveOrganizedCrime
+        )
+        let store = CompanionStore(defaults: defaults, environment: env)
+        return (store, env)
+    }
+
+    private func waitForStore(_ store: CompanionStore) async {
+        for task in Array(store.featureTasks.values) {
+            await task.value
+        }
+    }
+
+    func testIsolatedCompanionStoreRecruitingAlertsDeduplicateAcrossRestartAndResetOnAPIKeyChange() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let firstNotifier = RecordingNotifier()
+        let firstPayload = Data(#"{"organizedcrimes":[{"id":1,"name":"First Crime","status":"Recruiting","slots":[{"position":"Muscle","position_info":{"id":"P1","label":"Muscle #1"},"checkpoint_pass_rate":90,"user":null}]}]}"#.utf8)
+        let (store1, env1) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: firstPayload),
+            defaults: defaults,
+            notifier: firstNotifier
+        )
+        store1.minimumCPR = 70
+        store1.setAlerts(.recruiting, true)
+        store1.setEnabled(.recruiting, true)
+        store1.start()
+        await waitForStore(store1)
+        XCTAssertTrue(firstNotifier.sent.isEmpty, "first observation seeds silently")
+
+        // Simulate app restart with the same UserDefaults and the same recruiting payload.
+        let secondNotifier = RecordingNotifier()
+        let (store2, _) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: firstPayload),
+            defaults: defaults,
+            notifier: secondNotifier
+        )
+        store2.start()
+        await waitForStore(store2)
+        XCTAssertTrue(secondNotifier.sent.isEmpty, "same recruiting slot must not re-alert after app restart")
+
+        // A genuinely new slot arrives after restart -> alerts once.
+        let secondPayload = Data(#"{"organizedcrimes":[{"id":1,"name":"First Crime","status":"Recruiting","slots":[{"position":"Muscle","position_info":{"id":"P1","label":"Muscle #1"},"checkpoint_pass_rate":90,"user":null},{"position":"Driver","position_info":{"id":"P2","label":"Driver #2"},"checkpoint_pass_rate":85,"user":null}]}]}"#.utf8)
+        let thirdNotifier = RecordingNotifier()
+        let (store3, env3) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: secondPayload),
+            defaults: defaults,
+            notifier: thirdNotifier
+        )
+        store3.start()
+        await waitForStore(store3)
+        XCTAssertEqual(thirdNotifier.sent.map(\.type), [.ocOpportunity])
+
+        // Genuine API key change resets persisted deduplication so the next launch seeds silently again.
+        env1.notificationSettings.resetDeduplicationForAPIKeyChange()
+        env3.notificationSettings.resetDeduplicationForAPIKeyChange()
+        let fourthNotifier = RecordingNotifier()
+        let (store4, _) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: secondPayload),
+            defaults: defaults,
+            notifier: fourthNotifier
+        )
+        store4.start()
+        await waitForStore(store4)
+        XCTAssertTrue(fourthNotifier.sent.isEmpty, "post-key-change poll seeds silently")
+    }
+
+    func testIsolatedCompanionStoreStockBonusAlertsDeduplicateAcrossRestart() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let stockOne = Data(#"{"stocks":[{"id":7,"shares":500000,"bonus":{"available":true,"increment":1,"progress":7,"frequency":7},"transactions":[]}]}"#.utf8)
+        let stockOneAndTwo = Data(#"{"stocks":[{"id":7,"shares":500000,"bonus":{"available":true,"increment":1,"progress":7,"frequency":7},"transactions":[]},{"id":9,"shares":100000,"bonus":{"available":true,"increment":1,"progress":7,"frequency":7},"transactions":[]}]}"#.utf8)
+
+        let notifier1 = RecordingNotifier()
+        let (store1, _) = makeIsolatedStore(
+            session: CompanionConcurrencySession(payloads: ["/v2/user/stocks": stockOne]),
+            defaults: defaults,
+            notifier: notifier1
+        )
+        store1.setAlerts(.stocks, true)
+        store1.setEnabled(.stocks, true)
+        store1.start()
+        await waitForStore(store1)
+        XCTAssertTrue(notifier1.sent.isEmpty, "first stock bonus poll seeds silently")
+
+        // Restart with the same bonus still available -> must not re-fire.
+        let notifier2 = RecordingNotifier()
+        let (store2, _) = makeIsolatedStore(
+            session: CompanionConcurrencySession(payloads: ["/v2/user/stocks": stockOne]),
+            defaults: defaults,
+            notifier: notifier2
+        )
+        store2.start()
+        await waitForStore(store2)
+        XCTAssertTrue(notifier2.sent.isEmpty, "already-seen stock bonus must not re-fire after restart")
+
+        // Restart when a second bonus becomes ready -> fires once.
+        let notifier3 = RecordingNotifier()
+        let (store3, _) = makeIsolatedStore(
+            session: CompanionConcurrencySession(payloads: ["/v2/user/stocks": stockOneAndTwo]),
+            defaults: defaults,
+            notifier: notifier3
+        )
+        store3.start()
+        await waitForStore(store3)
+        XCTAssertEqual(notifier3.sent.map(\.type), [.stockBonus])
+    }
+
+    func testIsolatedCompanionStoreTradeAlertsDeduplicateAcrossRestart() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let tradeV1 = Data(#"{"trades":[{"id":1,"user":{"id":1},"trader":{"id":2},"description":"Exchange","completed_at":null,"expires_at":500,"modified_at":100}]}"#.utf8)
+        let tradeV2 = Data(#"{"trades":[{"id":1,"user":{"id":1},"trader":{"id":2},"description":"Exchange","completed_at":null,"expires_at":500,"modified_at":200}]}"#.utf8)
+
+        let notifier1 = RecordingNotifier()
+        let (store1, _) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: tradeV1),
+            defaults: defaults,
+            notifier: notifier1
+        )
+        store1.setAlerts(.trades, true)
+        store1.setEnabled(.trades, true)
+        store1.start()
+        await waitForStore(store1)
+        XCTAssertTrue(notifier1.sent.isEmpty, "first trades poll seeds silently")
+
+        // Restart with unchanged trade snapshot -> must not fire.
+        let notifier2 = RecordingNotifier()
+        let (store2, _) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: tradeV1),
+            defaults: defaults,
+            notifier: notifier2
+        )
+        store2.start()
+        await waitForStore(store2)
+        XCTAssertTrue(notifier2.sent.isEmpty, "unchanged trade must not alert after restart")
+
+        // Restart with modified trade -> fires once.
+        let notifier3 = RecordingNotifier()
+        let (store3, _) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: tradeV2),
+            defaults: defaults,
+            notifier: notifier3
+        )
+        store3.start()
+        await waitForStore(store3)
+        XCTAssertEqual(notifier3.sent.map(\.type), [.tradeUpdate])
+    }
+
+    func testIsolatedCompanionStoreSkipsRecruitingAlertWhenAlreadyInActiveOC() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let notifier = RecordingNotifier()
+        let (store, env) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: Self.recruitingJSON),
+            defaults: defaults,
+            notifier: notifier,
+            hasActiveOrganizedCrime: true
+        )
+        store.minimumCPR = 70
+        store.setAlerts(.recruiting, true)
+        store.setEnabled(.recruiting, true)
+        _ = env.alertDispatcher.newlyAvailable([], forKey: AlertKey.companionRecruiting)
+        store.start()
+        await waitForStore(store)
+        XCTAssertTrue(notifier.sent.isEmpty, "recruiting alerts must be suppressed while user is already in an active OC")
+    }
+}
+
+@MainActor
+private final class MockCompanionEnvironment: CompanionEnvironment {
+    let requester: TornRequester
+    let connectivity: NetworkConnectivity
+    let time: TimeSource
+    let accountSession: AccountSessionStore
+    let catalogStore: ReferenceCatalogStore
+    let notificationSettings: NotificationSettingsStore
+    var alertDispatcher: any AlertDispatching { notificationSettings }
+    var hasActiveOrganizedCrime: Bool
+    var canTalkToTornOverride: Bool?
+
+    init(
+        session: NetworkSession = MockNetworkSession(),
+        defaults: UserDefaults = .createMockDefaults(),
+        time: TimeSource = SystemTimeSource(),
+        notifier: Notifying = SilentNotifier(),
+        hasActiveOrganizedCrime: Bool = false
+    ) {
+        let connectivity = ControllableConnectivity()
+        let accountSession = AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore())
+        let requester = TornRequester(session: session, time: time, account: accountSession)
+        let catalogStore = ReferenceCatalogStore(defaults: defaults, time: time, requester: requester, accountSession: accountSession)
+        let notificationSettings = NotificationSettingsStore(defaults: defaults, notifier: notifier, time: time)
+        self.requester = requester
+        self.connectivity = connectivity
+        self.time = time
+        self.accountSession = accountSession
+        self.catalogStore = catalogStore
+        self.notificationSettings = notificationSettings
+        self.hasActiveOrganizedCrime = hasActiveOrganizedCrime
+    }
+
+    var canTalkToTorn: Bool {
+        if let canTalkToTornOverride { return canTalkToTornOverride }
+        return !accountSession.apiKey.isEmpty && !accountSession.isHalted && connectivity.isConnected
     }
 }
 private final class CompanionTestKeyStore: APIKeyStoring, @unchecked Sendable {

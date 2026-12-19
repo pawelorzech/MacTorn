@@ -364,6 +364,42 @@ final class NotificationCoordinatorTests: XCTestCase {
             "the store must still be bounded after a restart re-persists it"
         )
     }
+
+    // MARK: - Companion set/snapshot dedup helpers
+
+    func testNewlyAvailableSeedsSilentlyDeduplicatesAcrossRestartAndResetsWithForgetEpoch() {
+        let first = NotificationCoordinator(defaults: defaults)
+        XCTAssertEqual(first.newlyAvailable(forKey: AlertKey.companionRecruiting, values: ["1:P1"]), [])
+        XCTAssertEqual(first.newlyAvailable(forKey: AlertKey.companionRecruiting, values: ["1:P1"]), [])
+        XCTAssertEqual(first.newlyAvailable(forKey: AlertKey.companionRecruiting, values: ["1:P1", "1:P2"]), ["1:P2"])
+
+        let relaunched = NotificationCoordinator(defaults: defaults)
+        XCTAssertEqual(relaunched.newlyAvailable(forKey: AlertKey.companionRecruiting, values: ["1:P1", "1:P2"]), [],
+                       "persisted set must survive restart without re-alerting")
+        XCTAssertEqual(relaunched.newlyAvailable(forKey: AlertKey.companionRecruiting, values: ["1:P1", "1:P2", "2:P3"]), ["2:P3"])
+
+        relaunched.forgetEpoch(forKey: AlertKey.companionRecruiting)
+        // Calling forgetEpoch on an absent key is a safe no-op.
+        relaunched.forgetEpoch(forKey: AlertKey.companionRecruiting)
+        XCTAssertEqual(relaunched.newlyAvailable(forKey: AlertKey.companionRecruiting, values: ["2:P3"]), [],
+                       "forgetting the epoch forces the next observation to seed silently")
+    }
+
+    func testHasSnapshotChangedSeedsSilentlyAndPersistsAcrossRestart() {
+        let first = NotificationCoordinator(defaults: defaults)
+        XCTAssertFalse(first.hasSnapshotChanged(forKey: AlertKey.companionTrades, snapshot: "1:100"))
+        XCTAssertFalse(first.hasSnapshotChanged(forKey: AlertKey.companionTrades, snapshot: "1:100"))
+        XCTAssertTrue(first.hasSnapshotChanged(forKey: AlertKey.companionTrades, snapshot: "1:200"))
+
+        let relaunched = NotificationCoordinator(defaults: defaults)
+        XCTAssertFalse(relaunched.hasSnapshotChanged(forKey: AlertKey.companionTrades, snapshot: "1:200"),
+                       "unchanged snapshot must not alert after restart")
+        XCTAssertTrue(relaunched.hasSnapshotChanged(forKey: AlertKey.companionTrades, snapshot: "1:300"))
+
+        relaunched.reset()
+        XCTAssertFalse(relaunched.hasSnapshotChanged(forKey: AlertKey.companionTrades, snapshot: "1:300"),
+                       "reset clears persisted snapshot so the next observation seeds silently")
+    }
 }
 
 // MARK: - Restart-survival of threshold / cooldown / status alerts (#47)

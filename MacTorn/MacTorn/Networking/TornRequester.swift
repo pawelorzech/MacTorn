@@ -68,7 +68,7 @@ struct TornPreparedRequest: Sendable {
 /// account-wide failures to the owner of the account.
 @MainActor
 @Observable
-final class TornRequester {
+final class TornRequester: AccountResettable {
     @ObservationIgnored let gate: TornEndpointGate
     @ObservationIgnored let budget: PollingCoordinator
     let health: EndpointHealthTracker
@@ -94,6 +94,10 @@ final class TornRequester {
         self.budget = budget ?? PollingCoordinator(time: time)
         self.gate = TornEndpointGate(time: time)
         self.health = EndpointHealthTracker(time: time)
+    }
+
+    func resetForAccountChange() {
+        reset()
     }
 
     /// Forgets everything learned about the previous account.

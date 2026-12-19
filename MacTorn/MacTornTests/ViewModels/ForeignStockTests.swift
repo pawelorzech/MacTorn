@@ -761,7 +761,6 @@ final class ForeignStockTests: XCTestCase {
         func currentTokens() -> ForeignStockRowCoordinator.VersionTokens {
             ForeignStockRowCoordinator.VersionTokens(
                 snapshotVersion: app.foreignStocks.snapshotVersion,
-                usingCompanionShops: !app.companion.shops.isEmpty,
                 catalogLookupsVersion: app.itemCatalogLookupsVersion,
                 watchlistPricesVersion: app.watchlist.lowestPricesVersion
             )

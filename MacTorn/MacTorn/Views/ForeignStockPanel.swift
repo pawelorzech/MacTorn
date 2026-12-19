@@ -22,14 +22,12 @@ struct ForeignStockPanel: View {
         let selectedItemType: ForeignStockItemType
         let inStockOnly: Bool
         let selectedSort: ForeignStockSort
-        let usingCompanionShops: Bool
         let catalogLookupsVersion: UInt
         let watchlistPricesVersion: UInt
     }
 
     private var discreteInputs: DiscreteInputs {
-        let usingCompanionShops = !app.companion.shops.isEmpty
-        return DiscreteInputs(
+        DiscreteInputs(
             snapshotVersion: app.foreignStocks.snapshotVersion,
             capacity: app.foreignStocks.travelCapacity,
             flightMethodRawValue: flightMethodRawValue,
@@ -37,10 +35,7 @@ struct ForeignStockPanel: View {
             selectedItemType: selectedItemType,
             inStockOnly: inStockOnly,
             selectedSort: selectedSort,
-            usingCompanionShops: usingCompanionShops,
-            catalogLookupsVersion: usingCompanionShops
-                ? app.companion.shopLookupsVersion
-                : app.itemCatalogLookupsVersion,
+            catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
             watchlistPricesVersion: app.watchlist.lowestPricesVersion
         )
     }
@@ -353,16 +348,10 @@ struct ForeignStockPanel: View {
     // MARK: - Helpers
 
     private func scheduleRows(debounced: Bool) {
-        let usingCompanionShops = !app.companion.shops.isEmpty
-        let catalogLookups = usingCompanionShops
-            ? app.companion.shopLookups
-            : app.itemCatalogLookups
+        let catalogLookups = app.referenceCatalog.itemCatalogLookups
         let tokens = ForeignStockRowCoordinator.VersionTokens(
             snapshotVersion: app.foreignStocks.snapshotVersion,
-            usingCompanionShops: usingCompanionShops,
-            catalogLookupsVersion: usingCompanionShops
-                ? app.companion.shopLookupsVersion
-                : app.itemCatalogLookupsVersion,
+            catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
             watchlistPricesVersion: app.watchlist.lowestPricesVersion
         )
         let query = ForeignStockFilterQuery(
