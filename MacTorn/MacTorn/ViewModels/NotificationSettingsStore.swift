@@ -138,6 +138,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
         case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
         case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }
+        case .stakeout: guard alertPreferences.stakeoutEnabled else { return }
         case .newMessage: guard alertPreferences.newMessagesEnabled else { return }
         case .newEvent: guard alertPreferences.newEventsEnabled else { return }
         default: break

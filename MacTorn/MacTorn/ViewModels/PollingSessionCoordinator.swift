@@ -43,7 +43,10 @@ final class PollingSessionCoordinator: AccountResettable {
     @ObservationIgnored let priceAlertTimer = RepeatingTimer()
     /// Runs only while polling does, live foreign stocks are enabled, and at least one watch rule is enabled.
     @ObservationIgnored let foreignStockTimer = RepeatingTimer()
+    /// Runs only while authenticated, unpaused, and at least one player is staked out.
+    @ObservationIgnored let stakeoutTimer = RepeatingTimer()
     @ObservationIgnored var lastForumFetchAt: Date?
+    @ObservationIgnored var lastStakeoutFetchAt: Date?
     @ObservationIgnored var pollSequence: UInt = 0
     @ObservationIgnored var lastManualRefreshAt: Date?
     @ObservationIgnored var lastManualRefreshGeneration: UInt?
@@ -70,6 +73,8 @@ final class PollingSessionCoordinator: AccountResettable {
     @ObservationIgnored var onRefreshPriceAlerts: (() -> Void)?
     @ObservationIgnored var onSyncForeignStockPolling: (() -> Void)?
     @ObservationIgnored var onStopForeignStockPolling: ((Bool) -> Void)?
+    @ObservationIgnored var onSyncStakeoutPolling: (() -> Void)?
+    @ObservationIgnored var onStopStakeoutPolling: (() -> Void)?
     @ObservationIgnored var lastFetchTimeProvider: () -> Date
 
     init(
@@ -118,6 +123,8 @@ final class PollingSessionCoordinator: AccountResettable {
         stopPriceAlertPolling()
         foreignStockTimer.stop()
         onStopForeignStockPolling?(true)
+        stakeoutTimer.stop()
+        onStopStakeoutPolling?()
         keyResumeTask?.cancel()
         keyResumeTask = nil
     }
@@ -185,6 +192,7 @@ final class PollingSessionCoordinator: AccountResettable {
         }
         syncPriceAlertPolling()
         onSyncForeignStockPolling?()
+        onSyncStakeoutPolling?()
     }
 
     func stopPolling() {
@@ -192,6 +200,8 @@ final class PollingSessionCoordinator: AccountResettable {
         stopPriceAlertPolling()
         foreignStockTimer.stop()
         onStopForeignStockPolling?(true)
+        stakeoutTimer.stop()
+        onStopStakeoutPolling?()
         updateCheckTask?.cancel()
     }
 
@@ -296,6 +306,8 @@ final class PollingSessionCoordinator: AccountResettable {
         errorMsg = error.userMessage
         stopPolling()
         stopForumPolling()
+        stakeoutTimer.stop()
+        onStopStakeoutPolling?()
         Self.logger.error("Polling halted on permanent key error (code \(error.tornCode ?? -1))")
     }
 

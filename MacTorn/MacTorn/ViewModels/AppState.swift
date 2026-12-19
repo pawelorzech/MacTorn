@@ -34,6 +34,7 @@ class AppState {
             if newValue.isEmpty {
                 stopPolling()
                 stopForumPolling()
+                stopStakeoutPolling()
             }
             keyValidation = .idle
         }
@@ -75,9 +76,14 @@ class AppState {
     var forumTimer: RepeatingTimer { polling.forumTimer }
     var priceAlertTimer: RepeatingTimer { polling.priceAlertTimer }
     var foreignStockTimer: RepeatingTimer { polling.foreignStockTimer }
+    var stakeoutTimer: RepeatingTimer { polling.stakeoutTimer }
     var lastForumFetchAt: Date? {
         get { polling.lastForumFetchAt }
         set { polling.lastForumFetchAt = newValue }
+    }
+    var lastStakeoutFetchAt: Date? {
+        get { polling.lastStakeoutFetchAt }
+        set { polling.lastStakeoutFetchAt = newValue }
     }
     var pollSequence: UInt {
         get { polling.pollSequence }
@@ -268,6 +274,7 @@ class AppState {
     @ObservationIgnored let faction: FactionStore
     @ObservationIgnored let watchlist: MarketWatchService
     @ObservationIgnored let forumWatch: ForumWatchService
+    @ObservationIgnored let stakeouts: StakeoutService
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored let time: TimeSource
     @ObservationIgnored private let accountResettableStores: [any AccountResettable]
@@ -353,6 +360,7 @@ class AppState {
         self.faction = factionStore
         self.watchlist = watchlistService
         self.forumWatch = forumWatchService
+        self.stakeouts = StakeoutService(defaults: defaults)
         self.requester = tornRequester
         self.accountResettableStores = [
             factionStore,
@@ -427,9 +435,16 @@ class AppState {
         pollingStore.onStopForeignStockPolling = { [weak self] cancelInFlight in
             self?.stopForeignStockPolling(cancelInFlight: cancelInFlight)
         }
+        pollingStore.onSyncStakeoutPolling = { [weak self] in
+            self?.syncStakeoutPolling()
+        }
+        pollingStore.onStopStakeoutPolling = { [weak self] in
+            self?.stopStakeoutPolling()
+        }
 
         watchlist.load()
         forumWatch.load()
+        stakeouts.load()
         loadFeedbackState()
         referenceCatalog.loadStocksMetadataFromCache()
         referenceCatalog.loadItemCatalogFromCache()
@@ -453,6 +468,8 @@ class AppState {
                   self.forumTimer.interval != Double(self.forumWatch.config.pollingIntervalSeconds) else { return }
             self.installForumTimer()
         }
+        stakeouts.onConfigChanged = { [weak self] in self?.syncStakeoutPolling() }
+        stakeouts.onTargetsChanged = { [weak self] in self?.syncStakeoutPolling() }
     }
 
     /// Removes data that belongs to the previously authenticated Torn account. Local

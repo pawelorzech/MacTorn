@@ -27,6 +27,7 @@ enum NotificationType: String {
     case cityBankReady
     case educationComplete
     case foreignStockRestock
+    case stakeout
     case newMessage
     case newEvent
 
@@ -66,6 +67,8 @@ enum NotificationType: String {
             return TornLink.education
         case .foreignStockRestock:
             return TornLink.travelAgency
+        case .stakeout:
+            return TornLink.hospital
         case .newMessage:
             return TornLink.messages
         case .newEvent:
