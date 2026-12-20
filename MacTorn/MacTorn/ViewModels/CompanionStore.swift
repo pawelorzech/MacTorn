@@ -373,26 +373,51 @@ final class CompanionStore: AccountResettable {
         guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
         // Elimination changes by the minute; other competitions slowly; none rarely.
         let cadence: TimeInterval = competition.map { $0.isElimination ? 60 : 300 } ?? 3600
-        if environment.requester.isDue("user.competition", every: cadence) {
-            if let value: CompetitionResponse = await request("user.competition", feature: .competition) {
-                guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
-                competition = value.competition
-                if competition?.isElimination != true { teams = [] }
-            } else if isFeatureActive(.competition, token: token, resetToken: resetToken),
-                      notAvailable["user.competition"] == Self.noCompetitionCode {
-                competition = nil; teams = []
-            }
+        let competitionDue = environment.requester.isDue("user.competition", every: cadence)
+        let eliminationDue = environment.requester.isDue("torn.elimination")
+
+        if competition?.isElimination == true, competitionDue, eliminationDue {
+            async let competitionResponse: CompetitionResponse? = request("user.competition", feature: .competition)
+            async let eliminationResponse: EliminationResponse? = request("torn.elimination", feature: .competition)
+            let (competitionValue, eliminationValue) = await (competitionResponse, eliminationResponse)
+            guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
+            applyCompetitionStatus(competitionValue)
+            applyEliminationStandings(eliminationValue)
+            return
+        }
+
+        if competitionDue {
+            let value: CompetitionResponse? = await request("user.competition", feature: .competition)
+            guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
+            applyCompetitionStatus(value)
         }
         if isFeatureActive(.competition, token: token, resetToken: resetToken),
            competition?.isElimination == true,
            environment.requester.isDue("torn.elimination") {
-            if let value: EliminationResponse = await request("torn.elimination", feature: .competition) {
-                guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
+            let value: EliminationResponse? = await request("torn.elimination", feature: .competition)
+            guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
+            applyEliminationStandings(value)
+        }
+    }
+
+    private func applyCompetitionStatus(_ value: CompetitionResponse?) {
+        if let value {
+            competition = value.competition
+            if competition?.isElimination != true { teams = [] }
+        } else if notAvailable["user.competition"] == Self.noCompetitionCode {
+            competition = nil
+            teams = []
+        }
+    }
+
+    private func applyEliminationStandings(_ value: EliminationResponse?) {
+        if let value {
+            if competition?.isElimination == true {
                 teams = value.elimination.sorted { $0.position < $1.position }
-            } else if isFeatureActive(.competition, token: token, resetToken: resetToken),
-                      notAvailable["torn.elimination"] == Self.noCompetitionCode {
-                competition = nil; teams = []
             }
+        } else if notAvailable["torn.elimination"] == Self.noCompetitionCode {
+            competition = nil
+            teams = []
         }
     }
 
