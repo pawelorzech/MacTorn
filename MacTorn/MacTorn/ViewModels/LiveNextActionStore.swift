@@ -295,15 +295,11 @@ final class LiveNextActionStore: AccountResettable {
                 }
             }
         }
-        if let racing = player.racing {
-            if let active = racing.activeRace {
-                if let finishesAt = active.finishesAt, finishesAt > 0 {
-                    if finishesAt > nowUnix {
-                        snapshot.raceFinishesAt = finishesAt
-                    } else {
-                        snapshot.racingReady = true
-                    }
-                }
+        // Idle (no race) deliberately adds no Next Up row: most players never race, so a permanent
+        // "ready" entry would be noise. The opt-in `racingIdle` alert covers that case.
+        if let active = player.racing?.activeRace, let finishesAt = active.finishesAt, finishesAt > 0 {
+            if finishesAt > nowUnix {
+                snapshot.raceFinishesAt = finishesAt
             } else {
                 snapshot.racingReady = true
             }
