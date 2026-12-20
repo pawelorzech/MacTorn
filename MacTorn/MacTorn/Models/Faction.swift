@@ -178,3 +178,235 @@ struct FactionNews: Codable, Equatable, Identifiable {
         text.strippedHTMLAndDecodedEntities
     }
 }
+
+// MARK: - Opposing Faction Member (v2 /faction/{id}/members)
+
+/// One opposing faction member loaded for the inline Ranked War enemy roster.
+struct EnemyFactionMember: Codable, Equatable, Identifiable, Sendable {
+    let id: Int
+    let name: String
+    let level: Int
+    let statusState: String?
+    let statusDescription: String?
+    let statusDetails: String?
+    /// Absolute Torn server Unix timestamp when Hospital or Jail ends (`nil` when inactive).
+    let statusUntil: Int?
+    /// Player's `last_action.status` ("Online", "Idle", "Offline").
+    let lastActionStatus: String?
+
+    init(
+        id: Int,
+        name: String,
+        level: Int,
+        statusState: String? = nil,
+        statusDescription: String? = nil,
+        statusDetails: String? = nil,
+        statusUntil: Int? = nil,
+        lastActionStatus: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.level = level
+        self.statusState = statusState
+        self.statusDescription = statusDescription
+        self.statusDetails = statusDetails
+        self.statusUntil = statusUntil
+        self.lastActionStatus = lastActionStatus
+    }
+
+    var isOkay: Bool { statusState == "Okay" }
+    var isInHospital: Bool { statusState == "Hospital" }
+    var isInJail: Bool { statusState == "Jail" }
+    var isTraveling: Bool { statusState == "Traveling" }
+    var isAbroad: Bool { statusState == "Abroad" }
+    var isAwayFromTorn: Bool { isTraveling || isAbroad }
+    var isConfined: Bool { isInHospital || isInJail }
+    var isOnline: Bool { lastActionStatus == "Online" }
+
+    /// Seconds until Hospital or Jail release. `statusUntil` is an absolute **server**
+    /// timestamp, so `now` must be Torn's now (`AppState.serverNow`).
+    func releaseTimeRemaining(at now: Date) -> Int {
+        guard isConfined else { return 0 }
+        return NumericSafety.secondsRemaining(until: statusUntil, at: now)
+    }
+
+    /// Whether this member currently has a future Hospital or Jail release timestamp.
+    func hasActiveCountdown(at now: Date) -> Bool {
+        isConfined && releaseTimeRemaining(at: now) > 0
+    }
+
+    /// Concise status line for the row: state + live countdown or online indicator.
+    func statusText(at now: Date) -> String {
+        if isOkay {
+            if let online = lastActionStatus, !online.isEmpty {
+                return "Okay · \(online)"
+            }
+            return "Okay"
+        }
+        if isInHospital {
+            let remaining = releaseTimeRemaining(at: now)
+            return remaining > 0 ? "Hospital · \(TornFormatter.clock(remaining))" : "Hospital"
+        }
+        if isInJail {
+            let remaining = releaseTimeRemaining(at: now)
+            return remaining > 0 ? "Jail · \(TornFormatter.clock(remaining))" : "Jail"
+        }
+        if isAwayFromTorn {
+            if let desc = statusDescription, !desc.isEmpty {
+                return desc
+            }
+            return statusState ?? "Traveling"
+        }
+        if let state = statusState, !state.isEmpty {
+            return state
+        }
+        return "Unavailable"
+    }
+}
+
+/// Single-select status filter for the Ranked War enemy roster.
+enum EnemyRosterFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case okay
+    case hospital
+    case online
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .all: return "All"
+        case .okay: return "Okay"
+        case .hospital: return "Hosp"
+        case .online: return "Online"
+        }
+    }
+
+    var accessibilityTitle: String {
+        switch self {
+        case .all: return "All"
+        case .okay: return "Okay"
+        case .hospital: return "Hospital"
+        case .online: return "Online"
+        }
+    }
+
+    func matches(_ member: EnemyFactionMember) -> Bool {
+        switch self {
+        case .all: return true
+        case .okay: return member.isOkay
+        case .hospital: return member.isInHospital
+        case .online: return member.isOnline
+        }
+    }
+}
+
+/// Sort order for the Ranked War enemy roster.
+enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
+    case attackableFirst
+    case hospitalTimer
+    case level
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .attackableFirst: return "Attackable first"
+        case .hospitalTimer: return "Hospital timer"
+        case .level: return "Level"
+        }
+    }
+
+    /// Filters and sorts `members` deterministically at `now` (Torn server time).
+    static func filteredAndSorted(
+        _ members: [EnemyFactionMember],
+        filter: EnemyRosterFilter,
+        sort: EnemyRosterSort,
+        at now: Date
+    ) -> [EnemyFactionMember] {
+        let filtered = members.filter { filter.matches($0) }
+        return filtered.sorted { lhs, rhs in
+            switch sort {
+            case .attackableFirst:
+                let lhsBucket = attackableBucket(lhs)
+                let rhsBucket = attackableBucket(rhs)
+                if lhsBucket != rhsBucket { return lhsBucket < rhsBucket }
+                if lhsBucket == 0 {
+                    let lhsOnline = onlineRank(lhs.lastActionStatus)
+                    let rhsOnline = onlineRank(rhs.lastActionStatus)
+                    if lhsOnline != rhsOnline { return lhsOnline < rhsOnline }
+                } else if lhsBucket == 1 {
+                    let lhsRemaining = lhs.releaseTimeRemaining(at: now)
+                    let rhsRemaining = rhs.releaseTimeRemaining(at: now)
+                    if lhsRemaining != rhsRemaining { return lhsRemaining < rhsRemaining }
+                }
+                return tieBreak(lhs, rhs)
+
+            case .hospitalTimer:
+                let lhsRemaining = lhs.releaseTimeRemaining(at: now)
+                let rhsRemaining = rhs.releaseTimeRemaining(at: now)
+                let lhsBucket = hospitalBucket(lhs, remaining: lhsRemaining)
+                let rhsBucket = hospitalBucket(rhs, remaining: rhsRemaining)
+                if lhsBucket != rhsBucket { return lhsBucket < rhsBucket }
+                if lhsBucket == 0, lhsRemaining != rhsRemaining {
+                    return lhsRemaining < rhsRemaining
+                }
+                return tieBreak(lhs, rhs)
+
+            case .level:
+                if lhs.level != rhs.level { return lhs.level > rhs.level }
+                if lhs.isOkay != rhs.isOkay { return lhs.isOkay }
+                return nameAndIDOrder(lhs, rhs)
+            }
+        }
+    }
+
+    private static func attackableBucket(_ member: EnemyFactionMember) -> Int {
+        if member.isOkay { return 0 }
+        if member.isConfined { return 1 }
+        return 2
+    }
+
+    private static func hospitalBucket(_ member: EnemyFactionMember, remaining: Int) -> Int {
+        if member.isConfined && remaining > 0 { return 0 }
+        if member.isOkay { return 1 }
+        if member.isConfined { return 2 }
+        return 3
+    }
+
+    private static func onlineRank(_ status: String?) -> Int {
+        switch status {
+        case "Online": return 0
+        case "Idle": return 1
+        default: return 2
+        }
+    }
+
+    private static func tieBreak(_ lhs: EnemyFactionMember, _ rhs: EnemyFactionMember) -> Bool {
+        if lhs.level != rhs.level { return lhs.level > rhs.level }
+        return nameAndIDOrder(lhs, rhs)
+    }
+
+    private static func nameAndIDOrder(_ lhs: EnemyFactionMember, _ rhs: EnemyFactionMember) -> Bool {
+        let comparison = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+        if comparison != .orderedSame { return comparison == .orderedAscending }
+        return lhs.id < rhs.id
+    }
+}
+
+/// Opt-in polling cadence while the Ranked War enemy roster is expanded.
+enum EnemyRosterPollCadence: Int, CaseIterable, Identifiable, Sendable {
+    case off = 0
+    case seconds30 = 30
+    case seconds60 = 60
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "Manual"
+        case .seconds30: return "30s poll"
+        case .seconds60: return "60s poll"
+        }
+    }
+}

@@ -30,7 +30,7 @@ struct FactionView: View {
 
             // Active ranked war (score vs target)
             if let war = appState.faction.wars.first(where: { $0.isActive }) {
-                RankedWarView(war: war, myFactionId: appState.factionData?.factionId)
+                RankedWarView(war: war, myFactionId: appState.factionData?.factionId, appState: appState)
             }
 
             if !appState.faction.news.isEmpty {
@@ -200,6 +200,7 @@ struct OC2StatusView: View {
 struct RankedWarView: View {
     let war: RankedWar
     let myFactionId: Int?
+    var appState: AppState? = nil
 
     var body: some View {
         let mine = myFactionId.flatMap { war.faction(id: $0) }
@@ -256,7 +257,411 @@ struct RankedWarView: View {
                     }
                 }
             }
+
+            if let opp, let appState {
+                EnemyRosterSection(opponent: opp, appState: appState)
+            }
         }
+    }
+}
+
+// MARK: - Ranked War Enemy Roster
+
+private struct EnemyRosterSection: View {
+    let opponent: RankedWarFaction
+    let appState: AppState
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded = false
+    @State private var selectedFilter: EnemyRosterFilter = .all
+    @State private var selectedSort: EnemyRosterSort = .attackableFirst
+    @State private var pollCadence: EnemyRosterPollCadence = .off
+    @State private var stakeoutNotice: String?
+
+    private var members: [EnemyFactionMember] {
+        appState.faction.enemyFactionId == opponent.id ? appState.faction.enemyMembers : []
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Board.hairline.frame(height: 1)
+
+            headerRow
+                .padding(.top, Board.Space.s)
+                .padding(.bottom, isExpanded ? Board.Space.s : 4)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: Board.Space.xs) {
+                    filterChipsRow
+
+                    HStack {
+                        Spacer(minLength: Board.Space.xs)
+                        sortMenu
+                    }
+                }
+                .padding(.bottom, Board.Space.s)
+
+                if let stakeoutNotice {
+                    BoardNotice(tone: .alert, message: stakeoutNotice)
+                        .padding(.bottom, Board.Space.s)
+                        .uiTestID("uitest.faction.enemyRoster.stakeoutNotice")
+                }
+
+                if let error = appState.faction.enemyMembersError {
+                    BoardNotice(tone: .alert, message: error)
+                        .padding(.bottom, Board.Space.s)
+                }
+
+                Board.hairline.frame(height: 1)
+
+                rosterBody
+            }
+        }
+        .onChange(of: isExpanded) { _, expanded in
+            if expanded {
+                if members.isEmpty {
+                    appState.refreshEnemyRoster(opponentFactionId: opponent.id)
+                }
+                appState.startEnemyRosterPolling(opponentFactionId: opponent.id, cadence: pollCadence)
+            } else {
+                appState.stopEnemyRosterPolling()
+            }
+        }
+        .onChange(of: pollCadence) { _, cadence in
+            if isExpanded {
+                appState.startEnemyRosterPolling(opponentFactionId: opponent.id, cadence: cadence)
+            } else {
+                appState.stopEnemyRosterPolling()
+            }
+        }
+        .onChange(of: opponent.id) { _, newOpponentId in
+            stakeoutNotice = nil
+            if isExpanded {
+                appState.refreshEnemyRoster(opponentFactionId: newOpponentId)
+                appState.startEnemyRosterPolling(opponentFactionId: newOpponentId, cadence: pollCadence)
+            } else {
+                appState.stopEnemyRosterPolling()
+            }
+        }
+        .onDisappear {
+            appState.stopEnemyRosterPolling()
+        }
+    }
+
+    private var headerRow: some View {
+        HStack(alignment: .center, spacing: Board.Space.xs) {
+            Button {
+                withAnimation(reduceMotion ? nil : .default) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Board.inkSecondary)
+                        .frame(width: 10)
+                    Text("Enemy roster")
+                        .font(.boardSection)
+                        .foregroundStyle(Board.ink)
+                    if !members.isEmpty {
+                        Text("\(members.count) \(members.count == 1 ? "member" : "members")")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                members.isEmpty
+                    ? "Enemy roster for \(opponent.name)"
+                    : "Enemy roster for \(opponent.name), \(members.count) \(members.count == 1 ? "member" : "members")"
+            )
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .uiTestID("uitest.faction.enemyRoster.toggle")
+
+            Spacer(minLength: Board.Space.xs)
+
+            if isExpanded {
+                HStack(spacing: 2) {
+                    cadenceMenu
+
+                    IconButton(
+                        systemImage: "arrow.clockwise",
+                        label: "Refresh enemy roster"
+                    ) {
+                        stakeoutNotice = nil
+                        appState.refreshEnemyRoster(opponentFactionId: opponent.id)
+                    }
+                    .disabled(appState.faction.isLoadingEnemyMembers || !appState.canTalkToTorn)
+                    .uiTestID("uitest.faction.enemyRoster.refresh")
+                }
+            }
+        }
+    }
+
+    private var cadenceMenu: some View {
+        Menu {
+            ForEach(EnemyRosterPollCadence.allCases) { cadence in
+                Button {
+                    pollCadence = cadence
+                } label: {
+                    if pollCadence == cadence {
+                        Label(cadence.label, systemImage: "checkmark")
+                    } else {
+                        Text(cadence.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(pollCadence.label)
+                    .font(.boardDetail.weight(.medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(pollCadence == .off ? Board.inkSecondary : Board.ink)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.small))
+            .overlay {
+                RoundedRectangle(cornerRadius: Board.Radius.small)
+                    .strokeBorder(Board.outline, lineWidth: 1)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("Enemy roster polling cadence: \(pollCadence.label)")
+    }
+
+    private var filterChipsRow: some View {
+        HStack(spacing: 4) {
+            ForEach(EnemyRosterFilter.allCases) { filter in
+                let count = members.filter { filter.matches($0) }.count
+                let isSelected = selectedFilter == filter
+
+                Button {
+                    selectedFilter = filter
+                } label: {
+                    Text("\(filter.label) \(count)")
+                        .font(.boardDetail.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Board.onAccent : Board.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(isSelected ? Board.accent : Board.well, in: Capsule())
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(isSelected ? Board.accent : Board.hairline, lineWidth: 1)
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(filter.accessibilityTitle), \(count) \(count == 1 ? "member" : "members")")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .uiTestID("uitest.faction.enemyRoster.filter.\(filter.rawValue)")
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            ForEach(EnemyRosterSort.allCases) { sort in
+                Button {
+                    selectedSort = sort
+                } label: {
+                    if selectedSort == sort {
+                        Label(sort.label, systemImage: "checkmark")
+                    } else {
+                        Text(sort.label)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(selectedSort.label)
+                    .font(.boardDetail.weight(.medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(Board.inkSecondary)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("Sort enemy roster: \(selectedSort.label)")
+    }
+
+    @ViewBuilder
+    private var rosterBody: some View {
+        if members.isEmpty && appState.faction.isLoadingEnemyMembers {
+            HStack(spacing: Board.Space.s) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Loading \(opponent.name) roster…")
+                    .font(.boardCaption)
+                    .foregroundStyle(Board.inkSecondary)
+            }
+            .padding(.vertical, Board.Space.m)
+        } else if members.isEmpty {
+            BoardEmptyState(
+                title: "No opposing members loaded",
+                detail: "Tap refresh to load \(opponent.name)'s roster."
+            )
+        } else {
+            let needsLiveCountdown = members.contains {
+                $0.hasActiveCountdown(at: appState.serverNow)
+            }
+            if needsLiveCountdown {
+                TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                    let serverNow = appState.player.serverClock.serverNow(context.date)
+                    rosterRows(at: serverNow)
+                }
+            } else {
+                rosterRows(at: appState.serverNow)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rosterRows(at now: Date) -> some View {
+        let visible = EnemyRosterSort.filteredAndSorted(
+            members,
+            filter: selectedFilter,
+            sort: selectedSort,
+            at: now
+        )
+        if visible.isEmpty {
+            BoardEmptyState(
+                title: "No \(selectedFilter.accessibilityTitle.lowercased()) enemies",
+                detail: "Try another status filter or refresh the roster."
+            )
+        } else {
+            ForEach(visible) { member in
+                EnemyMemberRow(
+                    member: member,
+                    now: now,
+                    isStakedOut: appState.stakeouts.isWatching(member.id),
+                    onProfile: { openTorn(TornLink.profile(member.id)) },
+                    onAttack: { openTorn(TornLink.attack(member.id)) },
+                    onStakeOut: { stakeOutEnemy(member) }
+                )
+            }
+        }
+    }
+
+    private func stakeOutEnemy(_ member: EnemyFactionMember) {
+        switch appState.addStakeout(playerID: member.id, name: member.name) {
+        case .added:
+            stakeoutNotice = nil
+        case .limitReached(let max):
+            stakeoutNotice = "Stakeout list is full (maximum \(max) players)."
+        case .duplicate, .invalidInput:
+            break
+        }
+    }
+}
+
+private struct EnemyMemberRow: View {
+    let member: EnemyFactionMember
+    let now: Date
+    let isStakedOut: Bool
+    let onProfile: () -> Void
+    let onAttack: () -> Void
+    let onStakeOut: () -> Void
+
+    var body: some View {
+        let tone = member.statusTone
+        let remaining = member.releaseTimeRemaining(at: now)
+        let attackStyle: BoardButtonStyle = member.isOkay ? .board(.ready, fillsWidth: false) : .board
+
+        BoardRow {
+            HStack(alignment: .center, spacing: Board.Space.s) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Button(action: onProfile) {
+                        Text(verbatim: "\(member.name) · Lv \(member.level)")
+                            .font(.boardStrong)
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open \(member.name) profile in Torn")
+
+                    statusLine(tone: tone, remaining: remaining)
+                }
+
+                Spacer(minLength: Board.Space.xs)
+
+                HStack(spacing: 2) {
+                    Button("Attack", action: onAttack)
+                        .buttonStyle(attackStyle)
+                        .accessibilityLabel("Attack \(member.name) in Torn")
+
+                    IconButton(
+                        systemImage: isStakedOut ? "eye.fill" : "eye",
+                        label: isStakedOut
+                            ? "Already staking out \(member.name)"
+                            : "Stake out \(member.name)",
+                        tone: isStakedOut ? .ready : .idle,
+                        action: onStakeOut
+                    )
+                    .disabled(isStakedOut)
+                }
+            }
+        }
+        .transaction { $0.animation = nil }
+        .uiTestID("uitest.faction.enemy.\(member.id)")
+    }
+
+    @ViewBuilder
+    private func statusLine(tone: Board.Tone, remaining: Int) -> some View {
+        HStack(spacing: 4) {
+            StateDot(tone: tone)
+            if member.isConfined, remaining > 0 {
+                HStack(spacing: 3) {
+                    Text("\(member.isInHospital ? "Hospital" : "Jail") ·")
+                        .font(.boardDetail)
+                    Text(TornFormatter.clock(remaining))
+                        .font(.figure(12, weight: .medium))
+                }
+                .foregroundStyle(Board.inkSecondary)
+                .lineLimit(1)
+            } else {
+                Text(member.statusText(at: now))
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenStatus(remaining: remaining))
+    }
+
+    private func spokenStatus(remaining: Int) -> String {
+        if member.isConfined, remaining > 0 {
+            let place = member.isInHospital ? "Hospital" : "Jail"
+            return "\(place), \(TornFormatter.spokenDuration(remaining)) remaining"
+        }
+        return member.statusText(at: now)
+    }
+}
+
+extension EnemyFactionMember {
+    var statusTone: Board.Tone {
+        if statusState == "Fallen" || statusState == "Federal" {
+            return .alert
+        }
+        if isOkay {
+            return .ready
+        }
+        if isConfined {
+            return .counting
+        }
+        return .idle
     }
 }
 

@@ -239,6 +239,7 @@ in an `Authorization` header instead of the URL.
 | User activity | v1 | events, attacks | row-based | ≥5 min (self-throttled; hard row limit) | 25 | activity | no | Events feed and recent attacks (display-only). The unread message count now comes from the point-in-time `notifications` selection, which costs no rows. |
 | Faction basic + chain | v1 | basic, chain | point-in-time | Every refresh interval (rides the fast poll) | — | faction | no | Faction identity and the live chain counter/timeout that drives the chain-expiring alert. |
 | Faction ranked wars | v2 | — | point-in-time | ≥5 min (throttled; large, slow-changing payload) | — | faction | no | Active ranked war progress (your faction vs. the opponent). |
+| Faction members | v2 | — | point-in-time | On demand when enemy roster is expanded (optional 30s/60s poll) | — | faction | no | Opposing faction members, live status, hospital/jail timers, and online state for the Ranked War enemy roster. |
 | Faction news | v2 | — | row-based | ≥5 min (throttled; hard row limit) | 25 | faction | no | Recent faction news feed. |
 | Item market | v2 | — | point-in-time | Per item, once Torn's hourly cache can have changed (watchlist refresh + price-alert timer) | — | market | no | Lowest item-market listings for each watchlist item, used to drive price alerts. Globally cached by Torn for an hour. |
 | Stock metadata | v1 | stocks | point-in-time | Rarely (cached; refreshed on demand) | — | metadata | no | Global stock names/acronyms used to label the user's stock holdings (slow-changing reference data). |
