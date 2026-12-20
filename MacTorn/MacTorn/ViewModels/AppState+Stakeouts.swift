@@ -100,7 +100,7 @@ extension AppState {
         }
     }
 
-    private func fetchStakeoutUpdates() async {
+    func fetchStakeoutUpdates() async {
         guard canTalkToTorn else { return }
         let playerIDs = stakeouts.targets.map(\.id)
         guard !playerIDs.isEmpty else {
@@ -108,10 +108,21 @@ extension AppState {
             return
         }
         let identity = accountSession.identity
+        let collector = StakeoutTransitionCollector()
         await ConcurrencyLimiter.run(playerIDs, limit: 3) { [weak self] playerID in
-            await self?.checkStakeoutTarget(playerID)
+            guard let self else { return }
+            if let context = await self.fetchStakeoutTarget(playerID) {
+                await collector.append(context)
+            }
         }
         guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
+        if !collector.contexts.isEmpty {
+            notificationCoordinator.batched {
+                for context in collector.contexts {
+                    evaluateStakeoutTransitions(for: context)
+                }
+            }
+        }
         lastStakeoutFetchAt = time.now
         stakeouts.save()
     }
@@ -119,17 +130,23 @@ extension AppState {
     /// Fetches one watched player's profile and evaluates persistent edge latches for
     /// Okay, Landed, and Online transitions.
     func checkStakeoutTarget(_ playerID: Int) async {
+        if let context = await fetchStakeoutTarget(playerID) {
+            evaluateStakeoutTransitions(for: context)
+        }
+    }
+
+    private func fetchStakeoutTarget(_ playerID: Int) async -> StakeoutTransitionContext? {
         switch await requester.fetch("user.stakeout", parameter: playerID, decode: StakeoutService.decodeProfile) {
         case .loaded(let snapshot):
-            if let context = stakeouts.apply(snapshot, to: playerID, at: time.now) {
-                evaluateStakeoutTransitions(for: context)
-            }
+            return stakeouts.apply(snapshot, to: playerID, at: time.now)
         case .failed(let failure):
             stakeouts.setError(failure.userMessage, for: playerID)
+            return nil
         case .skipped(let denial?):
             stakeouts.setError(denial.userExplanation, for: playerID)
+            return nil
         case .skipped(nil), .nothingToServe, .superseded:
-            break
+            return nil
         }
     }
 
@@ -219,5 +236,14 @@ extension AppState {
                 identifier: "stakeout.\(playerID).online"
             )
         }
+    }
+}
+
+@MainActor
+private final class StakeoutTransitionCollector {
+    private(set) var contexts: [StakeoutTransitionContext] = []
+
+    func append(_ context: StakeoutTransitionContext) {
+        contexts.append(context)
     }
 }

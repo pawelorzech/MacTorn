@@ -1127,6 +1127,44 @@ final class CompanionStoreTests: XCTestCase {
             XCTAssertEqual(result.items.count, 12)
         }
     }
+
+    func testUnchangedCompanionRecruitingStocksAndTradesPollsPerformZeroEpochWrites() async {
+        let recording = UserDefaults.createRecordingDefaults()
+        let clock = MutableTimeSource()
+        let session = CompanionConcurrencySession(payloads: [
+            "/v2/user/stocks": Data(#"{"stocks":[{"id":1,"shares":10,"bonus":{"available":true,"increment":1,"progress":7,"frequency":7},"transactions":[]}]}"#.utf8),
+        ])
+        let app = makeApp(session, defaults: recording, time: clock)
+        app.companion.minimumCPR = 70
+        for feature in [CompanionStore.Feature.recruiting, .stocks, .trades] {
+            app.companion.setEnabled(feature, true)
+            app.companion.setAlerts(feature, true)
+        }
+
+        // First poll seeds recruiting, stocks, and trades baselines.
+        recording.resetWriteCounts()
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID), 3,
+                       "initial seeding of recruiting, stocks, and trades should write each baseline once")
+
+        // Subsequent unchanged poll after endpoints become due again must perform zero epoch writes.
+        recording.resetWriteCounts()
+        clock.advance(600)
+        app.requester.makeDue(["user.recruiting", "user.stocksv2", "torn.stocksv2", "user.trades"])
+        app.companion.start()
+        await waitForCompanion(app)
+
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID), 0,
+                       "unchanged recruiting, stocks, and trades polls must perform zero UserDefaults writes")
+        let recruitingRequests = await session.requestCount(for: "/v2/user/organizedcrimes")
+        let stocksRequests = await session.requestCount(for: "/v2/user/stocks")
+        let tradesRequests = await session.requestCount(for: "/v2/user/trades")
+        XCTAssertEqual(recruitingRequests, 2)
+        XCTAssertEqual(stocksRequests, 2)
+        XCTAssertEqual(tradesRequests, 2)
+        app.companion.reset()
+    }
 }
 
 @MainActor

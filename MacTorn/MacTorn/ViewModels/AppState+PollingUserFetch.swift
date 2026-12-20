@@ -250,52 +250,54 @@ extension AppState {
     /// last good value.
     func applyUserV2Payload(_ payload: UserV2Payload) {
         defer { publishWidgets() }
-        var scheduleChanged = false
-        switch payload.organizedCrime {
-        case .unchanged:
-            break
-        case .replace(let value):
-            player.organizedCrime = value
-            player.organizedCrimeUnavailableReason = nil
-            scheduleChanged = true
-            if shouldNotifyOCReady(value), let value {
-                sendAlert(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
+        notificationCoordinator.batched {
+            var scheduleChanged = false
+            switch payload.organizedCrime {
+            case .unchanged:
+                break
+            case .replace(let value):
+                player.organizedCrime = value
+                player.organizedCrimeUnavailableReason = nil
+                scheduleChanged = true
+                if shouldNotifyOCReady(value), let value {
+                    sendAlert(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
+                }
+            case .unavailable(let message):
+                player.organizedCrime = nil
+                player.organizedCrimeUnavailableReason = message
+                scheduleChanged = true
             }
-        case .unavailable(let message):
-            player.organizedCrime = nil
-            player.organizedCrimeUnavailableReason = message
-            scheduleChanged = true
-        }
-        if case .replace(let value) = payload.refills { player.refills = value }
-        if case .replace(let value) = payload.education {
-            let previousCourse = player.education?.current
-            player.education = value
-            scheduleChanged = true
-            if shouldNotifyEducationComplete(previous: previousCourse, current: value.current) {
-                sendAlert(
-                    title: "Education complete",
-                    body: "Your course finished. Enroll in the next one.",
-                    type: .educationComplete
-                )
+            if case .replace(let value) = payload.refills { player.refills = value }
+            if case .replace(let value) = payload.education {
+                let previousCourse = player.education?.current
+                player.education = value
+                scheduleChanged = true
+                if shouldNotifyEducationComplete(previous: previousCourse, current: value.current) {
+                    sendAlert(
+                        title: "Education complete",
+                        body: "Your course finished. Enroll in the next one.",
+                        type: .educationComplete
+                    )
+                }
             }
-        }
-        if scheduleChanged && menuBarNextEventEnabled {
-            manageLiveTimer()
-        }
-        if case .replace(let value) = payload.bounties {
-            let incoming = payload.bountiesTimestamp.map { Date(timeIntervalSince1970: TimeInterval($0)) }
-            player.bountiesFetchedAt = time.now
-            player.bountiesCacheDelay = payload.bountiesDelay.map(TimeInterval.init)
-            if incoming == nil || player.bountiesDataTimestamp == nil || incoming! > player.bountiesDataTimestamp! {
-                player.bountiesDataTimestamp = incoming
-                player.bountiesOnMe = value
-                notifyBountiesOnMe()
+            if scheduleChanged && menuBarNextEventEnabled {
+                manageLiveTimer()
             }
-        }
-        if case .replace(let counts) = payload.notifications {
-            player.notificationCounts = counts
-            player.unreadMessages = counts.messages
-            checkInboxNotifications(counts)
+            if case .replace(let value) = payload.bounties {
+                let incoming = payload.bountiesTimestamp.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+                player.bountiesFetchedAt = time.now
+                player.bountiesCacheDelay = payload.bountiesDelay.map(TimeInterval.init)
+                if incoming == nil || player.bountiesDataTimestamp == nil || incoming! > player.bountiesDataTimestamp! {
+                    player.bountiesDataTimestamp = incoming
+                    player.bountiesOnMe = value
+                    notifyBountiesOnMe()
+                }
+            }
+            if case .replace(let counts) = payload.notifications {
+                player.notificationCounts = counts
+                player.unreadMessages = counts.messages
+                checkInboxNotifications(counts)
+            }
         }
     }
 
@@ -322,8 +324,10 @@ extension AppState {
     /// `shouldFireOnce` tests and records, keyed by the bounty id, so each bounty
     /// announces itself once and stays quiet for as long as it hangs there.
     private func notifyBountiesOnMe() {
-        let fresh = player.bountiesOnMe.filter {
-            notificationCoordinator.shouldFireOnce(AlertKey.bounty($0.id), epoch: $0.id)
+        let fresh = notificationCoordinator.batched {
+            player.bountiesOnMe.filter {
+                notificationCoordinator.shouldFireOnce(AlertKey.bounty($0.id), epoch: $0.id)
+            }
         }
         guard let banner = Self.bountyBanner(for: fresh) else { return }
         sendAlert(title: banner.title, body: banner.body, type: .bountyOnMe)

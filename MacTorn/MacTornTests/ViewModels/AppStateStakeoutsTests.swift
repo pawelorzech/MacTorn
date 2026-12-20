@@ -324,4 +324,68 @@ final class AppStateStakeoutsTests: XCTestCase {
         XCTAssertEqual(target.statusState, "Hospital")
         XCTAssertEqual(target.statusUntil, 1_700_000_999)
     }
+
+    // MARK: - Poll Batching & Idle Write-Count Regressions
+
+    func testFifteenTargetStakeoutPollWritesZeroWhenIdleAndOnceOnSimultaneousTransitions() async throws {
+        let recording = UserDefaults.createRecordingDefaults()
+        let batchedApp = AppState(
+            session: mockSession,
+            connectivity: ControllableConnectivity(),
+            defaults: recording,
+            time: clock,
+            notifier: notifier
+        )
+        batchedApp.apiKey = "stakeout-batch-\(UUID().uuidString)"
+        batchedApp.stakeouts.targets = (1...StakeoutConfig.maxTargets).map { idx in
+            StakeoutTarget(
+                id: 1000 + idx,
+                name: "Target\(idx)",
+                alertOnOkay: true,
+                alertOnLanded: true,
+                alertOnOnline: true
+            )
+        }
+        batchedApp.stakeouts.config = StakeoutConfig()
+
+        // Initial seed poll: all 15 targets start in Hospital / Offline -> at most 1 batched latches write.
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Hospital", lastActionStatus: "Offline"))
+        recording.resetWriteCounts()
+        await batchedApp.fetchStakeoutUpdates()
+
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 1,
+                       "seeding 15 targets in one poll must flush latches at most once")
+        XCTAssertTrue(notifier.sent.isEmpty, "initial seed must stay silent")
+
+        // Idle steady-state poll: no target state changes -> 0 latches writes.
+        clock.advance(30)
+        recording.resetWriteCounts()
+        await batchedApp.fetchStakeoutUpdates()
+
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 0,
+                       "idle 15-target stakeout poll must perform zero latches writes")
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Simultaneous transitions across all 15 targets (Hospital -> Okay, Offline -> Online) -> 1 latches write.
+        clock.advance(30)
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Okay", lastActionStatus: "Online"))
+        recording.resetWriteCounts()
+        await batchedApp.fetchStakeoutUpdates()
+
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 1,
+                       "simultaneous transitions across 15 targets must flush latches at most once")
+        XCTAssertEqual(notifier.sent.count, StakeoutConfig.maxTargets * 2,
+                       "each of the 15 targets should emit both Okay and Online alerts")
+
+        // Steady-state poll after transitions -> 0 latches writes.
+        clock.advance(30)
+        recording.resetWriteCounts()
+        await batchedApp.fetchStakeoutUpdates()
+
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 0,
+                       "post-transition idle poll must perform zero latches writes")
+
+        batchedApp.stopPolling()
+        batchedApp.stopStakeoutPolling()
+    }
 }
