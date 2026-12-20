@@ -271,7 +271,6 @@ private struct EnemyRosterSection: View {
     let opponent: RankedWarFaction
     let appState: AppState
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded = false
     @State private var selectedFilter: EnemyRosterFilter = .all
     @State private var selectedSort: EnemyRosterSort = .attackableFirst
@@ -351,9 +350,7 @@ private struct EnemyRosterSection: View {
     private var headerRow: some View {
         HStack(alignment: .center, spacing: Board.Space.xs) {
             Button {
-                withAnimation(reduceMotion ? nil : .default) {
-                    isExpanded.toggle()
-                }
+                isExpanded.toggle()
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -451,12 +448,12 @@ private struct EnemyRosterSection: View {
                         .minimumScaleFactor(0.85)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
-                        .background(isSelected ? Board.accent : Board.well, in: Capsule())
+                        .background(isSelected ? Board.accent : Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
                         .overlay {
-                            Capsule()
+                            RoundedRectangle(cornerRadius: Board.Radius.control)
                                 .strokeBorder(isSelected ? Board.accent : Board.hairline, lineWidth: 1)
                         }
-                        .contentShape(Capsule())
+                        .contentShape(RoundedRectangle(cornerRadius: Board.Radius.control))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(filter.accessibilityTitle), \(count) \(count == 1 ? "member" : "members")")
