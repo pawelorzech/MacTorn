@@ -170,6 +170,67 @@ final class StakeoutTargetTests: XCTestCase {
         XCTAssertEqual(reloaded.targets.first?.alertOnLanded, true)
     }
 
+    @MainActor
+    func testStakeoutService_watchedPlayerIDsMatchesTargetsAcrossMutations() {
+        let defaults = UserDefaults.createMockDefaults()
+        let service = StakeoutService(defaults: defaults)
+
+        XCTAssertTrue(service.watchedPlayerIDs.isEmpty)
+        XCTAssertFalse(service.isWatching(101))
+
+        XCTAssertEqual(service.add(playerID: 101, name: "Alpha"), .added(101))
+        XCTAssertEqual(service.add(playerID: 202, name: "Beta"), .added(202))
+        XCTAssertEqual(service.watchedPlayerIDs, [101, 202])
+        XCTAssertTrue(service.isWatching(101))
+        XCTAssertTrue(service.isWatching(202))
+        XCTAssertFalse(service.isWatching(303))
+
+        // Status snapshot update preserves watchedPlayerIDs without dropping membership.
+        _ = service.apply(
+            StakeoutSnapshot(
+                name: "Alpha",
+                statusState: "Hospital",
+                statusDescription: "In hospital",
+                statusDetails: nil,
+                statusUntil: 1_800_000_100,
+                lastActionStatus: "Offline"
+            ),
+            to: 101
+        )
+        XCTAssertEqual(service.watchedPlayerIDs, [101, 202])
+
+        // Removing and restoring updates watchedPlayerIDs immediately.
+        let removed = service.targets[0]
+        service.remove(playerID: removed.id)
+        XCTAssertEqual(service.watchedPlayerIDs, [202])
+        XCTAssertFalse(service.isWatching(101))
+
+        XCTAssertTrue(service.restore(removed, at: 0))
+        XCTAssertEqual(service.watchedPlayerIDs, [101, 202])
+        XCTAssertTrue(service.isWatching(101))
+
+        // Reloading from UserDefaults populates watchedPlayerIDs.
+        let reloaded = StakeoutService(defaults: defaults)
+        reloaded.load()
+        XCTAssertEqual(reloaded.watchedPlayerIDs, [101, 202])
+        XCTAssertTrue(reloaded.isWatching(101))
+        XCTAssertTrue(reloaded.isWatching(202))
+
+        // Direct targets assignment and hydrated targets also keep watchedPlayerIDs in sync.
+        reloaded.targets = [StakeoutTarget(id: 303, name: "Gamma")]
+        XCTAssertEqual(reloaded.watchedPlayerIDs, [303])
+        XCTAssertFalse(reloaded.isWatching(101))
+        XCTAssertTrue(reloaded.isWatching(303))
+
+        let hydrated = StakeoutService(defaults: .createMockDefaults())
+        hydrated.applyHydratedTargets(
+            .decoded([StakeoutTarget(id: 404, name: "Delta")]),
+            expectedGeneration: hydrated.targetsHydrationGeneration
+        )
+        XCTAssertEqual(hydrated.watchedPlayerIDs, [404])
+        XCTAssertTrue(hydrated.isWatching(404))
+    }
+
     // MARK: - Profile Decoding
 
     func testDecodeProfile_supportsV2NestedAndV1TopLevelPayloads() {

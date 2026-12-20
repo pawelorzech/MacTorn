@@ -440,9 +440,10 @@ private struct EnemyRosterSection: View {
     }
 
     private var filterChipsRow: some View {
-        HStack(spacing: 4) {
+        let counts = EnemyRosterFilterCounts(members: members)
+        return HStack(spacing: 4) {
             ForEach(EnemyRosterFilter.allCases) { filter in
-                let count = members.filter { filter.matches($0) }.count
+                let count = counts.count(for: filter)
                 let isSelected = selectedFilter == filter
 
                 Button {
@@ -515,16 +516,21 @@ private struct EnemyRosterSection: View {
                 detail: "Tap refresh to load \(opponent.name)'s roster."
             )
         } else {
-            let needsLiveCountdown = members.contains {
-                $0.hasActiveCountdown(at: appState.serverNow)
-            }
-            if needsLiveCountdown {
-                TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                    let serverNow = appState.player.serverClock.serverNow(context.date)
+            let serverClock = appState.player.serverClock
+            let anchorNow = appState.time.now
+            let expiryDates = EnemyRosterSort.expiryDates(
+                for: members,
+                sort: selectedSort,
+                serverClock: serverClock,
+                now: anchorNow
+            )
+            if expiryDates.isEmpty {
+                rosterRows(at: serverClock.serverNow(anchorNow))
+            } else {
+                TimelineView(.explicit([anchorNow] + expiryDates)) { context in
+                    let serverNow = serverClock.serverNow(context.date)
                     rosterRows(at: serverNow)
                 }
-            } else {
-                rosterRows(at: appState.serverNow)
             }
         }
     }
@@ -543,11 +549,13 @@ private struct EnemyRosterSection: View {
                 detail: "Try another status filter or refresh the roster."
             )
         } else {
+            let watchedIDs = appState.stakeouts.watchedPlayerIDs
+            let serverClock = appState.player.serverClock
             ForEach(visible) { member in
                 EnemyMemberRow(
                     member: member,
-                    now: now,
-                    isStakedOut: appState.stakeouts.isWatching(member.id),
+                    serverClock: serverClock,
+                    isStakedOut: watchedIDs.contains(member.id),
                     onProfile: { openTorn(TornLink.profile(member.id)) },
                     onAttack: { openTorn(TornLink.attack(member.id)) },
                     onStakeOut: { stakeOutEnemy(member) }
@@ -570,7 +578,7 @@ private struct EnemyRosterSection: View {
 
 private struct EnemyMemberRow: View {
     let member: EnemyFactionMember
-    let now: Date
+    let serverClock: ServerClock
     let isStakedOut: Bool
     let onProfile: () -> Void
     let onAttack: () -> Void
@@ -578,7 +586,6 @@ private struct EnemyMemberRow: View {
 
     var body: some View {
         let tone = member.statusTone
-        let remaining = member.releaseTimeRemaining(at: now)
         let attackStyle: BoardButtonStyle = member.isOkay ? .board(.ready, fillsWidth: false) : .board
 
         BoardRow {
@@ -594,7 +601,11 @@ private struct EnemyMemberRow: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open \(member.name) profile in Torn")
 
-                    statusLine(tone: tone, remaining: remaining)
+                    EnemyMemberStatusBadge(
+                        member: member,
+                        tone: tone,
+                        serverClock: serverClock
+                    )
                 }
 
                 Spacer(minLength: Board.Space.xs)
@@ -619,10 +630,42 @@ private struct EnemyMemberRow: View {
         .transaction { $0.animation = nil }
         .uiTestID("uitest.faction.enemy.\(member.id)")
     }
+}
 
-    @ViewBuilder
-    private func statusLine(tone: Board.Tone, remaining: Int) -> some View {
-        HStack(spacing: 4) {
+/// Leaf status badge for an opposing faction member. Only confined members with a positive
+/// `statusUntil` install a bounded 1 Hz `CountdownSchedule`, keeping all other rows idle.
+private struct EnemyMemberStatusBadge: View {
+    let member: EnemyFactionMember
+    let tone: Board.Tone
+    let serverClock: ServerClock
+
+    private var countdownTarget: Int? {
+        guard member.isConfined, let until = member.statusUntil, until > 0 else {
+            return nil
+        }
+        return until
+    }
+
+    var body: some View {
+        if let until = countdownTarget {
+            TimelineView(
+                CountdownSchedule(
+                    targetTimestamp: until,
+                    serverClock: serverClock,
+                    precision: .perSecond
+                )
+            ) { context in
+                badgeContent(at: serverClock.serverNow(context.date))
+            }
+            .transaction { $0.animation = nil }
+        } else {
+            badgeContent(at: serverClock.serverNow(Date()))
+        }
+    }
+
+    private func badgeContent(at serverNow: Date) -> some View {
+        let remaining = member.releaseTimeRemaining(at: serverNow)
+        return HStack(spacing: 4) {
             StateDot(tone: tone)
             if member.isConfined, remaining > 0 {
                 HStack(spacing: 3) {
@@ -634,7 +677,7 @@ private struct EnemyMemberRow: View {
                 .foregroundStyle(Board.inkSecondary)
                 .lineLimit(1)
             } else {
-                Text(member.statusText(at: now))
+                Text(member.statusText(at: serverNow))
                     .font(.boardDetail)
                     .foregroundStyle(Board.inkSecondary)
                     .lineLimit(1)
@@ -642,15 +685,15 @@ private struct EnemyMemberRow: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenStatus(remaining: remaining))
+        .accessibilityLabel(spokenStatus(remaining: remaining, at: serverNow))
     }
 
-    private func spokenStatus(remaining: Int) -> String {
+    private func spokenStatus(remaining: Int, at serverNow: Date) -> String {
         if member.isConfined, remaining > 0 {
             let place = member.isInHospital ? "Hospital" : "Jail"
             return "\(place), \(TornFormatter.spokenDuration(remaining)) remaining"
         }
-        return member.statusText(at: now)
+        return member.statusText(at: serverNow)
     }
 }
 
