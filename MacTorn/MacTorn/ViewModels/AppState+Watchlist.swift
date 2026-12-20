@@ -136,10 +136,6 @@ extension AppState {
         polling.syncPriceAlertPolling()
     }
 
-    func stopPriceAlertPolling() {
-        polling.stopPriceAlertPolling()
-    }
-
     func refreshPriceAlerts() {
         guard !keyHalted, hasPriceThresholds else { return }
         accountSession.startTask(.priceAlerts) {

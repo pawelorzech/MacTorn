@@ -181,6 +181,8 @@
 		AAA0006B /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006B /* Controls.swift */; };
 		D4A1F2B3C4E5061728394A5B /* QuickLinksEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A1F2B3C4E5061728394A5C /* QuickLinksEditorView.swift */; };
 		D4A1F2B3C4E5061728394A5D /* QuickLinksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A1F2B3C4E5061728394A5E /* QuickLinksTests.swift */; };
+		F1A2B3C4D5E60718293A4B5C /* LaunchAtLoginManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E60718293A4B5D /* LaunchAtLoginManagerTests.swift */; };
+		F1A2B3C4D5E60718293A4B5E /* BrowserManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E60718293A4B5F /* BrowserManagerTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -398,6 +400,8 @@
 		AAA10069 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		AAA1006A /* Primitives.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Primitives.swift; sourceTree = "<group>"; };
 		AAA1006B /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
+		F1A2B3C4D5E60718293A4B5D /* LaunchAtLoginManagerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LaunchAtLoginManagerTests.swift; sourceTree = "<group>"; };
+		F1A2B3C4D5E60718293A4B5F /* BrowserManagerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserManagerTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -715,6 +719,8 @@
 				77B0CDF6EC8EAC214AE6EB2C /* RetryBackoffTests.swift */,
 				E2B5D9C3AF4E58F7B62C3D4E /* TornLinkTests.swift */,
 				D4A1F2B3C4E5061728394A5E /* QuickLinksTests.swift */,
+				F1A2B3C4D5E60718293A4B5D /* LaunchAtLoginManagerTests.swift */,
+				F1A2B3C4D5E60718293A4B5F /* BrowserManagerTests.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -1114,6 +1120,8 @@
 				A1B2C3D4E5F60718293A4B5C /* MenuBarNextEventTests.swift in Sources */,
 				E1A4C8B29F3D47E6A51B2C3D /* TornLinkTests.swift in Sources */,
 				D4A1F2B3C4E5061728394A5D /* QuickLinksTests.swift in Sources */,
+				F1A2B3C4D5E60718293A4B5C /* LaunchAtLoginManagerTests.swift in Sources */,
+				F1A2B3C4D5E60718293A4B5E /* BrowserManagerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

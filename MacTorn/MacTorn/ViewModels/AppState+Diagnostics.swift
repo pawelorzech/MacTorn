@@ -5,10 +5,6 @@ extension AppState {
         await diagnostics.makeDiagnosticsReport()
     }
 
-    func currentEndpointSuppressions() -> (labels: [String: String], explanations: [String: String]) {
-        diagnostics.currentEndpointSuppressions()
-    }
-
     func presentationState(
         endpointIDs: [String],
         hasContent: Bool,
@@ -27,10 +23,6 @@ extension AppState {
 
     var watchlistPresentationState: ModulePresentationState {
         diagnostics.watchlistPresentationState
-    }
-
-    var watchlistStaleAfter: TimeInterval {
-        diagnostics.watchlistStaleAfter
     }
 
     var forumPresentationState: ModulePresentationState {

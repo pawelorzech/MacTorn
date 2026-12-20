@@ -178,6 +178,53 @@ struct VirusProgramming: Codable, Equatable, Sendable {
     func isReady(at serverNow: Date) -> Bool { Int(serverNow.timeIntervalSince1970) >= until }
 }
 
+// MARK: - Racing (v2 /user/races)
+
+/// An active Torn race the player is currently participating in.
+struct ActiveRace: Codable, Equatable, Sendable {
+    let id: Int
+    let title: String?
+    /// Absolute Unix timestamp when the race finishes (`schedule.end`), if known.
+    let finishesAt: Int?
+
+    init(id: Int, title: String? = nil, finishesAt: Int? = nil) {
+        self.id = id
+        self.title = title
+        self.finishesAt = finishesAt
+    }
+
+    /// Seconds left, measured against the Torn-side clock the caller supplies. Never negative.
+    func secondsRemaining(at serverNow: Date) -> Int {
+        guard let finishesAt, finishesAt > 0 else { return 0 }
+        return NumericSafety.secondsRemaining(until: finishesAt, at: serverNow)
+    }
+
+    /// True once a known finish timestamp has been reached on the server clock.
+    func hasFinished(at serverNow: Date) -> Bool {
+        guard let finishesAt, finishesAt > 0 else { return false }
+        return Int(serverNow.timeIntervalSince1970) >= finishesAt
+    }
+}
+
+/// Snapshot of the player's current racing state from `/v2/user/races`.
+/// `nil` on `PlayerState` means racing has not been fetched (or the key lacks access);
+/// a non-nil value with `activeRace == nil` means the player is idle (not in a race).
+struct RacingStatus: Codable, Equatable, Sendable {
+    let activeRace: ActiveRace?
+
+    init(activeRace: ActiveRace? = nil) {
+        self.activeRace = activeRace
+    }
+
+    var isIdle: Bool { activeRace == nil }
+
+    /// Whether the player is idle at `serverNow` (no active race, or the known finish time has passed).
+    func isIdle(at serverNow: Date) -> Bool {
+        guard let activeRace else { return true }
+        return activeRace.hasFinished(at: serverNow)
+    }
+}
+
 // MARK: - Education (v2 /user?selections=education)
 struct EducationStatus: Codable, Equatable {
     let complete: [Int]

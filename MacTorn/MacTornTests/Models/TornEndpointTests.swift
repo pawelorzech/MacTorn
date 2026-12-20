@@ -109,6 +109,20 @@ final class TornEndpointTests: XCTestCase {
         XCTAssertEqual(url.path, "/v2/faction/4242/members")
     }
 
+    func testRacingEndpointIsMinimalPointInTimeAndThrottledTo120Seconds() throws {
+        let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.races"))
+        XCTAssertEqual(endpoint.version, .v2)
+        XCTAssertEqual(endpoint.minimumAccessLevel, .minimal)
+        XCTAssertEqual(endpoint.dataShape, .pointInTime)
+        XCTAssertEqual(endpoint.recordsPerCall, 0)
+        XCTAssertNil(endpoint.recordLimit)
+        XCTAssertEqual(endpoint.minimumInterval, 120)
+        XCTAssertEqual(endpoint.requiredCapabilities, ["races"])
+        XCTAssertFalse(endpoint.critical)
+        let url = try XCTUnwrap(endpoint.url(key: key))
+        XCTAssertEqual(url.path, "/v2/user/races")
+    }
+
     func testMarketUsesTheCanonicalItemMarketPath() throws {
         let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "market.item"))
         let url = try XCTUnwrap(endpoint.url(key: key, parameter: sampleId))

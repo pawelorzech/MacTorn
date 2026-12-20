@@ -295,6 +295,15 @@ final class LiveNextActionStore: AccountResettable {
                 }
             }
         }
+        // Idle (no race) deliberately adds no Next Up row: most players never race, so a permanent
+        // "ready" entry would be noise. The opt-in `racingIdle` alert covers that case.
+        if let active = player.racing?.activeRace, let finishesAt = active.finishesAt, finishesAt > 0 {
+            if finishesAt > nowUnix {
+                snapshot.raceFinishesAt = finishesAt
+            } else {
+                snapshot.racingReady = true
+            }
+        }
         return snapshot
     }
 

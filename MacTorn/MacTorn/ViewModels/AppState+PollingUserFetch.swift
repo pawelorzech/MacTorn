@@ -7,11 +7,6 @@ extension AppState {
         polling.startPolling()
     }
 
-    @discardableResult
-    func startFirstFetch() -> Bool {
-        polling.startFirstFetch()
-    }
-
     func installPollingTimer() {
         polling.installPollingTimer()
     }
@@ -39,15 +34,7 @@ extension AppState {
         polling.handlePermanentKeyError(error)
     }
 
-    func handleRecoverableKeyError(_ error: TornAPIError) {
-        polling.handleRecoverableKeyError(error)
-    }
-
     // MARK: - Key capabilities
-
-    func refreshKeyInfoIfNeeded() {
-        polling.refreshKeyInfoIfNeeded()
-    }
 
     func loadKeyInfoIfNeeded(prepared: TornPreparedRequest? = nil,
                              expectedIdentity: AccountIdentity? = nil) async {
@@ -161,7 +148,8 @@ extension AppState {
             async let factionV2: Void = self.fetchFactionV2Data()
             async let activity: Void = self.fetchActivityData()
             async let virusRead: Void = self.fetchVirusIfNeeded()
-            _ = await (faction, userV2, factionV2, activity, virusRead)
+            async let racingRead: Void = self.fetchRacingIfNeeded()
+            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead)
 
             guard !Task.isCancelled, self.accountSession.isCurrent(identity) else { return }
             if case .loaded = result { self.triggerReferenceDataFetchIfNeeded() }
@@ -245,6 +233,69 @@ extension AppState {
         }
     }
 
+    /// Reads `/v2/user/races` at most every 120s while idle or waiting for an open race,
+    /// skips while a known active race still has time remaining, and re-reads immediately
+    /// once a known finish timestamp has passed.
+    func fetchRacingIfNeeded() async {
+        let current = player.racing
+        var forceAfterFinish = false
+        if let active = current?.activeRace, let finishesAt = active.finishesAt, finishesAt > 0 {
+            if !active.hasFinished(at: serverNow) {
+                return
+            }
+            let epoch = "\(active.id):\(finishesAt)"
+            if player.lastRacingFinishPolledEpoch != epoch {
+                player.lastRacingFinishPolledEpoch = epoch
+                requester.makeDue(["user.races"])
+                forceAfterFinish = true
+            }
+        }
+        guard forceAfterFinish || requester.isDue("user.races"),
+              case .loaded(let value) = await requester.fetch("user.races", decode: UserSnapshotService.decodeRacingStatus)
+        else { return }
+        applyRacingStatus(value)
+    }
+
+    func applyRacingStatus(_ value: RacingStatus) {
+        let previousActive = player.racing?.activeRace
+        player.racing = value
+        if menuBarNextEventEnabled {
+            manageLiveTimer()
+        }
+        publishWidgets()
+
+        var sentFinished = false
+        if let previousActive,
+           let finishesAt = previousActive.finishesAt,
+           finishesAt > 0,
+           value.activeRace == nil || value.activeRace?.id != previousActive.id,
+           notificationCoordinator.shouldFireOnce(AlertKey.raceFinished, epoch: "\(previousActive.id):\(finishesAt)") {
+            if alertPreferences.raceFinishedEnabled {
+                let raceName = previousActive.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Your race"
+                sendAlert(
+                    title: "Race finished 🏁",
+                    body: "\(raceName) has finished. Click to open Torn Racing.",
+                    type: .raceFinished
+                )
+                sentFinished = true
+            }
+        }
+
+        let isIdleNow = value.isIdle(at: serverNow)
+        let becameIdle = notificationCoordinator.shouldFireOnEdge(
+            AlertKey.racingIdle,
+            active: isIdleNow,
+            seedOnFirstSight: true
+        )
+        if becameIdle && !sentFinished {
+            sendAlert(
+                title: "Racing idle 🏁",
+                body: "You are not in an active race. Click to join one.",
+                type: .racingIdle
+            )
+        }
+    }
+
     private func fetchUserV2Data() async {
         guard let endpoint = TornEndpointRegistry.endpoint(id: "user.v2") else { return }
         let requested = Set(endpoint.resolvedSelections(granted: requester.keyInfo?.grantedNames(for: endpoint)))
@@ -263,52 +314,54 @@ extension AppState {
     /// last good value.
     func applyUserV2Payload(_ payload: UserV2Payload) {
         defer { publishWidgets() }
-        var scheduleChanged = false
-        switch payload.organizedCrime {
-        case .unchanged:
-            break
-        case .replace(let value):
-            player.organizedCrime = value
-            player.organizedCrimeUnavailableReason = nil
-            scheduleChanged = true
-            if shouldNotifyOCReady(value), let value {
-                sendAlert(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
+        notificationCoordinator.batched {
+            var scheduleChanged = false
+            switch payload.organizedCrime {
+            case .unchanged:
+                break
+            case .replace(let value):
+                player.organizedCrime = value
+                player.organizedCrimeUnavailableReason = nil
+                scheduleChanged = true
+                if shouldNotifyOCReady(value), let value {
+                    sendAlert(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
+                }
+            case .unavailable(let message):
+                player.organizedCrime = nil
+                player.organizedCrimeUnavailableReason = message
+                scheduleChanged = true
             }
-        case .unavailable(let message):
-            player.organizedCrime = nil
-            player.organizedCrimeUnavailableReason = message
-            scheduleChanged = true
-        }
-        if case .replace(let value) = payload.refills { player.refills = value }
-        if case .replace(let value) = payload.education {
-            let previousCourse = player.education?.current
-            player.education = value
-            scheduleChanged = true
-            if shouldNotifyEducationComplete(previous: previousCourse, current: value.current) {
-                sendAlert(
-                    title: "Education complete",
-                    body: "Your course finished. Enroll in the next one.",
-                    type: .educationComplete
-                )
+            if case .replace(let value) = payload.refills { player.refills = value }
+            if case .replace(let value) = payload.education {
+                let previousCourse = player.education?.current
+                player.education = value
+                scheduleChanged = true
+                if shouldNotifyEducationComplete(previous: previousCourse, current: value.current) {
+                    sendAlert(
+                        title: "Education complete",
+                        body: "Your course finished. Enroll in the next one.",
+                        type: .educationComplete
+                    )
+                }
             }
-        }
-        if scheduleChanged && menuBarNextEventEnabled {
-            manageLiveTimer()
-        }
-        if case .replace(let value) = payload.bounties {
-            let incoming = payload.bountiesTimestamp.map { Date(timeIntervalSince1970: TimeInterval($0)) }
-            player.bountiesFetchedAt = time.now
-            player.bountiesCacheDelay = payload.bountiesDelay.map(TimeInterval.init)
-            if incoming == nil || player.bountiesDataTimestamp == nil || incoming! > player.bountiesDataTimestamp! {
-                player.bountiesDataTimestamp = incoming
-                player.bountiesOnMe = value
-                notifyBountiesOnMe()
+            if scheduleChanged && menuBarNextEventEnabled {
+                manageLiveTimer()
             }
-        }
-        if case .replace(let counts) = payload.notifications {
-            player.notificationCounts = counts
-            player.unreadMessages = counts.messages
-            checkInboxNotifications(counts)
+            if case .replace(let value) = payload.bounties {
+                let incoming = payload.bountiesTimestamp.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+                player.bountiesFetchedAt = time.now
+                player.bountiesCacheDelay = payload.bountiesDelay.map(TimeInterval.init)
+                if incoming == nil || player.bountiesDataTimestamp == nil || incoming! > player.bountiesDataTimestamp! {
+                    player.bountiesDataTimestamp = incoming
+                    player.bountiesOnMe = value
+                    notifyBountiesOnMe()
+                }
+            }
+            if case .replace(let counts) = payload.notifications {
+                player.notificationCounts = counts
+                player.unreadMessages = counts.messages
+                checkInboxNotifications(counts)
+            }
         }
     }
 
@@ -335,8 +388,10 @@ extension AppState {
     /// `shouldFireOnce` tests and records, keyed by the bounty id, so each bounty
     /// announces itself once and stays quiet for as long as it hangs there.
     private func notifyBountiesOnMe() {
-        let fresh = player.bountiesOnMe.filter {
-            notificationCoordinator.shouldFireOnce(AlertKey.bounty($0.id), epoch: $0.id)
+        let fresh = notificationCoordinator.batched {
+            player.bountiesOnMe.filter {
+                notificationCoordinator.shouldFireOnce(AlertKey.bounty($0.id), epoch: $0.id)
+            }
         }
         guard let banner = Self.bountyBanner(for: fresh) else { return }
         sendAlert(title: banner.title, body: banner.body, type: .bountyOnMe)
