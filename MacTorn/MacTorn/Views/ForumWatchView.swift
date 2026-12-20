@@ -11,7 +11,7 @@ struct ForumWatchView: View {
     @State private var undo = UndoController<RemovedWatchedThread>()
 
     var body: some View {
-        BoardPage {
+        BoardPage(showsBanner: undo.pending != nil) {
             // With nothing watched there is nothing to fetch; the list's own empty
             // state explains that, so a "No data yet, Retry" strip would contradict it.
             if !appState.forumWatch.threads.isEmpty {
@@ -69,13 +69,13 @@ struct ForumWatchView: View {
                     .foregroundStyle(Board.inkSecondary)
             }
 
-            PendingUndoBanner(controller: undo, message: { "\($0.thread.title) removed" }) {
-                undoRemoval()
-            }
-
             BoardSection("Open in Torn") {
                 TornLinks(links: tornLinks, columns: tornLinks.count)
                     .padding(.top, Board.Space.s)
+            }
+        } banner: {
+            PendingUndoBanner(controller: undo, message: \.message) {
+                undoRemoval()
             }
         }
         .onDisappear {
@@ -162,15 +162,19 @@ struct ForumWatchView: View {
         guard let index = appState.forumWatch.threads.firstIndex(where: { $0.id == thread.id }) else {
             return
         }
-        let removedThread = appState.forumWatch.threads[index]
+        let removed = RemovedWatchedThread(thread: appState.forumWatch.threads[index], index: index)
 
-        undo.schedule(RemovedWatchedThread(thread: removedThread, index: index), reduceMotion: reduceMotion) {
+        undo.schedule(
+            removed,
+            reduceMotion: reduceMotion,
+            announcement: removed.scheduleAnnouncement
+        ) {
             appState.forumWatch.remove(threadID: thread.id)
         }
     }
 
     private func undoRemoval() {
-        undo.undo(reduceMotion: reduceMotion) { removed in
+        undo.undo(reduceMotion: reduceMotion, announcement: { $0.restoreAnnouncement }) { removed in
             appState.forumWatch.restore(removed.thread, at: removed.index)
         }
     }
@@ -179,6 +183,18 @@ struct ForumWatchView: View {
 private struct RemovedWatchedThread {
     let thread: WatchedThread
     let index: Int
+
+    var message: String {
+        "\(thread.title) removed"
+    }
+
+    var scheduleAnnouncement: String {
+        "\(message). Undo available."
+    }
+
+    var restoreAnnouncement: String {
+        "\(thread.title) restored."
+    }
 }
 
 // MARK: - Forum Thread Row

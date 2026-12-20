@@ -3096,3 +3096,183 @@ final class RacingCountdownAndAlertTests: XCTestCase {
         XCTAssertEqual(raceEvent.symbol, "flag.checkered")
     }
 }
+
+// MARK: - Launch Lifecycle
+
+@MainActor
+final class LaunchBackgroundServicesTests: XCTestCase {
+    private func makeWidgetDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private func makeApp(
+        apiKey: String?,
+        session: MockNetworkSession = MockNetworkSession(),
+        notifier: RecordingNotifier = RecordingNotifier(),
+        clock: TimeSource = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000)),
+        widgetStore: WidgetSnapshotStore? = nil
+    ) -> AppState {
+        let defaults = UserDefaults.createMockDefaults()
+        let account = AccountSessionStore(
+            defaults: defaults,
+            credentialStore: InMemoryAPIKeyStore(apiKey),
+            hydrateSynchronously: true
+        )
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock,
+            accountSession: account,
+            notifier: notifier
+        )
+        app.widgetStore = widgetStore
+        return app
+    }
+
+    func testStartBackgroundServicesActivatesTimersPreservesWidgetsAndRunsLaunchTasks() async throws {
+        let directory = try makeWidgetDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = WidgetSnapshotStore(directory: directory)
+        try store.write(.preview)
+
+        let mock = MockNetworkSession()
+        try mock.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
+        let notifier = RecordingNotifier()
+        let app = makeApp(apiKey: "valid_key", session: mock, notifier: notifier, widgetStore: store)
+        defer {
+            app.widgetPublicationTask?.cancel()
+            app.stopPolling()
+            app.stopForumPolling()
+            app.stopStakeoutPolling()
+        }
+        var widgetReloads = 0
+        app.reloadWidgetTimelines = { widgetReloads += 1 }
+        app.stakeouts.targets = [
+            StakeoutTarget(id: 4242, name: "Duke", alertOnOkay: true, alertOnLanded: true, alertOnOnline: true)
+        ]
+
+        app.startBackgroundServices()
+
+        XCTAssertTrue(app.pollTimer.isRunning, "launch startup must activate main polling timer without mounting ContentView")
+        XCTAssertTrue(app.forumTimer.isRunning, "launch startup must activate forum polling timer")
+        XCTAssertTrue(app.stakeoutTimer.isRunning, "launch startup must activate stakeout polling timer when targets exist")
+        XCTAssertEqual(store.read(), .preview, "authenticated launch must preserve persisted widget snapshot")
+        XCTAssertEqual(widgetReloads, 0, "authenticated launch must not clear widgets before first poll refreshes them")
+
+        await app.backgroundServicesTask?.value
+        await app.updateCheckTask?.value
+
+        XCTAssertEqual(notifier.permissionRequestCount, 1, "launch startup must request notification permission once")
+        XCTAssertEqual(
+            mock.seenURLs.filter { $0.host == "api.github.com" }.count,
+            1,
+            "launch startup must check for app updates once"
+        )
+    }
+
+    func testStartBackgroundServicesWithEmptyAPIKeyClearsWidgetsAndAvoidsNetwork() async throws {
+        let directory = try makeWidgetDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = WidgetSnapshotStore(directory: directory)
+        try store.write(.preview)
+
+        let mock = MockNetworkSession()
+        let notifier = RecordingNotifier()
+        let app = makeApp(apiKey: nil, session: mock, notifier: notifier, widgetStore: store)
+        defer {
+            app.stopPolling()
+            app.stopForumPolling()
+            app.stopStakeoutPolling()
+        }
+        var widgetReloads = 0
+        app.reloadWidgetTimelines = { widgetReloads += 1 }
+
+        app.startBackgroundServices()
+        await settle()
+
+        XCTAssertNil(store.read(), "first-run launch with empty apiKey must clear stale widget snapshot")
+        XCTAssertEqual(widgetReloads, 1)
+        XCTAssertFalse(app.pollTimer.isRunning)
+        XCTAssertFalse(app.forumTimer.isRunning)
+        XCTAssertFalse(app.stakeoutTimer.isRunning)
+        XCTAssertNil(app.errorMsg)
+        XCTAssertEqual(notifier.permissionRequestCount, 0)
+        XCTAssertTrue(mock.seenURLs.isEmpty, "empty apiKey launch must not issue network requests")
+    }
+
+    func testStartBackgroundServicesIsIdempotentAcrossRepeatedInvocations() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let mock = MockNetworkSession()
+        try mock.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
+        let notifier = RecordingNotifier()
+        let app = makeApp(apiKey: "valid_key", session: mock, notifier: notifier, clock: clock)
+        defer {
+            app.stopPolling()
+            app.stopForumPolling()
+            app.stopStakeoutPolling()
+        }
+        app.requester.testKeyInfo = TornKeyInfo.testFixture()
+        app.stakeouts.targets = [
+            StakeoutTarget(id: 4242, name: "Duke", alertOnOkay: true, alertOnLanded: true, alertOnOnline: true)
+        ]
+
+        app.startBackgroundServices()
+        await app.backgroundServicesTask?.value
+        await app.updateCheckTask?.value
+        let settledFirstPoll = await eventually {
+            app.player.lastUpdated != nil && app.lastForumFetchAt != nil && app.lastStakeoutFetchAt != nil
+        }
+        XCTAssertTrue(settledFirstPoll, "initial launch startup should complete its first poll cycle")
+
+        let userPollsBefore = mock.userPollCount
+        let updateChecksBefore = mock.seenURLs.filter { $0.host == "api.github.com" }.count
+        let stakeoutCallsBefore = mock.seenURLs.filter { $0.path.hasSuffix("/profile") }.count
+
+        app.startBackgroundServices()
+        app.startBackgroundServices()
+        await app.backgroundServicesTask?.value
+        await app.updateCheckTask?.value
+        await settle()
+
+        XCTAssertTrue(app.pollTimer.isRunning)
+        XCTAssertTrue(app.forumTimer.isRunning)
+        XCTAssertTrue(app.stakeoutTimer.isRunning)
+        XCTAssertEqual(notifier.permissionRequestCount, 1, "repeated startup calls must not re-request permission")
+        XCTAssertEqual(
+            mock.seenURLs.filter { $0.host == "api.github.com" }.count,
+            updateChecksBefore,
+            "repeated startup calls must not trigger duplicate update checks"
+        )
+        XCTAssertEqual(mock.userPollCount, userPollsBefore, "repeated startup calls within debounce window must not re-poll")
+        XCTAssertEqual(
+            mock.seenURLs.filter { $0.path.hasSuffix("/profile") }.count,
+            stakeoutCallsBefore,
+            "repeated startup calls within debounce window must not re-poll stakeouts"
+        )
+    }
+
+    func testStartBackgroundServicesRespectsHaltedAccount() async {
+        let mock = MockNetworkSession()
+        let notifier = RecordingNotifier()
+        let app = makeApp(apiKey: "valid_key", session: mock, notifier: notifier)
+        defer {
+            app.stopPolling()
+            app.stopForumPolling()
+            app.stopStakeoutPolling()
+        }
+        app.keyHalted = true
+        app.stakeouts.targets = [
+            StakeoutTarget(id: 4242, name: "Duke", alertOnOkay: true, alertOnLanded: true, alertOnOnline: true)
+        ]
+
+        app.startBackgroundServices()
+        await app.backgroundServicesTask?.value
+
+        XCTAssertFalse(app.pollTimer.isRunning)
+        XCTAssertFalse(app.forumTimer.isRunning)
+        XCTAssertFalse(app.stakeoutTimer.isRunning)
+    }
+}

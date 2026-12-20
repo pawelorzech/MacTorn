@@ -35,7 +35,7 @@ struct MacTornApp: App {
             notifier: NotificationManager.shared
         )
         if WidgetSnapshotStore.groupID != nil { state.widgetStore = .shared }
-        state.clearWidgets()
+        if !state.accountSession.isHydratingCredentials && state.apiKey.isEmpty { state.clearWidgets() }
         _appState = State(initialValue: state)
     }
 
@@ -158,19 +158,25 @@ struct MenuBarLabel: View {
             // Without this, VoiceOver reads the raw glyphs ("airplane, flag of United
             // Kingdom, 2 colon 35") instead of the state they stand for.
             .accessibilityLabel(accessibilityText)
+            // The menu-bar label renders at launch even for an accessory app (LSUIElement = true),
+            // whereas MenuBarExtra's popover content stays unmounted until clicked. Hydrate
+            // credentials off MainActor and start background polling / launch services here in
+            // both Debug and Release builds while keeping UI-test and unit-test host launches hermetic.
             .task {
-                await appState.hydrateCredentialsIfNeeded()
+                if !UITestConfiguration.isIsolated {
+                    await appState.hydrateCredentialsIfNeeded()
+                }
             }
-            #if DEBUG
-            // The menu-bar label renders at launch even for an accessory app, so it's the one
-            // reliable place to explicitly open the UI-test window (a MenuBarExtra's own content
-            // only appears on click, which XCUITest can't trigger). Inert on a normal launch.
             .onAppear {
+                if !UITestConfiguration.isIsolated && !appState.accountSession.isHydratingCredentials {
+                    appState.startBackgroundServices()
+                }
+                #if DEBUG
                 if UITestConfiguration.showsTestWindow {
                     openWindow(id: "uitest-window")
                 }
+                #endif
             }
-            #endif
     }
 
     @ViewBuilder

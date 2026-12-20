@@ -56,17 +56,17 @@ struct ContentView: View {
         .onExitCommand(perform: handleEscape)
         .onAppear {
             if !appState.accountSession.isHydratingCredentials {
-                appState.startPolling()
-                appState.startForumPolling()
-                appState.startStakeoutPolling()
+                if !appState.apiKey.isEmpty {
+                    appState.startPolling()
+                    appState.startForumPolling()
+                    appState.startStakeoutPolling()
+                }
                 checkSentryOptInPrompt()
             }
         }
         .task {
             await appState.hydrateCredentialsIfNeeded()
             checkSentryOptInPrompt()
-            await appState.notifier.requestPermission()
-            appState.checkForAppUpdates()
         }
     }
 

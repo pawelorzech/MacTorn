@@ -1,6 +1,6 @@
 import Foundation
 
-struct WatchlistItem: Codable, Identifiable, Sendable {
+struct WatchlistItem: Codable, Identifiable, Equatable, Sendable {
     let id: Int
     let name: String
     var lowestPrice: Int

@@ -82,10 +82,14 @@ struct SettingsView: View {
 
 private struct SettingsShellView: View {
     @Environment(AppNavigationState.self) private var navigation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let appState: AppState
     @State private var coordinator: SettingsCoordinator
+    @State private var quickLinksUndo = UndoController<PendingQuickLinkUndo>()
     @State private var showCredits = false
     @State private var showDiagnostics = false
+    @State private var isQuickLinksInterceptingEscape = false
+    @State private var quickLinksEscapeRequestToken = 0
     @FocusState private var settingsFocus: SettingsFocus?
 
     private let onDismiss: () -> Void
@@ -131,11 +135,17 @@ private struct SettingsShellView: View {
                 sectionPicker
             }
 
-            BoardPage {
+            BoardPage(showsBanner: visibleSection == .quickLinks && quickLinksUndo.pending != nil) {
                 sectionBody
                     .accessibilityElement(children: .contain)
                     .id(visibleSection.anchorID)
                     .uiTestID("uitest.settingsContent.\(visibleSection.rawValue)")
+            } banner: {
+                if visibleSection == .quickLinks {
+                    PendingUndoBanner(controller: quickLinksUndo, message: \.message) {
+                        undoQuickLinksPending()
+                    }
+                }
             }
             .id(visibleSection)
             .scrollIndicators(.automatic)
@@ -260,7 +270,12 @@ private struct SettingsShellView: View {
     private var sectionBody: some View {
         switch visibleSection {
         case .quickLinks:
-            QuickLinksEditorView()
+            QuickLinksEditorView(
+                undo: quickLinksUndo,
+                isInterceptingEscape: $isQuickLinksInterceptingEscape,
+                escapeRequestToken: quickLinksEscapeRequestToken,
+                onExitCommandUnhandled: handleEscape
+            )
         default:
             BoardSection(visibleSection.title) {
                 selectedSectionContent
@@ -284,14 +299,32 @@ private struct SettingsShellView: View {
         case .general:
             GeneralSettingsSection(coordinator: coordinator)
         case .quickLinks:
-            QuickLinksEditorView()
+            QuickLinksEditorView(
+                undo: quickLinksUndo,
+                isInterceptingEscape: $isQuickLinksInterceptingEscape,
+                escapeRequestToken: quickLinksEscapeRequestToken,
+                onExitCommandUnhandled: handleEscape
+            )
         case .diagnostics:
             DiagnosticsSettingsSection(showDiagnostics: $showDiagnostics, showCredits: $showCredits)
         }
     }
 
+    private func undoQuickLinksPending() {
+        quickLinksUndo.undo(reduceMotion: reduceMotion, announcement: { $0.restoreAnnouncement }) { pending in
+            switch pending {
+            case .linkRemoved(let link, let index):
+                appState.restoreQuickLink(link, at: index)
+            case .resetToDefaults(let previous):
+                appState.restoreQuickLinks(previous)
+            }
+        }
+    }
+
     private func handleEscape() {
-        if settingsFocus != nil {
+        if isQuickLinksInterceptingEscape {
+            quickLinksEscapeRequestToken += 1
+        } else if settingsFocus != nil {
             settingsFocus = nil
         } else if showDiagnostics {
             showDiagnostics = false

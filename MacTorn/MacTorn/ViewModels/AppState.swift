@@ -203,6 +203,8 @@ class AppState {
     var widgetStore: WidgetSnapshotStore?
     @ObservationIgnored var widgetPublicationTask: Task<Void, Never>?
     @ObservationIgnored var reloadWidgetTimelines: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    @ObservationIgnored private var hasStartedLaunchServices = false
+    @ObservationIgnored var backgroundServicesTask: Task<Void, Never>?
     var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults {
         didSet {
             if !isApplyingQuickLinksHydration {
@@ -582,16 +584,12 @@ class AppState {
     }
 
     /// Hydrates Keychain credentials off `@MainActor` after scene creation and automatically
-    /// starts polling once a non-empty API key resolves.
+    /// starts background services once credentials resolve.
     func hydrateCredentialsIfNeeded() async {
         let wasHydrated = accountSession.hasHydratedCredentials
         await accountSession.hydrateCredentials()
         guard !wasHydrated else { return }
-        if !apiKey.isEmpty {
-            startPolling()
-            startForumPolling()
-            startStakeoutPolling()
-        }
+        startBackgroundServices()
     }
 
     /// Waits for startup JSON hydration to finish. Intended for deterministic unit tests.
@@ -604,6 +602,28 @@ class AppState {
         await persistedStateHydrationTask?.value
         if accountSession.isHydratingCredentials {
             await accountSession.hydrateCredentials()
+        }
+    }
+
+    /// Starts background polling timers and one-time launch tasks (notification permission
+    /// and update check) at app launch without waiting for `ContentView` to mount.
+    /// Safe to call repeatedly across view appearances.
+    func startBackgroundServices() {
+        guard !accountSession.isHydratingCredentials else { return }
+        guard !apiKey.isEmpty else {
+            clearWidgets()
+            return
+        }
+        startPolling()
+        startForumPolling()
+        startStakeoutPolling()
+        guard !hasStartedLaunchServices else { return }
+        hasStartedLaunchServices = true
+        backgroundServicesTask = Task { [weak self] in
+            guard let self else { return }
+            await self.notifier.requestPermission()
+            guard !Task.isCancelled else { return }
+            self.checkForAppUpdates()
         }
     }
 

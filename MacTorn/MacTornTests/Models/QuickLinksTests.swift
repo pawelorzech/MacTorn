@@ -309,22 +309,66 @@ final class QuickLinksTests: XCTestCase {
             .invalidURL
         )
 
-        // Non-empty malformed URL validates immediately
+        // Typing partial web URLs such as https: or https:// shows no error before blur or submit
+        XCTAssertNil(QuickLinks.customFormValidationError(
+            name: "Bank",
+            url: "https:",
+            attemptedSubmit: false,
+            hasFinishedEditingURL: false
+        ))
+        XCTAssertNil(QuickLinks.customFormValidationError(
+            name: "Bank",
+            url: "https://",
+            attemptedSubmit: false,
+            hasFinishedEditingURL: false
+        ))
+
+        // Malformed schemes defer validation until URL blur or submit attempt
+        XCTAssertNil(QuickLinks.customFormValidationError(
+            name: "Bank",
+            url: "javascript:alert(1)",
+            attemptedSubmit: false,
+            hasFinishedEditingURL: false
+        ))
         XCTAssertEqual(
             QuickLinks.customFormValidationError(
                 name: "Bank",
                 url: "javascript:alert(1)",
                 attemptedSubmit: false,
+                hasFinishedEditingURL: true
+            ),
+            .invalidURL
+        )
+        XCTAssertEqual(
+            QuickLinks.customFormValidationError(
+                name: "Bank",
+                url: "javascript:alert(1)",
+                attemptedSubmit: true,
                 hasFinishedEditingURL: false
             ),
             .invalidURL
         )
+        XCTAssertEqual(
+            QuickLinks.customFormValidationError(
+                name: "Bank",
+                url: "https://",
+                attemptedSubmit: false,
+                hasFinishedEditingURL: true
+            ),
+            .invalidURL
+        )
 
-        // Fixing URL clears the error
+        // Fixing URL clears the error immediately
         XCTAssertNil(QuickLinks.customFormValidationError(
             name: "Bank",
             url: "bank.php",
             attemptedSubmit: true,
+            hasFinishedEditingURL: true
+        ))
+        XCTAssertNil(QuickLinks.customFormValidationError(
+            name: "Bank",
+            url: "https://www.torn.com/bank.php",
+            attemptedSubmit: false,
             hasFinishedEditingURL: true
         ))
 

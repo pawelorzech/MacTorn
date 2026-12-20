@@ -240,6 +240,127 @@ final class KeyValidationTests: XCTestCase {
     }
 
     @MainActor
+    func testRecoverableAccountWidePauseStillAllowsValidatingReplacementKey() async throws {
+        let mock = MockNetworkSession()
+        try mock.setTornAPIErrorV2(code: 11, message: "Key change error")
+        let state = makeState(mock)
+        state.apiKey = "saved-key"
+
+        await state.validateKey()
+        XCTAssertTrue(state.requester.isPaused("key.info"),
+                      "precondition: recoverable account-wide error pauses key.info for the saved key")
+
+        // Retrying the same saved key remains gated by the active account's pause.
+        let beforeSameKey = mock.requestedURLs.count
+        await state.validateKey("saved-key")
+        guard case .failure = state.keyValidation else {
+            return XCTFail("expected saved key to remain paused, got \(state.keyValidation)")
+        }
+        XCTAssertEqual(mock.requestedURLs.count, beforeSameKey,
+                       "same saved key must still respect the active account's pause")
+
+        // Testing a replacement key bypasses the saved key's recoverable pause.
+        try mock.setSuccessResponse(json: keyInfoJSON(level: 4, type: "Full Access",
+                                                      userSelections: fullUserSelections))
+        await state.validateKey("replacement-key")
+
+        guard case .success(let result) = state.keyValidation else {
+            return XCTFail("expected replacement key to validate, got \(state.keyValidation)")
+        }
+        XCTAssertEqual(result.accessType, "Full Access")
+        XCTAssertEqual(mock.requestedURLs.count, beforeSameKey + 1)
+        XCTAssertTrue(state.requester.isPaused("key.info"),
+                      "validating a replacement key must not clear the saved key's gate pause")
+    }
+
+    @MainActor
+    func testFailingUnsavedCandidateKeyDoesNotPauseActiveKeyInfo() async throws {
+        let mock = MockNetworkSession()
+        try mock.setTornAPIErrorV2(code: 11, message: "Key change error")
+        let state = makeState(mock)
+        state.apiKey = "saved-key"
+
+        await state.validateKey("bad-key")
+
+        guard case .failure = state.keyValidation else {
+            return XCTFail("expected candidate key validation to fail, got \(state.keyValidation)")
+        }
+        XCTAssertFalse(state.requester.isPaused("key.info"),
+                       "a failing unsaved candidate key must not pause key.info for the active account")
+
+        try mock.setSuccessResponse(json: keyInfoJSON(level: 4, type: "Full Access",
+                                                      userSelections: fullUserSelections))
+        let beforeSecondCandidate = mock.requestedURLs.count
+        await state.validateKey("next-key")
+        guard case .success = state.keyValidation else {
+            return XCTFail("expected another candidate key to validate, got \(state.keyValidation)")
+        }
+        XCTAssertEqual(mock.requestedURLs.count, beforeSecondCandidate + 1)
+
+        await state.loadKeyInfoIfNeeded()
+        XCTAssertNotNil(state.requester.keyInfo,
+                        "active account loadKeyInfoIfNeeded must remain unblocked after candidate key failure")
+        XCTAssertEqual(mock.requestedURLs.count, beforeSecondCandidate + 2)
+    }
+
+    @MainActor
+    func testIPBlockStillBlocksOverrideKeyAndRecordsNewIPBlock() async throws {
+        let mock = MockNetworkSession()
+        try mock.setTornAPIErrorV2(code: 8, message: "IP block")
+        let state = makeState(mock)
+        state.apiKey = "saved-key"
+
+        // An IP block returned for an unsaved candidate key is network-scoped and must be recorded.
+        await state.validateKey("first-key")
+        guard case .failure = state.keyValidation else {
+            return XCTFail("expected IP block failure, got \(state.keyValidation)")
+        }
+        XCTAssertTrue(state.requester.isPaused("key.info"),
+                      "network-scoped IP block must be recorded in the gate")
+
+        // Subsequent override-key validation must be blocked before hitting the network.
+        try mock.setSuccessResponse(json: keyInfoJSON(level: 4, type: "Full Access",
+                                                      userSelections: fullUserSelections))
+        let beforeSecond = mock.requestedURLs.count
+        await state.validateKey("second-key")
+
+        guard case .failure(let message) = state.keyValidation else {
+            return XCTFail("expected IP block to prevent override validation, got \(state.keyValidation)")
+        }
+        XCTAssertEqual(mock.requestedURLs.count, beforeSecond,
+                       "override key must not hit the network during an active IP block")
+        XCTAssertTrue(message.contains("blocked this network"),
+                      "expected IP block explanation, got: \(message)")
+    }
+
+    @MainActor
+    func testPerMinuteCapStillBlocksOverrideKey() async throws {
+        let mock = MockNetworkSession()
+        try mock.setSuccessResponse(json: keyInfoJSON(level: 4, type: "Full Access",
+                                                      userSelections: fullUserSelections))
+        let state = makeState(mock)
+        state.apiKey = "saved-key"
+
+        // Even when the saved key also has a key-scoped pause, the per-minute cap still blocks
+        // override validation and surfaces the per-minute cap explanation.
+        state.requester.gate.noteAccountWideFailure(TornAPIError.classify(code: 11, message: "Key change error"))
+        let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "key.info"))
+        for _ in 0..<state.requester.budget.hardCapPerMinute {
+            state.requester.budget.record(endpoint)
+        }
+
+        let before = mock.requestedURLs.count
+        await state.validateKey("replacement-key")
+
+        guard case .failure(let message) = state.keyValidation else {
+            return XCTFail("expected per-minute cap to block override validation, got \(state.keyValidation)")
+        }
+        XCTAssertEqual(mock.requestedURLs.count, before,
+                       "override key must still respect the shared per-minute request cap")
+        XCTAssertEqual(message, TornEndpointDenial.perMinuteCapReached.userExplanation)
+    }
+
+    @MainActor
     func testValidateKeyWithEmptyKeyFailsWithoutNetwork() async {
         let mock = MockNetworkSession()
         let state = makeState(mock)

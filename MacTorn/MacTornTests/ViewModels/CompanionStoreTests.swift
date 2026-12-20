@@ -288,8 +288,9 @@ final class CompanionStoreTests: XCTestCase {
         app.companion.teams = try JSONDecoder().decode(EliminationResponse.self, from: Data(#"{"elimination":[{"id":4,"name":"Red","participants_left":23,"position":1,"score":8,"lives":10,"eliminated":false,"attacking_summary":[]}]}"#.utf8)).elimination
     }
     func testNoCompetitionCodeClearsStateWithoutErrorOrHealthFailure() async throws {
+        let clock = MutableTimeSource()
         let session = MockNetworkSession(mockData: Data(#"{"error":{"code":33,"error":"No competition available"}}"#.utf8))
-        let app = makeApp(session)
+        let app = makeApp(session, time: clock)
         try seedElimination(app)
         app.companion.setEnabled(.competition, true)
         app.companion.start()
@@ -300,7 +301,13 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(app.companion.notAvailable["user.competition"], 33)
         XCTAssertEqual(app.requester.health.latest(for: "user.competition")?.outcome, .ok)
         XCTAssertNil(app.errorMsg)
-        XCTAssertFalse(session.requestedURLs.map(\.path).contains("/v2/torn/elimination"))
+
+        // Once Elimination is cleared, a subsequent competition poll does not request torn.elimination.
+        let eliminationCallsAfterClear = session.requests(to: "/v2/torn/elimination")
+        clock.advance(3601)
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(session.requests(to: "/v2/torn/elimination"), eliminationCallsAfterClear)
         app.companion.reset()
     }
     func testClosedEliminationCodeKeepsTeamsAndRecordsNoFailure() async throws {

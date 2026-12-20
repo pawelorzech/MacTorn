@@ -1,5 +1,10 @@
 import Foundation
 
+private enum ForumPollWork: Sendable {
+    case thread(Int)
+    case factionCategory
+}
+
 extension AppState {
     @discardableResult
     func addWatchedThread(input: String) -> Bool {
@@ -7,7 +12,7 @@ extension AppState {
         let identity = accountSession.identity
         Task {
             await checkThread(threadId)
-            if accountSession.isCurrent(identity) { forumWatch.save() }
+            if accountSession.isCurrent(identity) { forumWatch.saveThreadsIfDirty() }
         }
         return true
     }
@@ -30,7 +35,7 @@ extension AppState {
         }
     }
 
-    private func fetchForumUpdates() async {
+    func fetchForumUpdates() async {
         guard canTalkToTorn else { return }
         // Nothing to watch: no request, and no re-encoding two unchanged blobs every poll.
         guard !forumWatch.threads.isEmpty || forumWatch.config.factionForumAutoMonitor else {
@@ -38,13 +43,22 @@ extension AppState {
             return
         }
         let identity = accountSession.identity
-        await ConcurrencyLimiter.run(forumWatch.threads.map(\.id), limit: ConcurrencyLimiter.defaultLimit) { [weak self] threadID in
-            await self?.checkThread(threadID)
+        var work: [ForumPollWork] = forumWatch.threads.map { .thread($0.id) }
+        if forumWatch.config.factionForumAutoMonitor,
+           let categoryID = forumWatch.config.factionForumCategoryId, categoryID > 0 {
+            work.append(.factionCategory)
         }
-        await checkFactionForumForNewThreads()
+        await ConcurrencyLimiter.run(work, limit: ConcurrencyLimiter.defaultLimit) { [weak self] item in
+            switch item {
+            case .thread(let threadID):
+                await self?.checkThread(threadID)
+            case .factionCategory:
+                await self?.checkFactionForumForNewThreads()
+            }
+        }
         guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
         lastForumFetchAt = time.now
-        forumWatch.save()
+        forumWatch.saveThreadsIfDirty()
     }
 
     /// Announces threads that appeared in the watched category since the last listing.

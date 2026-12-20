@@ -11,9 +11,12 @@ enum PersistedListDecodeResult<Element: Sendable>: Sendable {
 /// decodes (corruption, or a newer build's format) is copied to `<key>.unreadable` and
 /// background saves leave it alone, so a poll can never replace the user's list with an
 /// empty one. The first deliberate edit takes the list over again.
-struct PersistedList<Element: Codable> {
+struct PersistedList<Element: Codable & Equatable> {
     let key: String
     private var isLocked = false
+    private let encoder = JSONEncoder()
+    private var lastPersisted: [Element]?
+    private var lastEncodedData: Data?
 
     init(key: String) { self.key = key }
 
@@ -50,20 +53,36 @@ struct PersistedList<Element: Codable> {
     mutating func load(from defaults: UserDefaults) -> [Element]? {
         guard let data = defaults.data(forKey: key) else {
             isLocked = false
+            lastPersisted = nil
+            lastEncodedData = nil
             return nil
         }
         guard let decoded = try? JSONDecoder().decode([Element].self, from: data) else {
             isLocked = true
+            lastPersisted = nil
+            lastEncodedData = nil
             defaults.set(data, forKey: "\(key).unreadable")
             return nil
         }
         isLocked = false
+        lastPersisted = decoded
+        lastEncodedData = data
         return decoded
     }
 
-    func save(_ elements: [Element], to defaults: UserDefaults) {
-        guard !isLocked else { return }
-        defaults.setEncoded(elements, forKey: key)
+    @discardableResult
+    mutating func save(_ elements: [Element], to defaults: UserDefaults) -> Bool {
+        guard !isLocked else { return false }
+        if let lastPersisted, lastPersisted == elements { return false }
+        guard let data = try? encoder.encode(elements) else { return false }
+        if let lastEncodedData, lastEncodedData == data {
+            lastPersisted = elements
+            return false
+        }
+        defaults.set(data, forKey: key)
+        lastPersisted = elements
+        lastEncodedData = data
+        return true
     }
 
     mutating func userEdited() { isLocked = false }

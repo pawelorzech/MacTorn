@@ -296,7 +296,7 @@ struct AppFeedbackState: Codable, Sendable {
     var lastDismissedDate: Date?
 }
 
-struct WatchedThread: Codable, Identifiable, Sendable {
+struct WatchedThread: Codable, Identifiable, Equatable, Sendable {
     let id: Int
     var title: String
     var notificationsEnabled: Bool
@@ -344,7 +344,7 @@ extension WatchedThread {
     }
 }
 
-struct ForumWatchConfig: Codable, Sendable {
+struct ForumWatchConfig: Codable, Equatable, Sendable {
     /// The forum poll cadences Settings offers, in seconds.
     static let pollingIntervals = [120, 180, 300]
     static let defaultPollingInterval = 180
@@ -552,9 +552,9 @@ enum QuickLinks {
         return shortcuts.contains { canonicalURLKey(for: $0.url) == presetKey }
     }
 
-    /// Validation error for the Add Custom Link form. Defers missing-URL and empty-label
-    /// errors until the user attempts to submit or finishes editing the URL field, while
-    /// validating non-empty URLs immediately.
+    /// Validation error for Quick Links forms (Add Custom Link and inline edit).
+    /// Defers URL and empty-label errors until the user attempts to submit or finishes
+    /// editing the URL field, and clears immediately once edited into a valid state.
     static func customFormValidationError(
         name: String,
         url: String,
@@ -564,22 +564,26 @@ enum QuickLinks {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if !trimmedURL.isEmpty {
+        if attemptedSubmit {
+            if trimmedName.isEmpty {
+                return .emptyName
+            }
             if case .failure(let error) = normalizedURL(from: url) {
                 return error
-            }
-            if trimmedName.isEmpty && attemptedSubmit {
-                return .emptyName
             }
             return nil
         }
 
-        if attemptedSubmit {
-            return trimmedName.isEmpty ? .emptyName : .invalidURL
-        }
-
-        if hasFinishedEditingURL && !trimmedName.isEmpty {
-            return .invalidURL
+        if hasFinishedEditingURL {
+            if !trimmedURL.isEmpty {
+                if case .failure(let error) = normalizedURL(from: url) {
+                    return error
+                }
+                return nil
+            }
+            if !trimmedName.isEmpty {
+                return .invalidURL
+            }
         }
 
         return nil

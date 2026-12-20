@@ -347,4 +347,31 @@ final class ForumCategoryWatchTests: XCTestCase {
         }
         XCTAssertEqual(statusCode, 503)
     }
+
+    // MARK: - Dirty-tracked config persistence
+
+    func testApplyCategoryWritesConfigOnlyOnChangeAndNeverWritesWatchedThreads() {
+        let recording = UserDefaults.createRecordingDefaults()
+        let service = ForumWatchService(defaults: recording)
+        service.config.factionForumCategoryId = category
+        recording.resetWriteCounts()
+
+        // First listing seeds and writes forumWatchConfig once without touching forumWatchedThreads.
+        XCTAssertTrue(apply(service, [1, 2, 3]).isEmpty)
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 1)
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchedThreads"), 0)
+
+        // Repeated identical listings perform zero writes.
+        recording.resetWriteCounts()
+        for _ in 0..<20 {
+            XCTAssertTrue(apply(service, [1, 2, 3]).isEmpty)
+        }
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 0)
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchedThreads"), 0)
+
+        // A genuinely new thread updates seenFactionThreadIds and writes config once.
+        XCTAssertEqual(apply(service, [4, 1, 2, 3]).map(\.id), [4])
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 1)
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchedThreads"), 0)
+    }
 }

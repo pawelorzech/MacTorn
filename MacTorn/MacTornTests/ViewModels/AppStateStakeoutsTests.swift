@@ -424,4 +424,225 @@ final class AppStateStakeoutsTests: XCTestCase {
         batchedApp.stopPolling()
         batchedApp.stopStakeoutPolling()
     }
+
+    func testHundredTwentyIdleStakeoutTicksPerformZeroWritesWhileUpdatingLastChecked() async throws {
+        let recording = UserDefaults.createRecordingDefaults()
+        let batchedApp = AppState(
+            session: mockSession,
+            connectivity: ControllableConnectivity(),
+            defaults: recording,
+            time: clock,
+            notifier: notifier
+        )
+        batchedApp.apiKey = "stakeout-idle-120-\(UUID().uuidString)"
+        batchedApp.stakeouts.targets = [
+            StakeoutTarget(id: 4242, name: "Duke"),
+            StakeoutTarget(id: 4243, name: "Leslie")
+        ]
+        batchedApp.stakeouts.config = StakeoutConfig()
+
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Okay", lastActionStatus: "Online"))
+        recording.resetWriteCounts()
+
+        // Initial check writes stakeoutTargets once and never writes unchanged stakeoutConfig.
+        await batchedApp.fetchStakeoutUpdates()
+        XCTAssertEqual(recording.writeCount(forKey: "stakeoutTargets"), 1)
+        XCTAssertEqual(recording.writeCount(forKey: "stakeoutConfig"), 0)
+        XCTAssertEqual(batchedApp.stakeouts.targets.first?.lastChecked, clock.now)
+
+        // 120 simulated idle ticks (1 hour at 30s cadence): 0 writes while lastChecked stays live.
+        recording.resetWriteCounts()
+        for _ in 0..<120 {
+            clock.advance(30)
+            await batchedApp.fetchStakeoutUpdates()
+        }
+
+        XCTAssertEqual(recording.writeCount(forKey: "stakeoutTargets"), 0,
+                       "120 unchanged stakeout polls must perform zero stakeoutTargets writes")
+        XCTAssertEqual(recording.writeCount(forKey: "stakeoutConfig"), 0,
+                       "background stakeout polls must perform zero stakeoutConfig writes")
+        XCTAssertEqual(batchedApp.stakeouts.targets.first?.lastChecked, clock.now,
+                       "lastChecked must keep updating in memory for UI freshness")
+
+        // A live status transition persists targets once without touching config.
+        clock.advance(30)
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Hospital", until: Int(clock.now.timeIntervalSince1970) + 300))
+        await batchedApp.fetchStakeoutUpdates()
+        XCTAssertEqual(recording.writeCount(forKey: "stakeoutTargets"), 1)
+        XCTAssertEqual(recording.writeCount(forKey: "stakeoutConfig"), 0)
+
+        // User config edits persist stakeoutConfig without touching stakeoutTargets.
+        recording.resetWriteCounts()
+        batchedApp.stakeouts.setPaused(true)
+        XCTAssertEqual(recording.writeCount(forKey: "stakeoutConfig"), 1)
+        XCTAssertEqual(recording.writeCount(forKey: "stakeoutTargets"), 0)
+
+        // Repeating the same config value skips redundant writes.
+        batchedApp.stakeouts.setPaused(true)
+        XCTAssertEqual(recording.writeCount(forKey: "stakeoutConfig"), 1)
+
+        batchedApp.stopPolling()
+        batchedApp.stopStakeoutPolling()
+    }
+}
+
+// MARK: - Before-and-After 1-Hour Background Persistence Benchmark
+
+private final class BenchmarkRoutingSession: NetworkSession, @unchecked Sendable {
+    private let stakeoutData: Data
+    private let forumThreadData: Data
+    private let forumCategoryData: Data
+    private let marketData: Data
+
+    init(
+        stakeoutJSON: [String: Any],
+        forumThreadJSON: [String: Any],
+        forumCategoryJSON: [String: Any],
+        marketJSON: [String: Any]
+    ) throws {
+        self.stakeoutData = try JSONSerialization.data(withJSONObject: stakeoutJSON)
+        self.forumThreadData = try JSONSerialization.data(withJSONObject: forumThreadJSON)
+        self.forumCategoryData = try JSONSerialization.data(withJSONObject: forumCategoryJSON)
+        self.marketData = try JSONSerialization.data(withJSONObject: marketJSON)
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = request.url ?? URL(string: "https://api.torn.com")!
+        let payload: Data
+        if url.path.hasSuffix("/profile") {
+            payload = stakeoutData
+        } else if url.path.hasSuffix("/threads") {
+            payload = forumCategoryData
+        } else if url.path.hasSuffix("/thread") {
+            payload = forumThreadData
+        } else {
+            payload = marketData
+        }
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: nil,
+            headerFields: nil
+        )!
+        return (payload, response)
+    }
+}
+
+@MainActor
+final class BackgroundPollPersistenceBenchmarkTests: XCTestCase {
+    /// Compares the legacy 332-writes/hour unconditional persistence baseline against
+    /// dirty-tracked steady-state polling across one simulated hour at default cadences:
+    /// - Stakeouts: 120 ticks/hour (30s)
+    /// - Forum Watch (threads + category): 20 ticks/hour (180s)
+    /// - Watchlist price alerts: 12 ticks/hour (300s)
+    func testSimulatedHourDefaultPollingDropsFrom332WritesToZeroSteadyState() async throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = MutableTimeSource(start)
+        let session = try BenchmarkRoutingSession(
+            stakeoutJSON: [
+                "profile": [
+                    "id": 4242,
+                    "name": "Duke",
+                    "status": ["state": "Okay", "description": "Okay", "until": 0],
+                    "last_action": ["status": "Online"]
+                ]
+            ],
+            forumThreadJSON: ["thread": ["title": "War Strategy", "posts": 42]],
+            forumCategoryJSON: ["threads": [["id": 101, "title": "Thread 101"], ["id": 102, "title": "Thread 102"]]],
+            marketJSON: ["itemmarket": ["cache_timestamp": Int(start.timeIntervalSince1970), "cache_delay": 3_600, "listings": [["price": 1_500, "amount": 2]]]]
+        )
+
+        let steadyDefaults = UserDefaults.createRecordingDefaults()
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: steadyDefaults,
+            time: clock,
+            notifier: RecordingNotifier()
+        )
+        defer {
+            app.stopPolling()
+            app.stopStakeoutPolling()
+            app.stopForumPolling()
+        }
+        app.apiKey = "bench-\(UUID().uuidString)"
+        app.stakeouts.targets = [StakeoutTarget(id: 4242, name: "Duke")]
+        app.stakeouts.config = StakeoutConfig()
+        app.forumWatch.threads = [WatchedThread(id: 555, title: "War Strategy", lastKnownPostCount: 42)]
+        app.forumWatch.config = ForumWatchConfig(factionForumAutoMonitor: true, factionForumCategoryId: 4)
+        app.watchlist.items = [
+            WatchlistItem(
+                id: 206,
+                name: "Xanax",
+                lowestPrice: 1_500,
+                lowestPriceQuantity: 2,
+                secondLowestPrice: 1_550,
+                lastUpdated: start,
+                error: nil,
+                priceThreshold: 1_000,
+                lastAlertedPrice: nil,
+                lastFetchedAt: start,
+                dataTimestamp: start,
+                cacheDelay: 3_600,
+                refreshNotBefore: start.addingTimeInterval(3_600)
+            )
+        ]
+
+        // Seed initial check for stakeouts and forum watch.
+        await app.fetchStakeoutUpdates()
+        await app.fetchForumUpdates()
+
+        // 1. Legacy baseline: 120*2 stakeout + 20*4 forum + 12*1 watchlist = 332 fresh-encoder writes.
+        let legacyDefaults = UserDefaults.createRecordingDefaults()
+        let perfClock = ContinuousClock()
+        let legacyDuration = perfClock.measure {
+            for _ in 0..<120 {
+                legacyDefaults.setEncoded(app.stakeouts.targets, forKey: "stakeoutTargets")
+                legacyDefaults.setEncoded(app.stakeouts.config, forKey: "stakeoutConfig")
+            }
+            for _ in 0..<20 {
+                // applyCategory defer + fetchForumUpdates end-of-tick
+                legacyDefaults.setEncoded(app.forumWatch.threads, forKey: "forumWatchedThreads")
+                legacyDefaults.setEncoded(app.forumWatch.config, forKey: "forumWatchConfig")
+                legacyDefaults.setEncoded(app.forumWatch.threads, forKey: "forumWatchedThreads")
+                legacyDefaults.setEncoded(app.forumWatch.config, forKey: "forumWatchConfig")
+            }
+            for _ in 0..<12 {
+                legacyDefaults.setEncoded(app.watchlist.items, forKey: "watchlist")
+            }
+        }
+        XCTAssertEqual(legacyDefaults.totalWriteCount, 332,
+                       "baseline must reproduce the 332 writes/hour steady-state audit count")
+
+        // 2. Dirty-tracked steady state across one simulated hour.
+        steadyDefaults.resetWriteCounts()
+        let steadyStart = perfClock.now
+        for tick in 0..<120 {
+            if tick > 0 { clock.advance(30) }
+            await app.fetchStakeoutUpdates()
+            if tick % 6 == 0 {
+                await app.fetchForumUpdates()
+            }
+            if tick % 10 == 0 {
+                await app.fetchPrices(for: app.watchlist.items.filter { $0.priceThreshold != nil })
+            }
+        }
+        let steadyDuration = steadyStart.duration(to: perfClock.now)
+
+        let persistedKeys = [
+            "stakeoutTargets",
+            "stakeoutConfig",
+            "forumWatchedThreads",
+            "forumWatchConfig",
+            "watchlist"
+        ]
+        let steadyWrites = persistedKeys.reduce(0) { $0 + steadyDefaults.writeCount(forKey: $1) }
+        XCTAssertEqual(steadyDefaults.writeCount(forKey: "stakeoutTargets"), 0)
+        XCTAssertEqual(steadyDefaults.writeCount(forKey: "stakeoutConfig"), 0)
+        XCTAssertEqual(steadyDefaults.writeCount(forKey: "forumWatchedThreads"), 0)
+        XCTAssertEqual(steadyDefaults.writeCount(forKey: "forumWatchConfig"), 0)
+        XCTAssertEqual(steadyDefaults.writeCount(forKey: "watchlist"), 0)
+        XCTAssertEqual(steadyWrites, 0,
+                       "steady-state 1-hour polling dropped from \(legacyDefaults.totalWriteCount) writes (\(legacyDuration)) to \(steadyWrites) writes (\(steadyDuration))")
+    }
 }

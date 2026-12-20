@@ -5,8 +5,22 @@ import SwiftUI
 // MARK: - Page
 
 /// A module's scrolling body: one column, sections separated by generous space.
-struct BoardPage<Content: View>: View {
+/// An optional bottom banner stays pinned outside the scroll view via `safeAreaInset`.
+struct BoardPage<Banner: View, Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let showsBanner: Bool
     @ViewBuilder var content: () -> Content
+    @ViewBuilder var banner: () -> Banner
+
+    init(
+        showsBanner: Bool = true,
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder banner: @escaping () -> Banner
+    ) {
+        self.showsBanner = showsBanner
+        self.content = content
+        self.banner = banner
+    }
 
     var body: some View {
         ScrollView {
@@ -18,6 +32,27 @@ struct BoardPage<Content: View>: View {
             .padding(.bottom, Board.Space.l)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showsBanner {
+                VStack(spacing: 0) {
+                    Board.hairline.frame(height: 1)
+                    banner()
+                        .padding(.horizontal, Board.gutter)
+                        .padding(.vertical, Board.Space.s)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(Board.surface)
+                .transition(reduceMotion
+                            ? .opacity
+                            : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+    }
+}
+
+extension BoardPage where Banner == EmptyView {
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.init(showsBanner: false, content: content, banner: { EmptyView() })
     }
 }
 

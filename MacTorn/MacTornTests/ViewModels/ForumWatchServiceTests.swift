@@ -150,6 +150,44 @@ final class ForumWatchServiceTests: XCTestCase {
         }
         XCTAssertEqual(error.userMessage, "Too many requests — backing off.")
     }
+
+    func testPersistedListSkipsUnchangedWritesAndForumServiceSplitsSaves() {
+        let recording = UserDefaults.createRecordingDefaults()
+        var list = PersistedList<WatchedThread>(key: "forumWatchedThreads")
+        let initial = [WatchedThread(id: 1, title: "One", lastKnownPostCount: 5)]
+
+        XCTAssertTrue(list.save(initial, to: recording))
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchedThreads"), 1)
+
+        // Saving the exact same array skips UserDefaults.set.
+        XCTAssertFalse(list.save(initial, to: recording))
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchedThreads"), 1)
+
+        // ForumWatchService separates thread edits from config edits.
+        let serviceDefaults = UserDefaults.createRecordingDefaults()
+        let service = ForumWatchService(defaults: serviceDefaults)
+        XCTAssertEqual(service.add(input: "123"), 123)
+        XCTAssertEqual(serviceDefaults.writeCount(forKey: "forumWatchedThreads"), 1)
+        XCTAssertEqual(serviceDefaults.writeCount(forKey: "forumWatchConfig"), 0)
+
+        service.setPollingInterval(300)
+        XCTAssertEqual(serviceDefaults.writeCount(forKey: "forumWatchedThreads"), 1)
+        XCTAssertEqual(serviceDefaults.writeCount(forKey: "forumWatchConfig"), 1)
+
+        // First apply marks threads dirty; subsequent identical apply updates lastChecked without dirtying.
+        serviceDefaults.resetWriteCounts()
+        _ = service.apply(ForumThreadSnapshot(title: "Topic", postCount: 10), to: 123)
+        service.saveThreadsIfDirty()
+        XCTAssertEqual(serviceDefaults.writeCount(forKey: "forumWatchedThreads"), 1)
+        XCTAssertEqual(serviceDefaults.writeCount(forKey: "forumWatchConfig"), 0)
+
+        let checkedAfterFirst = service.threads.first?.lastChecked
+        _ = service.apply(ForumThreadSnapshot(title: "Topic", postCount: 10), to: 123)
+        service.saveThreadsIfDirty()
+        XCTAssertEqual(serviceDefaults.writeCount(forKey: "forumWatchedThreads"), 1)
+        XCTAssertNotNil(checkedAfterFirst)
+        XCTAssertNotNil(service.threads.first?.lastChecked)
+    }
 }
 
 // MARK: - Corrupted store + partial responses (audit 2026-08-01, D-01 / D-02)

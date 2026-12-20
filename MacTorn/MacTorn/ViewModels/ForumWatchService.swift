@@ -35,6 +35,7 @@ final class ForumWatchService {
             if !isApplyingHydration {
                 configHydrationGeneration &+= 1
             }
+            guard config != oldValue else { return }
             onConfigChanged()
         }
     }
@@ -51,15 +52,24 @@ final class ForumWatchService {
     }
 
     @ObservationIgnored private var storedThreads = PersistedList<WatchedThread>(key: "forumWatchedThreads")
+    @ObservationIgnored private var threadsDirty = false
+    @ObservationIgnored private var lastPersistedConfig: ForumWatchConfig?
+    @ObservationIgnored private let configEncoder = JSONEncoder()
     private static let configKey = "forumWatchConfig"
 
     func load() {
         if let saved = storedThreads.load(from: defaults) { threads = saved }
+        threadsDirty = false
         if let decoded = defaults.decoded(ForumWatchConfig.self, forKey: Self.configKey) {
             config = decoded
             if !ForumWatchConfig.pollingIntervals.contains(config.pollingIntervalSeconds) {
                 config.pollingIntervalSeconds = ForumWatchConfig.defaultPollingInterval
+                lastPersistedConfig = nil
+            } else {
+                lastPersistedConfig = decoded
             }
+        } else {
+            lastPersistedConfig = nil
         }
     }
 
@@ -90,9 +100,27 @@ final class ForumWatchService {
     }
 
     func save() {
+        saveThreads()
+        saveConfig()
+    }
+
+    func saveThreads() {
         storedThreads.save(threads, to: defaults)
-        // The config is a small, always-regenerable preference, so it needs no such guard.
-        defaults.setEncoded(config, forKey: Self.configKey)
+        threadsDirty = false
+    }
+
+    func saveThreadsIfDirty() {
+        guard threadsDirty else { return }
+        saveThreads()
+    }
+
+    func saveConfig() {
+        guard lastPersistedConfig != config else { return }
+        // The config is a small, always-regenerable preference, so it needs no unreadable-blob guard.
+        if let data = try? configEncoder.encode(config) {
+            defaults.set(data, forKey: Self.configKey)
+            lastPersistedConfig = config
+        }
     }
 
     private func allowPersistenceAfterUserEdit() {
@@ -102,7 +130,7 @@ final class ForumWatchService {
 
     func setPollingInterval(_ seconds: Int) {
         config.pollingIntervalSeconds = seconds
-        save()
+        saveConfig()
     }
 
     /// Turning the watch off forgets which threads it had seen, so switching it back on
@@ -110,7 +138,7 @@ final class ForumWatchService {
     func setCategoryMonitoring(_ enabled: Bool) {
         config.factionForumAutoMonitor = enabled
         if !enabled { config.forgetSeenThreads() }
-        save()
+        saveConfig()
     }
 
     /// A different category is a different set of threads; the old seen-ids would mark
@@ -119,7 +147,7 @@ final class ForumWatchService {
         guard categoryID != config.factionForumCategoryId else { return }
         config.factionForumCategoryId = categoryID
         config.forgetSeenThreads()
-        save()
+        saveConfig()
     }
 
     func parseThreadInput(_ input: String) -> Int? {
@@ -154,20 +182,22 @@ final class ForumWatchService {
             )
         )
         allowPersistenceAfterUserEdit()
-        save()
+        saveThreads()
         return threadID
     }
 
     func remove(threadID: Int) {
+        let before = threads.count
         threads.removeAll { $0.id == threadID }
+        guard threads.count != before else { return }
         allowPersistenceAfterUserEdit()
-        save()
+        saveThreads()
     }
 
     func restore(_ thread: WatchedThread, at originalIndex: Int) -> Bool {
         guard threads.reinsert(thread, at: originalIndex) else { return false }
         allowPersistenceAfterUserEdit()
-        save()
+        saveThreads()
         return true
     }
 
@@ -175,22 +205,34 @@ final class ForumWatchService {
         guard let index = threads.firstIndex(where: { $0.id == threadID }) else { return }
         threads[index].notificationsEnabled.toggle()
         allowPersistenceAfterUserEdit()
-        save()
+        saveThreads()
     }
 
     func markAsRead(threadID: Int) {
         guard let index = threads.firstIndex(where: { $0.id == threadID }) else { return }
         threads[index].error = nil
-        save()
+        saveThreads()
     }
 
     func apply(_ snapshot: ForumThreadSnapshot, to threadID: Int) -> ForumNewPosts? {
         guard let index = threads.firstIndex(where: { $0.id == threadID }) else { return nil }
-        let previousCount = threads[index].lastKnownPostCount
+        let previous = threads[index]
+        let previousCount = previous.lastKnownPostCount
+
+        let isFirstCheck = previous.lastChecked == nil
+        let durableFieldsChanged =
+            previous.title != snapshot.title ||
+            previous.lastKnownPostCount != snapshot.postCount ||
+            previous.error != nil
+
         threads[index].title = snapshot.title
         threads[index].lastChecked = Date()
         threads[index].error = nil
         threads[index].lastKnownPostCount = snapshot.postCount
+
+        if isFirstCheck || durableFieldsChanged {
+            threadsDirty = true
+        }
 
         guard previousCount > 0,
               snapshot.postCount > previousCount,
@@ -206,9 +248,17 @@ final class ForumWatchService {
 
     func setError(_ error: String, for threadID: Int) {
         guard let index = threads.firstIndex(where: { $0.id == threadID }) else { return }
-        threads[index].error = error
+        var changed = false
+        if threads[index].error != error {
+            threads[index].error = error
+            changed = true
+        }
         if threads[index].lastChecked == nil, threads[index].title == "Loading..." {
             threads[index].title = "Thread #\(threadID)"
+            changed = true
+        }
+        if changed {
+            threadsDirty = true
         }
     }
 
@@ -241,10 +291,17 @@ final class ForumWatchService {
                 seen.append(id)
                 known.insert(id)
             }
-            config.seenFactionThreadIds = Array(seen.prefix(ForumWatchConfig.maximumSeenThreadIds))
-            config.seededCategoryId = categoryID
-            config.hasSeededFactionThreads = true
-            save()
+            let updatedSeen = Array(seen.prefix(ForumWatchConfig.maximumSeenThreadIds))
+            let changed =
+                config.seenFactionThreadIds != updatedSeen ||
+                config.seededCategoryId != categoryID ||
+                !config.hasSeededFactionThreads
+            if changed {
+                config.seenFactionThreadIds = updatedSeen
+                config.seededCategoryId = categoryID
+                config.hasSeededFactionThreads = true
+                saveConfig()
+            }
         }
         guard wasSeeded else { return [] }
         return fresh
