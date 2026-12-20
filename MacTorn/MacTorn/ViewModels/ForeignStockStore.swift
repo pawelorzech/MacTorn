@@ -206,6 +206,16 @@ final class ForeignStockStore {
         onWatchStateChanged?()
     }
 
+    @discardableResult
+    func restoreWatchRule(_ rule: ForeignStockWatchRule, at originalIndex: Int) -> Bool {
+        guard watchRules.reinsert(rule, at: originalIndex) else { return false }
+        watchRulesStorage.userEdited()
+        saveWatchRules()
+        onWatchRuleUpserted?(rule)
+        onWatchStateChanged?()
+        return true
+    }
+
     /// Enables or disables live foreign stock fetching. Disabling immediately cancels any
     /// in-flight request and suppresses further third-party calls.
     func setEnabled(_ enabled: Bool) {

@@ -5,6 +5,8 @@ import SwiftUI
 /// Settings › Modules.
 struct ForeignStockPanel: View {
     @Environment(AppState.self) private var app
+    @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var flightMethodRawValue: String
 
     @State private var selectedCountry: TornDestination?
@@ -15,6 +17,7 @@ struct ForeignStockPanel: View {
     @State private var selectedSort: ForeignStockSort = .profitPerHour
     @State private var expandedWatchRuleID: String?
     @State private var coordinator = ForeignStockRowCoordinator()
+    @State private var undo = UndoController<RemovedForeignStockWatchRule>()
 
     private struct DiscreteInputs: Equatable {
         let snapshotVersion: UInt
@@ -60,6 +63,10 @@ struct ForeignStockPanel: View {
     var body: some View {
         BoardSection(title: "Foreign stocks", trailing: { freshnessControl }) {
             statusNotices
+            PendingUndoBanner(controller: undo, message: \.message) {
+                undoRemovedWatchRule()
+            }
+            .padding(.top, undo.pending == nil ? 0 : Board.Space.s)
             controls
             contentBody
         }
@@ -70,6 +77,7 @@ struct ForeignStockPanel: View {
         }
         .onDisappear {
             coordinator.cancel()
+            undo.reset()
         }
         .onChange(of: search) { _, _ in
             scheduleRows(debounced: true)
@@ -141,6 +149,61 @@ struct ForeignStockPanel: View {
         } else if let notice = app.foreignStocks.statusNotice {
             BoardNotice(tone: .counting, message: notice)
                 .padding(.top, Board.Space.s)
+        }
+
+        if app.foreignStocks.hasActiveWatchRules,
+           app.foreignStockAlertDeliveryState.isMuted {
+            mutedAlertNotice(for: app.foreignStockAlertDeliveryState)
+                .padding(.top, Board.Space.s)
+        }
+    }
+
+    private func mutedAlertNotice(for state: ForeignStockAlertDeliveryState) -> some View {
+        let detail: String
+        let enableAccessibilityLabel: String
+        switch state {
+        case .masterNotificationsDisabled:
+            detail = "All notifications are turned off in Settings."
+            enableAccessibilityLabel = "Turn on all notifications"
+        case .restockAlertsDisabled:
+            detail = "Foreign stock restock alerts are turned off in Settings."
+            enableAccessibilityLabel = "Turn on foreign stock restock alerts"
+        case .active:
+            detail = ""
+            enableAccessibilityLabel = "Turn on"
+        }
+
+        return BoardNotice(
+            tone: .idle,
+            message: "Restock alerts are muted",
+            detail: detail
+        ) {
+            VStack(alignment: .trailing, spacing: 4) {
+                Button("Turn on") {
+                    enableMutedRestockAlerts(for: state)
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel(enableAccessibilityLabel)
+
+                if let navigation {
+                    Button("Settings") {
+                        navigation.showSettings(.notifications)
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Open notification settings")
+                }
+            }
+        }
+    }
+
+    private func enableMutedRestockAlerts(for state: ForeignStockAlertDeliveryState) {
+        switch state {
+        case .masterNotificationsDisabled:
+            app.alertPreferences.masterEnabled = true
+        case .restockAlertsDisabled:
+            app.alertPreferences.foreignStockRestockEnabled = true
+        case .active:
+            break
         }
     }
 
@@ -361,9 +424,15 @@ struct ForeignStockPanel: View {
                         Spacer(minLength: 4)
                         if let watchRule, !isExpanded {
                             if watchRule.enabled {
-                                Text("Alert ≥ \(TornFormatter.formatNumber(watchRule.minimumQuantity))")
-                                    .foregroundStyle(Board.Tone.counting.ink)
-                                    .lineLimit(1)
+                                if isRestockDeliveryMuted {
+                                    Text("Muted")
+                                        .foregroundStyle(Board.inkSecondary)
+                                        .lineLimit(1)
+                                } else {
+                                    Text("Alert ≥ \(TornFormatter.formatNumber(watchRule.minimumQuantity))")
+                                        .foregroundStyle(Board.Tone.counting.ink)
+                                        .lineLimit(1)
+                                }
                             } else {
                                 Text("Paused")
                                     .foregroundStyle(Board.inkSecondary)
@@ -450,9 +519,15 @@ struct ForeignStockPanel: View {
                         Spacer(minLength: 4)
                         if !isExpanded {
                             if rule.enabled {
-                                Text("Alert ≥ \(TornFormatter.formatNumber(rule.minimumQuantity))")
-                                    .foregroundStyle(Board.Tone.counting.ink)
-                                    .lineLimit(1)
+                                if isRestockDeliveryMuted {
+                                    Text("Muted")
+                                        .foregroundStyle(Board.inkSecondary)
+                                        .lineLimit(1)
+                                } else {
+                                    Text("Alert ≥ \(TornFormatter.formatNumber(rule.minimumQuantity))")
+                                        .foregroundStyle(Board.Tone.counting.ink)
+                                        .lineLimit(1)
+                                }
                             } else {
                                 Text("Paused")
                                     .foregroundStyle(Board.inkSecondary)
@@ -465,7 +540,7 @@ struct ForeignStockPanel: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
                     "\(rule.itemName) in \(rule.country.rawValue), not in current feed, "
-                        + (rule.enabled ? "watching for at least \(rule.minimumQuantity)" : "restock alert paused")
+                        + watchAccessibilityFragment(for: rule)
                 )
 
                 watchRuleToggleButton(for: rule)
@@ -487,12 +562,19 @@ struct ForeignStockPanel: View {
         let label: String
         let helpText: String
         if let watchRule {
-            iconName = watchRule.enabled ? "bell.fill" : "bell.slash"
-            iconColor = watchRule.enabled ? Board.Tone.counting.ink : Board.inkSecondary
-            label = watchRule.enabled
-                ? "Edit restock alert for \(entry.name) in \(entry.country.rawValue)"
-                : "Edit paused restock alert for \(entry.name) in \(entry.country.rawValue)"
-            helpText = watchRule.enabled ? "Edit restock alert" : "Edit paused restock alert"
+            let isEffectivelyActive = watchRule.enabled && !isRestockDeliveryMuted
+            iconName = isEffectivelyActive ? "bell.fill" : "bell.slash"
+            iconColor = isEffectivelyActive ? Board.Tone.counting.ink : Board.inkSecondary
+            if !watchRule.enabled {
+                label = "Edit paused restock alert for \(entry.name) in \(entry.country.rawValue)"
+                helpText = "Edit paused restock alert"
+            } else if isRestockDeliveryMuted {
+                label = "Edit muted restock alert for \(entry.name) in \(entry.country.rawValue)"
+                helpText = "Edit muted restock alert"
+            } else {
+                label = "Edit restock alert for \(entry.name) in \(entry.country.rawValue)"
+                helpText = "Edit restock alert"
+            }
         } else {
             iconName = "bell"
             iconColor = Board.inkSecondary
@@ -520,87 +602,86 @@ struct ForeignStockPanel: View {
     }
 
     private func watchRuleToggleButton(for rule: ForeignStockWatchRule) -> some View {
-        Button {
+        let isEffectivelyActive = rule.enabled && !isRestockDeliveryMuted
+        let label: String
+        let helpText: String
+        if !rule.enabled {
+            label = "Edit paused restock alert for \(rule.itemName) in \(rule.country.rawValue)"
+            helpText = "Edit paused restock alert"
+        } else if isRestockDeliveryMuted {
+            label = "Edit muted restock alert for \(rule.itemName) in \(rule.country.rawValue)"
+            helpText = "Edit muted restock alert"
+        } else {
+            label = "Edit restock alert for \(rule.itemName) in \(rule.country.rawValue)"
+            helpText = "Edit restock alert"
+        }
+
+        return Button {
             expandedWatchRuleID = expandedWatchRuleID == rule.id ? nil : rule.id
         } label: {
-            Image(systemName: rule.enabled ? "bell.fill" : "bell.slash")
+            Image(systemName: isEffectivelyActive ? "bell.fill" : "bell.slash")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(rule.enabled ? Board.Tone.counting.ink : Board.inkSecondary)
+                .foregroundStyle(isEffectivelyActive ? Board.Tone.counting.ink : Board.inkSecondary)
                 .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(
-            rule.enabled
-                ? "Edit restock alert for \(rule.itemName) in \(rule.country.rawValue)"
-                : "Edit paused restock alert for \(rule.itemName) in \(rule.country.rawValue)"
-        )
-        .help(rule.enabled ? "Edit restock alert" : "Edit paused restock alert")
+        .accessibilityLabel(label)
+        .help(helpText)
     }
 
     private func watchRuleEditor(for rule: ForeignStockWatchRule) -> some View {
-        let minQuantityBinding = Binding<Int>(
-            get: { app.foreignStocks.watchRule(id: rule.id)?.minimumQuantity ?? rule.minimumQuantity },
-            set: { app.foreignStocks.updateWatchRule(id: rule.id, minimumQuantity: $0) }
-        )
-        let enabledBinding = Binding<Bool>(
-            get: { app.foreignStocks.watchRule(id: rule.id)?.enabled ?? rule.enabled },
-            set: { app.foreignStocks.updateWatchRule(id: rule.id, enabled: $0) }
-        )
-
-        return VStack(spacing: 0) {
-            Board.hairline.frame(height: 1)
-            HStack(spacing: Board.Space.s) {
-                HStack(spacing: Board.Space.s) {
-                    Text("Alert when Qty ≥")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-                        .lineLimit(1)
-
-                    Text(TornFormatter.formatNumber(rule.minimumQuantity))
-                        .font(.figureValue)
-                        .foregroundStyle(Board.ink)
-                        .lineLimit(1)
-
-                    Stepper(
-                        "",
-                        value: minQuantityBinding,
-                        in: ForeignStockLimits.minWatchQuantity...ForeignStockLimits.maxQuantity
-                    )
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .accessibilityLabel("Minimum stock quantity for \(rule.itemName)")
-                    .accessibilityValue("\(rule.minimumQuantity)")
-                }
-                .opacity(rule.enabled ? 1 : 0.55)
-
-                Spacer(minLength: 4)
-
-                Toggle("", isOn: enabledBinding)
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .labelsHidden()
-                    .accessibilityLabel("Enable restock alert for \(rule.itemName) in \(rule.country.rawValue)")
-                    .help(rule.enabled ? "Pause restock alert" : "Resume restock alert")
-
-                Button("Remove") {
-                    app.foreignStocks.removeWatchRule(id: rule.id)
-                    if expandedWatchRuleID == rule.id {
-                        expandedWatchRuleID = nil
-                    }
-                }
-                .buttonStyle(.plain)
-                .font(.boardDetail.weight(.medium))
-                .foregroundStyle(Board.inkSecondary)
-                .accessibilityLabel("Remove watch rule for \(rule.itemName) in \(rule.country.rawValue)")
+        ForeignStockWatchRuleEditor(
+            rule: rule,
+            travelCapacity: app.foreignStocks.travelCapacity,
+            onUpdateQuantity: { newQuantity in
+                app.foreignStocks.updateWatchRule(id: rule.id, minimumQuantity: newQuantity)
+            },
+            onUpdateEnabled: { newEnabled in
+                app.foreignStocks.updateWatchRule(id: rule.id, enabled: newEnabled)
+            },
+            onRemove: {
+                removeWatchRuleWithUndo(rule)
             }
-            .padding(.horizontal, Board.Space.s)
-            .padding(.vertical, 6)
-            .background(Board.well)
+        )
+        .id(rule.id)
+    }
+
+    private func removeWatchRuleWithUndo(_ rule: ForeignStockWatchRule) {
+        guard let index = app.foreignStocks.watchRules.firstIndex(where: { $0.id == rule.id }) else {
+            return
+        }
+        let removed = app.foreignStocks.watchRules[index]
+        undo.schedule(
+            RemovedForeignStockWatchRule(rule: removed, index: index),
+            reduceMotion: reduceMotion
+        ) {
+            app.foreignStocks.removeWatchRule(id: removed.id)
+            if expandedWatchRuleID == removed.id {
+                expandedWatchRuleID = nil
+            }
+        }
+    }
+
+    private func undoRemovedWatchRule() {
+        undo.undo(reduceMotion: reduceMotion) { removed in
+            app.foreignStocks.restoreWatchRule(removed.rule, at: removed.index)
         }
     }
 
     // MARK: - Helpers
+
+    private var isRestockDeliveryMuted: Bool {
+        app.foreignStockAlertDeliveryState.isMuted
+    }
+
+    private func watchAccessibilityFragment(for rule: ForeignStockWatchRule) -> String {
+        guard rule.enabled else { return "restock alert paused" }
+        if isRestockDeliveryMuted {
+            return "restock alert muted, threshold \(rule.minimumQuantity)"
+        }
+        return "watching for at least \(rule.minimumQuantity)"
+    }
 
     private var activeCatalogLookups: ItemCatalogLookups {
         app.referenceCatalog.itemCatalogLookups
@@ -664,9 +745,7 @@ struct ForeignStockPanel: View {
         let marketPart = row.marketPrice.map { "market \(TornFormatter.formatMoney($0))" } ?? "market price unavailable"
         let tripPart = row.profitPerTrip.map { ", trip profit \(Self.formatSignedMoney($0, suffix: ""))" } ?? ""
         let hourPart = row.profitPerHour.map { ", \(Self.formatSignedMoney($0, suffix: " per hour"))" } ?? ""
-        let watchPart = watchRule.map {
-            $0.enabled ? ", watching for at least \($0.minimumQuantity)" : ", restock alert paused"
-        } ?? ""
+        let watchPart = watchRule.map { ", \(watchAccessibilityFragment(for: $0))" } ?? ""
         return "\(entry.name) in \(entry.country.rawValue), \(stockPart), buy \(TornFormatter.formatMoney(entry.buyPrice)), \(marketPart)\(tripPart)\(hourPart)\(watchPart), updated \(ageText)"
     }
 
@@ -681,5 +760,187 @@ struct ForeignStockPanel: View {
         if amount > 0 { return Board.Tone.ready.ink }
         if amount < 0 { return Board.Tone.alert.ink }
         return Board.ink
+    }
+}
+
+private struct RemovedForeignStockWatchRule: Equatable {
+    let rule: ForeignStockWatchRule
+    let index: Int
+
+    var message: String {
+        "\(rule.itemName) (\(rule.country.rawValue)) watch removed"
+    }
+}
+
+private struct ForeignStockWatchRuleEditor: View {
+    private static let quantityRange = ForeignStockLimits.minWatchQuantity...ForeignStockLimits.maxQuantity
+
+    let rule: ForeignStockWatchRule
+    let travelCapacity: Int
+    let onUpdateQuantity: (Int) -> Void
+    let onUpdateEnabled: (Bool) -> Void
+    let onRemove: () -> Void
+
+    @State private var quantityText: String
+    @State private var quantityError: String?
+
+    init(
+        rule: ForeignStockWatchRule,
+        travelCapacity: Int,
+        onUpdateQuantity: @escaping (Int) -> Void,
+        onUpdateEnabled: @escaping (Bool) -> Void,
+        onRemove: @escaping () -> Void
+    ) {
+        self.rule = rule
+        self.travelCapacity = travelCapacity
+        self.onUpdateQuantity = onUpdateQuantity
+        self.onUpdateEnabled = onUpdateEnabled
+        self.onRemove = onRemove
+        self._quantityText = State(initialValue: String(rule.minimumQuantity))
+    }
+
+    private var stepperBinding: Binding<Int> {
+        Binding(
+            get: { rule.minimumQuantity },
+            set: { newValue in
+                quantityText = String(newValue)
+                quantityError = nil
+                onUpdateQuantity(newValue)
+            }
+        )
+    }
+
+    private var enabledBinding: Binding<Bool> {
+        Binding(
+            get: { rule.enabled },
+            set: { onUpdateEnabled($0) }
+        )
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Board.hairline.frame(height: 1)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text("Qty ≥")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(1)
+
+                        TextField("Qty", text: $quantityText)
+                            .textFieldStyle(.board)
+                            .monospacedDigit()
+                            .frame(width: 78)
+                            .accessibilityLabel("Minimum stock quantity for \(rule.itemName)")
+                            .onChange(of: quantityText) { _, newValue in
+                                handleQuantityInputChange(newValue)
+                            }
+                            .onSubmit {
+                                commitQuantityInput()
+                            }
+
+                        Stepper("", value: stepperBinding, in: Self.quantityRange)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .accessibilityLabel("Adjust minimum stock quantity for \(rule.itemName)")
+                            .accessibilityValue("\(rule.minimumQuantity)")
+                    }
+                    .opacity(rule.enabled ? 1 : 0.55)
+
+                    Spacer(minLength: 4)
+
+                    Toggle("", isOn: enabledBinding)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                        .accessibilityLabel("Enable restock alert for \(rule.itemName) in \(rule.country.rawValue)")
+                        .help(rule.enabled ? "Pause restock alert" : "Resume restock alert")
+
+                    Button("Remove", action: onRemove)
+                        .buttonStyle(.plain)
+                        .font(.boardDetail.weight(.medium))
+                        .foregroundStyle(Board.inkSecondary)
+                        .accessibilityLabel("Remove watch rule for \(rule.itemName) in \(rule.country.rawValue)")
+                }
+
+                if let quantityError {
+                    Text(quantityError)
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.Tone.alert.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("Minimum quantity error: \(quantityError)")
+                }
+
+                HStack(spacing: 4) {
+                    ForEach(ForeignStockLimits.watchQuantityPresets(travelCapacity: travelCapacity)) { preset in
+                        let isSelected = rule.minimumQuantity == preset.quantity && quantityError == nil
+                        Button {
+                            applyPreset(preset.quantity)
+                        } label: {
+                            Text(preset.title)
+                                .font(.boardDetail.weight(isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .foregroundStyle(isSelected ? Board.onAccent : Board.inkSecondary)
+                                .padding(.horizontal, 7)
+                                .frame(minHeight: 22)
+                                .background(
+                                    isSelected ? Board.accent : Board.surface,
+                                    in: RoundedRectangle(cornerRadius: Board.Radius.small)
+                                )
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: Board.Radius.small)
+                                        .strokeBorder(isSelected ? Board.accent : Board.outline, lineWidth: 1)
+                                }
+                                .contentShape(RoundedRectangle(cornerRadius: Board.Radius.small))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Set minimum quantity for \(rule.itemName) to \(preset.accessibilityLabel)")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .opacity(rule.enabled ? 1 : 0.55)
+            }
+            .padding(.horizontal, Board.Space.s)
+            .padding(.vertical, 6)
+            .background(Board.well)
+        }
+        .onChange(of: rule.minimumQuantity) { _, newValue in
+            if BoundedIntegerInput.value(from: quantityText, in: Self.quantityRange) != newValue {
+                quantityText = String(newValue)
+                quantityError = nil
+            }
+        }
+    }
+
+    private func handleQuantityInputChange(_ newValue: String) {
+        if let parsed = BoundedIntegerInput.value(from: newValue, in: Self.quantityRange) {
+            quantityError = nil
+            if parsed != rule.minimumQuantity {
+                onUpdateQuantity(parsed)
+            }
+        } else {
+            quantityError = BoundedIntegerInput.errorMessage(for: newValue, in: Self.quantityRange)
+        }
+    }
+
+    private func commitQuantityInput() {
+        if let parsed = BoundedIntegerInput.value(from: quantityText, in: Self.quantityRange) {
+            quantityText = String(parsed)
+            quantityError = nil
+            if parsed != rule.minimumQuantity {
+                onUpdateQuantity(parsed)
+            }
+        } else {
+            quantityError = BoundedIntegerInput.errorMessage(for: quantityText, in: Self.quantityRange)
+        }
+    }
+
+    private func applyPreset(_ quantity: Int) {
+        quantityText = String(quantity)
+        quantityError = nil
+        if quantity != rule.minimumQuantity {
+            onUpdateQuantity(quantity)
+        }
     }
 }
