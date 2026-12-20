@@ -34,36 +34,44 @@ struct AccountSettingsSection: View {
                     Button {
                         Task { await coordinator.saveAndConnect() }
                     } label: {
-                        if appState.accountSession.isSavingAPIKey {
+                        if coordinator.isConnecting && appState.keyValidation == .validating {
+                            HStack(spacing: 5) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Validating…")
+                            }
+                        } else if appState.accountSession.isSavingAPIKey {
                             HStack(spacing: 5) {
                                 ProgressView()
                                     .controlSize(.small)
                                 Text("Saving…")
                             }
                         } else {
-                            Text("Save & Connect")
+                            Text(isFirstRun ? "Connect" : "Save & Connect")
                         }
                     }
                     .buttonStyle(.boardPrimary)
                     .disabled(!coordinator.canSaveKey)
                     .uiTestID("uitest.saveKey")
 
-                    Button {
-                        Task { await coordinator.testConnection() }
-                    } label: {
-                        if appState.keyValidation == .validating {
-                            HStack(spacing: 5) {
-                                ProgressView()
-                                    .controlSize(.small)
-                                Text("Testing…")
+                    if !isFirstRun {
+                        Button {
+                            Task { await coordinator.testConnection() }
+                        } label: {
+                            if appState.keyValidation == .validating && !coordinator.isConnecting {
+                                HStack(spacing: 5) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Testing…")
+                                }
+                            } else {
+                                Text("Re-test Key")
                             }
-                        } else {
-                            Text("Test Connection")
                         }
+                        .buttonStyle(.board)
+                        .disabled(!coordinator.canTestConnection)
+                        .uiTestID("uitest.testConnection")
                     }
-                    .buttonStyle(.board)
-                    .disabled(!coordinator.canTestConnection)
-                    .uiTestID("uitest.testConnection")
                 }
 
                 keyValidationResult
@@ -82,6 +90,9 @@ struct AccountSettingsSection: View {
             }
             .padding(.top, Board.Space.m)
         }
+        .onChange(of: appState.keyValidation) { _, newState in
+            announceValidationState(newState)
+        }
     }
 
     @ViewBuilder
@@ -91,19 +102,45 @@ struct AccountSettingsSection: View {
             EmptyView()
         case .success(let result):
             let blocked = result.availability.filter { !$0.available }
-            BoardNotice(
-                tone: .ready,
-                message: "\(result.accessType), player ID \(result.playerID)",
-                detail: blocked.isEmpty
-                    ? "All MacTorn features are available with this key."
-                    : "Limited by your key. These features won't load: \(blocked.map(\.name).joined(separator: ", ")). Use a key with higher access to get them."
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .uiTestID("uitest.keyValidationSuccess")
+            VStack(alignment: .leading, spacing: 8) {
+                BoardNotice(
+                    tone: blocked.isEmpty ? .ready : .counting,
+                    message: "\(result.accessType), player ID \(result.playerID)",
+                    detail: blocked.isEmpty
+                        ? "All MacTorn features are available with this key."
+                        : "Limited by your key. These features won't load: \(blocked.map(\.name).joined(separator: ", ")). Use a key with higher access to get them."
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .uiTestID("uitest.keyValidationSuccess")
+
+                if !blocked.isEmpty && coordinator.isAwaitingLimitedKeyConfirmation {
+                    Button("Connect Anyway") {
+                        Task { await coordinator.confirmLimitedKeyAndConnect() }
+                    }
+                    .buttonStyle(.board)
+                    .disabled(coordinator.isConnecting || appState.accountSession.isSavingAPIKey)
+                    .uiTestID("uitest.confirmLimitedKey")
+                }
+            }
         case .failure(let message):
             BoardNotice(tone: .alert, message: message)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .uiTestID("uitest.keyValidationFailure")
+        }
+    }
+
+    private func announceValidationState(_ state: KeyValidationState) {
+        switch state {
+        case .idle, .validating:
+            break
+        case .success(let result):
+            let blocked = result.availability.filter { !$0.available }
+            let announcement = blocked.isEmpty
+                ? "\(result.accessType), player ID \(result.playerID). All MacTorn features are available with this key."
+                : "\(result.accessType), player ID \(result.playerID). Limited by your key. These features won't load: \(blocked.map(\.name).joined(separator: ", "))."
+            AccessibilityNotification.Announcement(announcement).post()
+        case .failure(let message):
+            AccessibilityNotification.Announcement(message).post()
         }
     }
 }

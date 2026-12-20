@@ -161,6 +161,63 @@ final class UITestHarnessTests: XCTestCase {
         XCTAssertTrue(SentryManager.shouldStart(isEnabled: true, isUITesting: false))
     }
 
+    func testSentryPromptDefersDuringOnboardingAndBeforeLiveData() {
+        // Never prompt during UI/unit tests.
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: false,
+            promptShownVersion: nil,
+            currentVersion: "1.0.0",
+            isIsolated: true,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
+        // Never prompt before live Torn data has loaded.
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: false,
+            promptShownVersion: nil,
+            currentVersion: "1.0.0",
+            isIsolated: false,
+            hasLoadedLiveData: false,
+            isDeferringForOnboarding: false
+        ))
+        // Never prompt during the initial onboarding session.
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: false,
+            promptShownVersion: nil,
+            currentVersion: "1.0.0",
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: true
+        ))
+        // Never prompt once crash reporting is already opted in.
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: true,
+            promptShownVersion: nil,
+            currentVersion: "1.0.0",
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
+        // Never re-prompt for the same app version.
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: false,
+            promptShownVersion: "1.0.0",
+            currentVersion: "1.0.0",
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
+        // Present on a subsequent open once live data has loaded and onboarding deferral cleared.
+        XCTAssertTrue(SentryManager.shouldShowPrompt(
+            isEnabled: false,
+            promptShownVersion: nil,
+            currentVersion: "1.0.0",
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
+    }
+
     func testSentryConfigurationRemainsCrashOnlyAndPIIFree() throws {
         let options = Options()
 

@@ -19,14 +19,24 @@ final class SettingsCoordinator {
     var inputKey: String {
         didSet {
             guard inputKey != oldValue else { return }
+            pendingLimitedKey = nil
             if appState.keyValidation != .idle {
                 appState.keyValidation = .idle
             }
         }
     }
 
+    private(set) var isConnecting = false
+    /// Holds a validated key that has missing module scopes until the user explicitly
+    /// confirms connecting anyway or edits the input field.
+    private(set) var pendingLimitedKey: String?
     private(set) var availableBrowsers: [PreferredBrowser]
     private(set) var notificationAuthStatus: String?
+
+    var isAwaitingLimitedKeyConfirmation: Bool {
+        guard let pendingLimitedKey else { return false }
+        return pendingLimitedKey == trimmedInputKey
+    }
 
     init(
         appState: AppState,
@@ -56,14 +66,17 @@ final class SettingsCoordinator {
     /// while its old request is in flight. Updating the key advances the account
     /// generation and cancels those stale tasks.
     var canSaveKey: Bool {
-        !appState.accountSession.isSavingAPIKey
+        !isConnecting
+            && appState.keyValidation != .validating
+            && !appState.accountSession.isSavingAPIKey
             && !appState.accountSession.isHydratingCredentials
             && !trimmedInputKey.isEmpty
             && !(appState.isLoading && trimmedInputKey == appState.apiKey)
     }
 
     var canTestConnection: Bool {
-        appState.keyValidation != .validating
+        !isConnecting
+            && appState.keyValidation != .validating
             && !appState.accountSession.isHydratingCredentials
             && !(trimmedInputKey.isEmpty && appState.apiKey.isEmpty)
     }
@@ -73,13 +86,55 @@ final class SettingsCoordinator {
     }
 
     func saveAndConnect() async {
-        guard !appState.accountSession.isSavingAPIKey else { return }
-        _ = await appState.updateAPIKey(trimmedInputKey)
-        guard appState.accountSession.persistenceError == nil else { return }
+        guard !isConnecting,
+              !appState.accountSession.isSavingAPIKey,
+              appState.keyValidation != .validating else { return }
+        let candidate = trimmedInputKey
+        guard !candidate.isEmpty else { return }
+
+        isConnecting = true
+        pendingLimitedKey = nil
+        defer { isConnecting = false }
+
+        await appState.validateKey(candidate)
+        guard !Task.isCancelled, trimmedInputKey == candidate else { return }
+
+        guard case .success(let result) = appState.keyValidation else { return }
+        let hasBlockedEndpoints = result.availability.contains { !$0.available }
+        if hasBlockedEndpoints {
+            pendingLimitedKey = candidate
+            return
+        }
+
+        await persistAndConnect(candidate)
+    }
+
+    func confirmLimitedKeyAndConnect() async {
+        guard !isConnecting, !appState.accountSession.isSavingAPIKey else { return }
+        guard let candidate = pendingLimitedKey, candidate == trimmedInputKey else { return }
+
+        isConnecting = true
+        pendingLimitedKey = nil
+        defer { isConnecting = false }
+
+        await persistAndConnect(candidate)
+    }
+
+    private func persistAndConnect(_ candidate: String) async {
+        let wasFirstRun = appState.apiKey.isEmpty
+        let saved = await appState.updateAPIKey(candidate)
+        guard !Task.isCancelled,
+              saved,
+              appState.accountSession.persistenceError == nil else { return }
+        if wasFirstRun {
+            appState.isDeferringSentryPromptForOnboarding = true
+        }
+        appState.startBackgroundServices()
         appState.refreshNow()
     }
 
     func testConnection() async {
+        pendingLimitedKey = nil
         let typed = trimmedInputKey
         await appState.validateKey(typed.isEmpty ? nil : typed)
     }

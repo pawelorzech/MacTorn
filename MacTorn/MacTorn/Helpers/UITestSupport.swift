@@ -44,6 +44,9 @@ enum FixtureScenario: String {
     /// The Torn "incorrect key" envelope (code 2) on the fast user call — drives the
     /// permanent-key halt + error UI without touching the real key.
     case invalidKey
+    /// A valid Minimal Access `/key/info` response missing Money, Attacks, and Faction scopes
+    /// so onboarding can verify the inline missing-module warning and confirmation flow.
+    case limitedKey
     /// Every endpoint returns an empty (but valid) JSON object — used to assert the
     /// onboarding / empty states render without a decode crash.
     case empty
@@ -278,9 +281,11 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
         switch (isKeyInfo, isFastUser, scenario) {
         case (true, _, .invalidKey):
             json = invalidKeyEnvelope
+        case (true, _, .limitedKey):
+            json = limitedKeyInfoResponse()
         case (true, _, _):
             json = keyInfoResponse()
-        case (_, true, .full):
+        case (_, true, .full), (_, true, .limitedKey):
             json = fullUserResponse()
         case (_, true, .accessibility):
             json = fullUserResponse(traveling: true, hospitalized: true)
@@ -424,6 +429,29 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
                            "log": ["custom_permissions": false, "available": []]],
                 "user": ["id": 123456, "faction_id": 6789, "company_id": NSNull()],
                 "selections": granted,
+            ],
+        ]
+    }
+
+    /// A valid Minimal Access `/key/info` response missing Money, Attacks, and Faction selections
+    /// for testing the inline limited-key warning and confirmation flow.
+    static func limitedKeyInfoResponse() -> [String: Any] {
+        [
+            "info": [
+                "access": ["level": 2, "type": "Minimal Access", "faction": false, "company": false,
+                           "log": ["custom_permissions": false, "available": []]],
+                "user": ["id": 123456, "faction_id": 6789, "company_id": NSNull()],
+                "selections": [
+                    "user": ["basic", "bars", "cooldowns", "travel", "profile"],
+                    "faction": [],
+                    "market": [],
+                    "property": [],
+                    "torn": [],
+                    "racing": [],
+                    "forum": [],
+                    "key": ["info"],
+                    "company": [],
+                ],
             ],
         ]
     }
