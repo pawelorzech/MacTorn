@@ -2934,7 +2934,7 @@ final class RacingCountdownAndAlertTests: XCTestCase {
             time: clock,
             notifier: notifier
         )
-        app.apiKey = "test-key-12345678"
+        app.apiKey = "valid_key"
         return (app, notifier, defaults)
     }
 
