@@ -19,7 +19,7 @@ jobs:
     # Same author gate as claude.yml (S-02): the guarantee that strangers' PRs never
     # reach the owner's token lives in this file, not only in the action's own checks
     # and GitHub's fork-secret policy. (Audit 2026-09-26, S-04.)
-    if: contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+    if: contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) && github.event.pull_request.draft != true
 
     runs-on: ubuntu-latest
     timeout-minutes: 15

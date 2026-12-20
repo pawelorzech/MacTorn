@@ -2,16 +2,27 @@ name: Tests
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main, develop]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - '.github/ISSUE_TEMPLATE/**'
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 # macos-15 currently ships Xcode 16.4 at this exact path. Using DEVELOPER_DIR
 # avoids the mutable "latest-stable" selector and does not change runner-global state.
@@ -21,6 +32,7 @@ env:
 jobs:
   build-debug:
     name: Build Debug for Testing
+    if: github.event.pull_request.draft != true && github.event.pull_request.user.login != 'google-labs-stitch[bot]'
     runs-on: macos-15
     timeout-minutes: 30
 
@@ -204,6 +216,7 @@ jobs:
 
   analyze-and-release:
     name: Analyze and Universal Ad-hoc Release
+    if: github.event.pull_request.draft != true && github.event.pull_request.user.login != 'google-labs-stitch[bot]'
     runs-on: macos-15
     timeout-minutes: 30
 
