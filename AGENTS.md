@@ -13,6 +13,7 @@ Run these targets from the repository root:
 
 | Command | Purpose |
 | --- | --- |
+| `make build-for-testing` | Build Debug test products and `.xctestrun` into `DerivedData/Debug` with code coverage enabled (mirrors CI `build-debug`). |
 | `make test` | Run all unit tests (`MacTornTests`) with code signing disabled. |
 | `make test-ui` | Run the hermetic fixture-driven UI test suite (`MacTornUITests`). |
 | `make analyze` | Run Xcode static analysis (`xcodebuild analyze`) on the Debug configuration. |
@@ -23,8 +24,29 @@ Run these targets from the repository root:
 | `make hooks` | Install the `.githooks` pre-commit hook so `gitleaks` scans staged changes on every commit (requires `brew install gitleaks`). |
 | `make scan` | Run `gitleaks` across the full Git history using `.gitleaks.toml`. |
 
+## CI Pipeline Structure (`.github/workflows/tests.yml`)
+
+- **`build-debug` (`Build Debug for Testing`)**: Restores `DerivedData/SourcePackages` and `DerivedData/Debug`, compiles the Debug scheme once with `xcodebuild build-for-testing -enableCodeCoverage YES`, and uploads `DerivedData/Debug/Build/Products` as a short-lived (`1` day) artifact.
+- **`unit-tests` (`Unit Tests and Coverage`)** and **`ui-tests` (`Fixture UI Tests`)**: Depend on `build-debug`, extract the shared Debug test products, and run `xcodebuild test-without-building -xctestrun DerivedData/Debug/Build/Products/*.xctestrun` (`-only-testing:MacTornTests` with coverage gate and `-only-testing:MacTornUITests`, respectively).
+- **`analyze-and-release` (`Analyze and Universal Ad-hoc Release`)**: Runs in parallel with `build-debug`, caching `DerivedData/SourcePackages`, `DerivedData/Analyze`, and `DerivedData/Release` while running `validate-app-icon.sh`, `xcodebuild analyze`, universal ad-hoc Release build, `lipo`, `codesign`, and `verify-entitlements.sh`.
+
+To mirror CI's `build-for-testing` -> `test-without-building` flow locally:
+
+```bash
+make build-for-testing
+xcodebuild test-without-building \
+  -xctestrun DerivedData/Debug/Build/Products/*.xctestrun \
+  -destination 'platform=macOS' \
+  -only-testing:MacTornTests \
+  -parallel-testing-enabled NO \
+  -resultBundlePath TestResults/UnitTests.xcresult \
+  -derivedDataPath DerivedData/Debug \
+  -enableCodeCoverage YES
+bash scripts/coverage-gate.sh TestResults/UnitTests.xcresult 80
+```
+
 ## Notes
 
 - **Code signing**: Local Debug/test builds disable code signing (`CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO`). `make release` intentionally produces a universal ad-hoc signed bundle for local verification; distribution builds use `make release-signed DEVELOPER_ID="..."`.
 - **Clean state**: Run `make clean` to remove `build/`, `DerivedData/`, and `TestResults/`.
-- **CI parity**: Before opening a PR, run `make icon-check`, `make analyze`, `make coverage-gate`, `make release && make verify-release`, and `make scan` when on macOS with Xcode 16.4. Ask the owner before running `make test-ui`: XCUITest takes over the screen.
+- **CI parity**: Before opening a PR, run `make icon-check`, `make analyze`, `make coverage-gate` (or `make build-for-testing` + `test-without-building` + `scripts/coverage-gate.sh`), `make release && make verify-release`, and `make scan` when on macOS with Xcode 16.4. Ask the owner before running `make test-ui`: XCUITest takes over the screen.

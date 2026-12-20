@@ -56,10 +56,6 @@ class AppState {
         get { polling.keyValidation }
         set { polling.keyValidation = newValue }
     }
-    var keyValidationGeneration: UInt {
-        get { polling.keyValidationGeneration }
-        set { polling.keyValidationGeneration = newValue }
-    }
     var refreshInterval: Int {
         get { polling.refreshInterval }
         set { polling.refreshInterval = newValue }
@@ -97,34 +93,12 @@ class AppState {
         get { polling.lastManualRefreshGeneration }
         set { polling.lastManualRefreshGeneration = newValue }
     }
-    var keyInfoTask: Task<Void, Never>? {
-        get { polling.keyInfoTask }
-        set { polling.keyInfoTask = newValue }
-    }
-    var firstFetchTask: Task<Void, Never>? {
-        get { polling.firstFetchTask }
-        set { polling.firstFetchTask = newValue }
-    }
-    var firstFetchGeneration: UInt {
-        get { polling.firstFetchGeneration }
-        set { polling.firstFetchGeneration = newValue }
-    }
-    var awaitingFirstKeyInfo: Bool {
-        get { polling.awaitingFirstKeyInfo }
-        set { polling.awaitingFirstKeyInfo = newValue }
-    }
-    var keyResumeTask: Task<Void, Never>? {
-        get { polling.keyResumeTask }
-        set { polling.keyResumeTask = newValue }
-    }
     var updateCheckTask: Task<Void, Never>? {
         get { polling.updateCheckTask }
         set { polling.updateCheckTask = newValue }
     }
 
     static let refreshIntervals = PollingSessionCoordinator.refreshIntervals
-    static let manualRefreshMinInterval = PollingSessionCoordinator.manualRefreshMinInterval
-    static let keyInfoMaxAge = PollingSessionCoordinator.keyInfoMaxAge
 
     // MARK: - Notification Settings Facade
     var notificationRules: [NotificationRule] {
@@ -142,10 +116,6 @@ class AppState {
     var cachedEnabledChainThresholds: [ChainAlertSetting] {
         get { notifications.cachedEnabledChainThresholds }
         set { notifications.cachedEnabledChainThresholds = newValue }
-    }
-    var chainThresholdDangerState: [Int: Bool] {
-        get { notifications.chainThresholdDangerState }
-        set { notifications.chainThresholdDangerState = newValue }
     }
     var notificationCoordinator: NotificationCoordinator { notifications.coordinator }
     static let chainWarningThreshold = NotificationSettingsStore.chainWarningThreshold
@@ -172,14 +142,6 @@ class AppState {
         get { referenceCatalog.itemSearchIndexDirty }
         set { referenceCatalog.itemSearchIndexDirty = newValue }
     }
-    var stocksBackoff: RetryBackoff {
-        get { referenceCatalog.stocksBackoff }
-        set { referenceCatalog.stocksBackoff = newValue }
-    }
-    var itemCatalogBackoff: RetryBackoff {
-        get { referenceCatalog.itemCatalogBackoff }
-        set { referenceCatalog.itemCatalogBackoff = newValue }
-    }
     var itemCatalogFetchedAt: Date? {
         get { referenceCatalog.itemCatalogFetchedAt }
         set { referenceCatalog.itemCatalogFetchedAt = newValue }
@@ -191,14 +153,6 @@ class AppState {
     var cachedShopCatalog: [ShopItem]? {
         get { referenceCatalog.cachedShopCatalog }
         set { referenceCatalog.cachedShopCatalog = newValue }
-    }
-    var cachedExpandedCatalog: [Int: CachedCatalogItem]? {
-        get { referenceCatalog.cachedExpandedCatalog }
-        set { referenceCatalog.cachedExpandedCatalog = newValue }
-    }
-    var itemCatalogGeneration: UInt {
-        get { referenceCatalog.itemCatalogGeneration }
-        set { referenceCatalog.itemCatalogGeneration = newValue }
     }
     var itemCatalogHydrationTask: Task<Void, Never>? {
         get { referenceCatalog.itemCatalogHydrationTask }
@@ -222,17 +176,9 @@ class AppState {
         get { liveNextAction.hiddenNextActionCategories }
         set { liveNextAction.hiddenNextActionCategories = newValue }
     }
-    var hiddenNextActionCategoriesVersion: UInt {
-        get { liveNextAction.hiddenNextActionCategoriesVersion }
-        set { liveNextAction.hiddenNextActionCategoriesVersion = newValue }
-    }
     var cachedFutureNextEvents: [CachedNextEventDeadline] {
         get { liveNextAction.cachedFutureNextEvents }
         set { liveNextAction.cachedFutureNextEvents = newValue }
-    }
-    var nextActionScheduleCacheKey: NextActionScheduleCacheKey? {
-        get { liveNextAction.nextActionScheduleCacheKey }
-        set { liveNextAction.nextActionScheduleCacheKey = newValue }
     }
     var nextActionScheduleBuildCount: Int {
         get { liveNextAction.nextActionScheduleBuildCount }
@@ -256,7 +202,6 @@ class AppState {
     var liveChain: Chain? { faction.liveChain }
 
     var serverNow: Date { player.serverClock.serverNow(time.now) }
-    var serverFetchTime: Date { player.serverClock.serverNow(player.lastFetchTime) }
 
     // MARK: - Infrastructure Dependencies
     @ObservationIgnored let updateManager: UpdateManager

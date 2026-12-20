@@ -67,7 +67,6 @@ enum ShopCatalogRefreshResult {
 // MARK: - AppState Reference Data Facade
 
 extension AppState {
-    static let itemCatalogMaxAge: TimeInterval = ReferenceCatalogStore.itemCatalogMaxAge
     nonisolated static let itemCatalogMaxEntries = ReferenceCatalogStore.itemCatalogMaxEntries
 
     func loadStocksMetadataFromCache() {
@@ -82,32 +81,8 @@ extension AppState {
         await referenceCatalog.fetchStocksMetadata()
     }
 
-    func fetchReferenceData<Value: Codable & Sendable>(
-        _ endpointID: String,
-        cacheKey: String,
-        parse: @escaping @Sendable ([String: Any], Logger) -> [Int: Value],
-        onFailure: () -> Void,
-        publish: ([Int: Value]) -> Void
-    ) async -> Bool {
-        await referenceCatalog.fetchReferenceData(
-            endpointID,
-            cacheKey: cacheKey,
-            parse: parse,
-            onFailure: onFailure,
-            publish: publish
-        )
-    }
-
     nonisolated static func parseStocksMetadata(json: [String: Any], logger: Logger) -> [Int: StockMetadata] {
         ReferenceCatalogStore.parseStocksMetadata(json: json, logger: logger)
-    }
-
-    nonisolated static func buildItemCatalogLookups(from cached: [Int: CachedCatalogItem]) -> ItemCatalogLookups {
-        ReferenceCatalogStore.buildItemCatalogLookups(from: cached)
-    }
-
-    nonisolated static func buildItemSearchIndex(from names: [Int: String]) -> [ItemSearchIndexEntry] {
-        ReferenceCatalogStore.buildItemSearchIndex(from: names)
     }
 
     nonisolated static func decodeItemCatalogCache(from data: Data) -> DecodedItemCatalogCache? {
@@ -153,14 +128,6 @@ extension AppState {
 
     func searchItems(_ query: String, limit: Int = 12) -> [TornItemSummary] {
         referenceCatalog.searchItems(query, limit: limit)
-    }
-
-    nonisolated static func utf8Contains(_ haystack: String, needle: [UInt8]) -> Bool {
-        ReferenceCatalogStore.utf8Contains(haystack, needle: needle)
-    }
-
-    func rebuildItemSearchIndex() {
-        referenceCatalog.rebuildItemSearchIndex()
     }
 
     /// Replaces the `Item #id` placeholders on the watchlist once real names are known.

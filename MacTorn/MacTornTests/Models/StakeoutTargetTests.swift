@@ -68,6 +68,53 @@ final class StakeoutTargetTests: XCTestCase {
         XCTAssertEqual(traveling.statusText(at: now), "Traveling to Switzerland")
     }
 
+    func testStatusText_confinedZeroRemainingShowsRefreshingOrStale() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let expiredHospital = StakeoutTarget(
+            id: 1,
+            name: "Duke",
+            statusState: "Hospital",
+            statusUntil: 1_700_000_000
+        )
+        XCTAssertEqual(expiredHospital.releaseTimeRemaining(at: now), 0)
+        XCTAssertEqual(expiredHospital.statusText(at: now), "Hospital · Refreshing")
+        XCTAssertEqual(expiredHospital.statusText(at: now, isPaused: true), "Hospital · Stale")
+
+        let expiredJail = StakeoutTarget(
+            id: 2,
+            name: "Tiny",
+            statusState: "Jail",
+            statusUntil: 1_699_999_900
+        )
+        XCTAssertEqual(expiredJail.releaseTimeRemaining(at: now), 0)
+        XCTAssertEqual(expiredJail.statusText(at: now, isPaused: false), "Jail · Refreshing")
+        XCTAssertEqual(expiredJail.statusText(at: now, isPaused: true), "Jail · Stale")
+
+        let noUntilHospital = StakeoutTarget(
+            id: 3,
+            name: "Leslie",
+            statusState: "Hospital",
+            statusUntil: nil
+        )
+        XCTAssertEqual(noUntilHospital.statusText(at: now), "Hospital · Refreshing")
+        XCTAssertEqual(noUntilHospital.statusText(at: now, isPaused: true), "Hospital · Stale")
+    }
+
+    func testHasAnyAlertEnabled_reflectsPerTargetTriggers() {
+        let none = StakeoutTarget(id: 1, name: "A", alertOnOkay: false, alertOnLanded: false, alertOnOnline: false)
+        XCTAssertFalse(none.hasAnyAlertEnabled)
+
+        let okay = StakeoutTarget(id: 2, name: "B", alertOnOkay: true, alertOnLanded: false, alertOnOnline: false)
+        XCTAssertTrue(okay.hasAnyAlertEnabled)
+
+        let landed = StakeoutTarget(id: 3, name: "C", alertOnOkay: false, alertOnLanded: true, alertOnOnline: false)
+        XCTAssertTrue(landed.hasAnyAlertEnabled)
+
+        let online = StakeoutTarget(id: 4, name: "D", alertOnOkay: false, alertOnLanded: false, alertOnOnline: true)
+        XCTAssertTrue(online.hasAnyAlertEnabled)
+    }
+
     // MARK: - Input Parsing & List Management
 
     @MainActor

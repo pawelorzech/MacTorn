@@ -1460,6 +1460,315 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(notifier.sent.isEmpty)
     }
 
+    func testWatchRuleLookupIndexesStaySyncedAcrossCRUDAndReload() {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: defaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertTrue(store.watchRulesByID.isEmpty)
+        XCTAssertTrue(store.watchedRuleIDs.isEmpty)
+        XCTAssertNil(store.watchRule(id: "South Africa:206"))
+
+        // Add two rules.
+        let xanax = store.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 50)
+        let camel = store.addWatchRule(country: .uae, itemId: 384, itemName: "Camel Plushie", minimumQuantity: 25)
+        XCTAssertEqual(store.watchedRuleIDs, [xanax.id, camel.id])
+        XCTAssertEqual(store.watchRulesByID[xanax.id], xanax)
+        XCTAssertEqual(store.watchRulesByID[camel.id], camel)
+        XCTAssertEqual(store.watchRule(id: xanax.id), xanax)
+        let xanaxEntry = ForeignStockEntry(
+            itemId: 206,
+            name: "Xanax",
+            country: .southAfrica,
+            quantity: 100,
+            buyPrice: 740_000,
+            updatedAt: 1_700_000_000
+        )
+        XCTAssertEqual(store.watchRule(for: xanaxEntry), xanax)
+
+        // Upsert via addWatchRule updates index in place without duplicating IDs.
+        let upserted = store.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 120)
+        XCTAssertEqual(store.watchRules.count, 2)
+        XCTAssertEqual(store.watchedRuleIDs, [xanax.id, camel.id])
+        XCTAssertEqual(store.watchRule(id: xanax.id), upserted)
+        XCTAssertEqual(store.watchRulesByID[xanax.id]?.minimumQuantity, 120)
+
+        // Update fields keeps both indexes synchronized.
+        store.updateWatchRule(id: camel.id, minimumQuantity: 75, enabled: false, itemName: "Camel Plushie Deluxe")
+        XCTAssertEqual(store.watchRule(id: camel.id)?.minimumQuantity, 75)
+        XCTAssertEqual(store.watchRule(id: camel.id)?.enabled, false)
+        XCTAssertEqual(store.watchRule(id: camel.id)?.itemName, "Camel Plushie Deluxe")
+        XCTAssertEqual(store.watchRulesByID[camel.id], store.watchRule(id: camel.id))
+        XCTAssertEqual(store.watchedRuleIDs, [xanax.id, camel.id])
+
+        // Reloading from UserDefaults populates cached indexes immediately.
+        let reloaded = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: defaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertEqual(reloaded.watchedRuleIDs, [xanax.id, camel.id])
+        XCTAssertEqual(reloaded.watchRule(id: xanax.id)?.minimumQuantity, 120)
+        XCTAssertEqual(reloaded.watchRule(id: camel.id)?.enabled, false)
+        XCTAssertEqual(reloaded.watchRule(id: camel.id)?.itemName, "Camel Plushie Deluxe")
+
+        // Removing rules removes them from both indexes.
+        reloaded.removeWatchRule(id: xanax.id)
+        XCTAssertNil(reloaded.watchRule(id: xanax.id))
+        XCTAssertNil(reloaded.watchRulesByID[xanax.id])
+        XCTAssertEqual(reloaded.watchedRuleIDs, [camel.id])
+
+        reloaded.removeWatchRule(id: camel.id)
+        XCTAssertTrue(reloaded.watchRulesByID.isEmpty)
+        XCTAssertTrue(reloaded.watchedRuleIDs.isEmpty)
+        XCTAssertNil(reloaded.watchRule(id: camel.id))
+    }
+
+    func testCoordinatorComputesOrphanedWatchRulesForPresentAndNilSnapshotsWithoutTimerRecompute() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let store = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: .createMockDefaults(),
+            time: clock
+        )
+        let lookups = ItemCatalogLookups(prices: [206: 830_000], types: [206: "Drug"])
+        let presentRule = store.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 50)
+        let orphanRule = store.addWatchRule(country: .japan, itemId: 9999, itemName: "Retired Souvenir", minimumQuantity: 10)
+
+        let recorder = OrphanComputationRecorder()
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero) { input in
+            await recorder.record(
+                hadSnapshot: input.snapshot != nil,
+                hadPreclassified: input.preclassifiedEntries != nil,
+                hadCachedSnapshotEntryIDs: input.snapshotEntryIDs != nil,
+                search: input.query.search
+            )
+            return await ForeignStockRowCoordinator.defaultWorker(input)
+        }
+
+        func makeTokens(snapshotVersion: UInt, watchedOnly: Bool) -> ForeignStockRowCoordinator.VersionTokens {
+            ForeignStockRowCoordinator.VersionTokens(
+                snapshotVersion: snapshotVersion,
+                catalogLookupsVersion: 1,
+                watchlistPricesVersion: 1,
+                watchRulesVersion: watchedOnly ? store.watchRulesVersion : 0
+            )
+        }
+
+        // 1. Nil snapshot + watchedOnly: orphanedWatchRules still computes off-actor.
+        let watchedQuery = ForeignStockFilterQuery(watchedOnly: true, watchedRuleIDs: store.watchedRuleIDs)
+        coordinator.schedule(
+            snapshot: nil,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            watchRules: store.watchRules,
+            query: watchedQuery,
+            versionTokens: makeTokens(snapshotVersion: 0, watchedOnly: true),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertEqual(coordinator.orphanedWatchRules, [orphanRule, presentRule])
+
+        // Timer ticks with unchanged tokens must not recompute while snapshot is nil.
+        for _ in 0..<3 {
+            clock.advance(1)
+            coordinator.schedule(
+                snapshot: nil,
+                catalogLookups: lookups,
+                watchlistPrices: [:],
+                watchRules: store.watchRules,
+                query: watchedQuery,
+                versionTokens: makeTokens(snapshotVersion: 0, watchedOnly: true),
+                debounced: false
+            )
+        }
+        await coordinator.computeTask?.value
+        let countAfterNilTicks = await recorder.events.count
+        XCTAssertEqual(countAfterNilTicks, 1)
+
+        // Disabling watchedOnly while snapshot is nil clears orphanedWatchRules.
+        coordinator.schedule(
+            snapshot: nil,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            watchRules: [],
+            query: ForeignStockFilterQuery(watchedOnly: false),
+            versionTokens: makeTokens(snapshotVersion: 0, watchedOnly: false),
+            debounced: false
+        )
+        XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
+
+        // 2. Present snapshot + watchedOnly: separates present rows from orphaned rules and caches snapshotEntryIDs.
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: clock.now)
+        )
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            watchRules: store.watchRules,
+            query: watchedQuery,
+            versionTokens: makeTokens(snapshotVersion: 1, watchedOnly: true),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertEqual(coordinator.rows.map(\.id), [presentRule.id])
+        XCTAssertEqual(coordinator.orphanedWatchRules, [orphanRule])
+
+        // Search and watch-rule edits on the same snapshot reuse cached classified entries and snapshotEntryIDs.
+        store.updateWatchRule(id: orphanRule.id, minimumQuantity: 25)
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            watchRules: store.watchRules,
+            query: ForeignStockFilterQuery(search: "retired", watchedOnly: true, watchedRuleIDs: store.watchedRuleIDs),
+            versionTokens: makeTokens(snapshotVersion: 1, watchedOnly: true),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertEqual(coordinator.orphanedWatchRules.count, 1)
+        XCTAssertEqual(coordinator.orphanedWatchRules.first?.minimumQuantity, 25)
+
+        // Repeated timer ticks with unchanged tokens do not recompute.
+        for _ in 0..<3 {
+            clock.advance(1)
+            coordinator.schedule(
+                snapshot: snapshot,
+                catalogLookups: lookups,
+                watchlistPrices: [:],
+                watchRules: store.watchRules,
+                query: ForeignStockFilterQuery(search: "retired", watchedOnly: true, watchedRuleIDs: store.watchedRuleIDs),
+                versionTokens: makeTokens(snapshotVersion: 1, watchedOnly: true),
+                debounced: false
+            )
+        }
+        await coordinator.computeTask?.value
+
+        let events = await recorder.events
+        XCTAssertEqual(events.count, 3)
+        XCTAssertEqual(events.map(\.hadSnapshot), [false, true, true])
+        XCTAssertEqual(events.map(\.hadPreclassified), [false, false, true])
+        XCTAssertEqual(events.map(\.hadCachedSnapshotEntryIDs), [false, false, true])
+    }
+
+    func testTwoThousandEntryWatchRuleLookupAndOrphanedReadBenchmark() async {
+        let count = ForeignStockLimits.maxEntries
+        let destinations = TornDestination.allCases
+        var entries: [ForeignStockEntry] = []
+        entries.reserveCapacity(count)
+        var catalogPrices: [Int: Int] = [:]
+        var catalogTypes: [Int: String] = [:]
+        catalogPrices.reserveCapacity(count)
+        catalogTypes.reserveCapacity(count)
+
+        for i in 1...count {
+            let country = destinations[i % destinations.count]
+            entries.append(ForeignStockEntry(
+                itemId: i,
+                name: "Foreign Item \(i)",
+                country: country,
+                quantity: (i * 13) % 500,
+                buyPrice: 1_000 + (i % 50) * 500,
+                updatedAt: 1_700_000_000 + (i % 1_000)
+            ))
+            catalogPrices[i] = 5_000 + (i % 100) * 1_000
+            catalogTypes[i] = "Plushie"
+        }
+
+        let store = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        // Seed 100 watched rules (80 present, 20 orphaned).
+        for i in 1...80 {
+            let entry = entries[i * 10]
+            store.addWatchRule(country: entry.country, itemId: entry.itemId, itemName: entry.name)
+        }
+        for i in 1...20 {
+            store.addWatchRule(country: .japan, itemId: count + i, itemName: "Orphan Item \(i)")
+        }
+        XCTAssertEqual(store.watchedRuleIDs, Set(store.watchRules.map(\.id)))
+
+        let snapshot = ForeignStockSnapshot(
+            provider: .yata,
+            fetchedAt: Date(timeIntervalSince1970: 1_700_000_500),
+            entries: entries,
+            countryUpdatedAt: [:]
+        )
+        let lookups = ItemCatalogLookups(prices: catalogPrices, types: catalogTypes)
+        let query = ForeignStockFilterQuery(watchedOnly: true, watchedRuleIDs: store.watchedRuleIDs)
+
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero)
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            watchRules: store.watchRules,
+            query: query,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertEqual(coordinator.orphanedWatchRules.count, 20)
+
+        let clock = ContinuousClock()
+
+        // 1. Precomputed coordinator.orphanedWatchRules read vs synchronous 2,000-entry rebuild.
+        let syncOrphanStart = clock.now
+        let syncOrphans = ForeignStockCatalog.orphanedWatchRules(
+            from: store.watchRules,
+            snapshot: snapshot,
+            catalogTypes: catalogTypes,
+            query: query
+        )
+        let syncOrphanDuration = clock.now - syncOrphanStart
+
+        let precomputedOrphanStart = clock.now
+        let precomputedOrphans = coordinator.orphanedWatchRules
+        let precomputedOrphanDuration = clock.now - precomputedOrphanStart
+
+        XCTAssertEqual(precomputedOrphans, syncOrphans)
+        XCTAssertLessThan(
+            precomputedOrphanDuration,
+            syncOrphanDuration,
+            "Reading precomputed orphanedWatchRules (\(precomputedOrphanDuration)) must be faster than synchronous 2,000-entry orphaned scan (\(syncOrphanDuration))"
+        )
+
+        // 2. Indexed O(1) watchRule(id:) lookup vs O(W) linear scan across 2,000 entries.
+        let rulesSnapshot = store.watchRules
+        let linearStart = clock.now
+        var linearHits = 0
+        for entry in entries {
+            let entryID = entry.id
+            if rulesSnapshot.first(where: { $0.id == entryID }) != nil {
+                linearHits += 1
+            }
+        }
+        let linearDuration = clock.now - linearStart
+
+        let indexedStart = clock.now
+        var indexedHits = 0
+        for entry in entries {
+            if store.watchRule(for: entry) != nil {
+                indexedHits += 1
+            }
+        }
+        let indexedDuration = clock.now - indexedStart
+
+        XCTAssertEqual(indexedHits, linearHits)
+        XCTAssertEqual(indexedHits, 80)
+        XCTAssertLessThan(
+            indexedDuration,
+            linearDuration,
+            "Indexed watchRule(for:) lookups (\(indexedDuration)) must be faster than linear scans (\(linearDuration))"
+        )
+    }
+
     private static func makeYATAPayload(xanaxQty: Int, camelQty: Int, timestamp: Int) -> Data {
         Data("""
         {
@@ -1562,6 +1871,31 @@ private actor ComputationRecorder {
 
     func record(hadPreclassified: Bool, search: String) {
         events.append(Event(hadPreclassified: hadPreclassified, search: search))
+    }
+}
+
+private actor OrphanComputationRecorder {
+    struct Event: Sendable {
+        let hadSnapshot: Bool
+        let hadPreclassified: Bool
+        let hadCachedSnapshotEntryIDs: Bool
+        let search: String
+    }
+
+    private(set) var events: [Event] = []
+
+    func record(
+        hadSnapshot: Bool,
+        hadPreclassified: Bool,
+        hadCachedSnapshotEntryIDs: Bool,
+        search: String
+    ) {
+        events.append(Event(
+            hadSnapshot: hadSnapshot,
+            hadPreclassified: hadPreclassified,
+            hadCachedSnapshotEntryIDs: hadCachedSnapshotEntryIDs,
+            search: search
+        ))
     }
 }
 
