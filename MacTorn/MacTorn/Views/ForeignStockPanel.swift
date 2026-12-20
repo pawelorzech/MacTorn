@@ -236,12 +236,7 @@ struct ForeignStockPanel: View {
 
     @ViewBuilder
     private var contentBody: some View {
-        let orphanedRules = ForeignStockCatalog.orphanedWatchRules(
-            from: app.foreignStocks.watchRules,
-            snapshot: app.foreignStocks.snapshot,
-            catalogTypes: activeCatalogLookups.types,
-            query: currentFilterQuery
-        )
+        let orphanedRules = coordinator.orphanedWatchRules
 
         if let snapshot = app.foreignStocks.snapshot {
             let rows = coordinator.rows
@@ -630,12 +625,14 @@ struct ForeignStockPanel: View {
         let tokens = ForeignStockRowCoordinator.VersionTokens(
             snapshotVersion: app.foreignStocks.snapshotVersion,
             catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
-            watchlistPricesVersion: app.watchlist.lowestPricesVersion
+            watchlistPricesVersion: app.watchlist.lowestPricesVersion,
+            watchRulesVersion: watchedOnly ? app.foreignStocks.watchRulesVersion : 0
         )
         coordinator.schedule(
             snapshot: app.foreignStocks.snapshot,
             catalogLookups: catalogLookups,
             watchlistPrices: app.watchlist.lowestPricesByItemID,
+            watchRules: watchedOnly ? app.foreignStocks.watchRules : [],
             query: currentFilterQuery,
             versionTokens: tokens,
             debounced: debounced
