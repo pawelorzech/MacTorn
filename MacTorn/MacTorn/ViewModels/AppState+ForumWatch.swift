@@ -7,7 +7,7 @@ extension AppState {
         let identity = accountSession.identity
         Task {
             await checkThread(threadId)
-            if accountSession.isCurrent(identity) { forumWatch.save() }
+            if accountSession.isCurrent(identity) { forumWatch.saveThreadsIfDirty() }
         }
         return true
     }
@@ -30,7 +30,7 @@ extension AppState {
         }
     }
 
-    private func fetchForumUpdates() async {
+    func fetchForumUpdates() async {
         guard canTalkToTorn else { return }
         // Nothing to watch: no request, and no re-encoding two unchanged blobs every poll.
         guard !forumWatch.threads.isEmpty || forumWatch.config.factionForumAutoMonitor else {
@@ -44,7 +44,7 @@ extension AppState {
         await checkFactionForumForNewThreads()
         guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
         lastForumFetchAt = time.now
-        forumWatch.save()
+        forumWatch.saveThreadsIfDirty()
     }
 
     /// Announces threads that appeared in the watched category since the last listing.

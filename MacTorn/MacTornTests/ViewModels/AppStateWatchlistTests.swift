@@ -854,4 +854,54 @@ final class WatchlistHourlyCacheTests: XCTestCase {
         XCTAssertEqual(notifier.sent.last?.title, "4 price alerts")
         XCTAssertEqual(notifier.sent.last?.body, "Xanax, Donator Pack, Feathery Hotel Coupon +1 more")
     }
+
+    func testTwelveIdleWatchlistAlertTicksPerformZeroWritesWhenNothingIsDueOrAlerting() async {
+        let recording = UserDefaults.createRecordingDefaults()
+        let localClock = MutableTimeSource(Self.start)
+        let localNotifier = RecordingNotifier()
+        let app = AppState(
+            session: mockSession,
+            connectivity: ControllableConnectivity(),
+            defaults: recording,
+            time: localClock,
+            notifier: localNotifier
+        )
+        defer { app.stopPolling() }
+        app.apiKey = "watchlist-idle-12-\(UUID().uuidString)"
+        app.watchlist.items = [
+            WatchlistItem(
+                id: 206,
+                name: "Xanax",
+                lowestPrice: 1_500,
+                lowestPriceQuantity: 2,
+                secondLowestPrice: 1_550,
+                lastUpdated: Self.start,
+                error: nil,
+                priceThreshold: 1_000,
+                lastAlertedPrice: nil,
+                lastFetchedAt: Self.start,
+                dataTimestamp: Self.start,
+                cacheDelay: 3_600,
+                refreshNotBefore: Self.start.addingTimeInterval(3_600)
+            )
+        ]
+
+        recording.resetWriteCounts()
+        for tick in 0..<12 {
+            if tick > 0 { localClock.advance(300) }
+            await app.fetchPrices(for: app.watchlist.items.filter { $0.priceThreshold != nil })
+        }
+
+        XCTAssertEqual(recording.writeCount(forKey: "watchlist"), 0,
+                       "12 idle watchlist ticks with no due items and no alerts must perform zero watchlist writes")
+        XCTAssertTrue(localNotifier.sent.isEmpty)
+
+        // When a threshold is met by the held price (due still empty), latching the alert must persist.
+        app.watchlist.items[0].priceThreshold = 1_600
+        await app.fetchPrices(for: app.watchlist.items.filter { $0.priceThreshold != nil })
+        XCTAssertEqual(recording.writeCount(forKey: "watchlist"), 1,
+                       "latching a price alert must persist lastAlertedPrice even when due is empty")
+        XCTAssertEqual(app.watchlist.items[0].lastAlertedPrice, 1_500)
+        XCTAssertEqual(localNotifier.sent.count, 1)
+    }
 }

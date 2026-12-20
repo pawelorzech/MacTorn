@@ -296,7 +296,7 @@ struct AppFeedbackState: Codable {
     var lastDismissedDate: Date?
 }
 
-struct WatchedThread: Codable, Identifiable {
+struct WatchedThread: Codable, Identifiable, Equatable {
     let id: Int
     var title: String
     var notificationsEnabled: Bool
@@ -344,7 +344,7 @@ extension WatchedThread {
     }
 }
 
-struct ForumWatchConfig: Codable {
+struct ForumWatchConfig: Codable, Equatable {
     /// The forum poll cadences Settings offers, in seconds.
     static let pollingIntervals = [120, 180, 300]
     static let defaultPollingInterval = 180

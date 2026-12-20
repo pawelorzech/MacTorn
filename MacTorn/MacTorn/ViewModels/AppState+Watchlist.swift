@@ -54,7 +54,7 @@ extension AppState {
     /// saved once, at the end of the run — deliberately even when a newer refresh
     /// superseded this one, because `apply` has already spent each alert's epoch. Only an
     /// account change voids them.
-    private func fetchPrices(for items: [WatchlistItem]) async {
+    func fetchPrices(for items: [WatchlistItem]) async {
         guard canTalkToTorn else { return }
         let identity = accountSession.identity
         let now = time.now
@@ -68,6 +68,7 @@ extension AppState {
         // ago must not wait an hour for Torn's next snapshot to be noticed.
         batch.alerts += items.compactMap { watchlist.latchAlert(for: $0.id) }
         postPriceAlerts(batch.alerts)
+        guard !due.isEmpty || !batch.alerts.isEmpty else { return }
         watchlist.save()
     }
 
