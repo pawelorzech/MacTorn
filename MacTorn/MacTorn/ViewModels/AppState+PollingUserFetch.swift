@@ -17,6 +17,8 @@ extension AppState {
     }
 
     func stopPolling() {
+        backgroundServicesTask?.cancel()
+        backgroundServicesTask = nil
         polling.stopPolling()
     }
 
