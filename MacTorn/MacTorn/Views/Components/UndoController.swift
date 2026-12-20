@@ -9,16 +9,38 @@ final class UndoController<Pending> {
 
     private(set) var pending: Pending?
     @ObservationIgnored private var dismissTask: Task<Void, Never>?
+    @ObservationIgnored private let window: Duration
+    @ObservationIgnored private let announce: @MainActor (String) -> Void
 
-    /// Performs `action`, shows the banner for `pending` and schedules its dismissal.
-    func schedule(_ pending: Pending, reduceMotion: Bool, action: () -> Void) {
+    init(
+        window: Duration = UndoController.window,
+        announce: @escaping @MainActor (String) -> Void = { message in
+            AccessibilityNotification.Announcement(message).post()
+        }
+    ) {
+        self.window = window
+        self.announce = announce
+    }
+
+    /// Performs `action`, shows the banner for `pending`, posts an optional VoiceOver
+    /// announcement, and schedules its dismissal.
+    func schedule(
+        _ pending: Pending,
+        reduceMotion: Bool,
+        announcement: String? = nil,
+        action: () -> Void
+    ) {
         dismissTask?.cancel()
         action()
         withAnimation(reduceMotion ? nil : .default) {
             self.pending = pending
         }
+        if let announcement, !announcement.isEmpty {
+            announce(announcement)
+        }
+        let duration = window
         dismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.window)
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled, let self else { return }
             withAnimation(reduceMotion ? nil : .default) {
                 self.pending = nil
@@ -26,19 +48,29 @@ final class UndoController<Pending> {
         }
     }
 
-    /// Hands the pending value to `restore`, then hides the banner.
-    func undo(reduceMotion: Bool, restore: (Pending) -> Void) {
+    /// Hands the pending value to `restore`, posts an optional VoiceOver announcement,
+    /// then hides the banner.
+    func undo(
+        reduceMotion: Bool,
+        announcement: ((Pending) -> String)? = nil,
+        restore: (Pending) -> Void
+    ) {
         guard let pending else { return }
         dismissTask?.cancel()
+        dismissTask = nil
         restore(pending)
         withAnimation(reduceMotion ? nil : .default) {
             self.pending = nil
+        }
+        if let text = announcement?(pending), !text.isEmpty {
+            announce(text)
         }
     }
 
     /// Drops the banner without animation (view disappearing).
     func reset() {
         dismissTask?.cancel()
+        dismissTask = nil
         pending = nil
     }
 }
@@ -56,7 +88,7 @@ struct PendingUndoBanner<Pending>: View {
             UndoBanner(message: message(pending), onUndo: onUndo)
                 .transition(reduceMotion
                             ? .opacity
-                            : .move(edge: .top).combined(with: .opacity))
+                            : .move(edge: .bottom).combined(with: .opacity))
         }
     }
 }

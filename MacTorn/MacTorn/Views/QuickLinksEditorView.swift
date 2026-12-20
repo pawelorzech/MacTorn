@@ -32,13 +32,15 @@ struct QuickLinksEditorView: View {
     @State private var hasFinishedEditingCustomURL = false
     @FocusState private var focusedField: Field?
 
-    @State private var undo = UndoController<PendingQuickLinkUndo>()
+    let undo: UndoController<PendingQuickLinkUndo>
 
     init(
+        undo: UndoController<PendingQuickLinkUndo>,
         isInterceptingEscape: Binding<Bool> = .constant(false),
         escapeRequestToken: Int = 0,
         onExitCommandUnhandled: (() -> Void)? = nil
     ) {
+        self.undo = undo
         self._isInterceptingEscape = isInterceptingEscape
         self.escapeRequestToken = escapeRequestToken
         self.onExitCommandUnhandled = onExitCommandUnhandled
@@ -46,10 +48,6 @@ struct QuickLinksEditorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Board.Space.m) {
-            PendingUndoBanner(controller: undo, message: \.message) {
-                undoPending()
-            }
-
             BoardSection(title: "Quick Links", trailing: {
                 Button("Reset to Defaults") {
                     resetWithUndo()
@@ -103,6 +101,11 @@ struct QuickLinksEditorView: View {
             if !handleLocalEscape() {
                 isInterceptingEscape = false
                 onExitCommandUnhandled?()
+            }
+        }
+        .onChange(of: appState.quickLinks.map(\.id)) { _, ids in
+            if let editingLinkID, !ids.contains(editingLinkID) {
+                cancelEditing()
             }
         }
         .onDisappear {
@@ -381,7 +384,12 @@ struct QuickLinksEditorView: View {
             return
         }
         let removedLink = appState.quickLinks[index]
-        undo.schedule(.linkRemoved(link: removedLink, index: index), reduceMotion: reduceMotion) {
+        let pending = PendingQuickLinkUndo.linkRemoved(link: removedLink, index: index)
+        undo.schedule(
+            pending,
+            reduceMotion: reduceMotion,
+            announcement: pending.scheduleAnnouncement
+        ) {
             if editingLinkID == link.id {
                 cancelEditing()
             }
@@ -391,26 +399,19 @@ struct QuickLinksEditorView: View {
 
     private func resetWithUndo() {
         let previousLinks = appState.quickLinks
-        undo.schedule(.resetToDefaults(previous: previousLinks), reduceMotion: reduceMotion) {
+        let pending = PendingQuickLinkUndo.resetToDefaults(previous: previousLinks)
+        undo.schedule(
+            pending,
+            reduceMotion: reduceMotion,
+            announcement: pending.scheduleAnnouncement
+        ) {
             cancelEditing()
             appState.resetQuickLinks()
         }
     }
-
-    private func undoPending() {
-        undo.undo(reduceMotion: reduceMotion) { pending in
-            switch pending {
-            case .linkRemoved(let link, let index):
-                appState.restoreQuickLink(link, at: index)
-            case .resetToDefaults(let previous):
-                cancelEditing()
-                appState.restoreQuickLinks(previous)
-            }
-        }
-    }
 }
 
-private enum PendingQuickLinkUndo {
+enum PendingQuickLinkUndo {
     case linkRemoved(link: KeyboardShortcut, index: Int)
     case resetToDefaults(previous: [KeyboardShortcut])
 
@@ -420,6 +421,19 @@ private enum PendingQuickLinkUndo {
             return "\(link.name) removed"
         case .resetToDefaults:
             return "Quick links reset to defaults"
+        }
+    }
+
+    var scheduleAnnouncement: String {
+        "\(message). Undo available."
+    }
+
+    var restoreAnnouncement: String {
+        switch self {
+        case .linkRemoved(let link, _):
+            return "\(link.name) restored."
+        case .resetToDefaults:
+            return "Previous quick links restored."
         }
     }
 }

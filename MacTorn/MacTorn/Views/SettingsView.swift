@@ -82,8 +82,10 @@ struct SettingsView: View {
 
 private struct SettingsShellView: View {
     @Environment(AppNavigationState.self) private var navigation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let appState: AppState
     @State private var coordinator: SettingsCoordinator
+    @State private var quickLinksUndo = UndoController<PendingQuickLinkUndo>()
     @State private var showCredits = false
     @State private var showDiagnostics = false
     @State private var isQuickLinksInterceptingEscape = false
@@ -133,11 +135,17 @@ private struct SettingsShellView: View {
                 sectionPicker
             }
 
-            BoardPage {
+            BoardPage(showsBanner: visibleSection == .quickLinks && quickLinksUndo.pending != nil) {
                 sectionBody
                     .accessibilityElement(children: .contain)
                     .id(visibleSection.anchorID)
                     .uiTestID("uitest.settingsContent.\(visibleSection.rawValue)")
+            } banner: {
+                if visibleSection == .quickLinks {
+                    PendingUndoBanner(controller: quickLinksUndo, message: \.message) {
+                        undoQuickLinksPending()
+                    }
+                }
             }
             .id(visibleSection)
             .scrollIndicators(.automatic)
@@ -263,6 +271,7 @@ private struct SettingsShellView: View {
         switch visibleSection {
         case .quickLinks:
             QuickLinksEditorView(
+                undo: quickLinksUndo,
                 isInterceptingEscape: $isQuickLinksInterceptingEscape,
                 escapeRequestToken: quickLinksEscapeRequestToken,
                 onExitCommandUnhandled: handleEscape
@@ -291,12 +300,24 @@ private struct SettingsShellView: View {
             GeneralSettingsSection(coordinator: coordinator)
         case .quickLinks:
             QuickLinksEditorView(
+                undo: quickLinksUndo,
                 isInterceptingEscape: $isQuickLinksInterceptingEscape,
                 escapeRequestToken: quickLinksEscapeRequestToken,
                 onExitCommandUnhandled: handleEscape
             )
         case .diagnostics:
             DiagnosticsSettingsSection(showDiagnostics: $showDiagnostics, showCredits: $showCredits)
+        }
+    }
+
+    private func undoQuickLinksPending() {
+        quickLinksUndo.undo(reduceMotion: reduceMotion, announcement: { $0.restoreAnnouncement }) { pending in
+            switch pending {
+            case .linkRemoved(let link, let index):
+                appState.restoreQuickLink(link, at: index)
+            case .resetToDefaults(let previous):
+                appState.restoreQuickLinks(previous)
+            }
         }
     }
 

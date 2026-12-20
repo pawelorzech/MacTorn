@@ -11,7 +11,7 @@ struct WatchlistView: View {
     @State private var undo = UndoController<PendingWatchlistUndo>()
 
     var body: some View {
-        BoardPage {
+        BoardPage(showsBanner: undo.pending != nil) {
             // With nothing watched there is nothing to fetch; the list's own empty
             // state explains that, so a "No data yet, Retry" strip would contradict it.
             if !appState.watchlist.items.isEmpty {
@@ -67,16 +67,16 @@ struct WatchlistView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            PendingUndoBanner(controller: undo, message: \.message) {
-                undoPending()
-            }
-
             BoardSection("Open in Torn") {
                 TornLinks(links: [
                     TornLinks.Link(title: "Item market", url: TornLink.itemMarket),
                     TornLinks.Link(title: "Points market", url: TornLink.page("pmarket.php")),
                 ], columns: 2)
                 .padding(.top, Board.Space.s)
+            }
+        } banner: {
+            PendingUndoBanner(controller: undo, message: \.message) {
+                undoPending()
             }
         }
         .task {
@@ -295,11 +295,16 @@ struct WatchlistView: View {
     }
 
     private func scheduleUndo(_ pending: PendingWatchlistUndo, action: () -> Void) {
-        undo.schedule(pending, reduceMotion: reduceMotion, action: action)
+        undo.schedule(
+            pending,
+            reduceMotion: reduceMotion,
+            announcement: pending.scheduleAnnouncement,
+            action: action
+        )
     }
 
     private func undoPending() {
-        undo.undo(reduceMotion: reduceMotion) { pending in
+        undo.undo(reduceMotion: reduceMotion, announcement: { $0.restoreAnnouncement }) { pending in
             switch pending {
             case .itemRemoved(let item, let index):
                 appState.watchlist.restore(item, at: index)
@@ -321,6 +326,19 @@ private enum PendingWatchlistUndo {
             return "\(item.name) removed"
         case .thresholdCleared(_, let name, _, _):
             return "\(name) price alert cleared"
+        }
+    }
+
+    var scheduleAnnouncement: String {
+        "\(message). Undo available."
+    }
+
+    var restoreAnnouncement: String {
+        switch self {
+        case .itemRemoved(let item, _):
+            return "\(item.name) restored."
+        case .thresholdCleared(_, let name, _, _):
+            return "\(name) price alert restored."
         }
     }
 }
