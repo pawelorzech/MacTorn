@@ -36,9 +36,7 @@ enum LiveTimerCadence: Equatable, Sendable {
 
 extension AppState {
     static let fastLiveTimerInterval: TimeInterval = LiveNextActionStore.fastLiveTimerInterval
-    static let fastLiveTimerTolerance: TimeInterval = LiveNextActionStore.fastLiveTimerTolerance
     static let coarseLiveTimerInterval: TimeInterval = LiveNextActionStore.coarseLiveTimerInterval
-    static let coarseLiveTimerTolerance: TimeInterval = LiveNextActionStore.coarseLiveTimerTolerance
 
     func manageLiveTimer() {
         liveNextAction.manageLiveTimer()
@@ -46,14 +44,6 @@ extension AppState {
 
     func tick() {
         liveNextAction.tick()
-    }
-
-    func loadHiddenNextActionCategories() {
-        liveNextAction.loadHiddenNextActionCategories()
-    }
-
-    func saveHiddenNextActionCategories() {
-        liveNextAction.saveHiddenNextActionCategories()
     }
 
     func makeNextActionSnapshot(now: Date? = nil) -> NextActionSnapshot {

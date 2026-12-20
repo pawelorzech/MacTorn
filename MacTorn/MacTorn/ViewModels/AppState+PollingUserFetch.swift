@@ -7,11 +7,6 @@ extension AppState {
         polling.startPolling()
     }
 
-    @discardableResult
-    func startFirstFetch() -> Bool {
-        polling.startFirstFetch()
-    }
-
     func installPollingTimer() {
         polling.installPollingTimer()
     }
@@ -39,15 +34,7 @@ extension AppState {
         polling.handlePermanentKeyError(error)
     }
 
-    func handleRecoverableKeyError(_ error: TornAPIError) {
-        polling.handleRecoverableKeyError(error)
-    }
-
     // MARK: - Key capabilities
-
-    func refreshKeyInfoIfNeeded() {
-        polling.refreshKeyInfoIfNeeded()
-    }
 
     func loadKeyInfoIfNeeded(prepared: TornPreparedRequest? = nil,
                              expectedIdentity: AccountIdentity? = nil) async {
