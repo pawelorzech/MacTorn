@@ -3,67 +3,73 @@ import XCTest
 
 @MainActor
 final class AccountSessionStoreTests: XCTestCase {
-    func testFailedCredentialWriteDoesNotResetVisibleData() {
+    func testFailedCredentialWriteDoesNotResetVisibleData() async {
         let defaults = UserDefaults.createMockDefaults()
-        let store = AccountSessionStore(defaults: defaults, credentialStore: RefusingAPIKeyStore())
+        let store = AccountSessionStore(defaults: defaults, credentialStore: RefusingAPIKeyStore(), hydrateSynchronously: true)
         let app = AppState(session: MockNetworkSession(), defaults: defaults, accountSession: store)
         app.player.moneyData = MoneyData(cash: 123)
-        app.apiKey = "new-key"
+        let updated = await app.updateAPIKey("new-key")
+        XCTAssertFalse(updated)
         XCTAssertEqual(app.apiKey, "saved-key")
         XCTAssertEqual(app.player.moneyData?.cash, 123)
         XCTAssertNotNil(store.persistenceError)
     }
 
-    func testFailedDeletionKeepsStoredAccount() {
-        let store = AccountSessionStore(defaults: UserDefaults.createMockDefaults(), credentialStore: RefusingAPIKeyStore())
+    func testFailedDeletionKeepsStoredAccount() async {
+        let store = AccountSessionStore(defaults: UserDefaults.createMockDefaults(), credentialStore: RefusingAPIKeyStore(), hydrateSynchronously: true)
         let identity = store.identity
-        XCTAssertFalse(store.updateAPIKey(""))
+        let deleted = await store.updateAPIKey("")
+        XCTAssertFalse(deleted)
         XCTAssertEqual(store.identity, identity)
         XCTAssertNotNil(store.persistenceError)
     }
 
-    func testSavingCurrentKeyFinishesPendingMigration() {
+    func testSavingCurrentKeyFinishesPendingMigration() async {
         let defaults = UserDefaults.createMockDefaults()
         let credentials = MemoryAPIKeyStore("saved-key")
-        let store = AccountSessionStore(defaults: defaults, credentialStore: credentials)
+        let store = AccountSessionStore(defaults: defaults, credentialStore: credentials, hydrateSynchronously: true)
         defaults.set("legacy-key", forKey: "apiKey")
-        XCTAssertTrue(store.updateAPIKey("saved-key"))
+        let updated = await store.updateAPIKey("saved-key")
+        XCTAssertTrue(updated)
         XCTAssertNil(defaults.string(forKey: "apiKey"))
         XCTAssertEqual(credentials.get(), "saved-key")
     }
 
-    func testFailedCredentialWriteKeepsCurrentAccountAndGeneration() {
+    func testFailedCredentialWriteKeepsCurrentAccountAndGeneration() async {
         let credentials = RefusingAPIKeyStore()
-        let store = AccountSessionStore(defaults: UserDefaults.createMockDefaults(), credentialStore: credentials)
+        let store = AccountSessionStore(defaults: UserDefaults.createMockDefaults(), credentialStore: credentials, hydrateSynchronously: true)
         let identity = store.identity
         store.isHalted = true
 
-        XCTAssertFalse(store.updateAPIKey("new-key"))
+        let updated = await store.updateAPIKey("new-key")
+        XCTAssertFalse(updated)
         XCTAssertEqual(store.identity, identity)
         XCTAssertTrue(store.isHalted)
         XCTAssertEqual(credentials.get(), "saved-key")
     }
 
-    func testFailedMigrationPreservesLegacyCopyAndExistingCredential() {
+    func testFailedMigrationPreservesLegacyCopyAndExistingCredential() async {
         let defaults = UserDefaults.createMockDefaults()
         defaults.set("legacy-key", forKey: "apiKey")
         let store = AccountSessionStore(defaults: defaults, credentialStore: RefusingAPIKeyStore())
+        await store.hydrateCredentials()
 
         XCTAssertEqual(defaults.string(forKey: "apiKey"), "legacy-key")
         XCTAssertEqual(store.apiKey, "saved-key")
     }
 
-    func testExplicitlySavingHaltedKeyStartsANewSession() {
-        let store = AccountSessionStore(defaults: UserDefaults.createMockDefaults(), credentialStore: MemoryAPIKeyStore("saved-key"))
+    func testExplicitlySavingHaltedKeyStartsANewSession() async {
+        let store = AccountSessionStore(defaults: UserDefaults.createMockDefaults(), credentialStore: MemoryAPIKeyStore("saved-key"), hydrateSynchronously: true)
         let oldIdentity = store.identity
         store.isHalted = true
 
-        XCTAssertTrue(store.updateAPIKey("saved-key"))
+        let updated = await store.updateAPIKey("saved-key")
+        XCTAssertTrue(updated)
         XCTAssertFalse(store.isHalted)
         XCTAssertFalse(store.isCurrent(oldIdentity))
     }
 
-    func testMigratesLegacyKeyAndRemovesUserDefaultsCopy() {
+    func testMigratesLegacyKeyAndRemovesUserDefaultsCopy() async {
         let defaults = UserDefaults.createMockDefaults()
         defaults.set("legacy-key", forKey: "apiKey")
         let credentials = MemoryAPIKeyStore()
@@ -72,35 +78,43 @@ final class AccountSessionStoreTests: XCTestCase {
             defaults: defaults,
             credentialStore: credentials
         )
+        XCTAssertTrue(store.isHydratingCredentials)
+        XCTAssertEqual(store.apiKey, "")
+        await store.hydrateCredentials()
 
+        XCTAssertFalse(store.isHydratingCredentials)
         XCTAssertEqual(store.apiKey, "legacy-key")
         XCTAssertEqual(credentials.get(), "legacy-key")
         XCTAssertNil(defaults.string(forKey: "apiKey"))
     }
 
-    func testChangingKeyAdvancesGenerationAndRejectsOldIdentity() {
+    func testChangingKeyAdvancesGenerationAndRejectsOldIdentity() async {
         let credentials = MemoryAPIKeyStore("old-key")
         let store = AccountSessionStore(
             defaults: UserDefaults.createMockDefaults(),
-            credentialStore: credentials
+            credentialStore: credentials,
+            hydrateSynchronously: true
         )
         let oldIdentity = store.identity
         store.isHalted = true
 
-        XCTAssertTrue(store.updateAPIKey("new-key"))
+        let firstUpdate = await store.updateAPIKey("new-key")
+        XCTAssertTrue(firstUpdate)
         XCTAssertEqual(store.apiKey, "new-key")
         XCTAssertEqual(store.identity.generation, oldIdentity.generation + 1)
         XCTAssertFalse(store.isCurrent(oldIdentity))
         XCTAssertFalse(store.isHalted)
         XCTAssertEqual(credentials.get(), "new-key")
-        XCTAssertFalse(store.updateAPIKey("new-key"))
+        let duplicateUpdate = await store.updateAPIKey("new-key")
+        XCTAssertFalse(duplicateUpdate)
         XCTAssertEqual(store.identity.generation, oldIdentity.generation + 1)
     }
 
     func testChangingKeyCancelsRegisteredAccountTask() async {
         let store = AccountSessionStore(
             defaults: UserDefaults.createMockDefaults(),
-            credentialStore: MemoryAPIKeyStore("old-key")
+            credentialStore: MemoryAPIKeyStore("old-key"),
+            hydrateSynchronously: true
         )
         let cancelled = expectation(description: "account task cancelled")
 
@@ -112,20 +126,21 @@ final class AccountSessionStoreTests: XCTestCase {
             }
         }
 
-        store.updateAPIKey("new-key")
+        _ = await store.updateAPIKey("new-key")
         await fulfillment(of: [cancelled], timeout: 1)
     }
 
-    func testCanTalkToTornRequiresKeyUnhaltedSessionAndConnectivity() {
+    func testCanTalkToTornRequiresKeyUnhaltedSessionAndConnectivity() async {
         let connectivity = ControllableConnectivity(connected: true)
         let store = AccountSessionStore(
             defaults: UserDefaults.createMockDefaults(),
-            credentialStore: MemoryAPIKeyStore()
+            credentialStore: MemoryAPIKeyStore(),
+            hydrateSynchronously: true
         )
 
         XCTAssertFalse(store.canTalkToTorn(using: connectivity), "empty key cannot talk to Torn")
 
-        store.updateAPIKey("valid_key")
+        _ = await store.updateAPIKey("valid_key")
         XCTAssertTrue(store.canTalkToTorn(using: connectivity))
 
         store.isHalted = true

@@ -851,7 +851,7 @@ final class UserSnapshotServiceTests: XCTestCase {
     @MainActor
     func testTornRequesterFetchDecodableAndSendDecodablePreserveGatingAndErrors() async {
         let defaults = UserDefaults.createMockDefaults()
-        let account = AccountSessionStore(defaults: defaults, credentialStore: TestAPIKeyStore("test-key-123456"))
+        let account = AccountSessionStore(defaults: defaults, credentialStore: TestAPIKeyStore("test-key-123456"), hydrateSynchronously: true)
         let mock = MockNetworkSession(mockData: Data(#"{"trades":[{"id":9,"user":{"id":1,"name":"A"},"trader":{"id":2,"name":"B"},"description":"Test","completed_at":null,"expires_at":100,"modified_at":50}]}"#.utf8))
         let requester = TornRequester(session: mock, time: SystemTimeSource(), account: account)
 
@@ -871,14 +871,14 @@ final class UserSnapshotServiceTests: XCTestCase {
         XCTAssertEqual(apiError.classification, .rateLimit)
 
         // Skipped when account has no key
-        _ = account.updateAPIKey("")
+        _ = await account.updateAPIKey("")
         let skipped = await requester.fetchDecodable("user.trades", as: TradesResponse.self)
         guard case .skipped = skipped else {
             return XCTFail("Expected .skipped when key is empty, got \(skipped)")
         }
 
         // Cancelled task returns .superseded
-        _ = account.updateAPIKey("test-key-123456")
+        _ = await account.updateAPIKey("test-key-123456")
         let cancelledTask = Task { @MainActor in
             await requester.fetchDecodable("user.trades", as: TradesResponse.self)
         }

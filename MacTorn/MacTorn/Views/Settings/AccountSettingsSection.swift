@@ -25,12 +25,24 @@ struct AccountSettingsSection: View {
                     // Return in the key field does what "Save & Connect" does, so first-run
                     // setup completes from the keyboard alone.
                     .onSubmit {
-                        if coordinator.canSaveKey { coordinator.saveAndConnect() }
+                        if coordinator.canSaveKey {
+                            Task { await coordinator.saveAndConnect() }
+                        }
                     }
 
                 HStack(spacing: 8) {
-                    Button("Save & Connect") {
-                        coordinator.saveAndConnect()
+                    Button {
+                        Task { await coordinator.saveAndConnect() }
+                    } label: {
+                        if appState.accountSession.isSavingAPIKey {
+                            HStack(spacing: 5) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Saving…")
+                            }
+                        } else {
+                            Text("Save & Connect")
+                        }
                     }
                     .buttonStyle(.boardPrimary)
                     .disabled(!coordinator.canSaveKey)

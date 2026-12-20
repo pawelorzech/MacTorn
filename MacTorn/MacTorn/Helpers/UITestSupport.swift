@@ -91,7 +91,11 @@ enum UITestConfiguration {
     static func makeUnitTestHostState() -> AppState {
         let defaults = UserDefaults(suiteName: "com.mactorn.unit-host.\(ProcessInfo.processInfo.processIdentifier)")!
         BrowserManager.shared.configure(defaults: defaults)
-        let account = AccountSessionStore(defaults: defaults, credentialStore: InMemoryAPIKeyStore())
+        let account = AccountSessionStore(
+            defaults: defaults,
+            credentialStore: InMemoryAPIKeyStore(),
+            hydrateSynchronously: true
+        )
         return AppState(session: FixtureNetworkSession(scenario: .empty),
                         connectivity: UITestConnectivity(connected: false), defaults: defaults,
                         accountSession: account)
@@ -113,7 +117,8 @@ enum UITestConfiguration {
 
         let account = AccountSessionStore(
             defaults: defaults,
-            credentialStore: InMemoryAPIKeyStore(seededAPIKey.isEmpty ? nil : seededAPIKey)
+            credentialStore: InMemoryAPIKeyStore(seededAPIKey.isEmpty ? nil : seededAPIKey),
+            hydrateSynchronously: true
         )
         let appState = AppState(session: session,
                                 connectivity: connectivity,

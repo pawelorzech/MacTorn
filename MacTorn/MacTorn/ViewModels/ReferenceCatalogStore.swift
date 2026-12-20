@@ -21,7 +21,15 @@ final class ReferenceCatalogStore {
     /// Most entries MacTorn will keep from one catalog response.
     nonisolated static let itemCatalogMaxEntries = 5_000
 
-    var stocksMetadata: [Int: StockMetadata] = [:]
+    var stocksMetadata: [Int: StockMetadata] = [:] {
+        didSet {
+            if !isApplyingStocksMetadataHydration {
+                stocksMetadataHydrationGeneration &+= 1
+            }
+        }
+    }
+    @ObservationIgnored private(set) var stocksMetadataHydrationGeneration: UInt = 0
+    @ObservationIgnored private var isApplyingStocksMetadataHydration = false
 
     /// Torn's global item catalogue, id → name. Empty until the first successful fetch or
     /// background cache hydration; everything that reads it degrades to `Item #id` rather
@@ -101,6 +109,24 @@ final class ReferenceCatalogStore {
             return
         }
         stocksMetadata = cached
+    }
+
+    func applyHydratedStocksMetadata(
+        _ result: PersistedValueDecodeResult<[Int: StockMetadata]>,
+        expectedGeneration: UInt
+    ) {
+        guard stocksMetadataHydrationGeneration == expectedGeneration else { return }
+        isApplyingStocksMetadataHydration = true
+        defer { isApplyingStocksMetadataHydration = false }
+        switch result {
+        case .missing:
+            break
+        case .decoded(let cached):
+            stocksMetadata = cached
+        case .unreadable:
+            defaults.removeObject(forKey: Self.stocksMetadataCacheKey)
+            stocksMetadata = [:]
+        }
     }
 
     func triggerStocksMetadataFetchIfNeeded() {

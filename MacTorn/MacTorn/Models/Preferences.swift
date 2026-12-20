@@ -44,7 +44,7 @@ enum BoosterCooldownTarget: String, CaseIterable {
     }
 }
 
-struct TravelNotificationSetting: Codable, Identifiable, Equatable {
+struct TravelNotificationSetting: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let secondsBefore: Int
     var enabled: Bool
@@ -89,14 +89,14 @@ extension TravelNotificationSetting {
     }
 }
 
-struct NotificationRule: Codable, Identifiable, Equatable {
+struct NotificationRule: Codable, Identifiable, Equatable, Sendable {
     let id: String
     var barType: BarType
     var threshold: Int  // Percentage 0-100
     var enabled: Bool
     var soundName: String
     
-    enum BarType: String, Codable, CaseIterable {
+    enum BarType: String, Codable, CaseIterable, Sendable {
         case energy = "Energy"
         case nerve = "Nerve"
         case happy = "Happy"
@@ -160,7 +160,7 @@ extension NotificationRule {
     }
 }
 
-enum NotificationSound: String, Codable, CaseIterable {
+enum NotificationSound: String, Codable, CaseIterable, Sendable {
     case `default` = "default"
     case ping = "Ping"
     case glass = "Glass"
@@ -182,7 +182,7 @@ enum NotificationSound: String, Codable, CaseIterable {
     }
 }
 
-struct ChainAlertSetting: Codable, Identifiable, Equatable {
+struct ChainAlertSetting: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let secondsRemaining: Int
     var enabled: Bool
@@ -216,7 +216,7 @@ extension ChainAlertSetting {
     }
 }
 
-struct AlertPreferences: Codable, Equatable {
+struct AlertPreferences: Codable, Equatable, Sendable {
     var masterEnabled: Bool = true
     var sound: NotificationSound = .default
     var drugReadyEnabled: Bool = true
@@ -289,14 +289,14 @@ extension AlertPreferences {
     }
 }
 
-struct AppFeedbackState: Codable {
+struct AppFeedbackState: Codable, Sendable {
     var firstLaunchDate: Date
     var hasResponded: Bool
     var dismissCount: Int
     var lastDismissedDate: Date?
 }
 
-struct WatchedThread: Codable, Identifiable, Equatable {
+struct WatchedThread: Codable, Identifiable, Equatable, Sendable {
     let id: Int
     var title: String
     var notificationsEnabled: Bool
@@ -344,7 +344,7 @@ extension WatchedThread {
     }
 }
 
-struct ForumWatchConfig: Codable, Equatable {
+struct ForumWatchConfig: Codable, Equatable, Sendable {
     /// The forum poll cadences Settings offers, in seconds.
     static let pollingIntervals = [120, 180, 300]
     static let defaultPollingInterval = 180
@@ -620,7 +620,7 @@ enum QuickLinks {
     }
 }
 
-struct KeyboardShortcut: Identifiable, Codable, Equatable {
+struct KeyboardShortcut: Identifiable, Codable, Equatable, Sendable {
     let id: String
     var name: String
     var url: String

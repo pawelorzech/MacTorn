@@ -35,7 +35,7 @@ struct MacTornApp: App {
             notifier: NotificationManager.shared
         )
         if WidgetSnapshotStore.groupID != nil { state.widgetStore = .shared }
-        if state.apiKey.isEmpty { state.clearWidgets() }
+        if !state.accountSession.isHydratingCredentials && state.apiKey.isEmpty { state.clearWidgets() }
         _appState = State(initialValue: state)
     }
 
@@ -159,11 +159,16 @@ struct MenuBarLabel: View {
             // Kingdom, 2 colon 35") instead of the state they stand for.
             .accessibilityLabel(accessibilityText)
             // The menu-bar label renders at launch even for an accessory app (LSUIElement = true),
-            // whereas MenuBarExtra's popover content stays unmounted until clicked. Start background
-            // polling and one-time launch services here in both Debug and Release builds while
-            // keeping UI-test and unit-test host launches hermetic.
-            .onAppear {
+            // whereas MenuBarExtra's popover content stays unmounted until clicked. Hydrate
+            // credentials off MainActor and start background polling / launch services here in
+            // both Debug and Release builds while keeping UI-test and unit-test host launches hermetic.
+            .task {
                 if !UITestConfiguration.isIsolated {
+                    await appState.hydrateCredentialsIfNeeded()
+                }
+            }
+            .onAppear {
+                if !UITestConfiguration.isIsolated && !appState.accountSession.isHydratingCredentials {
                     appState.startBackgroundServices()
                 }
                 #if DEBUG

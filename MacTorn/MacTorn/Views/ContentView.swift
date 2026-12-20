@@ -55,11 +55,17 @@ struct ContentView: View {
         })
         .onExitCommand(perform: handleEscape)
         .onAppear {
-            if !appState.apiKey.isEmpty {
-                appState.startPolling()
-                appState.startForumPolling()
-                appState.startStakeoutPolling()
+            if !appState.accountSession.isHydratingCredentials {
+                if !appState.apiKey.isEmpty {
+                    appState.startPolling()
+                    appState.startForumPolling()
+                    appState.startStakeoutPolling()
+                }
+                checkSentryOptInPrompt()
             }
+        }
+        .task {
+            await appState.hydrateCredentialsIfNeeded()
             checkSentryOptInPrompt()
         }
     }
@@ -68,7 +74,9 @@ struct ContentView: View {
 
     @ViewBuilder
     private var panel: some View {
-        if appState.apiKey.isEmpty {
+        if appState.accountSession.isHydratingCredentials {
+            credentialHydrationState
+        } else if appState.apiKey.isEmpty {
             // First run: there is nothing to navigate to yet, so no rail.
             SettingsView()
         } else {
@@ -146,6 +154,19 @@ struct ContentView: View {
             return name
         }
         return currentTab.rawValue
+    }
+
+    private var credentialHydrationState: some View {
+        VStack(spacing: Board.Space.m) {
+            ProgressView()
+                .controlSize(.regular)
+            Text("Loading account")
+                .font(.boardCaption)
+                .foregroundStyle(Board.inkSecondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .uiTestID("uitest.credentialHydrationLoading")
     }
 
     private var loadingState: some View {

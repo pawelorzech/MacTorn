@@ -23,15 +23,27 @@ struct ForumCategoryThread: Equatable, Identifiable, Sendable {
 @MainActor
 @Observable
 final class ForumWatchService {
-    var threads: [WatchedThread] = []
+    var threads: [WatchedThread] = [] {
+        didSet {
+            if !isApplyingHydration {
+                threadsHydrationGeneration &+= 1
+            }
+        }
+    }
     var config = ForumWatchConfig() {
         didSet {
+            if !isApplyingHydration {
+                configHydrationGeneration &+= 1
+            }
             guard config != oldValue else { return }
             onConfigChanged()
         }
     }
     /// AppState re-times the forum poll through this when the cadence changes.
     @ObservationIgnored var onConfigChanged: () -> Void = {}
+    @ObservationIgnored private(set) var threadsHydrationGeneration: UInt = 0
+    @ObservationIgnored private(set) var configHydrationGeneration: UInt = 0
+    @ObservationIgnored private var isApplyingHydration = false
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -61,6 +73,32 @@ final class ForumWatchService {
         }
     }
 
+    func applyHydratedThreads(
+        _ result: PersistedListDecodeResult<WatchedThread>,
+        expectedGeneration: UInt
+    ) {
+        guard threadsHydrationGeneration == expectedGeneration else { return }
+        isApplyingHydration = true
+        defer { isApplyingHydration = false }
+        if let saved = storedThreads.applyDecoded(result, to: defaults) {
+            threads = saved
+        }
+    }
+
+    func applyHydratedConfig(
+        _ result: PersistedValueDecodeResult<ForumWatchConfig>,
+        expectedGeneration: UInt
+    ) {
+        guard configHydrationGeneration == expectedGeneration else { return }
+        guard case .decoded(var decoded) = result else { return }
+        if !ForumWatchConfig.pollingIntervals.contains(decoded.pollingIntervalSeconds) {
+            decoded.pollingIntervalSeconds = ForumWatchConfig.defaultPollingInterval
+        }
+        isApplyingHydration = true
+        defer { isApplyingHydration = false }
+        config = decoded
+    }
+
     func save() {
         saveThreads()
         saveConfig()
@@ -86,6 +124,7 @@ final class ForumWatchService {
     }
 
     private func allowPersistenceAfterUserEdit() {
+        threadsHydrationGeneration &+= 1
         storedThreads.userEdited()
     }
 

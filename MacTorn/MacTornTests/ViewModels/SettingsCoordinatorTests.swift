@@ -15,7 +15,7 @@ final class SettingsCoordinatorTests: XCTestCase {
         let connectivity = ControllableConnectivity(connected: true)
         let notifier = RecordingNotifier()
         let store = credentialStore ?? InMemoryAPIKeyStore(apiKey.isEmpty ? nil : apiKey)
-        let account = AccountSessionStore(defaults: defaults, credentialStore: store)
+        let account = AccountSessionStore(defaults: defaults, credentialStore: store, hydrateSynchronously: true)
         let appState = AppState(
             session: session,
             connectivity: connectivity,
@@ -70,7 +70,7 @@ final class SettingsCoordinatorTests: XCTestCase {
         ])
 
         coordinator.inputKey = "  valid_key  \n"
-        coordinator.saveAndConnect()
+        await coordinator.saveAndConnect()
 
         XCTAssertEqual(appState.apiKey, "valid_key")
         XCTAssertNil(appState.accountSession.persistenceError)
@@ -80,13 +80,13 @@ final class SettingsCoordinatorTests: XCTestCase {
         appState.polling.firstFetchTask?.cancel()
     }
 
-    func testSaveAndConnectSuppressesRefreshWhenPersistenceFails() {
+    func testSaveAndConnectSuppressesRefreshWhenPersistenceFails() async {
         let (appState, _, coordinator, session, _) = makeHarness(
             credentialStore: FailingAPIKeyStore()
         )
 
         coordinator.inputKey = "  KEY_THAT_FAILS_KEYCHAIN  "
-        coordinator.saveAndConnect()
+        await coordinator.saveAndConnect()
 
         XCTAssertNotNil(appState.accountSession.persistenceError)
         XCTAssertNil(appState.polling.firstFetchTask)

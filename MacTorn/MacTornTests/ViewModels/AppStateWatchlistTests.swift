@@ -412,7 +412,7 @@ final class AppStateWatchlistTests: XCTestCase {
         XCTAssertFalse(appState.restoreWatchlistThreshold(itemId: 999, threshold: 900, lastAlertedPrice: nil))
     }
 
-    func testRestoreWatchlistThreshold_persistsAcrossReload() {
+    func testRestoreWatchlistThreshold_persistsAcrossReload() async {
         appState.watchlist.items = [
             WatchlistItem(id: 123, name: "Xanax", lowestPrice: 1000, lowestPriceQuantity: 5, secondLowestPrice: 1100, lastUpdated: nil, error: nil)
         ]
@@ -420,6 +420,7 @@ final class AppStateWatchlistTests: XCTestCase {
         XCTAssertTrue(appState.restoreWatchlistThreshold(itemId: 123, threshold: 750, lastAlertedPrice: nil))
 
         let reloaded = AppState(session: mockSession, defaults: testDefaults)
+        await reloaded.waitForHydration()
         XCTAssertEqual(reloaded.watchlist.items.first?.priceThreshold, 750)
     }
 

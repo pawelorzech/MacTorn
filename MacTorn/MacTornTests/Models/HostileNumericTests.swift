@@ -72,6 +72,7 @@ final class HostileNumericTests: XCTestCase {
         let session = MockNetworkSession()
         let state = AppState(session: session, defaults: defaults)
         defer { state.stopPolling() }
+        await state.waitForHydration()
         XCTAssertTrue(state.stocksMetadata.isEmpty)
         XCTAssertNil(defaults.data(forKey: "stocksMetadataCache"))
         state.apiKey = "numeric-fixture"

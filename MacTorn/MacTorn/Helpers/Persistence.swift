@@ -1,5 +1,12 @@
 import Foundation
 
+/// Result of decoding a `PersistedList` blob off `@MainActor`.
+enum PersistedListDecodeResult<Element: Sendable>: Sendable {
+    case missing
+    case decoded([Element])
+    case unreadable(Data)
+}
+
 /// A user-curated list stored as JSON in UserDefaults. A stored blob that no longer
 /// decodes (corruption, or a newer build's format) is copied to `<key>.unreadable` and
 /// background saves leave it alone, so a poll can never replace the user's list with an
@@ -12,6 +19,35 @@ struct PersistedList<Element: Codable & Equatable> {
     private var lastEncodedData: Data?
 
     init(key: String) { self.key = key }
+
+    /// Decodes a raw `UserDefaults` blob without touching `UserDefaults`, safe to run off `@MainActor`.
+    static func decode(from data: Data?) -> PersistedListDecodeResult<Element> where Element: Sendable {
+        guard let data else { return .missing }
+        guard let decoded = try? JSONDecoder().decode([Element].self, from: data) else {
+            return .unreadable(data)
+        }
+        return .decoded(decoded)
+    }
+
+    /// Applies a pre-decoded result on the caller's actor, preserving the exact `.unreadable`
+    /// backup and lock contract of `load(from:)`.
+    mutating func applyDecoded(
+        _ result: PersistedListDecodeResult<Element>,
+        to defaults: UserDefaults
+    ) -> [Element]? where Element: Sendable {
+        switch result {
+        case .missing:
+            isLocked = false
+            return nil
+        case .unreadable(let data):
+            isLocked = true
+            defaults.set(data, forKey: "\(key).unreadable")
+            return nil
+        case .decoded(let decoded):
+            isLocked = false
+            return decoded
+        }
+    }
 
     /// The stored list, or nil when there is none or it cannot be read.
     mutating func load(from defaults: UserDefaults) -> [Element]? {

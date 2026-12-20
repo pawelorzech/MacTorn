@@ -117,7 +117,8 @@ final class PollingSessionCoordinator: AccountResettable {
     /// Stakeout polling runs only when authenticated, not halted on a permanent key error,
     /// not paused by the user, and at least one player is being watched.
     var isStakeoutPollingEligible: Bool {
-        !accountSession.isHalted
+        !accountSession.isHydratingCredentials
+            && !accountSession.isHalted
             && !accountSession.apiKey.isEmpty
             && !stakeouts.targets.isEmpty
             && !stakeouts.config.isPaused
@@ -144,6 +145,10 @@ final class PollingSessionCoordinator: AccountResettable {
     // MARK: - Polling lifecycle
 
     func startPolling() {
+        guard !accountSession.isHydratingCredentials else {
+            Self.logger.debug("startPolling skipped: credentials are still hydrating")
+            return
+        }
         guard !accountSession.isHalted else {
             Self.logger.warning("startPolling skipped: polling halted on a permanent key error")
             return
@@ -225,6 +230,10 @@ final class PollingSessionCoordinator: AccountResettable {
     }
 
     func refreshNow() {
+        guard !accountSession.isHydratingCredentials else {
+            Self.logger.debug("refreshNow skipped: credentials are still hydrating")
+            return
+        }
         guard !accountSession.isHalted else {
             Self.logger.warning("refreshNow skipped: polling halted on a permanent key error")
             return
@@ -277,6 +286,7 @@ final class PollingSessionCoordinator: AccountResettable {
     }
 
     func startForumPolling() {
+        guard !accountSession.isHydratingCredentials else { return }
         guard !accountSession.isHalted else { return }
         guard !accountSession.apiKey.isEmpty else {
             stopForumPolling()

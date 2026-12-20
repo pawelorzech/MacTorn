@@ -48,7 +48,7 @@ final class AppStateStocksMetadataTests: XCTestCase {
         XCTAssertEqual(decoded[16]?.acronym, "SYS")
     }
 
-    func testLoadStocksMetadataFromCache_hydratesAtInit() throws {
+    func testLoadStocksMetadataFromCache_hydratesAtInit() async throws {
         // Pre-populate cache as if from a previous session
         let cached: [Int: StockMetadata] = [
             7: StockMetadata(id: 7, name: "Big Al's Gun Shop", acronym: "BAG", currentPrice: 42.5)
@@ -57,6 +57,7 @@ final class AppStateStocksMetadataTests: XCTestCase {
         testDefaults.set(data, forKey: Self.cacheKey)
 
         let freshAppState = AppState(session: MockNetworkSession(), defaults: testDefaults)
+        await freshAppState.waitForHydration()
 
         XCTAssertEqual(freshAppState.stocksMetadata[7]?.acronym, "BAG")
         XCTAssertEqual(freshAppState.stocksMetadata[7]?.currentPrice ?? 0, 42.5, accuracy: 0.001)

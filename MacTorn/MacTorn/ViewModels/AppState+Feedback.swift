@@ -29,6 +29,36 @@ extension AppState {
         }
     }
 
+    func applyHydratedFeedbackState(
+        _ result: PersistedValueDecodeResult<AppFeedbackState>,
+        expectedGeneration: UInt
+    ) {
+        guard feedbackStateHydrationGeneration == expectedGeneration else { return }
+        isApplyingFeedbackHydration = true
+        defer { isApplyingFeedbackHydration = false }
+        switch result {
+        case .decoded(let state):
+            feedbackState = state
+        case .missing:
+            if feedbackState == nil {
+                feedbackState = AppFeedbackState(
+                    firstLaunchDate: time.now,
+                    hasResponded: false,
+                    dismissCount: 0,
+                    lastDismissedDate: nil
+                )
+            }
+        case .unreadable:
+            feedbackState = AppFeedbackState(
+                firstLaunchDate: time.now,
+                hasResponded: false,
+                dismissCount: 0,
+                lastDismissedDate: nil
+            )
+            saveFeedbackState()
+        }
+    }
+
     func saveFeedbackState() {
         guard let state = feedbackState else { return }
         defaults.setEncoded(state, forKey: Self.feedbackStateKey)

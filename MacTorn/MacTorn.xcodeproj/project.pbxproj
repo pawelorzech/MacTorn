@@ -102,6 +102,7 @@
 		AAA00039 /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10039 /* UITestSupport.swift */; };
 		AAA00040 /* TornKeyInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10040 /* TornKeyInfo.swift */; };
 		AAA00041 /* AccountSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10041 /* AccountSessionStore.swift */; };
+		AAA00081 /* StartupHydrationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10081 /* StartupHydrationCoordinator.swift */; };
 		AAA00042 /* UserSnapshotService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10042 /* UserSnapshotService.swift */; };
 		AAA00043 /* MarketWatchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10043 /* MarketWatchService.swift */; };
 		AAA00044 /* ForumWatchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10044 /* ForumWatchService.swift */; };
@@ -167,6 +168,7 @@
 		BBB00036 /* FactionServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10036 /* FactionServiceTests.swift */; };
 		BBB00037 /* UpdateManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10037 /* UpdateManagerTests.swift */; };
 		BBB00038 /* ServerClockOffsetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10038 /* ServerClockOffsetTests.swift */; };
+		BBB00039 /* StartupHydrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10039 /* StartupHydrationTests.swift */; };
 		C24741AD28740D18C6422D4B /* AppState+ForumWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A7B08619C53DB3A6FC67489 /* AppState+ForumWatch.swift */; };
 		CCC00001 /* MacTornUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCC10001 /* MacTornUITests.swift */; };
 		D34E8D196906E62F592C8EA9 /* AppRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92DF634C5EBE4EB3A6927D0B /* AppRoot.swift */; };
@@ -330,6 +332,7 @@
 		AAA10039 /* UITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSupport.swift; sourceTree = "<group>"; };
 		AAA10040 /* TornKeyInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornKeyInfo.swift; sourceTree = "<group>"; };
 		AAA10041 /* AccountSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSessionStore.swift; sourceTree = "<group>"; };
+		AAA10081 /* StartupHydrationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartupHydrationCoordinator.swift; sourceTree = "<group>"; };
 		AAA10042 /* UserSnapshotService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserSnapshotService.swift; sourceTree = "<group>"; };
 		AAA10043 /* MarketWatchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketWatchService.swift; sourceTree = "<group>"; };
 		AAA10044 /* ForumWatchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForumWatchService.swift; sourceTree = "<group>"; };
@@ -399,6 +402,7 @@
 		BBB10036 /* FactionServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FactionServiceTests.swift; sourceTree = "<group>"; };
 		BBB10037 /* UpdateManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateManagerTests.swift; sourceTree = "<group>"; };
 		BBB10038 /* ServerClockOffsetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerClockOffsetTests.swift; sourceTree = "<group>"; };
+		BBB10039 /* StartupHydrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartupHydrationTests.swift; sourceTree = "<group>"; };
 		C33BF3CCD4185AE63EF64320 /* UpdateManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UpdateManager.swift; sourceTree = "<group>"; };
 		C41799E4A7F97D996D739B4E /* AppState+Widgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AppState+Widgets.swift"; sourceTree = "<group>"; };
 		CCC10000 /* MacTornUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MacTornUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -554,6 +558,7 @@
 				AAA10063 /* CompanionStore.swift */,
 				AAA10005 /* AppState.swift */,
 				AAA10041 /* AccountSessionStore.swift */,
+				AAA10081 /* StartupHydrationCoordinator.swift */,
 				AAA10042 /* UserSnapshotService.swift */,
 				AAA10043 /* MarketWatchService.swift */,
 				AAA10044 /* ForumWatchService.swift */,
@@ -806,6 +811,7 @@
 				BBB10035 /* ForumWatchServiceTests.swift */,
 				BBB10036 /* FactionServiceTests.swift */,
 				BBB10038 /* ServerClockOffsetTests.swift */,
+				BBB10039 /* StartupHydrationTests.swift */,
 				ADD85E9523C992FBE1C69B85 /* WidgetSnapshotTests.swift */,
 				B06B534EF520C2F8C8298DC3 /* LiveTimerTests.swift */,
 				A1B2C3D4E5F60718293A4B5D /* MenuBarNextEventTests.swift */,
@@ -1028,6 +1034,7 @@
 				AAA00002 /* ContentView.swift in Sources */,
 				AAA00005 /* AppState.swift in Sources */,
 				AAA00041 /* AccountSessionStore.swift in Sources */,
+				AAA00081 /* StartupHydrationCoordinator.swift in Sources */,
 				AAA00042 /* UserSnapshotService.swift in Sources */,
 				AAA00043 /* MarketWatchService.swift in Sources */,
 				AAA00044 /* ForumWatchService.swift in Sources */,
@@ -1178,6 +1185,7 @@
 				BBB00030 /* UITestHarnessTests.swift in Sources */,
 				BBB00029 /* NextActionTests.swift in Sources */,
 				BBB00038 /* ServerClockOffsetTests.swift in Sources */,
+				BBB00039 /* StartupHydrationTests.swift in Sources */,
 				BBB00032 /* AccountSessionStoreTests.swift in Sources */,
 				BBB00033 /* UserSnapshotServiceTests.swift in Sources */,
 				BBB00034 /* MarketWatchServiceTests.swift in Sources */,
