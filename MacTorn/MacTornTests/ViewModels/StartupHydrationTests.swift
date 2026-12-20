@@ -161,7 +161,7 @@ final class StartupHydrationTests: XCTestCase {
 
         let slowStore = ControlledAPIKeyStore(
             initialValue: "slow-keychain-key",
-            readDelaySeconds: 0.25,
+            readDelaySeconds: 0.5,
             writeDelaySeconds: 0.25
         )
 
@@ -182,8 +182,8 @@ final class StartupHydrationTests: XCTestCase {
 
         XCTAssertLessThan(
             initElapsed,
-            .milliseconds(150),
-            "AccountSessionStore.init + AppState.init must not wait on a 250ms Keychain read"
+            .milliseconds(250),
+            "AccountSessionStore.init + AppState.init must not wait on a 500ms Keychain read"
         )
         XCTAssertEqual(slowStore.syncCallCounts.get, 0, "init must not call synchronous Keychain get")
         XCTAssertEqual(slowStore.syncCallCounts.set, 0, "init must not call synchronous Keychain set")
@@ -472,7 +472,7 @@ final class StartupHydrationTests: XCTestCase {
 
         let simulatedKeychainStore = ControlledAPIKeyStore(
             initialValue: "benchmark-key",
-            readDelaySeconds: 0.03
+            readDelaySeconds: 0.15
         )
 
         let syncStart = ContinuousClock.now

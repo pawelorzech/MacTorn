@@ -2012,7 +2012,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertTrue(decodedPartial.chainExpiringEnabled)
     }
 
-    func testAlertPreferencesRoundTripAndPersistenceAcrossRelaunch() {
+    func testAlertPreferencesRoundTripAndPersistenceAcrossRelaunch() async {
         let store = UserDefaults.createMockDefaults()
         let (firstLaunch, _, _) = makeApp(defaults: store)
         firstLaunch.alertPreferences.masterEnabled = false
@@ -2022,6 +2022,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         firstLaunch.alertPreferences.chainExpiringEnabled = false
 
         let (secondLaunch, _, _) = makeApp(defaults: store)
+        await secondLaunch.waitForHydration()
         XCTAssertEqual(secondLaunch.alertPreferences, firstLaunch.alertPreferences)
         XCTAssertFalse(secondLaunch.alertPreferences.masterEnabled)
         XCTAssertEqual(secondLaunch.alertPreferences.sound, .glass)
@@ -2370,7 +2371,7 @@ final class SteppedChainAlertTests: XCTestCase {
         XCTAssertEqual(decoded[1], ChainAlertSetting(id: "chain_30s", secondsRemaining: 30, enabled: true))
     }
 
-    func testChainThresholdsAndSoundOverridePersistAcrossRelaunch() {
+    func testChainThresholdsAndSoundOverridePersistAcrossRelaunch() async {
         let store = UserDefaults.createMockDefaults()
         let (firstLaunch, _, _) = makeApp(defaults: store)
         firstLaunch.updateChainThreshold(id: "chain_120s", enabled: true)
@@ -2379,6 +2380,7 @@ final class SteppedChainAlertTests: XCTestCase {
         firstLaunch.alertPreferences.chainSound = .hero
 
         let (secondLaunch, _, _) = makeApp(defaults: store)
+        await secondLaunch.waitForHydration()
         XCTAssertEqual(secondLaunch.alertPreferences.enabledChainThresholds.map(\.secondsRemaining), [120, 30])
         XCTAssertEqual(secondLaunch.alertPreferences.chainSound, .hero)
         XCTAssertEqual(secondLaunch.alertPreferences.effectiveChainSound, .hero)
@@ -2941,7 +2943,7 @@ final class RacingCountdownAndAlertTests: XCTestCase {
         return (app, notifier, defaults)
     }
 
-    func testAlertPreferencesBackwardCompatibleDecodeAndPersistenceForRacing() throws {
+    func testAlertPreferencesBackwardCompatibleDecodeAndPersistenceForRacing() async throws {
         let legacy = Data(#"{"masterEnabled":true,"virusReadyEnabled":false}"#.utf8)
         let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacy)
         XCTAssertTrue(decoded.raceFinishedEnabled)
@@ -2954,6 +2956,7 @@ final class RacingCountdownAndAlertTests: XCTestCase {
         firstLaunch.alertPreferences.racingIdleEnabled = true
 
         let (secondLaunch, _, _) = makeApp(defaults: store)
+        await secondLaunch.waitForHydration()
         XCTAssertFalse(secondLaunch.alertPreferences.raceFinishedEnabled)
         XCTAssertTrue(secondLaunch.alertPreferences.racingIdleEnabled)
     }
