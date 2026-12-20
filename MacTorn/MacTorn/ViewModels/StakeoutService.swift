@@ -49,6 +49,9 @@ final class StakeoutService {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var storedTargets = PersistedList<StakeoutTarget>(key: "stakeoutTargets")
+    @ObservationIgnored private var targetsDirty = false
+    @ObservationIgnored private var lastPersistedConfig: StakeoutConfig?
+    @ObservationIgnored private let configEncoder = JSONEncoder()
     private static let configKey = "stakeoutConfig"
 
     init(defaults: UserDefaults) {
@@ -59,14 +62,36 @@ final class StakeoutService {
         if let saved = storedTargets.load(from: defaults) {
             targets = Array(saved.prefix(StakeoutConfig.maxTargets))
         }
+        targetsDirty = false
         if let decoded = defaults.decoded(StakeoutConfig.self, forKey: Self.configKey) {
             config = decoded
+            lastPersistedConfig = decoded
+        } else {
+            lastPersistedConfig = nil
         }
     }
 
     func save() {
+        saveTargets()
+        saveConfig()
+    }
+
+    func saveTargets() {
         storedTargets.save(targets, to: defaults)
-        defaults.setEncoded(config, forKey: Self.configKey)
+        targetsDirty = false
+    }
+
+    func saveTargetsIfDirty() {
+        guard targetsDirty else { return }
+        saveTargets()
+    }
+
+    func saveConfig() {
+        guard lastPersistedConfig != config else { return }
+        if let data = try? configEncoder.encode(config) {
+            defaults.set(data, forKey: Self.configKey)
+            lastPersistedConfig = config
+        }
     }
 
     private func allowPersistenceAfterUserEdit() {
@@ -76,12 +101,12 @@ final class StakeoutService {
     func setPollingInterval(_ seconds: Int) {
         guard StakeoutConfig.pollingIntervals.contains(seconds) else { return }
         config.pollingIntervalSeconds = seconds
-        save()
+        saveConfig()
     }
 
     func setPaused(_ paused: Bool) {
         config.isPaused = paused
-        save()
+        saveConfig()
     }
 
     func isWatching(_ playerID: Int) -> Bool {
@@ -133,7 +158,7 @@ final class StakeoutService {
         let displayName = Self.boundedText(name) ?? "Loading..."
         targets.append(StakeoutTarget(id: playerID, name: displayName))
         allowPersistenceAfterUserEdit()
-        save()
+        saveTargets()
         onTargetsChanged()
         return .added(playerID)
     }
@@ -143,7 +168,7 @@ final class StakeoutService {
         targets.removeAll { $0.id == playerID }
         guard targets.count != before else { return }
         allowPersistenceAfterUserEdit()
-        save()
+        saveTargets()
         onTargetsChanged()
     }
 
@@ -152,7 +177,7 @@ final class StakeoutService {
         guard targets.count < StakeoutConfig.maxTargets else { return false }
         guard targets.reinsert(target, at: originalIndex) else { return false }
         allowPersistenceAfterUserEdit()
-        save()
+        saveTargets()
         onTargetsChanged()
         return true
     }
@@ -168,18 +193,34 @@ final class StakeoutService {
             targets[index].alertOnOnline.toggle()
         }
         allowPersistenceAfterUserEdit()
-        save()
+        saveTargets()
     }
 
     func apply(_ snapshot: StakeoutSnapshot, to playerID: Int, at now: Date = Date()) -> StakeoutTransitionContext? {
         guard let index = targets.firstIndex(where: { $0.id == playerID }) else { return nil }
-        let previousState = targets[index].statusState
+        let previous = targets[index]
+        let previousState = previous.statusState
 
+        let resolvedName: String
         if let name = snapshot.name {
-            targets[index].name = name
-        } else if targets[index].name == "Loading..." {
-            targets[index].name = "Player #\(playerID)"
+            resolvedName = name
+        } else if previous.name == "Loading..." {
+            resolvedName = "Player #\(playerID)"
+        } else {
+            resolvedName = previous.name
         }
+
+        let isFirstCheck = previous.lastChecked == nil
+        let durableFieldsChanged =
+            previous.name != resolvedName ||
+            previous.statusState != snapshot.statusState ||
+            previous.statusDescription != snapshot.statusDescription ||
+            previous.statusDetails != snapshot.statusDetails ||
+            previous.statusUntil != snapshot.statusUntil ||
+            previous.lastActionStatus != snapshot.lastActionStatus ||
+            previous.error != nil
+
+        targets[index].name = resolvedName
         targets[index].statusState = snapshot.statusState
         targets[index].statusDescription = snapshot.statusDescription
         targets[index].statusDetails = snapshot.statusDetails
@@ -187,6 +228,10 @@ final class StakeoutService {
         targets[index].lastActionStatus = snapshot.lastActionStatus
         targets[index].lastChecked = now
         targets[index].error = nil
+
+        if isFirstCheck || durableFieldsChanged {
+            targetsDirty = true
+        }
 
         let updated = targets[index]
         return StakeoutTransitionContext(
@@ -202,9 +247,17 @@ final class StakeoutService {
 
     func setError(_ error: String, for playerID: Int) {
         guard let index = targets.firstIndex(where: { $0.id == playerID }) else { return }
-        targets[index].error = error
+        var changed = false
+        if targets[index].error != error {
+            targets[index].error = error
+            changed = true
+        }
         if targets[index].lastChecked == nil, targets[index].name == "Loading..." {
             targets[index].name = "Player #\(playerID)"
+            changed = true
+        }
+        if changed {
+            targetsDirty = true
         }
     }
 
