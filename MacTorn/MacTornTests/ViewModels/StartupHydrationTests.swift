@@ -116,6 +116,40 @@ private final class ControlledAPIKeyStore: APIKeyStoring, @unchecked Sendable {
     }
 }
 
+private final class HydrationGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<StartupHydrationPayload, Never>?
+    private var pendingPayload: StartupHydrationPayload?
+
+    func wait() async -> StartupHydrationPayload {
+        await withCheckedContinuation { continuation in
+            let immediate: StartupHydrationPayload? = lock.withLock {
+                if let pendingPayload {
+                    self.pendingPayload = nil
+                    return pendingPayload
+                }
+                self.continuation = continuation
+                return nil
+            }
+            if let immediate {
+                continuation.resume(returning: immediate)
+            }
+        }
+    }
+
+    func resume(returning payload: StartupHydrationPayload) {
+        let cont: CheckedContinuation<StartupHydrationPayload, Never>? = lock.withLock {
+            if let continuation {
+                self.continuation = nil
+                return continuation
+            }
+            self.pendingPayload = payload
+            return nil
+        }
+        cont?.resume(returning: payload)
+    }
+}
+
 @MainActor
 final class StartupHydrationTests: XCTestCase {
 
@@ -218,8 +252,8 @@ final class StartupHydrationTests: XCTestCase {
         XCTAssertEqual(asyncApp.watchlist.items.count, 2)
 
         // 2. forumWatchedThreads
-        XCTAssertEqual(asyncApp.forumWatch.watchedThreads.map(\.id), syncApp.forumWatch.watchedThreads.map(\.id))
-        XCTAssertEqual(asyncApp.forumWatch.watchedThreads.count, 1)
+        XCTAssertEqual(asyncApp.forumWatch.threads.map(\.id), syncApp.forumWatch.threads.map(\.id))
+        XCTAssertEqual(asyncApp.forumWatch.threads.count, 1)
 
         // 3. forumWatchConfig (including clamping invalid pollingIntervalSeconds to default)
         XCTAssertEqual(asyncApp.forumWatch.config.pollingIntervalSeconds, syncApp.forumWatch.config.pollingIntervalSeconds)
@@ -295,7 +329,7 @@ final class StartupHydrationTests: XCTestCase {
             "Unreadable stocksMetadataCache must be removed just like synchronous load"
         )
         XCTAssertEqual(app.watchlist.items.count, 0)
-        XCTAssertEqual(app.forumWatch.watchedThreads.count, 0)
+        XCTAssertEqual(app.forumWatch.threads.count, 0)
         XCTAssertEqual(app.stakeouts.targets.count, 0)
         XCTAssertEqual(app.foreignStocks.watchRules.count, 0)
     }
@@ -306,16 +340,13 @@ final class StartupHydrationTests: XCTestCase {
         let defaults = UserDefaults.createMockDefaults()
         try seedAllTwelvePersistedBlobs(into: defaults)
 
-        var releaseHydration: CheckedContinuation<StartupHydrationPayload, Never>?
+        let initialSnapshot = StartupHydrationSnapshot(defaults: defaults)
+        let gate = HydrationGate()
         let app = AppState(
             session: MockNetworkSession(),
             defaults: defaults,
-            startupHydrationDecoder: { snapshot in
-                let payload = StartupHydrationCoordinator.decodeSynchronously(snapshot)
-                return await withCheckedContinuation { continuation in
-                    releaseHydration = continuation
-                    _ = payload
-                }
+            startupHydrationDecoder: { _ in
+                await gate.wait()
             }
         )
         defer { app.stopPolling() }
@@ -337,8 +368,8 @@ final class StartupHydrationTests: XCTestCase {
         app.feedbackState = AppFeedbackState(firstLaunchDate: Date(timeIntervalSince1970: 100), hasResponded: true, dismissCount: 9, lastDismissedDate: nil)
 
         // Now deliver the stale snapshot payload from disk.
-        let stalePayload = StartupHydrationCoordinator.decodeSynchronously(StartupHydrationSnapshot(defaults: defaults))
-        releaseHydration?.resume(returning: stalePayload)
+        let stalePayload = StartupHydrationCoordinator.decodeSynchronously(initialSnapshot)
+        gate.resume(returning: stalePayload)
         await app.waitForHydration()
 
         XCTAssertEqual(app.watchlist.items.map(\.id), [9999], "Watchlist edit must win over stale hydration")

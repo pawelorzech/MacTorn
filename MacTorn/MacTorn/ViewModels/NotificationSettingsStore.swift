@@ -51,7 +51,7 @@ enum ForeignStockAlertDeliveryState: Equatable, Sendable {
 final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     private static var notificationRulesKey: String { "notificationRules" }
     private static var travelSettingsKey: String { "travelNotificationSettings" }
-    static var alertPreferencesKey: String { "alertPreferences" }
+    nonisolated static let alertPreferencesKey = "alertPreferences"
     static let chainWarningThreshold = 60
 
     var notificationRules: [NotificationRule] = NotificationRule.defaults {
