@@ -33,7 +33,7 @@ extension AppState {
             guard let self else { return }
             await self.checkStakeoutTarget(playerID)
             if self.accountSession.isCurrent(identity) {
-                self.stakeouts.save()
+                self.stakeouts.saveTargetsIfDirty()
             }
         }
     }
@@ -104,7 +104,7 @@ extension AppState {
             }
         }
         lastStakeoutFetchAt = time.now
-        stakeouts.save()
+        stakeouts.saveTargetsIfDirty()
     }
 
     /// Fetches one watched player's profile and evaluates persistent edge latches for
