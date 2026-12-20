@@ -4,7 +4,7 @@ import SwiftUI
 /// Shown after upgrading to a version that ships Sentry. Default stays OFF
 /// regardless; the prompt just makes the toggle discoverable.
 struct SentryOptInPromptView: View {
-    @AppStorage(SentryManager.enabledKey) private var sentryEnabled: Bool = false
+    @Environment(PreferencesStore.self) private var preferences
     @Binding var isPresented: Bool
 
     var body: some View {
@@ -28,15 +28,15 @@ struct SentryOptInPromptView: View {
 
             HStack(spacing: 6) {
                 Button("Keep off") {
-                    sentryEnabled = false
-                    SentryManager.applyState()
+                    preferences.sentryEnabled = false
+                    SentryManager.applyState(isEnabled: false)
                     dismiss()
                 }
                 .buttonStyle(.boardFill)
 
                 Button("Enable") {
-                    sentryEnabled = true
-                    SentryManager.applyState()
+                    preferences.sentryEnabled = true
+                    SentryManager.applyState(isEnabled: true)
                     dismiss()
                 }
                 .buttonStyle(BoardButtonStyle(kind: .primary, fillsWidth: true))
@@ -53,7 +53,7 @@ struct SentryOptInPromptView: View {
     }
 
     private func dismiss() {
-        SentryManager.markPromptShown()
+        SentryManager.markPromptShown(in: preferences.defaults)
         isPresented = false
     }
 }

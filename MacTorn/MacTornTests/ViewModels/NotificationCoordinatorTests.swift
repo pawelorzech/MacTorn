@@ -254,6 +254,24 @@ final class NotificationCoordinatorTests: XCTestCase {
                       "new course epoch fires again")
     }
 
+    func testRacingFinishedAndIdleKeysDeduplicateAcrossReload() {
+        let first = NotificationCoordinator(defaults: defaults)
+        XCTAssertTrue(first.shouldFireOnce(AlertKey.raceFinished, epoch: "77:1700000900"))
+        XCTAssertFalse(first.shouldFireOnce(AlertKey.raceFinished, epoch: "77:1700000900"))
+
+        XCTAssertFalse(first.shouldFireOnEdge(AlertKey.racingIdle, active: true, seedOnFirstSight: true),
+                       "idle on first sight must seed silently")
+        XCTAssertFalse(first.shouldFireOnEdge(AlertKey.racingIdle, active: false, seedOnFirstSight: true))
+        XCTAssertTrue(first.shouldFireOnEdge(AlertKey.racingIdle, active: true, seedOnFirstSight: true),
+                      "active -> idle edge fires once")
+        XCTAssertFalse(first.shouldFireOnEdge(AlertKey.racingIdle, active: true, seedOnFirstSight: true))
+
+        let reloaded = NotificationCoordinator(defaults: defaults)
+        XCTAssertFalse(reloaded.shouldFireOnce(AlertKey.raceFinished, epoch: "77:1700000900"))
+        XCTAssertTrue(reloaded.shouldFireOnce(AlertKey.raceFinished, epoch: "78:1700003600"))
+        XCTAssertFalse(reloaded.shouldFireOnEdge(AlertKey.racingIdle, active: true, seedOnFirstSight: true))
+    }
+
     // MARK: - Store bounds (#47 / #53)
     //
     // Both stores are keyed by strings that embed unbounded identities — `bounty.<id>`,

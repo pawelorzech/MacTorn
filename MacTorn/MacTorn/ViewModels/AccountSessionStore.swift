@@ -23,6 +23,7 @@ enum AccountTaskKind: Hashable, Sendable {
     /// never cancels a refresh the user started from the Watchlist tab, or vice versa.
     case priceAlerts
     case stakeouts
+    case enemyRoster
 }
 
 protocol APIKeyStoring: Sendable {

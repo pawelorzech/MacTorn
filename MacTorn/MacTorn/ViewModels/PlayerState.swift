@@ -29,6 +29,9 @@ final class PlayerState {
     var notificationCounts: TornNotifications?
     /// The virus currently being written, if any. Read rarely — see `fetchVirusIfNeeded`.
     var virus: VirusProgramming? { didSet { nextActionInputsVersion &+= 1 } }
+    /// Active race finish timestamp and idle state from `/v2/user/races`. `nil` until fetched.
+    var racing: RacingStatus? { didSet { nextActionInputsVersion &+= 1 } }
+    @ObservationIgnored var lastRacingFinishPolledEpoch: String?
     var lastFetchTime: Date = Date() { didSet { nextActionInputsVersion &+= 1 } }
     /// Mac↔Torn clock skew, re-derived from `server_time` on every successful snapshot. Every countdown
     /// in the app (travel, hospital, jail, chain, OC, cooldowns, bars) is measured through this, so the

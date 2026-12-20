@@ -45,6 +45,8 @@ final class PollingSessionCoordinator: AccountResettable {
     @ObservationIgnored let foreignStockTimer = RepeatingTimer()
     /// Runs only while authenticated, unpaused, and at least one player is staked out.
     @ObservationIgnored let stakeoutTimer = RepeatingTimer()
+    /// Runs only while the Ranked War enemy roster is expanded with an opt-in poll cadence.
+    @ObservationIgnored let enemyRosterTimer = RepeatingTimer()
     @ObservationIgnored var lastForumFetchAt: Date?
     @ObservationIgnored var lastStakeoutFetchAt: Date?
     @ObservationIgnored var pollSequence: UInt = 0
@@ -134,6 +136,7 @@ final class PollingSessionCoordinator: AccountResettable {
         stopPriceAlertPolling()
         stopForeignStockPollingForCoordinator()
         stopStakeoutPolling()
+        enemyRosterTimer.stop()
         keyResumeTask?.cancel()
         keyResumeTask = nil
     }
@@ -209,6 +212,7 @@ final class PollingSessionCoordinator: AccountResettable {
         stopPriceAlertPolling()
         stopForeignStockPollingForCoordinator()
         stopStakeoutPolling()
+        enemyRosterTimer.stop()
         updateCheckTask?.cancel()
     }
 

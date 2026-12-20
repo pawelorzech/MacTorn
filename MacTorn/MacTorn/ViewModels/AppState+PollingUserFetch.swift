@@ -148,7 +148,8 @@ extension AppState {
             async let factionV2: Void = self.fetchFactionV2Data()
             async let activity: Void = self.fetchActivityData()
             async let virusRead: Void = self.fetchVirusIfNeeded()
-            _ = await (faction, userV2, factionV2, activity, virusRead)
+            async let racingRead: Void = self.fetchRacingIfNeeded()
+            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead)
 
             guard !Task.isCancelled, self.accountSession.isCurrent(identity) else { return }
             if case .loaded = result { self.triggerReferenceDataFetchIfNeeded() }
@@ -229,6 +230,69 @@ extension AppState {
             sendAlert(title: "Virus ready 💾",
                       body: "\(wasProgramming.name) has finished programming",
                       type: .virusReady)
+        }
+    }
+
+    /// Reads `/v2/user/races` at most every 120s while idle or waiting for an open race,
+    /// skips while a known active race still has time remaining, and re-reads immediately
+    /// once a known finish timestamp has passed.
+    func fetchRacingIfNeeded() async {
+        let current = player.racing
+        var forceAfterFinish = false
+        if let active = current?.activeRace, let finishesAt = active.finishesAt, finishesAt > 0 {
+            if !active.hasFinished(at: serverNow) {
+                return
+            }
+            let epoch = "\(active.id):\(finishesAt)"
+            if player.lastRacingFinishPolledEpoch != epoch {
+                player.lastRacingFinishPolledEpoch = epoch
+                requester.makeDue(["user.races"])
+                forceAfterFinish = true
+            }
+        }
+        guard forceAfterFinish || requester.isDue("user.races"),
+              case .loaded(let value) = await requester.fetch("user.races", decode: UserSnapshotService.decodeRacingStatus)
+        else { return }
+        applyRacingStatus(value)
+    }
+
+    func applyRacingStatus(_ value: RacingStatus) {
+        let previousActive = player.racing?.activeRace
+        player.racing = value
+        if menuBarNextEventEnabled {
+            manageLiveTimer()
+        }
+        publishWidgets()
+
+        var sentFinished = false
+        if let previousActive,
+           let finishesAt = previousActive.finishesAt,
+           finishesAt > 0,
+           value.activeRace == nil || value.activeRace?.id != previousActive.id,
+           notificationCoordinator.shouldFireOnce(AlertKey.raceFinished, epoch: "\(previousActive.id):\(finishesAt)") {
+            if alertPreferences.raceFinishedEnabled {
+                let raceName = previousActive.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Your race"
+                sendAlert(
+                    title: "Race finished 🏁",
+                    body: "\(raceName) has finished. Click to open Torn Racing.",
+                    type: .raceFinished
+                )
+                sentFinished = true
+            }
+        }
+
+        let isIdleNow = value.isIdle(at: serverNow)
+        let becameIdle = notificationCoordinator.shouldFireOnEdge(
+            AlertKey.racingIdle,
+            active: isIdleNow,
+            seedOnFirstSight: true
+        )
+        if becameIdle && !sentFinished {
+            sendAlert(
+                title: "Racing idle 🏁",
+                body: "You are not in an active race. Click to join one.",
+                type: .racingIdle
+            )
         }
     }
 

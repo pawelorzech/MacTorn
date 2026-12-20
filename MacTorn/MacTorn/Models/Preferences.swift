@@ -1,7 +1,7 @@
 import Foundation
 
-/// UserDefaults keys that more than one type reads (`@AppStorage` in views, direct reads
-/// elsewhere). A key that only one type touches stays private to that type.
+/// UserDefaults keys shared across views, stores, and utilities via `PreferencesStore`.
+/// A key that only one type touches stays private to that type.
 enum StoredPreference {
     static let appearanceMode = "appearanceMode"
     static let reduceTransparency = "reduceTransparency"
@@ -13,6 +13,7 @@ enum StoredPreference {
     static let foreignStockWatchRules = "foreignStockWatchRules"
     static let menuBarNextEvent = "menuBarNextEvent"
     static let menuBarStyle = "menuBarStyle"
+    static let travelFlightMethod = "travelFlightMethod"
 }
 
 /// How much the menu-bar label says when it shows the next Next Action event.
@@ -229,6 +230,8 @@ struct AlertPreferences: Codable, Equatable {
     var ocReadyEnabled: Bool = true
     var virusReadyEnabled: Bool = true
     var educationCompleteEnabled: Bool = true
+    var raceFinishedEnabled: Bool = true
+    var racingIdleEnabled: Bool = false
     var bountyOnMeEnabled: Bool = true
     var cityBankReadyEnabled: Bool = true
     var foreignStockRestockEnabled: Bool = true
@@ -274,6 +277,8 @@ extension AlertPreferences {
         ocReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocReadyEnabled) ?? true
         virusReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .virusReadyEnabled) ?? true
         educationCompleteEnabled = try container.decodeIfPresent(Bool.self, forKey: .educationCompleteEnabled) ?? true
+        raceFinishedEnabled = try container.decodeIfPresent(Bool.self, forKey: .raceFinishedEnabled) ?? true
+        racingIdleEnabled = try container.decodeIfPresent(Bool.self, forKey: .racingIdleEnabled) ?? false
         bountyOnMeEnabled = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMeEnabled) ?? true
         cityBankReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .cityBankReadyEnabled) ?? true
         foreignStockRestockEnabled = try container.decodeIfPresent(Bool.self, forKey: .foreignStockRestockEnabled) ?? true

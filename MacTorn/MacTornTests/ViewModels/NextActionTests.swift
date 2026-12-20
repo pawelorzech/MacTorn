@@ -219,6 +219,67 @@ final class NextActionTests: XCTestCase {
         XCTAssertFalse(unknownTimerSnap.cityBankReady)
         XCTAssertTrue(appState.nextEvents(now: fetchTime).filter { $0.category == .cityBank }.isEmpty)
     }
+
+    @MainActor
+    func testAppStateMakeNextActionSnapshot_racingCountdownAndReadyActionTransition() {
+        let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
+        defer { appState.stopPolling() }
+
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+
+        // Unfetched racing produces neither countdown nor Ready now button.
+        XCTAssertNil(appState.makeNextActionSnapshot(now: now).raceFinishesAt)
+        XCTAssertFalse(appState.makeNextActionSnapshot(now: now).racingReady)
+        XCTAssertFalse(NextUpSection.readyActions(
+            events: appState.nextEvents(now: now),
+            player: appState.player,
+            hiddenCategories: [],
+            now: now
+        ).contains { $0.id == "racing" })
+
+        // Active race bumps nextActionInputsVersion and produces a future countdown.
+        let versionBefore = appState.player.nextActionInputsVersion
+        appState.player.racing = RacingStatus(activeRace: ActiveRace(id: 99, title: "Mudpit", finishesAt: nowUnix + 600))
+        XCTAssertEqual(appState.player.nextActionInputsVersion, versionBefore &+ 1)
+
+        let activeSnap = appState.makeNextActionSnapshot(now: now)
+        XCTAssertEqual(activeSnap.raceFinishesAt, nowUnix + 600)
+        XCTAssertFalse(activeSnap.racingReady)
+        let activeEvents = appState.nextEvents(now: now)
+        XCTAssertEqual(activeEvents.first?.category, .racing)
+        XCTAssertEqual(activeEvents.first?.title, "Race finishes")
+        XCTAssertEqual(activeEvents.first?.eta, 600)
+        XCTAssertFalse(NextUpSection.readyActions(
+            events: activeEvents,
+            player: appState.player,
+            hiddenCategories: [],
+            now: now
+        ).contains { $0.id == "racing" })
+
+        // Once finish timestamp passes, transitions to ready without waiting for a poll.
+        let afterFinish = now.addingTimeInterval(600)
+        let finishedSnap = appState.makeNextActionSnapshot(now: afterFinish)
+        XCTAssertNil(finishedSnap.raceFinishesAt)
+        XCTAssertTrue(finishedSnap.racingReady)
+        let readyButtons = NextUpSection.readyActions(
+            events: appState.nextEvents(now: afterFinish),
+            player: appState.player,
+            hiddenCategories: [],
+            now: afterFinish
+        )
+        let racingButton = readyButtons.first { $0.id == "racing" }
+        XCTAssertEqual(racingButton?.title, "Racing")
+        XCTAssertEqual(racingButton?.url, TornLink.racing)
+
+        // Hiding .racing removes both the ready action and timeline event.
+        XCTAssertFalse(NextUpSection.readyActions(
+            events: appState.nextEvents(now: afterFinish),
+            player: appState.player,
+            hiddenCategories: [.racing],
+            now: afterFinish
+        ).contains { $0.id == "racing" })
+    }
 }
 
 final class NextUpTimelineScheduleTests: XCTestCase {

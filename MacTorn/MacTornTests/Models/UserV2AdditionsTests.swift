@@ -114,4 +114,55 @@ final class UserV2AdditionsTests: XCTestCase {
         let categories = NextActionEngine().events(from: snapshot).map(\.category)
         XCTAssertEqual(categories, [.virus, .energy])
     }
+
+    // MARK: - Racing
+
+    func testActiveRaceCountdownAndCompletionBoundary() {
+        let race = ActiveRace(id: 77, title: "Mudpit", finishesAt: 1_700_000_900)
+        let before = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(race.secondsRemaining(at: before), 900)
+        XCTAssertFalse(race.hasFinished(at: before))
+
+        let exact = Date(timeIntervalSince1970: 1_700_000_900)
+        XCTAssertEqual(race.secondsRemaining(at: exact), 0)
+        XCTAssertTrue(race.hasFinished(at: exact))
+
+        let openRace = ActiveRace(id: 78, title: "Waiting", finishesAt: nil)
+        XCTAssertEqual(openRace.secondsRemaining(at: exact), 0)
+        XCTAssertFalse(openRace.hasFinished(at: exact))
+        XCTAssertFalse(RacingStatus(activeRace: openRace).isIdle(at: exact))
+        XCTAssertTrue(RacingStatus(activeRace: nil).isIdle(at: before))
+    }
+
+    func testRacingAppearsOnTimelineWithFlagCheckeredAndCanBeHidden() {
+        var snapshot = NextActionSnapshot(now: 1_000)
+        snapshot.raceFinishesAt = 1_200
+        snapshot.energyFullAt = 1_500
+        let events = NextActionEngine().events(from: snapshot)
+
+        XCTAssertEqual(events.map(\.category), [.racing, .energy])
+        XCTAssertEqual(events.first?.title, "Race finishes")
+        XCTAssertEqual(events.first?.systemImage, "flag.checkered")
+        XCTAssertEqual(events.first?.eta, 200)
+        XCTAssertFalse(events.first?.isReady ?? true)
+
+        let hidden = NextActionEngine().events(from: snapshot, hidden: [.racing])
+        XCTAssertEqual(hidden.map(\.category), [.energy])
+    }
+
+    func testRacingReadyEmitsReadyEventAndDoesNotDuplicateFutureEvent() {
+        var readySnapshot = NextActionSnapshot(now: 1_000)
+        readySnapshot.racingReady = true
+        let readyEvents = NextActionEngine().events(from: readySnapshot)
+        XCTAssertEqual(readyEvents.map(\.category), [.racing])
+        XCTAssertTrue(readyEvents.first?.isReady == true)
+        XCTAssertTrue(NextActionEngine().events(from: readySnapshot, hidden: [.racing]).isEmpty)
+
+        var bothSnapshot = NextActionSnapshot(now: 1_000)
+        bothSnapshot.raceFinishesAt = 1_300
+        bothSnapshot.racingReady = true
+        let bothEvents = NextActionEngine().events(from: bothSnapshot)
+        XCTAssertEqual(bothEvents.filter { $0.category == .racing }.count, 1)
+        XCTAssertEqual(bothEvents.first?.eta, 300)
+    }
 }

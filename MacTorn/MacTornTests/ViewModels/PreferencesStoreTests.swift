@@ -1,0 +1,172 @@
+import XCTest
+@testable import MacTorn
+
+@MainActor
+final class PreferencesStoreTests: XCTestCase {
+
+    func testDefaultsOnFreshSuite() {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = PreferencesStore(defaults: defaults)
+
+        XCTAssertEqual(store.appearanceMode, .system)
+        XCTAssertFalse(store.reduceTransparency)
+        XCTAssertEqual(store.preferredBrowser, .system)
+        XCTAssertEqual(store.boosterCooldownTarget, .boosters)
+        XCTAssertFalse(store.privateIsland)
+        XCTAssertFalse(store.menuBarNextEvent)
+        XCTAssertEqual(store.menuBarStyle, .compact)
+        XCTAssertEqual(store.travelFlightMethod, .standard)
+        XCTAssertFalse(store.sentryEnabled)
+        XCTAssertFalse(store.liveForeignStocksEnabled)
+        XCTAssertEqual(store.travelItemCapacity, ForeignStockLimits.defaultCapacity)
+    }
+
+    func testRoundTripPersistenceAcrossInstancesForAllManagedKeys() {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = PreferencesStore(defaults: defaults)
+
+        store.appearanceMode = .dark
+        store.reduceTransparency = true
+        store.preferredBrowser = .firefox
+        store.boosterCooldownTarget = .alcohol
+        store.privateIsland = true
+        store.menuBarNextEvent = true
+        store.menuBarStyle = .verbose
+        store.travelFlightMethod = .airstrip
+        store.sentryEnabled = true
+        store.liveForeignStocksEnabled = true
+        store.travelItemCapacity = 25
+
+        let reloaded = PreferencesStore(defaults: defaults)
+        XCTAssertEqual(reloaded.appearanceMode, .dark)
+        XCTAssertTrue(reloaded.reduceTransparency)
+        XCTAssertEqual(reloaded.preferredBrowser, .firefox)
+        XCTAssertEqual(reloaded.boosterCooldownTarget, .alcohol)
+        XCTAssertTrue(reloaded.privateIsland)
+        XCTAssertTrue(reloaded.menuBarNextEvent)
+        XCTAssertEqual(reloaded.menuBarStyle, .verbose)
+        XCTAssertEqual(reloaded.travelFlightMethod, .airstrip)
+        XCTAssertTrue(reloaded.sentryEnabled)
+        XCTAssertTrue(reloaded.liveForeignStocksEnabled)
+        XCTAssertEqual(reloaded.travelItemCapacity, 25)
+    }
+
+    func testInvalidStoredRawValuesFallBackToDefaults() {
+        let defaults = UserDefaults.createMockDefaults()
+        defaults.set("neon-pink", forKey: StoredPreference.appearanceMode)
+        defaults.set("Unknown Browser", forKey: StoredPreference.preferredBrowser)
+        defaults.set("candy", forKey: StoredPreference.boosterCooldownTarget)
+        defaults.set("extra-verbose", forKey: StoredPreference.menuBarStyle)
+        defaults.set("Teleport", forKey: StoredPreference.travelFlightMethod)
+
+        let store = PreferencesStore(defaults: defaults)
+        XCTAssertEqual(store.appearanceMode, .system)
+        XCTAssertEqual(store.preferredBrowser, .system)
+        XCTAssertEqual(store.boosterCooldownTarget, .boosters)
+        XCTAssertEqual(store.menuBarStyle, .compact)
+        XCTAssertEqual(store.travelFlightMethod, .standard)
+    }
+
+    func testTravelItemCapacityClampsOnInitAndMutation() {
+        let lowDefaults = UserDefaults.createMockDefaults()
+        lowDefaults.set(0, forKey: StoredPreference.travelItemCapacity)
+        let lowStore = PreferencesStore(defaults: lowDefaults)
+        XCTAssertEqual(lowStore.travelItemCapacity, ForeignStockLimits.minCapacity)
+
+        let highDefaults = UserDefaults.createMockDefaults()
+        highDefaults.set(999, forKey: StoredPreference.travelItemCapacity)
+        let highStore = PreferencesStore(defaults: highDefaults)
+        XCTAssertEqual(highStore.travelItemCapacity, ForeignStockLimits.maxCapacity)
+
+        highStore.travelItemCapacity = -5
+        XCTAssertEqual(highStore.travelItemCapacity, ForeignStockLimits.minCapacity)
+        XCTAssertEqual(
+            highDefaults.integer(forKey: StoredPreference.travelItemCapacity),
+            ForeignStockLimits.minCapacity
+        )
+
+        highStore.travelItemCapacity = 500
+        XCTAssertEqual(highStore.travelItemCapacity, ForeignStockLimits.maxCapacity)
+        XCTAssertEqual(
+            highDefaults.integer(forKey: StoredPreference.travelItemCapacity),
+            ForeignStockLimits.maxCapacity
+        )
+    }
+
+    func testIsolatedSuitesDoNotLeakAcrossStores() {
+        let suiteA = UserDefaults.createMockDefaults()
+        let suiteB = UserDefaults.createMockDefaults()
+
+        let storeA = PreferencesStore(defaults: suiteA)
+        storeA.appearanceMode = .light
+        storeA.travelFlightMethod = .airstrip
+        storeA.liveForeignStocksEnabled = true
+        storeA.travelItemCapacity = 24
+
+        let storeB = PreferencesStore(defaults: suiteB)
+        XCTAssertEqual(storeB.appearanceMode, .system)
+        XCTAssertEqual(storeB.travelFlightMethod, .standard)
+        XCTAssertFalse(storeB.liveForeignStocksEnabled)
+        XCTAssertEqual(storeB.travelItemCapacity, ForeignStockLimits.defaultCapacity)
+    }
+
+    func testMenuBarNextEventToggleWritesOnceAndUpdatesAppStateLiveTimer() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let defaults = WriteCountingUserDefaults(suiteName: "com.mactorn.tests.\(UUID().uuidString)")!
+        let preferences = PreferencesStore(defaults: defaults)
+        let app = AppState(defaults: defaults, preferences: preferences, time: clock)
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"energy":{"current":50,"maximum":150,"fulltime":600},"nerve":{"current":150,"maximum":150},"life":{"current":150,"maximum":150},"happy":{"current":150,"maximum":150}}"#.utf8)
+        )
+        app.player.lastFetchTime = clock.now
+        app.tick()
+        XCTAssertFalse(app.liveTimer.isRunning)
+
+        defaults.writeCounts.removeAll()
+
+        // Mutating via PreferencesStore writes UserDefaults once and starts the live timer.
+        preferences.menuBarNextEvent = true
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarNextEvent], 1)
+        XCTAssertTrue(app.menuBarNextEventEnabled)
+        XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 600))
+        XCTAssertTrue(app.liveTimer.isRunning)
+
+        // Setting the same value again performs zero additional writes.
+        preferences.menuBarNextEvent = true
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarNextEvent], 1)
+
+        // Mutating via AppState pass-through also writes once and stops the live timer.
+        app.menuBarNextEventEnabled = false
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarNextEvent], 2)
+        XCTAssertFalse(preferences.menuBarNextEvent)
+        XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
+        XCTAssertFalse(app.liveTimer.isRunning)
+    }
+
+    func testBrowserManagerAndSentryManagerRespectInjectedDefaults() {
+        let defaults = UserDefaults.createMockDefaults()
+        let preferences = PreferencesStore(defaults: defaults)
+        let browserManager = BrowserManager(defaults: defaults)
+
+        XCTAssertEqual(browserManager.preferredBrowser(), .system)
+        preferences.preferredBrowser = .safari
+        XCTAssertEqual(browserManager.preferredBrowser(), .safari)
+
+        XCTAssertFalse(SentryManager.isEnabled(in: defaults))
+        preferences.sentryEnabled = true
+        XCTAssertTrue(SentryManager.isEnabled(in: defaults))
+
+        SentryManager.markPromptShown(in: defaults)
+        XCTAssertEqual(defaults.string(forKey: SentryManager.promptShownKey), BuildInfo.appVersion)
+    }
+}
+
+private final class WriteCountingUserDefaults: UserDefaults {
+    var writeCounts: [String: Int] = [:]
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        writeCounts[defaultName, default: 0] += 1
+        super.set(value, forKey: defaultName)
+    }
+}

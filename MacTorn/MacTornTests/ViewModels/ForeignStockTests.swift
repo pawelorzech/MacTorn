@@ -1460,6 +1460,181 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(notifier.sent.isEmpty)
     }
 
+    // MARK: - Inline Watch Editor Validation, Presets, Mute State & Undo Restore
+
+    func testBoundedIntegerInputValidatesWatchQuantityRange() {
+        let range = ForeignStockLimits.minWatchQuantity...ForeignStockLimits.maxQuantity
+
+        XCTAssertEqual(BoundedIntegerInput.value(from: "1", in: range), 1)
+        XCTAssertNil(BoundedIntegerInput.errorMessage(for: "1", in: range))
+
+        XCTAssertEqual(BoundedIntegerInput.value(from: "250", in: range), 250)
+        XCTAssertNil(BoundedIntegerInput.errorMessage(for: "250", in: range))
+
+        XCTAssertEqual(BoundedIntegerInput.value(from: "  250  ", in: range), 250)
+        XCTAssertNil(BoundedIntegerInput.errorMessage(for: "  250  ", in: range))
+
+        XCTAssertEqual(BoundedIntegerInput.value(from: "1000000", in: range), ForeignStockLimits.maxQuantity)
+        XCTAssertNil(BoundedIntegerInput.errorMessage(for: "1000000", in: range))
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "", in: range))
+        XCTAssertEqual(BoundedIntegerInput.errorMessage(for: "", in: range), "Enter a quantity.")
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "   ", in: range))
+        XCTAssertEqual(BoundedIntegerInput.errorMessage(for: "   ", in: range), "Enter a quantity.")
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "0", in: range))
+        XCTAssertEqual(BoundedIntegerInput.errorMessage(for: "0", in: range), "Quantity must be at least 1.")
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "-5", in: range))
+        XCTAssertEqual(BoundedIntegerInput.errorMessage(for: "-5", in: range), "Quantity must be at least 1.")
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "-99999999999999999999999999", in: range))
+        XCTAssertEqual(
+            BoundedIntegerInput.errorMessage(for: "-99999999999999999999999999", in: range),
+            "Quantity must be at least 1."
+        )
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "1000001", in: range))
+        XCTAssertNotNil(BoundedIntegerInput.errorMessage(for: "1000001", in: range))
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "99999999999999999999999999", in: range))
+        XCTAssertNotNil(BoundedIntegerInput.errorMessage(for: "99999999999999999999999999", in: range))
+
+        for invalid in ["abc", "12.5", "+250", "1,000"] {
+            XCTAssertNil(BoundedIntegerInput.value(from: invalid, in: range), "expected \(invalid) to be rejected")
+            XCTAssertEqual(BoundedIntegerInput.errorMessage(for: invalid, in: range), "Enter a whole number.")
+        }
+    }
+
+    func testWatchQuantityPresetsDeduplicateAndSortWithTravelCapacity() {
+        let standard = ForeignStockLimits.watchQuantityPresets(travelCapacity: 10)
+        XCTAssertEqual(standard.map(\.quantity), [1, 10, 50, 100])
+        XCTAssertEqual(standard[1].title, "Cap (10)")
+
+        let singleCapacity = ForeignStockLimits.watchQuantityPresets(travelCapacity: 1)
+        XCTAssertEqual(singleCapacity.map(\.quantity), [1, 50, 100])
+
+        let clampedCapacity = ForeignStockLimits.watchQuantityPresets(travelCapacity: 99)
+        XCTAssertEqual(clampedCapacity.map(\.quantity), [1, ForeignStockLimits.maxCapacity, 50, 100])
+        XCTAssertEqual(clampedCapacity[1].title, "Cap (\(ForeignStockLimits.maxCapacity))")
+    }
+
+    func testForeignStockAlertDeliveryStateReflectsPreferencesAndReenablingResumesPolling() {
+        let app = AppState(
+            session: ForeignStockMockSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        app.apiKey = "valid_key"
+        app.startPolling()
+        app.foreignStocks.setEnabled(true)
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 250)
+
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .active)
+        XCTAssertFalse(app.foreignStockAlertDeliveryState.isMuted)
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.foreignStockRestockEnabled = false
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .restockAlertsDisabled)
+        XCTAssertTrue(app.foreignStockAlertDeliveryState.isMuted)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.masterEnabled = false
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .masterNotificationsDisabled)
+        XCTAssertTrue(app.foreignStockAlertDeliveryState.isMuted)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        // Re-enabling master reveals the still-disabled restock toggle until it is also enabled.
+        app.alertPreferences.masterEnabled = true
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .restockAlertsDisabled)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.foreignStockRestockEnabled = true
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .active)
+        XCTAssertFalse(app.foreignStockAlertDeliveryState.isMuted)
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+    }
+
+    func testRestoreWatchRuleReinsertsAtOriginalIndexPersistsAndReseedsLatchAndPolling() async {
+        let session = ForeignStockMockSession()
+        let notifier = RecordingNotifier()
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier
+        )
+        app.apiKey = "valid_key"
+        app.startPolling()
+        app.foreignStocks.setEnabled(true)
+
+        // Load a snapshot where Xanax is already above 250.
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 300, camelQty: 10, timestamp: 1_700_000_000)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+
+        let first = app.foreignStocks.addWatchRule(
+            country: .mexico, itemId: 258, itemName: "Jaguar Plushie", minimumQuantity: 10, enabled: false
+        )
+        let middle = app.foreignStocks.addWatchRule(
+            country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 250, enabled: true
+        )
+        let last = app.foreignStocks.addWatchRule(
+            country: .uae, itemId: 384, itemName: "Camel Plushie", minimumQuantity: 50, enabled: false
+        )
+        XCTAssertEqual(app.foreignStocks.watchRules.map(\.id), [first.id, middle.id, last.id])
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        // Removing the only active rule stops background polling.
+        app.foreignStocks.removeWatchRule(id: middle.id)
+        XCTAssertEqual(app.foreignStocks.watchRules.map(\.id), [first.id, last.id])
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        // Undoing restores the exact rule at index 1, persists it, re-seeds the latch, and resumes polling.
+        XCTAssertTrue(app.foreignStocks.restoreWatchRule(middle, at: 1))
+        XCTAssertEqual(app.foreignStocks.watchRules, [first, middle, last])
+        XCTAssertEqual(app.foreignStocks.watchRule(id: middle.id), middle)
+        XCTAssertTrue(app.foreignStocks.watchedRuleIDs.contains(middle.id))
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        // Duplicate restore is ignored cleanly.
+        XCTAssertFalse(app.foreignStocks.restoreWatchRule(middle, at: 1))
+        XCTAssertEqual(app.foreignStocks.watchRules.count, 3)
+
+        // Persistence round-trip preserves order, threshold, and enabled state.
+        let reloaded = ForeignStockStore(session: session, defaults: defaults, time: clock)
+        XCTAssertEqual(reloaded.watchRules, [first, middle, last])
+
+        // Rising-edge latch was re-seeded on restore: staying at 300 stays silent, dropping and restocking fires.
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertTrue(notifier.sent.isEmpty, "restored rule already above threshold should not fire immediately")
+
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 100, camelQty: 10, timestamp: 1_700_000_120)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 260, camelQty: 10, timestamp: 1_700_000_240)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.first?.type, .foreignStockRestock)
+    }
+
     func testWatchRuleLookupIndexesStaySyncedAcrossCRUDAndReload() {
         let defaults = UserDefaults.createMockDefaults()
         let store = ForeignStockStore(

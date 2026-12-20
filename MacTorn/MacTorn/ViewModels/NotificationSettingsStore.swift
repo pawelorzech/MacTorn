@@ -33,6 +33,17 @@ extension AlertDispatching {
     }
 }
 
+/// Describes whether foreign stock restock alerts will be delivered or are muted by settings.
+enum ForeignStockAlertDeliveryState: Equatable, Sendable {
+    case active
+    case masterNotificationsDisabled
+    case restockAlertsDisabled
+
+    var isMuted: Bool {
+        self != .active
+    }
+}
+
 /// Owns alert preferences, bar/travel notification rules, persistent alert deduplication
 /// (`NotificationCoordinator`), scheduled landing notifications, and chain danger latches.
 @MainActor
@@ -71,6 +82,16 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// Pre-sorted enabled chain alert thresholds cached in memory so `tick()` and
     /// `checkChainNotification` never re-filter or re-sort `alertPreferences.chainThresholds`.
     @ObservationIgnored var cachedEnabledChainThresholds: [ChainAlertSetting] = AlertPreferences().enabledChainThresholds
+
+    var foreignStockAlertDeliveryState: ForeignStockAlertDeliveryState {
+        if !alertPreferences.masterEnabled {
+            return .masterNotificationsDisabled
+        }
+        if !alertPreferences.foreignStockRestockEnabled {
+            return .restockAlertsDisabled
+        }
+        return .active
+    }
     /// In-memory mirror of each chain threshold's last danger state (`thresholdSeconds -> inDanger`).
     @ObservationIgnored var chainThresholdDangerState: [Int: Bool] = [:]
 
@@ -135,6 +156,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .ocReady: guard alertPreferences.ocReadyEnabled else { return }
         case .virusReady: guard alertPreferences.virusReadyEnabled else { return }
         case .educationComplete: guard alertPreferences.educationCompleteEnabled else { return }
+        case .raceFinished: guard alertPreferences.raceFinishedEnabled else { return }
+        case .racingIdle: guard alertPreferences.racingIdleEnabled else { return }
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
         case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
         case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }

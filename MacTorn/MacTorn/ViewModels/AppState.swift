@@ -8,8 +8,8 @@ import os.log
 class AppState {
     private static let appLogger = Logger(subsystem: TornConstants.logSubsystem, category: "AppState")
     var logger: Logger { Self.appLogger }
-
     // MARK: - Focused Domain Stores
+    let preferences: PreferencesStore
     let companion: CompanionStore
     let foreignStocks: ForeignStockStore
     let referenceCatalog: ReferenceCatalogStore
@@ -35,6 +35,7 @@ class AppState {
                 stopPolling()
                 stopForumPolling()
                 stopStakeoutPolling()
+                stopEnemyRosterPolling()
             }
             keyValidation = .idle
         }
@@ -73,6 +74,7 @@ class AppState {
     var priceAlertTimer: RepeatingTimer { polling.priceAlertTimer }
     var foreignStockTimer: RepeatingTimer { polling.foreignStockTimer }
     var stakeoutTimer: RepeatingTimer { polling.stakeoutTimer }
+    var enemyRosterTimer: RepeatingTimer { polling.enemyRosterTimer }
     var lastForumFetchAt: Date? {
         get { polling.lastForumFetchAt }
         set { polling.lastForumFetchAt = newValue }
@@ -221,28 +223,31 @@ class AppState {
     init(session: NetworkSession = URLSession.shared,
          connectivity: NetworkConnectivity? = nil,
          defaults: UserDefaults = .standard,
+         preferences: PreferencesStore? = nil,
          time: TimeSource = SystemTimeSource(),
          pollingCoordinator: PollingCoordinator? = nil,
          accountSession: AccountSessionStore? = nil,
          userSnapshotService: UserSnapshotServicing? = nil,
          notifier: Notifying = SilentNotifier()) {
+        let resolvedDefaults = preferences?.defaults ?? defaults
+        let resolvedPreferences = preferences ?? PreferencesStore(defaults: resolvedDefaults)
         let resolvedConnectivity = connectivity ?? NetworkMonitor.shared
         let resolvedAccountSession = accountSession
-            ?? AccountSessionStore(defaults: defaults, credentialStore: InMemoryAPIKeyStore())
+            ?? AccountSessionStore(defaults: resolvedDefaults, credentialStore: InMemoryAPIKeyStore())
         let factionStore = FactionStore()
-        let watchlistService = MarketWatchService(defaults: defaults)
-        let forumWatchService = ForumWatchService(defaults: defaults)
-        let stakeoutService = StakeoutService(defaults: defaults)
+        let watchlistService = MarketWatchService(defaults: resolvedDefaults)
+        let forumWatchService = ForumWatchService(defaults: resolvedDefaults)
+        let stakeoutService = StakeoutService(defaults: resolvedDefaults)
         let tornRequester = TornRequester(session: session, time: time, account: resolvedAccountSession,
                                           budget: pollingCoordinator)
         let referenceCatalogStore = ReferenceCatalogStore(
-            defaults: defaults,
+            defaults: resolvedDefaults,
             time: time,
             requester: tornRequester,
             accountSession: resolvedAccountSession
         )
         let pollingStore = PollingSessionCoordinator(
-            defaults: defaults,
+            defaults: resolvedDefaults,
             time: time,
             connectivity: resolvedConnectivity,
             accountSession: resolvedAccountSession,
@@ -252,13 +257,13 @@ class AppState {
             stakeouts: stakeoutService
         )
         let notificationStore = NotificationSettingsStore(
-            defaults: defaults,
+            defaults: resolvedDefaults,
             notifier: notifier,
             time: time,
             refreshInterval: TimeInterval(pollingStore.refreshInterval)
         )
         let liveNextActionStore = LiveNextActionStore(
-            defaults: defaults,
+            preferences: resolvedPreferences,
             time: time,
             faction: factionStore,
             notifications: notificationStore,
@@ -282,10 +287,11 @@ class AppState {
             catalogStore: referenceCatalogStore,
             alertDispatcher: notificationStore
         )
-        let companionStore = CompanionStore(defaults: defaults, environment: companionEnvironment)
+        let companionStore = CompanionStore(defaults: resolvedDefaults, environment: companionEnvironment)
 
+        self.preferences = resolvedPreferences
         self.companion = companionStore
-        self.foreignStocks = ForeignStockStore(session: session, defaults: defaults, time: time)
+        self.foreignStocks = ForeignStockStore(session: session, preferences: resolvedPreferences, time: time)
         self.referenceCatalog = referenceCatalogStore
         self.notifications = notificationStore
         self.liveNextAction = liveNextActionStore
@@ -294,7 +300,7 @@ class AppState {
         self.notifier = notifier
         self.updateManager = UpdateManager(session: session)
         self.connectivity = resolvedConnectivity
-        self.defaults = defaults
+        self.defaults = resolvedDefaults
         self.time = time
         self.accountSession = resolvedAccountSession
         self.userSnapshotService = userSnapshotService ?? UserSnapshotService(session: session)
@@ -312,7 +318,7 @@ class AppState {
             resolvedAccountSession,
             liveNextActionStore,
         ]
-        self.quickLinks = QuickLinks.load(from: defaults)
+        self.quickLinks = QuickLinks.load(from: resolvedDefaults)
 
         companionEnvironment.hasActiveOrganizedCrimeProvider = { [weak self] in
             self?.player.organizedCrime != nil
@@ -387,6 +393,13 @@ class AppState {
         referenceCatalog.loadStocksMetadataFromCache()
         referenceCatalog.loadItemCatalogFromCache()
 
+        resolvedPreferences.onMenuBarNextEventChanged = { [weak self] _ in
+            self?.manageLiveTimer()
+        }
+
+        // When the network comes back after an outage, refresh once immediately instead of waiting up to a
+        // full refresh interval. `refreshNow` routes through the same throttled, budget-gated path, so this
+        // cannot stampede requests. The callback is only invoked on the main actor (NetworkMonitor hops to it).
         self.connectivity.onConnectivityRestored = { [weak self] in
             self?.refreshNow()
         }

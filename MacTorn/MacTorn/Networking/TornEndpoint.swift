@@ -209,6 +209,19 @@ enum TornEndpointRegistry {
             minimumInterval: 1_800
         ),
         TornEndpoint(
+            id: "user.races",
+            name: "Racing status",
+            version: .v2,
+            path: "https://api.torn.com/v2/user/races",
+            minimumAccessLevel: .minimal,
+            purpose: "Your active race finish time and idle racing state, for the Next Up countdown and completion alerts.",
+            cadence: "≥2 min (throttled; re-read once the known finish time has passed)",
+            budget: .core,
+            critical: false,
+            requiredCapabilities: ["races"],
+            minimumInterval: 120
+        ),
+        TornEndpoint(
             id: "user.activity",
             name: "User activity",
             version: .v1,
@@ -247,6 +260,18 @@ enum TornEndpointRegistry {
             critical: false,
             requiresFaction: true,
             minimumInterval: 300
+        ),
+        TornEndpoint(
+            id: "faction.members",
+            name: "Faction members",
+            version: .v2,
+            path: "https://api.torn.com/v2/faction/{param}/members",
+            minimumAccessLevel: .publicOnly,
+            purpose: "Opposing faction members, live status, hospital/jail timers, and online state for the Ranked War enemy roster.",
+            cadence: "On demand when enemy roster is expanded (optional 30s/60s poll)",
+            budget: .faction,
+            critical: false,
+            requiredCapabilities: ["members"]
         ),
         TornEndpoint(
             id: "faction.news",

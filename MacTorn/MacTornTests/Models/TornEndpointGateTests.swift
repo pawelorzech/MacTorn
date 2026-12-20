@@ -119,6 +119,19 @@ final class TornEndpointGateTests: XCTestCase {
     func testDedicatedMinimalEndpointIsRefusedForPublicOnlyKey() throws {
         XCTAssertEqual(denial("user.virus", keyInfo: try keyInfo(accessLevel: 1)),
                        .keyAccessLevelTooLow(required: .minimal))
+        XCTAssertEqual(denial("user.races", keyInfo: try keyInfo(accessLevel: 1)),
+                       .keyAccessLevelTooLow(required: .minimal))
+    }
+
+    func testCustomKeyWithoutRacesSkipsRacingEndpointCleanly() throws {
+        XCTAssertEqual(denial("user.races", keyInfo: try keyInfo(
+            userSelections: ["bars", "cooldowns"],
+            accessType: "Custom"
+        )), .keyLacksSelections(["races"]))
+        XCTAssertNil(denial("user.races", keyInfo: try keyInfo(
+            userSelections: ["bars", "races"],
+            accessType: "Custom"
+        )))
     }
 
     func testFactionNewsIsRefusedWithoutFactionAPIPermission() throws {

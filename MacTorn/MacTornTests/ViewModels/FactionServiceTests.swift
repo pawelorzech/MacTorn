@@ -221,6 +221,211 @@ final class FactionServiceTests: XCTestCase {
         XCTAssertNil(state.factionData)
         XCTAssertTrue(state.faction.wars.isEmpty)
         XCTAssertTrue(state.faction.news.isEmpty)
+        XCTAssertTrue(state.faction.enemyMembers.isEmpty)
+        XCTAssertNil(state.faction.enemyFactionId)
+    }
+
+    // MARK: - Enemy Roster Decoding, Filtering & Sorting
+
+    func testDecodesEnemyFactionMembersPayload() throws {
+        let json: [String: Any] = [
+            "members": [
+                [
+                    "id": 101,
+                    "name": "ViperX",
+                    "level": 84,
+                    "status": [
+                        "state": "Okay",
+                        "description": "Okay",
+                        "details": NSNull(),
+                        "until": NSNull(),
+                    ],
+                    "last_action": [
+                        "status": "Online",
+                    ],
+                ],
+                [
+                    "id": 202,
+                    "name": "Nyx",
+                    "level": 68,
+                    "status": [
+                        "state": "Hospital",
+                        "description": "In hospital for 4 mins",
+                        "details": "Hospitalized by someone",
+                        "until": 1_800_000_258,
+                    ],
+                    "last_action": [
+                        "status": "Offline",
+                    ],
+                ],
+                [
+                    "id": 303,
+                    "name": "Draco",
+                    "level": 91,
+                    "status": [
+                        "state": "Hospital",
+                        "description": "In hospital",
+                        "until": "1800000702",
+                    ],
+                    "last_action": [
+                        "status": "Idle",
+                    ],
+                ],
+                [
+                    "id": 404,
+                    "name": "Riven",
+                    "level": 63,
+                    "status": [
+                        "state": "Traveling",
+                        "description": "Traveling to Japan",
+                        "until": 0,
+                    ],
+                    "last_action": [
+                        "status": "Online",
+                    ],
+                ],
+            ]
+        ]
+
+        let members = try XCTUnwrap(FactionStore.decodeMembers(Data(), json))
+        XCTAssertEqual(members.count, 4)
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(members[0].id, 101)
+        XCTAssertEqual(members[0].name, "ViperX")
+        XCTAssertEqual(members[0].level, 84)
+        XCTAssertTrue(members[0].isOkay)
+        XCTAssertTrue(members[0].isOnline)
+        XCTAssertEqual(members[0].statusText(at: now), "Okay · Online")
+
+        XCTAssertTrue(members[1].isInHospital)
+        XCTAssertEqual(members[1].statusUntil, 1_800_000_258)
+        XCTAssertEqual(members[1].releaseTimeRemaining(at: now), 258)
+        XCTAssertTrue(members[1].hasActiveCountdown(at: now))
+        XCTAssertEqual(members[1].statusText(at: now), "Hospital · 4:18")
+
+        XCTAssertEqual(members[2].statusUntil, 1_800_000_702)
+        XCTAssertEqual(members[2].releaseTimeRemaining(at: now), 702)
+
+        XCTAssertTrue(members[3].isTraveling)
+        XCTAssertNil(members[3].statusUntil)
+        XCTAssertEqual(members[3].statusText(at: now), "Traveling to Japan")
+    }
+
+    func testDecodeMembersRejectsMalformedPayloads() {
+        XCTAssertNil(FactionStore.decodeMembers(Data(), [:]))
+        XCTAssertNil(FactionStore.decodeMembers(Data(), ["members": "not-an-array"]))
+        XCTAssertNil(FactionStore.decodeMembers(Data(), ["members": [["id": 0, "name": "Bad", "level": 10]]]))
+        XCTAssertNil(FactionStore.decodeMembers(Data(), ["members": [["id": 1, "level": 10]]]))
+        XCTAssertNil(FactionStore.decodeMembers(Data(), ["members": [["id": 1, "name": "NoLevel"]]]))
+    }
+
+    func testEnemyRosterFilteringAndSorting() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let members = [
+            EnemyFactionMember(id: 1, name: "Riven", level: 63, statusState: "Traveling", lastActionStatus: "Online"),
+            EnemyFactionMember(id: 2, name: "Draco", level: 91, statusState: "Hospital", statusUntil: 1_800_000_700, lastActionStatus: "Offline"),
+            EnemyFactionMember(id: 3, name: "Kestrel", level: 72, statusState: "Okay", lastActionStatus: "Idle"),
+            EnemyFactionMember(id: 4, name: "Nyx", level: 68, statusState: "Hospital", statusUntil: 1_800_000_258, lastActionStatus: "Offline"),
+            EnemyFactionMember(id: 5, name: "ViperX", level: 84, statusState: "Okay", lastActionStatus: "Online"),
+        ]
+
+        // Filter counts
+        XCTAssertEqual(members.filter { EnemyRosterFilter.all.matches($0) }.count, 5)
+        XCTAssertEqual(members.filter { EnemyRosterFilter.okay.matches($0) }.count, 2)
+        XCTAssertEqual(members.filter { EnemyRosterFilter.hospital.matches($0) }.count, 2)
+        XCTAssertEqual(members.filter { EnemyRosterFilter.online.matches($0) }.count, 2)
+
+        // Attackable first: Okay (Online > Idle), then Hospital (soonest release), then Traveling
+        let attackable = EnemyRosterSort.filteredAndSorted(members, filter: .all, sort: .attackableFirst, at: now)
+        XCTAssertEqual(attackable.map(\.name), ["ViperX", "Kestrel", "Nyx", "Draco", "Riven"])
+
+        // Hospital timer: active countdown soonest first, then Okay (level desc), then Traveling
+        let hospFirst = EnemyRosterSort.filteredAndSorted(members, filter: .all, sort: .hospitalTimer, at: now)
+        XCTAssertEqual(hospFirst.map(\.name), ["Nyx", "Draco", "ViperX", "Kestrel", "Riven"])
+
+        // Hospital filter + hospital timer
+        let onlyHosp = EnemyRosterSort.filteredAndSorted(members, filter: .hospital, sort: .hospitalTimer, at: now)
+        XCTAssertEqual(onlyHosp.map(\.name), ["Nyx", "Draco"])
+
+        // Level descending
+        let byLevel = EnemyRosterSort.filteredAndSorted(members, filter: .all, sort: .level, at: now)
+        XCTAssertEqual(byLevel.map(\.name), ["Draco", "ViperX", "Kestrel", "Nyx", "Riven"])
+    }
+
+    func testFetchEnemyRosterAndClearsWhenWarEndsOrAccountChanges() async throws {
+        let mock = MockNetworkSession()
+        let state = AppState(
+            session: mock,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: .createMockDefaults()
+        )
+        defer { state.stopPolling() }
+
+        state.apiKey = "war-key-1"
+        state.faction.basic = FactionData(
+            name: "Monarch",
+            factionId: 100,
+            respect: 500_000,
+            chain: FactionChain()
+        )
+        state.faction.wars = [
+            RankedWar(
+                id: 99,
+                start: 1_799_900_000,
+                end: 0,
+                target: 4_500,
+                winner: nil,
+                factions: [
+                    RankedWarFaction(id: 100, name: "Monarch", score: 2_840, chain: 0),
+                    RankedWarFaction(id: 200, name: "Shadow Syndicate", score: 2_190, chain: 0),
+                ]
+            )
+        ]
+
+        try mock.setSuccessResponse(json: [
+            "members": [
+                [
+                    "id": 501,
+                    "name": "ViperX",
+                    "level": 84,
+                    "status": ["state": "Okay", "description": "Okay", "until": NSNull()],
+                    "last_action": ["status": "Online"],
+                ]
+            ]
+        ])
+
+        await state.fetchEnemyRoster(opponentFactionId: 200)
+
+        XCTAssertEqual(state.faction.enemyFactionId, 200)
+        XCTAssertEqual(state.faction.enemyMembers.count, 1)
+        XCTAssertEqual(state.faction.enemyMembers.first?.name, "ViperX")
+        XCTAssertNil(state.faction.enemyMembersError)
+        XCTAssertFalse(state.faction.isLoadingEnemyMembers)
+        XCTAssertEqual(mock.seenURLs.last?.path, "/v2/faction/200/members")
+
+        state.startEnemyRosterPolling(opponentFactionId: 200, cadence: .seconds30)
+        XCTAssertTrue(state.enemyRosterTimer.isRunning)
+
+        // Ending the war clears enemy members and stops polling.
+        state.faction.wars = [
+            RankedWar(
+                id: 99,
+                start: 1_799_900_000,
+                end: 1_800_000_000,
+                target: 4_500,
+                winner: 100,
+                factions: [
+                    RankedWarFaction(id: 100, name: "Monarch", score: 4_500, chain: 0),
+                    RankedWarFaction(id: 200, name: "Shadow Syndicate", score: 2_190, chain: 0),
+                ]
+            )
+        ]
+        state.syncEnemyRosterForActiveWar()
+
+        XCTAssertTrue(state.faction.enemyMembers.isEmpty)
+        XCTAssertNil(state.faction.enemyFactionId)
+        XCTAssertFalse(state.enemyRosterTimer.isRunning)
     }
 
     func testLiveChainMapsFactionBasicChainAndReturnsNilWhenMissing() {
