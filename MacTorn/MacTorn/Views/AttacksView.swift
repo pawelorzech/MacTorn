@@ -76,6 +76,7 @@ struct AttacksView: View {
                     detail: "Paste a player ID or profile URL above, or click the eye icon on a recent opponent."
                 )
             } else {
+                stakeoutNotices
                 stakeoutRows
             }
         }
@@ -152,11 +153,66 @@ struct AttacksView: View {
         }
     }
 
+    private var stakeoutAlertsActive: Bool {
+        appState.alertPreferences.masterEnabled && appState.alertPreferences.stakeoutEnabled
+    }
+
+    private var mutedAlertsNoticeMessage: String {
+        let prefs = appState.alertPreferences
+        if !prefs.masterEnabled && !prefs.stakeoutEnabled {
+            return "Notifications and stakeout alerts are muted"
+        } else if !prefs.masterEnabled {
+            return "All notifications are muted"
+        } else {
+            return "Stakeout alerts are muted"
+        }
+    }
+
+    @ViewBuilder
+    private var stakeoutNotices: some View {
+        let showPaused = appState.stakeouts.config.isPaused
+        let showMuted = !stakeoutAlertsActive && appState.stakeouts.targets.contains { $0.hasAnyAlertEnabled }
+
+        if showPaused || showMuted {
+            VStack(alignment: .leading, spacing: Board.Space.s) {
+                if showPaused {
+                    BoardNotice(tone: .counting, message: "Stakeout polling is paused") {
+                        Button("Resume") {
+                            appState.resumeStakeouts()
+                        }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Resume stakeout polling")
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+
+                if showMuted {
+                    BoardNotice(tone: .counting, message: mutedAlertsNoticeMessage) {
+                        Button("Enable") {
+                            appState.enableStakeoutAlerts()
+                        }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Enable stakeout alerts")
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+            }
+            .padding(.vertical, Board.Space.s)
+            .overlay(alignment: .bottom) {
+                Board.hairline.frame(height: 1)
+            }
+        }
+    }
+
     private var stakeoutRows: some View {
-        ForEach(appState.stakeouts.targets) { target in
+        let alertsActive = stakeoutAlertsActive
+        let isPaused = appState.stakeouts.config.isPaused
+        return ForEach(appState.stakeouts.targets) { target in
             StakeoutRow(
                 target: target,
                 serverClock: appState.player.serverClock,
+                alertsActive: alertsActive,
+                isPaused: isPaused,
                 onAttack: { openTorn(TornLink.attack(target.id)) },
                 onProfile: { openTorn(TornLink.profile(target.id)) },
                 onToggleTrigger: { trigger in
@@ -310,6 +366,8 @@ private struct RemovedStakeoutTarget {
 private struct StakeoutRow: View {
     let target: StakeoutTarget
     let serverClock: ServerClock
+    let alertsActive: Bool
+    let isPaused: Bool
     let onAttack: () -> Void
     let onProfile: () -> Void
     let onToggleTrigger: (StakeoutTrigger) -> Void
@@ -322,26 +380,15 @@ private struct StakeoutRow: View {
         BoardRow {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: Board.Space.s) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Button(action: onProfile) {
-                            Text(target.displayName)
-                                .font(.boardStrong)
-                                .foregroundStyle(Board.ink)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Open \(target.displayName) profile in Torn")
-
-                        HStack(spacing: 6) {
-                            StakeoutStatusBadge(
-                                target: target,
-                                tone: tone,
-                                serverClock: serverClock
-                            )
-                            triggerToggles
-                        }
+                    Button(action: onProfile) {
+                        Text(target.displayName)
+                            .font(.boardStrong)
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open \(target.displayName) profile in Torn")
 
                     Spacer(minLength: Board.Space.xs)
 
@@ -351,16 +398,31 @@ private struct StakeoutRow: View {
                             .accessibilityLabel("Attack \(target.name) in Torn")
 
                         IconButton(
-                            systemImage: "person.crop.circle",
-                            label: "Open \(target.name) profile in Torn",
-                            action: onProfile
-                        )
-
-                        IconButton(
                             systemImage: "xmark",
                             label: "Remove \(target.name) from stakeouts",
                             action: onRemove
                         )
+                    }
+                }
+
+                StakeoutStatusBadge(
+                    target: target,
+                    tone: tone,
+                    serverClock: serverClock,
+                    isPaused: isPaused
+                )
+
+                HStack(alignment: .center, spacing: Board.Space.s) {
+                    triggerToggles
+
+                    Spacer(minLength: Board.Space.xs)
+
+                    if let checked = target.lastChecked {
+                        Text("Checked " + TornFormatter.relativeDate(checked, abbreviated: true))
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
 
@@ -404,20 +466,26 @@ private struct StakeoutRow: View {
         activeTone: Board.Tone
     ) -> some View {
         let isOn = target.isAlertEnabled(trigger)
+        let foreground = isOn
+            ? (alertsActive ? activeTone.ink : Board.Tone.idle.ink)
+            : Board.inkSecondary.opacity(0.45)
+        let accessibilityValue = isOn ? (alertsActive ? "On" : "On, alerts muted") : "Off"
+        let tooltip = isOn ? (alertsActive ? "\(title): On" : "\(title): On (alerts muted)") : "\(title): Off"
+
         return Button {
             onToggleTrigger(trigger)
         } label: {
             Image(systemName: systemImage)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isOn ? activeTone.ink : Board.inkSecondary.opacity(0.45))
+                .foregroundStyle(foreground)
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title) for \(target.name)")
-        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityValue(accessibilityValue)
         .accessibilityAddTraits(isOn ? [.isToggle, .isSelected] : .isToggle)
-        .help("\(title): \(isOn ? "On" : "Off")")
+        .help(tooltip)
     }
 }
 
@@ -427,6 +495,7 @@ private struct StakeoutStatusBadge: View {
     let target: StakeoutTarget
     let tone: Board.Tone
     let serverClock: ServerClock
+    let isPaused: Bool
 
     private var countdownTarget: Int? {
         guard target.isConfined, let until = target.statusUntil, until > 0 else {
@@ -466,7 +535,7 @@ private struct StakeoutStatusBadge: View {
                 .foregroundStyle(tone.ink)
                 .lineLimit(1)
             } else {
-                Text(target.statusText(at: serverNow))
+                Text(target.statusText(at: serverNow, isPaused: isPaused))
                     .font(.boardDetail)
                     .foregroundStyle(tone.ink)
                     .lineLimit(1)
@@ -482,7 +551,7 @@ private struct StakeoutStatusBadge: View {
             let place = target.isInHospital ? "Hospital" : "Jail"
             return "\(place), \(TornFormatter.spokenDuration(remaining)) remaining"
         }
-        return target.statusText(at: serverNow)
+        return target.statusText(at: serverNow, isPaused: isPaused)
     }
 }
 

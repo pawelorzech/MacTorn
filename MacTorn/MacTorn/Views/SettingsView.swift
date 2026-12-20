@@ -76,7 +76,10 @@ struct SettingsView: View {
     @State private var inputKey: String = ""
     @State private var showCredits = false
     @State private var showDiagnostics = false
-    @State private var availableBrowsers: [PreferredBrowser] = PreferredBrowser.availableBrowsers()
+    @State private var availableBrowsers: [PreferredBrowser] = PreferredBrowser.initialBrowsers(
+        storedValue: UserDefaults.standard.string(forKey: StoredPreference.preferredBrowser)
+    )
+    @State private var hasLoadedGeneralSystemState = false
     @State private var notificationAuthStatus: String?
     @FocusState private var settingsFocus: SettingsFocus?
 
@@ -135,7 +138,6 @@ struct SettingsView: View {
         .background(Board.surface)
         .onAppear {
             inputKey = appState.apiKey
-            refreshAvailableBrowsers()
             // First run: put the cursor in the key field so setup needs no pointer.
             // Deferred one runloop turn, because focus set during onAppear is otherwise dropped.
             if isFirstRun && navigation.settingsSection == .account {
@@ -847,6 +849,9 @@ struct SettingsView: View {
             .accessibilityHint("Forces solid backgrounds regardless of the system "
                                + "Reduce transparency setting")
         }
+        .task {
+            await loadGeneralSystemStateIfNeeded()
+        }
     }
 
     // MARK: - Diagnostics & About
@@ -1062,12 +1067,19 @@ struct SettingsView: View {
         }
     }
 
-    private func refreshAvailableBrowsers() {
-        let browsers = PreferredBrowser.availableBrowsers()
+    private func loadGeneralSystemStateIfNeeded() async {
+        guard !hasLoadedGeneralSystemState else { return }
+        async let loginRefresh: Void = launchAtLogin.refreshStatus()
+        async let scannedBrowsers = PreferredBrowser.loadAvailableBrowsers()
+        _ = await loginRefresh
+        let browsers = await scannedBrowsers
+        guard !Task.isCancelled else { return }
         availableBrowsers = browsers
-        if !browsers.contains(where: { $0.rawValue == preferredBrowser }) {
-            preferredBrowser = PreferredBrowser.system.rawValue
-        }
+        preferredBrowser = PreferredBrowser.resolvedStoredPreference(
+            preferredBrowser,
+            availableBrowsers: browsers
+        )
+        hasLoadedGeneralSystemState = true
     }
 
     // MARK: - Pieces
