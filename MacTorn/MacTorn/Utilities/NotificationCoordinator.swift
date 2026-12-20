@@ -411,7 +411,8 @@ private struct BoundedRecencyStore {
 
     mutating func markAllPersisted() {
         for name in order {
-            entries[name]?.persistedObservedAt = entries[name]?.observedAt
+            let observedAt = entries[name]?.observedAt
+            entries[name]?.persistedObservedAt = observedAt
         }
     }
 
