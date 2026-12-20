@@ -487,14 +487,15 @@ enum ForeignStockCatalog {
         from watchRules: [ForeignStockWatchRule],
         snapshot: ForeignStockSnapshot?,
         catalogTypes: [Int: String] = [:],
-        query: ForeignStockFilterQuery
+        query: ForeignStockFilterQuery,
+        snapshotEntryIDs: Set<String>? = nil
     ) -> [ForeignStockWatchRule] {
         guard query.watchedOnly, !watchRules.isEmpty else { return [] }
-        let snapshotEntryIDs = Set(snapshot?.entries.map(\.id) ?? [])
+        let presentEntryIDs = snapshotEntryIDs ?? Set(snapshot?.entries.map(\.id) ?? [])
         let trimmedSearch = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return watchRules.filter { rule in
-            guard !snapshotEntryIDs.contains(rule.id) else { return false }
+            guard !presentEntryIDs.contains(rule.id) else { return false }
             if let country = query.country, rule.country != country { return false }
             if query.itemType != .all {
                 let itemType = ForeignStockItemType.classify(

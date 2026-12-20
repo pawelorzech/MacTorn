@@ -40,18 +40,20 @@ final class ForeignStockStore {
 
     private(set) var watchRules: [ForeignStockWatchRule] = [] {
         didSet {
+            rebuildWatchRuleIndexes()
             watchRulesVersion &+= 1
         }
     }
     /// Monotonic version bumped whenever `watchRules` updates, enabling O(1) change detection.
     private(set) var watchRulesVersion: UInt = 0
+    /// O(1) lookup index kept in sync with `watchRules`. Tracked by `@Observable` so inline
+    /// row views refresh when watch rules change even when `watchedOnly` is false.
+    private(set) var watchRulesByID: [String: ForeignStockWatchRule] = [:]
+    /// Cached set of watched rule IDs kept in sync with `watchRules`.
+    private(set) var watchedRuleIDs: Set<String> = []
 
     var hasActiveWatchRules: Bool {
         watchRules.contains(where: \.enabled)
-    }
-
-    var watchedRuleIDs: Set<String> {
-        Set(watchRules.map(\.id))
     }
 
     private(set) var snapshot: ForeignStockSnapshot? {
@@ -108,7 +110,21 @@ final class ForeignStockStore {
     }
 
     func watchRule(id: String) -> ForeignStockWatchRule? {
-        watchRules.first { $0.id == id }
+        watchRulesByID[id]
+    }
+
+    private func rebuildWatchRuleIndexes() {
+        var byID: [String: ForeignStockWatchRule] = [:]
+        byID.reserveCapacity(watchRules.count)
+        var ids = Set<String>()
+        ids.reserveCapacity(watchRules.count)
+        for rule in watchRules {
+            let id = rule.id
+            byID[id] = rule
+            ids.insert(id)
+        }
+        watchRulesByID = byID
+        watchedRuleIDs = ids
     }
 
     func watchRule(for entry: ForeignStockEntry) -> ForeignStockWatchRule? {
@@ -305,17 +321,21 @@ final class ForeignStockStore {
 }
 
 struct ForeignStockRowComputationInput: Sendable {
-    let snapshot: ForeignStockSnapshot
+    let snapshot: ForeignStockSnapshot?
     let preclassifiedEntries: [ClassifiedForeignStockEntry]?
+    let snapshotEntryIDs: Set<String>?
     let catalogPrices: [Int: Int]
     let watchlistPrices: [Int: Int]
     let catalogTypes: [Int: String]
+    let watchRules: [ForeignStockWatchRule]
     let query: ForeignStockFilterQuery
 }
 
 struct ForeignStockRowComputationOutput: Sendable {
     let classifiedEntries: [ClassifiedForeignStockEntry]
+    let snapshotEntryIDs: Set<String>?
     let rows: [ForeignStockProfitRow]
+    let orphanedWatchRules: [ForeignStockWatchRule]
 }
 
 /// Coordinates off-`@MainActor` pre-classification, debounced search filtering, and
@@ -330,6 +350,19 @@ final class ForeignStockRowCoordinator {
         let snapshotVersion: UInt
         let catalogLookupsVersion: UInt
         let watchlistPricesVersion: UInt
+        let watchRulesVersion: UInt
+
+        init(
+            snapshotVersion: UInt,
+            catalogLookupsVersion: UInt,
+            watchlistPricesVersion: UInt,
+            watchRulesVersion: UInt = 0
+        ) {
+            self.snapshotVersion = snapshotVersion
+            self.catalogLookupsVersion = catalogLookupsVersion
+            self.watchlistPricesVersion = watchlistPricesVersion
+            self.watchRulesVersion = watchRulesVersion
+        }
     }
 
     private enum ClassificationKey: Equatable {
@@ -338,16 +371,18 @@ final class ForeignStockRowCoordinator {
     }
 
     private enum RequestKey: Equatable {
-        case versioned(tokens: VersionTokens, query: ForeignStockFilterQuery)
+        case versioned(hasSnapshot: Bool, tokens: VersionTokens, query: ForeignStockFilterQuery)
         case unversioned(
-            snapshot: ForeignStockSnapshot,
+            snapshot: ForeignStockSnapshot?,
             catalogLookups: ItemCatalogLookups,
             watchlistPrices: [Int: Int],
+            watchRules: [ForeignStockWatchRule],
             query: ForeignStockFilterQuery
         )
     }
 
     private(set) var rows: [ForeignStockProfitRow] = []
+    private(set) var orphanedWatchRules: [ForeignStockWatchRule] = []
     private(set) var isComputing = false
     private(set) var hasComputedRows = false
 
@@ -357,6 +392,7 @@ final class ForeignStockRowCoordinator {
     @ObservationIgnored private(set) var computeTask: Task<Void, Never>?
     @ObservationIgnored private var cachedClassificationKey: ClassificationKey?
     @ObservationIgnored private var cachedClassifiedEntries: [ClassifiedForeignStockEntry]?
+    @ObservationIgnored private var cachedSnapshotEntryIDs: Set<String>?
     @ObservationIgnored private var lastScheduledRequest: RequestKey?
 
     init(
@@ -371,20 +407,49 @@ final class ForeignStockRowCoordinator {
         _ input: ForeignStockRowComputationInput
     ) async -> ForeignStockRowComputationOutput {
         await Task.detached(priority: .userInitiated) {
-            let classified = input.preclassifiedEntries
-                ?? ForeignStockCatalog.classifyEntries(
-                    from: input.snapshot,
-                    catalogTypes: input.catalogTypes
+            let classified: [ClassifiedForeignStockEntry]
+            let entryIDs: Set<String>?
+            let rows: [ForeignStockProfitRow]
+
+            if let snapshot = input.snapshot {
+                let resolvedClassified = input.preclassifiedEntries
+                    ?? ForeignStockCatalog.classifyEntries(
+                        from: snapshot,
+                        catalogTypes: input.catalogTypes
+                    )
+                classified = resolvedClassified
+                if let cachedEntryIDs = input.snapshotEntryIDs {
+                    entryIDs = cachedEntryIDs
+                } else if input.query.watchedOnly, !input.watchRules.isEmpty {
+                    entryIDs = Set(snapshot.entries.map(\.id))
+                } else {
+                    entryIDs = nil
+                }
+                rows = ForeignStockCatalog.rows(
+                    from: resolvedClassified,
+                    catalogPrices: input.catalogPrices,
+                    watchlistPrices: input.watchlistPrices,
+                    query: input.query
                 )
-            let rows = ForeignStockCatalog.rows(
-                from: classified,
-                catalogPrices: input.catalogPrices,
-                watchlistPrices: input.watchlistPrices,
-                query: input.query
+            } else {
+                classified = []
+                entryIDs = nil
+                rows = []
+            }
+
+            let orphanedWatchRules = ForeignStockCatalog.orphanedWatchRules(
+                from: input.watchRules,
+                snapshot: input.snapshot,
+                catalogTypes: input.catalogTypes,
+                query: input.query,
+                snapshotEntryIDs: entryIDs
             )
+
             return ForeignStockRowComputationOutput(
                 classifiedEntries: classified,
-                rows: rows
+                snapshotEntryIDs: entryIDs,
+                rows: rows,
+                orphanedWatchRules: orphanedWatchRules
             )
         }.value
     }
@@ -395,20 +460,21 @@ final class ForeignStockRowCoordinator {
         snapshot: ForeignStockSnapshot?,
         catalogLookups: ItemCatalogLookups,
         watchlistPrices: [Int: Int],
+        watchRules: [ForeignStockWatchRule] = [],
         query: ForeignStockFilterQuery,
         versionTokens: VersionTokens? = nil,
         debounced: Bool
     ) {
-        guard let snapshot else {
+        if snapshot == nil && (!query.watchedOnly || watchRules.isEmpty) {
             clear()
             return
         }
 
         let requestKey: RequestKey
-        let classificationKey: ClassificationKey
+        let classificationKey: ClassificationKey?
         if let versionTokens {
-            requestKey = .versioned(tokens: versionTokens, query: query)
-            classificationKey = .versioned(
+            requestKey = .versioned(hasSnapshot: snapshot != nil, tokens: versionTokens, query: query)
+            classificationKey = snapshot == nil ? nil : .versioned(
                 snapshotVersion: versionTokens.snapshotVersion,
                 catalogLookupsVersion: versionTokens.catalogLookupsVersion
             )
@@ -417,9 +483,12 @@ final class ForeignStockRowCoordinator {
                 snapshot: snapshot,
                 catalogLookups: catalogLookups,
                 watchlistPrices: watchlistPrices,
+                watchRules: watchRules,
                 query: query
             )
-            classificationKey = .unversioned(snapshot: snapshot, catalogTypes: catalogLookups.types)
+            classificationKey = snapshot.map {
+                .unversioned(snapshot: $0, catalogTypes: catalogLookups.types)
+            }
         }
 
         if lastScheduledRequest == requestKey, (computeTask != nil || hasComputedRows) {
@@ -427,9 +496,10 @@ final class ForeignStockRowCoordinator {
         }
         lastScheduledRequest = requestKey
 
-        if cachedClassificationKey != classificationKey {
+        if cachedClassificationKey != classificationKey || classificationKey == nil {
             cachedClassificationKey = nil
             cachedClassifiedEntries = nil
+            cachedSnapshotEntryIDs = nil
         }
 
         computeGeneration &+= 1
@@ -440,9 +510,11 @@ final class ForeignStockRowCoordinator {
         let input = ForeignStockRowComputationInput(
             snapshot: snapshot,
             preclassifiedEntries: cachedClassifiedEntries,
+            snapshotEntryIDs: cachedSnapshotEntryIDs,
             catalogPrices: catalogLookups.prices,
             watchlistPrices: watchlistPrices,
             catalogTypes: catalogLookups.types,
+            watchRules: watchRules,
             query: query
         )
         let debounce = debounced ? searchDebounceDuration : .zero
@@ -463,9 +535,19 @@ final class ForeignStockRowCoordinator {
                   !Task.isCancelled,
                   self.computeGeneration == generation else { return }
 
-            self.cachedClassificationKey = classificationKey
-            self.cachedClassifiedEntries = output.classifiedEntries
+            if let classificationKey {
+                self.cachedClassificationKey = classificationKey
+                self.cachedClassifiedEntries = output.classifiedEntries
+                self.cachedSnapshotEntryIDs = output.snapshotEntryIDs
+            } else {
+                self.cachedClassificationKey = nil
+                self.cachedClassifiedEntries = nil
+                self.cachedSnapshotEntryIDs = nil
+            }
             self.rows = output.rows
+            if self.orphanedWatchRules != output.orphanedWatchRules {
+                self.orphanedWatchRules = output.orphanedWatchRules
+            }
             self.hasComputedRows = true
             self.isComputing = false
             self.computeTask = nil
@@ -486,11 +568,15 @@ final class ForeignStockRowCoordinator {
         computeTask = nil
         cachedClassificationKey = nil
         cachedClassifiedEntries = nil
+        cachedSnapshotEntryIDs = nil
         lastScheduledRequest = nil
         isComputing = false
         hasComputedRows = false
         if !rows.isEmpty {
             rows = []
+        }
+        if !orphanedWatchRules.isEmpty {
+            orphanedWatchRules = []
         }
     }
 }
