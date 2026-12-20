@@ -438,7 +438,7 @@ final class StartupHydrationTests: XCTestCase {
         let app = AppState(session: MockNetworkSession(), defaults: defaults, accountSession: session)
         defer { app.stopPolling() }
 
-        let coordinator = SettingsCoordinator(appState: app)
+        let coordinator = SettingsCoordinator(appState: app, preferences: app.preferences)
         coordinator.inputKey = "new-key-abcdef1234"
         XCTAssertTrue(coordinator.canSaveKey)
 
