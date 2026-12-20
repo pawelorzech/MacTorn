@@ -297,4 +297,40 @@ final class AppStateStakeoutsTests: XCTestCase {
         XCTAssertEqual(target.statusState, "Hospital")
         XCTAssertEqual(target.statusUntil, 1_700_000_999)
     }
+
+    func testStartStakeoutPollingRespectsHalfIntervalFreshnessGuard() {
+        appState.stakeouts.targets = [StakeoutTarget(id: 4242, name: "Duke")]
+        appState.stakeouts.config.pollingIntervalSeconds = 120
+
+        var refreshCount = 0
+        appState.polling.onRefreshStakeouts = { refreshCount += 1 }
+
+        appState.startStakeoutPolling()
+        XCTAssertEqual(refreshCount, 1)
+        XCTAssertTrue(appState.stakeoutTimer.isRunning)
+
+        // Fresh fetch (< 60s ago): must skip immediate refresh.
+        appState.lastStakeoutFetchAt = clock.now
+        clock.advance(59)
+        appState.startStakeoutPolling()
+        XCTAssertEqual(refreshCount, 1, "fresh stakeout poll within half-interval must not re-trigger")
+
+        // Stale fetch (>= 60s ago): must refresh and reinstall timer.
+        clock.advance(1)
+        appState.startStakeoutPolling()
+        XCTAssertEqual(refreshCount, 2, "stale stakeout poll past half-interval must refresh")
+    }
+
+    func testPollingSessionCoordinatorStopsForeignStockCallbackOncePerStopAndReset() {
+        var foreignStockStopCount = 0
+        appState.polling.onStopForeignStockPolling = { _ in
+            foreignStockStopCount += 1
+        }
+
+        appState.polling.stopPolling()
+        XCTAssertEqual(foreignStockStopCount, 1)
+
+        appState.polling.resetForAccountChange()
+        XCTAssertEqual(foreignStockStopCount, 2)
+    }
 }

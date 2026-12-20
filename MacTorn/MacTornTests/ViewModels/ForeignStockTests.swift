@@ -1481,6 +1481,75 @@ final class ForeignStockTests: XCTestCase {
         }
         """.utf8)
     }
+
+    func testPostForeignStockRestockAlertsFormatsZeroSingleAndMultiAlertBatches() {
+        let notifier = RecordingNotifier()
+        let state = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            notifier: notifier
+        )
+
+        func makeAlert(country: TornDestination, id: Int, name: String, quantity: Int, buyPrice: Int) -> ForeignStockRestockAlert {
+            let rule = ForeignStockWatchRule(
+                country: country,
+                itemId: id,
+                itemName: name,
+                minimumQuantity: 10,
+                enabled: true
+            )
+            let entry = ForeignStockEntry(
+                itemId: id,
+                name: name,
+                country: country,
+                quantity: quantity,
+                buyPrice: buyPrice,
+                updatedAt: 1_700_000_000
+            )
+            return ForeignStockRestockAlert(rule: rule, entry: entry)
+        }
+
+        let alerts = [
+            makeAlert(country: .mexico, id: 258, name: "Jaguar Plushie", quantity: 120, buyPrice: 10_000),
+            makeAlert(country: .uae, id: 384, name: "Camel Plushie", quantity: 45, buyPrice: 14_000),
+            makeAlert(country: .southAfrica, id: 206, name: "Xanax", quantity: 18, buyPrice: 750_000),
+            makeAlert(country: .japan, id: 277, name: "Cherry Blossom", quantity: 250, buyPrice: 500),
+        ]
+
+        state.postForeignStockRestockAlerts([])
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        state.postForeignStockRestockAlerts([alerts[0]])
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.last?.title, "Restock Alert: Jaguar Plushie")
+        XCTAssertEqual(
+            notifier.sent.last?.body,
+            "\(TornDestination.mexico.rawValue) has \(TornFormatter.formatNumber(120)) in stock (Buy \(TornFormatter.formatMoney(10_000)))"
+        )
+        XCTAssertEqual(notifier.sent.last?.type, .foreignStockRestock)
+
+        state.postForeignStockRestockAlerts(Array(alerts.prefix(2)))
+        XCTAssertEqual(notifier.sent.last?.title, "2 foreign stock restocks")
+        XCTAssertEqual(
+            notifier.sent.last?.body,
+            "Jaguar Plushie (\(TornDestination.mexico.rawValue)), Camel Plushie (\(TornDestination.uae.rawValue))"
+        )
+
+        state.postForeignStockRestockAlerts(Array(alerts.prefix(3)))
+        XCTAssertEqual(notifier.sent.last?.title, "3 foreign stock restocks")
+        XCTAssertEqual(
+            notifier.sent.last?.body,
+            "Jaguar Plushie (\(TornDestination.mexico.rawValue)), Camel Plushie (\(TornDestination.uae.rawValue)), Xanax (\(TornDestination.southAfrica.rawValue))"
+        )
+
+        state.postForeignStockRestockAlerts(alerts)
+        XCTAssertEqual(notifier.sent.last?.title, "4 foreign stock restocks")
+        XCTAssertEqual(
+            notifier.sent.last?.body,
+            "Jaguar Plushie (\(TornDestination.mexico.rawValue)), Camel Plushie (\(TornDestination.uae.rawValue)), Xanax (\(TornDestination.southAfrica.rawValue)) +1 more"
+        )
+    }
 }
 
 private actor ComputationRecorder {

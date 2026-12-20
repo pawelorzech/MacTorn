@@ -11,6 +11,16 @@ final class FactionStore: AccountResettable {
     /// Monotonic counter bumped whenever `basic` (and its live chain) changes.
     @ObservationIgnored private(set) var chainInputsVersion: UInt = 0
 
+    var liveChain: Chain? {
+        guard let chain = basic?.chain else { return nil }
+        return Chain(
+            current: chain.current,
+            maximum: chain.max,
+            timeout: chain.timeout,
+            cooldown: chain.cooldown
+        )
+    }
+
     func resetForAccountChange() {
         reset()
     }

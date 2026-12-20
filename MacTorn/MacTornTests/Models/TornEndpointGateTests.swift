@@ -269,4 +269,24 @@ final class TornEndpointGateTests: XCTestCase {
             XCTAssertFalse(label.isEmpty)
         }
     }
+
+    func testTornFetchUserErrorMessageCoversAllCases() {
+        let failed: TornFetch<Int> = .failed(.http(503))
+        XCTAssertEqual(failed.userErrorMessage, TornRequestFailure.http(503).userMessage)
+
+        let skippedWithDenial: TornFetch<Int> = .skipped(.notInFaction)
+        XCTAssertEqual(skippedWithDenial.userErrorMessage, TornEndpointDenial.notInFaction.userExplanation)
+
+        let skippedWithoutDenial: TornFetch<Int> = .skipped(nil)
+        XCTAssertNil(skippedWithoutDenial.userErrorMessage)
+
+        let loaded: TornFetch<Int> = .loaded(42)
+        XCTAssertNil(loaded.userErrorMessage)
+
+        let nothingToServe: TornFetch<Int> = .nothingToServe(code: 33)
+        XCTAssertNil(nothingToServe.userErrorMessage)
+
+        let superseded: TornFetch<Int> = .superseded
+        XCTAssertNil(superseded.userErrorMessage)
+    }
 }

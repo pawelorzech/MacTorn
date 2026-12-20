@@ -4,7 +4,7 @@ extension AppState {
     /// Stakeout polling runs only when authenticated, not halted on a permanent key error,
     /// not paused by the user, and at least one player is being watched.
     var isStakeoutPollingEligible: Bool {
-        !keyHalted && !apiKey.isEmpty && !stakeouts.targets.isEmpty && !stakeouts.config.isPaused
+        polling.isStakeoutPollingEligible
     }
 
     @discardableResult
@@ -39,39 +39,19 @@ extension AppState {
     }
 
     func syncStakeoutPolling() {
-        guard isStakeoutPollingEligible else {
-            stopStakeoutPolling()
-            return
-        }
-        let desiredInterval = Double(stakeouts.config.pollingIntervalSeconds)
-        if !stakeoutTimer.isRunning || stakeoutTimer.interval != desiredInterval {
-            installStakeoutTimer()
-        }
+        polling.syncStakeoutPolling()
     }
 
     func startStakeoutPolling() {
-        guard isStakeoutPollingEligible else {
-            stopStakeoutPolling()
-            return
-        }
-        if stakeoutTimer.isRunning,
-           let last = lastStakeoutFetchAt,
-           time.now.timeIntervalSince(last) < Double(stakeouts.config.pollingIntervalSeconds) / 2 {
-            return
-        }
-        stakeoutTimer.stop()
-        refreshStakeouts()
-        installStakeoutTimer()
+        polling.startStakeoutPolling()
     }
 
     func installStakeoutTimer() {
-        stakeoutTimer.start(every: Double(stakeouts.config.pollingIntervalSeconds)) { [weak self] in
-            self?.refreshStakeouts()
-        }
+        polling.installStakeoutTimer()
     }
 
     func stopStakeoutPolling() {
-        stakeoutTimer.stop()
+        polling.stopStakeoutPolling()
     }
 
     func refreshStakeouts() {
@@ -105,17 +85,16 @@ extension AppState {
     /// Fetches one watched player's profile and evaluates persistent edge latches for
     /// Okay, Landed, and Online transitions.
     func checkStakeoutTarget(_ playerID: Int) async {
-        switch await requester.fetch("user.stakeout", parameter: playerID, decode: StakeoutService.decodeProfile) {
+        let result = await requester.fetch("user.stakeout", parameter: playerID, decode: StakeoutService.decodeProfile)
+        switch result {
         case .loaded(let snapshot):
             if let context = stakeouts.apply(snapshot, to: playerID, at: time.now) {
                 evaluateStakeoutTransitions(for: context)
             }
-        case .failed(let failure):
-            stakeouts.setError(failure.userMessage, for: playerID)
-        case .skipped(let denial?):
-            stakeouts.setError(denial.userExplanation, for: playerID)
-        case .skipped(nil), .nothingToServe, .superseded:
-            break
+        default:
+            if let message = result.userErrorMessage {
+                stakeouts.setError(message, for: playerID)
+            }
         }
     }
 

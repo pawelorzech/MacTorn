@@ -230,24 +230,40 @@ extension AppState {
         postForeignStockRestockAlerts(triggered)
     }
 
-    /// One banner for a single restock, a summary banner for two or more in the same poll.
-    func postForeignStockRestockAlerts(_ alerts: [ForeignStockRestockAlert]) {
+    /// Posts a single detailed banner for one alert, or a summary banner listing up to three
+    /// items (with a `" +N more"` suffix when additional alerts were coalesced) for a batch.
+    func postBatchAlert<Alert>(
+        _ alerts: [Alert],
+        type: NotificationType,
+        single: (Alert) -> (title: String, body: String),
+        batchTitle: (Int) -> String,
+        summaryLabel: (Alert) -> String
+    ) {
         guard let first = alerts.first else { return }
         if alerts.count == 1 {
-            let entry = first.entry
-            sendAlert(
-                title: "Restock Alert: \(entry.name)",
-                body: "\(entry.country.rawValue) has \(TornFormatter.formatNumber(entry.quantity)) in stock (Buy \(TornFormatter.formatMoney(entry.buyPrice)))",
-                type: .foreignStockRestock
-            )
+            let content = single(first)
+            sendAlert(title: content.title, body: content.body, type: type)
             return
         }
-        let preview = alerts.prefix(3).map { "\($0.entry.name) (\($0.entry.country.rawValue))" }.joined(separator: ", ")
+        let preview = alerts.prefix(3).map(summaryLabel).joined(separator: ", ")
         let extra = alerts.count > 3 ? " +\(alerts.count - 3) more" : ""
-        sendAlert(
-            title: "\(alerts.count) foreign stock restocks",
-            body: "\(preview)\(extra)",
-            type: .foreignStockRestock
+        sendAlert(title: batchTitle(alerts.count), body: "\(preview)\(extra)", type: type)
+    }
+
+    /// One banner for a single restock, a summary banner for two or more in the same poll.
+    func postForeignStockRestockAlerts(_ alerts: [ForeignStockRestockAlert]) {
+        postBatchAlert(
+            alerts,
+            type: .foreignStockRestock,
+            single: { alert in
+                let entry = alert.entry
+                return (
+                    title: "Restock Alert: \(entry.name)",
+                    body: "\(entry.country.rawValue) has \(TornFormatter.formatNumber(entry.quantity)) in stock (Buy \(TornFormatter.formatMoney(entry.buyPrice)))"
+                )
+            },
+            batchTitle: { "\($0) foreign stock restocks" },
+            summaryLabel: { "\($0.entry.name) (\($0.entry.country.rawValue))" }
         )
     }
 }

@@ -49,7 +49,7 @@ class AppState {
     }
 
     /// A key to spend, not halted, and online: the precondition for any Torn call.
-    var canTalkToTorn: Bool { !apiKey.isEmpty && !keyHalted && connectivity.isConnected }
+    var canTalkToTorn: Bool { accountSession.canTalkToTorn(using: connectivity) }
 
     // MARK: - Polling & Key Validation Facade
     var keyValidation: KeyValidationState {
@@ -253,13 +253,7 @@ class AppState {
     // MARK: - Derived Account Properties
     var factionData: FactionData? { faction.basic }
 
-    var liveChain: Chain? {
-        guard let chain = faction.basic?.chain else { return nil }
-        return Chain(current: chain.current,
-                     maximum: chain.max,
-                     timeout: chain.timeout,
-                     cooldown: chain.cooldown)
-    }
+    var liveChain: Chain? { faction.liveChain }
 
     var serverNow: Date { player.serverClock.serverNow(time.now) }
     var serverFetchTime: Date { player.serverClock.serverNow(player.lastFetchTime) }
@@ -293,6 +287,7 @@ class AppState {
         let factionStore = FactionStore()
         let watchlistService = MarketWatchService(defaults: defaults)
         let forumWatchService = ForumWatchService(defaults: defaults)
+        let stakeoutService = StakeoutService(defaults: defaults)
         let tornRequester = TornRequester(session: session, time: time, account: resolvedAccountSession,
                                           budget: pollingCoordinator)
         let referenceCatalogStore = ReferenceCatalogStore(
@@ -308,7 +303,8 @@ class AppState {
             accountSession: resolvedAccountSession,
             requester: tornRequester,
             watchlist: watchlistService,
-            forumWatch: forumWatchService
+            forumWatch: forumWatchService,
+            stakeouts: stakeoutService
         )
         let notificationStore = NotificationSettingsStore(
             defaults: defaults,
@@ -360,7 +356,7 @@ class AppState {
         self.faction = factionStore
         self.watchlist = watchlistService
         self.forumWatch = forumWatchService
-        self.stakeouts = StakeoutService(defaults: defaults)
+        self.stakeouts = stakeoutService
         self.requester = tornRequester
         self.accountResettableStores = [
             factionStore,
@@ -429,17 +425,14 @@ class AppState {
         pollingStore.onRefreshPriceAlerts = { [weak self] in
             self?.refreshPriceAlerts()
         }
+        pollingStore.onRefreshStakeouts = { [weak self] in
+            self?.refreshStakeouts()
+        }
         pollingStore.onSyncForeignStockPolling = { [weak self] in
             self?.syncForeignStockPolling()
         }
         pollingStore.onStopForeignStockPolling = { [weak self] cancelInFlight in
             self?.stopForeignStockPolling(cancelInFlight: cancelInFlight)
-        }
-        pollingStore.onSyncStakeoutPolling = { [weak self] in
-            self?.syncStakeoutPolling()
-        }
-        pollingStore.onStopStakeoutPolling = { [weak self] in
-            self?.stopStakeoutPolling()
         }
 
         watchlist.load()

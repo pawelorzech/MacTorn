@@ -71,16 +71,6 @@ final class LiveNextActionStore: AccountResettable {
         nextActionScheduleCacheKey = nil
     }
 
-    private var liveChain: Chain? {
-        guard let chain = faction.basic?.chain else { return nil }
-        return Chain(
-            current: chain.current,
-            maximum: chain.max,
-            timeout: chain.timeout,
-            cooldown: chain.cooldown
-        )
-    }
-
     func manageLiveTimer() {
         let desiredCadence = performTick()
         applyLiveTimerCadence(desiredCadence, startIfStopped: true)
@@ -172,7 +162,7 @@ final class LiveNextActionStore: AccountResettable {
             player.menuBarDisplay = display
         }
 
-        let chain = liveChain
+        let chain = faction.liveChain
         let chainIsActive = chain?.isActive == true
         let chainRemaining = chainIsActive ? (chain?.timeoutRemaining(at: now) ?? 0) : 0
         let chainAlertsActive = notifications.alertPreferences.masterEnabled
@@ -272,7 +262,7 @@ final class LiveNextActionStore: AccountResettable {
         if let ready = player.organizedCrime?.readyAt, ready > 0 {
             snapshot.ocReadyAt = ready
         }
-        if let chain = liveChain, chain.isActive, let timeout = chain.timeout, timeout > 0 {
+        if let chain = faction.liveChain, chain.isActive, let timeout = chain.timeout, timeout > 0 {
             snapshot.chainTimeoutAt = timeout
         }
         if stockBonusReadyProvider(time.now) {
