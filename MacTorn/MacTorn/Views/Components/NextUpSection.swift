@@ -292,8 +292,8 @@ struct NextUpSection: View {
 
     @MainActor
     private static func isRacingReady(player: PlayerState, now: Date) -> Bool {
-        guard let racing = player.racing else { return false }
-        return racing.isIdle(at: player.serverClock.serverNow(now))
+        guard let activeRace = player.racing?.activeRace else { return false }
+        return activeRace.hasFinished(at: player.serverClock.serverNow(now))
     }
 
     @MainActor
