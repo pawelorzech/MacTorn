@@ -10,7 +10,7 @@ struct AttacksView: View {
     @State private var undo = UndoController<RemovedStakeoutTarget>()
 
     var body: some View {
-        BoardPage {
+        BoardPage(showsBanner: undo.pending != nil) {
             ModuleStateView(
                 state: appState.presentationState(
                     for: .attacks,
@@ -23,10 +23,6 @@ struct AttacksView: View {
 
             stakeoutsSection
 
-            PendingUndoBanner(controller: undo, message: { "\($0.target.name) removed" }) {
-                undoRemoval()
-            }
-
             recentAttacksSection
             battleStatsSection
 
@@ -36,6 +32,10 @@ struct AttacksView: View {
                     TornLinks.Link(title: "Bounties", url: TornLink.bounties),
                 ], columns: 2)
                 .padding(.top, Board.Space.s)
+            }
+        } banner: {
+            PendingUndoBanner(controller: undo, message: \.message) {
+                undoRemoval()
             }
         }
         .onDisappear {
@@ -253,14 +253,18 @@ struct AttacksView: View {
         guard let index = appState.stakeouts.targets.firstIndex(where: { $0.id == target.id }) else {
             return
         }
-        let removedTarget = appState.stakeouts.targets[index]
-        undo.schedule(RemovedStakeoutTarget(target: removedTarget, index: index), reduceMotion: reduceMotion) {
+        let removed = RemovedStakeoutTarget(target: appState.stakeouts.targets[index], index: index)
+        undo.schedule(
+            removed,
+            reduceMotion: reduceMotion,
+            announcement: removed.scheduleAnnouncement
+        ) {
             appState.stakeouts.remove(playerID: target.id)
         }
     }
 
     private func undoRemoval() {
-        undo.undo(reduceMotion: reduceMotion) { removed in
+        undo.undo(reduceMotion: reduceMotion, announcement: { $0.restoreAnnouncement }) { removed in
             appState.stakeouts.restore(removed.target, at: removed.index)
         }
     }
@@ -359,6 +363,18 @@ struct AttacksView: View {
 private struct RemovedStakeoutTarget {
     let target: StakeoutTarget
     let index: Int
+
+    var message: String {
+        "\(target.name) removed"
+    }
+
+    var scheduleAnnouncement: String {
+        "\(message). Undo available."
+    }
+
+    var restoreAnnouncement: String {
+        "\(target.name) restored."
+    }
 }
 
 // MARK: - Stakeout Row
