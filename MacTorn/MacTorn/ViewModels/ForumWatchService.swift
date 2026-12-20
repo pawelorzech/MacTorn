@@ -83,6 +83,7 @@ final class ForumWatchService {
         if let saved = storedThreads.applyDecoded(result, to: defaults) {
             threads = saved
         }
+        threadsDirty = false
     }
 
     func applyHydratedConfig(
@@ -91,12 +92,17 @@ final class ForumWatchService {
     ) {
         guard configHydrationGeneration == expectedGeneration else { return }
         guard case .decoded(var decoded) = result else { return }
+        let clamped: Bool
         if !ForumWatchConfig.pollingIntervals.contains(decoded.pollingIntervalSeconds) {
             decoded.pollingIntervalSeconds = ForumWatchConfig.defaultPollingInterval
+            clamped = true
+        } else {
+            clamped = false
         }
         isApplyingHydration = true
         defer { isApplyingHydration = false }
         config = decoded
+        lastPersistedConfig = clamped ? nil : decoded
     }
 
     func save() {
