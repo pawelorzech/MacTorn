@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class UndoController<Pending> {
-    static var window: Duration { .seconds(6) }
+    nonisolated static var window: Duration { .seconds(6) }
 
     private(set) var pending: Pending?
     @ObservationIgnored private var dismissTask: Task<Void, Never>?

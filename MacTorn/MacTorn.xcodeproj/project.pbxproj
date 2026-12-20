@@ -102,7 +102,7 @@
 		AAA00039 /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10039 /* UITestSupport.swift */; };
 		AAA00040 /* TornKeyInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10040 /* TornKeyInfo.swift */; };
 		AAA00041 /* AccountSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10041 /* AccountSessionStore.swift */; };
-		AAA00081 /* StartupHydrationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10081 /* StartupHydrationCoordinator.swift */; };
+		AAA00083 /* StartupHydrationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10083 /* StartupHydrationCoordinator.swift */; };
 		AAA00042 /* UserSnapshotService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10042 /* UserSnapshotService.swift */; };
 		AAA00043 /* MarketWatchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10043 /* MarketWatchService.swift */; };
 		AAA00044 /* ForumWatchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10044 /* ForumWatchService.swift */; };
@@ -332,7 +332,7 @@
 		AAA10039 /* UITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSupport.swift; sourceTree = "<group>"; };
 		AAA10040 /* TornKeyInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornKeyInfo.swift; sourceTree = "<group>"; };
 		AAA10041 /* AccountSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSessionStore.swift; sourceTree = "<group>"; };
-		AAA10081 /* StartupHydrationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartupHydrationCoordinator.swift; sourceTree = "<group>"; };
+		AAA10083 /* StartupHydrationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartupHydrationCoordinator.swift; sourceTree = "<group>"; };
 		AAA10042 /* UserSnapshotService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserSnapshotService.swift; sourceTree = "<group>"; };
 		AAA10043 /* MarketWatchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketWatchService.swift; sourceTree = "<group>"; };
 		AAA10044 /* ForumWatchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForumWatchService.swift; sourceTree = "<group>"; };
@@ -558,7 +558,7 @@
 				AAA10063 /* CompanionStore.swift */,
 				AAA10005 /* AppState.swift */,
 				AAA10041 /* AccountSessionStore.swift */,
-				AAA10081 /* StartupHydrationCoordinator.swift */,
+				AAA10083 /* StartupHydrationCoordinator.swift */,
 				AAA10042 /* UserSnapshotService.swift */,
 				AAA10043 /* MarketWatchService.swift */,
 				AAA10044 /* ForumWatchService.swift */,
@@ -1034,7 +1034,7 @@
 				AAA00002 /* ContentView.swift in Sources */,
 				AAA00005 /* AppState.swift in Sources */,
 				AAA00041 /* AccountSessionStore.swift in Sources */,
-				AAA00081 /* StartupHydrationCoordinator.swift in Sources */,
+				AAA00083 /* StartupHydrationCoordinator.swift in Sources */,
 				AAA00042 /* UserSnapshotService.swift in Sources */,
 				AAA00043 /* MarketWatchService.swift in Sources */,
 				AAA00044 /* ForumWatchService.swift in Sources */,

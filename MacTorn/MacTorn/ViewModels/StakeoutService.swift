@@ -96,6 +96,7 @@ final class StakeoutService {
                 onTargetsChanged()
             }
         }
+        targetsDirty = false
     }
 
     func applyHydratedConfig(
@@ -107,6 +108,7 @@ final class StakeoutService {
         isApplyingHydration = true
         defer { isApplyingHydration = false }
         config = decoded
+        lastPersistedConfig = decoded
     }
 
     func save() {

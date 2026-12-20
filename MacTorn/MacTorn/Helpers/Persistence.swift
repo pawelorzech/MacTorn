@@ -38,13 +38,19 @@ struct PersistedList<Element: Codable & Equatable> {
         switch result {
         case .missing:
             isLocked = false
+            lastPersisted = nil
+            lastEncodedData = nil
             return nil
         case .unreadable(let data):
             isLocked = true
+            lastPersisted = nil
+            lastEncodedData = nil
             defaults.set(data, forKey: "\(key).unreadable")
             return nil
         case .decoded(let decoded):
             isLocked = false
+            lastPersisted = decoded
+            lastEncodedData = nil
             return decoded
         }
     }
