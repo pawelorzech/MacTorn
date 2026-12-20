@@ -152,26 +152,11 @@ struct AttacksView: View {
         }
     }
 
-    @ViewBuilder
     private var stakeoutRows: some View {
-        let needsLiveCountdown = appState.stakeouts.targets.contains {
-            $0.hasActiveCountdown(at: appState.serverNow)
-        }
-        if needsLiveCountdown {
-            TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                let serverNow = appState.player.serverClock.serverNow(context.date)
-                stakeoutRowsList(at: serverNow)
-            }
-        } else {
-            stakeoutRowsList(at: appState.serverNow)
-        }
-    }
-
-    private func stakeoutRowsList(at now: Date) -> some View {
         ForEach(appState.stakeouts.targets) { target in
             StakeoutRow(
                 target: target,
-                now: now,
+                serverClock: appState.player.serverClock,
                 onAttack: { openTorn(TornLink.attack(target.id)) },
                 onProfile: { openTorn(TornLink.profile(target.id)) },
                 onToggleTrigger: { trigger in
@@ -324,7 +309,7 @@ private struct RemovedStakeoutTarget {
 
 private struct StakeoutRow: View {
     let target: StakeoutTarget
-    let now: Date
+    let serverClock: ServerClock
     let onAttack: () -> Void
     let onProfile: () -> Void
     let onToggleTrigger: (StakeoutTrigger) -> Void
@@ -332,7 +317,6 @@ private struct StakeoutRow: View {
 
     var body: some View {
         let tone = target.statusTone
-        let remaining = target.releaseTimeRemaining(at: now)
         let attackStyle: BoardButtonStyle = target.isOkay ? .board(.ready, fillsWidth: false) : .board
 
         BoardRow {
@@ -350,7 +334,11 @@ private struct StakeoutRow: View {
                         .accessibilityLabel("Open \(target.displayName) profile in Torn")
 
                         HStack(spacing: 6) {
-                            statusBadge(tone: tone, remaining: remaining)
+                            StakeoutStatusBadge(
+                                target: target,
+                                tone: tone,
+                                serverClock: serverClock
+                            )
                             triggerToggles
                         }
                     }
@@ -384,31 +372,6 @@ private struct StakeoutRow: View {
         }
         .transaction { $0.animation = nil }
         .uiTestID("uitest.stakeout.\(target.id)")
-    }
-
-    @ViewBuilder
-    private func statusBadge(tone: Board.Tone, remaining: Int) -> some View {
-        HStack(spacing: 4) {
-            StateDot(tone: tone)
-            if target.isConfined, remaining > 0 {
-                HStack(spacing: 3) {
-                    Text("\(target.isInHospital ? "Hospital" : "Jail") ·")
-                        .font(.boardDetail)
-                    Text(TornFormatter.clock(remaining))
-                        .font(.figure(12, weight: .medium))
-                }
-                .foregroundStyle(tone.ink)
-                .lineLimit(1)
-            } else {
-                Text(target.statusText(at: now))
-                    .font(.boardDetail)
-                    .foregroundStyle(tone.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenStatus(remaining: remaining))
     }
 
     private var triggerToggles: some View {
@@ -456,13 +419,70 @@ private struct StakeoutRow: View {
         .accessibilityAddTraits(isOn ? [.isToggle, .isSelected] : .isToggle)
         .help("\(title): \(isOn ? "On" : "Off")")
     }
+}
 
-    private func spokenStatus(remaining: Int) -> String {
+/// Leaf status badge for a stakeout target. Only confined targets with a positive
+/// `statusUntil` install a bounded 1 Hz `CountdownSchedule`, keeping all other rows idle.
+private struct StakeoutStatusBadge: View {
+    let target: StakeoutTarget
+    let tone: Board.Tone
+    let serverClock: ServerClock
+
+    private var countdownTarget: Int? {
+        guard target.isConfined, let until = target.statusUntil, until > 0 else {
+            return nil
+        }
+        return until
+    }
+
+    var body: some View {
+        if let until = countdownTarget {
+            TimelineView(
+                CountdownSchedule(
+                    targetTimestamp: until,
+                    serverClock: serverClock,
+                    precision: .perSecond
+                )
+            ) { context in
+                badgeContent(at: serverClock.serverNow(context.date))
+            }
+            .transaction { $0.animation = nil }
+        } else {
+            badgeContent(at: serverClock.serverNow(Date()))
+        }
+    }
+
+    private func badgeContent(at serverNow: Date) -> some View {
+        let remaining = target.releaseTimeRemaining(at: serverNow)
+        return HStack(spacing: 4) {
+            StateDot(tone: tone)
+            if target.isConfined, remaining > 0 {
+                HStack(spacing: 3) {
+                    Text("\(target.isInHospital ? "Hospital" : "Jail") ·")
+                        .font(.boardDetail)
+                    Text(TornFormatter.clock(remaining))
+                        .font(.figure(12, weight: .medium))
+                }
+                .foregroundStyle(tone.ink)
+                .lineLimit(1)
+            } else {
+                Text(target.statusText(at: serverNow))
+                    .font(.boardDetail)
+                    .foregroundStyle(tone.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenStatus(remaining: remaining, at: serverNow))
+    }
+
+    private func spokenStatus(remaining: Int, at serverNow: Date) -> String {
         if target.isConfined, remaining > 0 {
             let place = target.isInHospital ? "Hospital" : "Jail"
             return "\(place), \(TornFormatter.spokenDuration(remaining)) remaining"
         }
-        return target.statusText(at: now)
+        return target.statusText(at: serverNow)
     }
 }
 

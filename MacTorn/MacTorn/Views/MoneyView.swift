@@ -127,39 +127,93 @@ struct MoneyView: View {
     }
 
     private func cityBankRow(_ money: MoneyData) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let formatted = TornFormatter.formatMoney(money.cityBankAmount)
-            let status = cityBankStatus(money, at: context.date)
-            MoneyLine(
-                label: "City Bank",
-                value: formatted,
-                spoken: status.detail.map { "City Bank: \(formatted), \($0)" } ?? "City Bank: \(formatted)",
-                detail: status.detail,
-                detailTone: status.tone
-            )
-            .transaction { $0.animation = nil }
-            .uiTestID("uitest.money.cityBank")
+        let formatted = TornFormatter.formatMoney(money.cityBankAmount)
+        return CityBankRow(
+            formattedAmount: formatted,
+            timeLeft: money.cityBankTimeLeft,
+            maturesAt: appState.cityBankMaturesAt(),
+            serverClock: appState.player.serverClock
+        )
+    }
+}
+
+/// Leaf view for the City Bank row so formatted currency stays outside the timeline closure
+/// and countdown ticks follow `CountdownSchedule` (zero ticks when nil/ready, hourly at >=24h,
+/// 1 Hz below 24h, plus local midnight/timezone refresh for `NextUpSection.when`).
+private struct CityBankRow: View {
+    let formattedAmount: String
+    let timeLeft: Int?
+    let maturesAt: Int?
+    let serverClock: ServerClock
+
+    @State private var timeZoneRevision = 0
+
+    var body: some View {
+        let _ = timeZoneRevision
+        if let timeLeft, timeLeft > 0, let maturesAt {
+            TimelineView(
+                CountdownSchedule(
+                    targetTimestamp: maturesAt,
+                    serverClock: serverClock,
+                    precision: .coarseThenPerSecond,
+                    includeLocalMidnight: true
+                )
+            ) { context in
+                let status = Self.status(
+                    timeLeft: timeLeft,
+                    maturesAt: maturesAt,
+                    serverClock: serverClock,
+                    at: context.date
+                )
+                rowContent(status: status)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                timeZoneRevision &+= 1
+            }
+        } else {
+            let status: (detail: String?, tone: Board.Tone?) = timeLeft == 0
+                ? ("Ready to collect", .ready)
+                : (nil, nil)
+            rowContent(status: status)
         }
     }
 
-    private func cityBankStatus(_ money: MoneyData, at now: Date) -> (detail: String?, tone: Board.Tone?) {
-        guard let timeLeft = money.cityBankTimeLeft else {
+    private func rowContent(status: (detail: String?, tone: Board.Tone?)) -> some View {
+        MoneyLine(
+            label: "City Bank",
+            value: formattedAmount,
+            spoken: status.detail.map { "City Bank: \(formattedAmount), \($0)" } ?? "City Bank: \(formattedAmount)",
+            detail: status.detail,
+            detailTone: status.tone
+        )
+        .transaction { $0.animation = nil }
+        .uiTestID("uitest.money.cityBank")
+    }
+
+    @MainActor
+    private static func status(
+        timeLeft: Int?,
+        maturesAt: Int?,
+        serverClock: ServerClock,
+        at now: Date
+    ) -> (detail: String?, tone: Board.Tone?) {
+        guard let timeLeft else {
             return (nil, nil)
         }
         if timeLeft == 0 {
             return ("Ready to collect", .ready)
         }
-        guard let maturesAt = appState.cityBankMaturesAt() else {
+        guard let maturesAt else {
             return (nil, nil)
         }
-        let remaining = max(0, maturesAt - appState.player.serverClock.serverUnix(now))
+        let remaining = max(0, maturesAt - serverClock.serverUnix(now))
         guard remaining > 0 else {
             return ("Ready to collect", .ready)
         }
-        let duration = remaining < 86_400
+        let duration = remaining < CountdownSchedule.coarseThresholdSeconds
             ? TornFormatter.clock(remaining)
             : TornFormatter.coarseDuration(remaining)
-        let when = NextUpSection.when(now.addingTimeInterval(TimeInterval(remaining)), from: now)
+        let when = NextUpSection.when(serverClock.localDate(forServerTimestamp: maturesAt), from: now)
         return ("Matures in \(duration) · \(when)", .counting)
     }
 }

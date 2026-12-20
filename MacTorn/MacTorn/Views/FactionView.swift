@@ -137,7 +137,7 @@ struct OC2StatusView: View {
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
-    private func spokenStatus(remaining: Int?) -> String {
+    private func spokenStatus(remaining: Int?, detail: String?) -> String {
         let prefix = detail.map { "\(oc.name), \($0)" } ?? oc.name
         if remaining == 0 {
             return "\(prefix), Ready"
@@ -149,24 +149,31 @@ struct OC2StatusView: View {
     }
 
     var body: some View {
+        let rowDetail = detail
         BoardSection("Organized crime", note: oc.difficulty.map { "Level \($0)" } ?? "") {
-            // Name + ready countdown. `readyAt` is an absolute Unix timestamp, so we tick
-            // `now` against it every second: no drift against the in-game OC panel.
-            TimelineView(.periodic(from: .now, by: 1.0)) { context in
+            // Name + ready countdown. `readyAt` is an absolute server Unix timestamp, so a
+            // bounded 1 Hz `CountdownSchedule` ticks until zero and stays idle for static states.
+            TimelineView(
+                CountdownSchedule(
+                    targetTimestamp: oc.readyAt,
+                    serverClock: serverClock,
+                    precision: .perSecond
+                )
+            ) { context in
                 let now = serverClock.serverUnix(context.date)
                 let remaining = NumericSafety.remaining(until: oc.readyAt, now: now)
 
                 Group {
                     if remaining == 0 {
-                        CountdownRow(tone: .ready, title: oc.name, detail: detail, value: "Ready")
+                        CountdownRow(tone: .ready, title: oc.name, detail: rowDetail, value: "Ready")
                     } else if let remaining, remaining > 0 {
-                        CountdownRow(tone: .counting, title: oc.name, detail: detail, value: TornFormatter.clock(remaining))
+                        CountdownRow(tone: .counting, title: oc.name, detail: rowDetail, value: TornFormatter.clock(remaining))
                     } else {
-                        CountdownRow(tone: .idle, title: oc.name, detail: detail, value: "Unavailable")
+                        CountdownRow(tone: .idle, title: oc.name, detail: rowDetail, value: "Unavailable")
                     }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(spokenStatus(remaining: remaining))
+                .accessibilityLabel(spokenStatus(remaining: remaining, detail: rowDetail))
             }
 
             // Your own progress in your slot, if you hold one.

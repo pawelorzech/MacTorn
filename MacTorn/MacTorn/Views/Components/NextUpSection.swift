@@ -7,7 +7,7 @@ import SwiftUI
 /// stock bonus freshness window expiring, or local midnight rolling day buckets). Individual
 /// row leaves own their own ticking cadence matching their displayed precision.
 enum NextUpSchedule {
-    static let coarseThresholdSeconds = 86_400
+    static let coarseThresholdSeconds = CountdownSchedule.coarseThresholdSeconds
     static let stockBonusFreshnessSeconds: TimeInterval = 600
 
     enum RowCadence: Equatable, Sendable {
@@ -104,25 +104,12 @@ enum NextUpSchedule {
         now: Date,
         maxEntries: Int = 25
     ) -> [Date] {
-        let nowUnix = serverClock.serverUnix(now)
-        let remaining = fireAt - nowUnix
-        guard remaining >= coarseThresholdSeconds, maxEntries > 0 else { return [] }
-
-        let currentHours = remaining / 3600
-        let minHours = max(24, currentHours - maxEntries + 1)
-        var dates: [Date] = []
-        dates.reserveCapacity(currentHours - minHours + 1)
-
-        var hours = currentHours
-        while hours >= minHours {
-            let transitionUnix = fireAt - (hours * 3600 - 1)
-            let date = serverClock.localDate(forServerTimestamp: transitionUnix)
-            if date > now {
-                dates.append(date)
-            }
-            hours -= 1
-        }
-        return dates
+        CountdownSchedule.coarseTransitionDates(
+            targetTimestamp: fireAt,
+            serverClock: serverClock,
+            now: now,
+            maxEntries: maxEntries
+        )
     }
 
     /// Full explicit schedule for a multi-day (`>= 86_400s`) upcoming row leaf.
