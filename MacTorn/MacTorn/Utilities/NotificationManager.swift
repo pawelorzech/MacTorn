@@ -30,6 +30,8 @@ enum NotificationType: String {
     case stakeout
     case newMessage
     case newEvent
+    case raceFinished
+    case racingIdle
 
     var url: URL {
         switch self {
@@ -73,6 +75,8 @@ enum NotificationType: String {
             return TornLink.messages
         case .newEvent:
             return TornLink.events
+        case .raceFinished, .racingIdle:
+            return TornLink.racing
         }
     }
 }

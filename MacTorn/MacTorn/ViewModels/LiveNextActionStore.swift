@@ -295,6 +295,19 @@ final class LiveNextActionStore: AccountResettable {
                 }
             }
         }
+        if let racing = player.racing {
+            if let active = racing.activeRace {
+                if let finishesAt = active.finishesAt, finishesAt > 0 {
+                    if finishesAt > nowUnix {
+                        snapshot.raceFinishesAt = finishesAt
+                    } else {
+                        snapshot.racingReady = true
+                    }
+                }
+            } else {
+                snapshot.racingReady = true
+            }
+        }
         return snapshot
     }
 

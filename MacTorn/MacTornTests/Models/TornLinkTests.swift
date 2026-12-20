@@ -65,4 +65,10 @@ final class TornLinkTests: XCTestCase {
         XCTAssertEqual(NotificationType.newMessage.url, TornLink.messages)
         XCTAssertEqual(NotificationType.newEvent.url, TornLink.events)
     }
+
+    func testRacingNotificationLinks_matchRacingPage() {
+        XCTAssertEqual(TornLink.racing.absoluteString, "https://www.torn.com/page.php?sid=racing")
+        XCTAssertEqual(NotificationType.raceFinished.url, TornLink.racing)
+        XCTAssertEqual(NotificationType.racingIdle.url, TornLink.racing)
+    }
 }

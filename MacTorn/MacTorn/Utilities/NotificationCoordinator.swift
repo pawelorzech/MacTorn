@@ -383,6 +383,8 @@ enum AlertKey {
     static let ocReady = "oc.ready"
     static let cityBankReady = "cityBank.ready"
     static let educationComplete = "education.complete"
+    static let raceFinished = "racing.finished"
+    static let racingIdle = "racing.idle"
     static let companionRecruiting = "companion.recruiting"
     static let companionStockBonuses = "companion.stockBonuses"
     static let companionTrades = "companion.trades"

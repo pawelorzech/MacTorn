@@ -500,6 +500,12 @@ struct SettingsView: View {
                 SwitchRow(title: "Virus ready", isOn: alertPreferenceBinding(\.virusReadyEnabled))
                 SwitchRow(title: "City Bank ready", isOn: alertPreferenceBinding(\.cityBankReadyEnabled))
                 SwitchRow(title: "Education complete", isOn: alertPreferenceBinding(\.educationCompleteEnabled))
+                SwitchRow(title: "Race finished", isOn: alertPreferenceBinding(\.raceFinishedEnabled))
+                SwitchRow(
+                    title: "Racing idle",
+                    detail: "When you are not in an active race.",
+                    isOn: alertPreferenceBinding(\.racingIdleEnabled)
+                )
                 SwitchRow(title: "Bounty on you", isOn: alertPreferenceBinding(\.bountyOnMeEnabled))
                 SwitchRow(
                     title: "Foreign stock restocks",

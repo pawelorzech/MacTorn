@@ -2916,3 +2916,177 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
         XCTAssertEqual(app.player.notificationCounts?.events, 6)
     }
 }
+
+// MARK: - Racing Countdowns, Throttling, and Alerts
+
+@MainActor
+final class RacingCountdownAndAlertTests: XCTestCase {
+    private func makeApp(
+        session: NetworkSession = MockNetworkSession(),
+        defaults: UserDefaults = .createMockDefaults(),
+        clock: TimeSource = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000)),
+        notifier: RecordingNotifier = RecordingNotifier()
+    ) -> (AppState, RecordingNotifier, UserDefaults) {
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier
+        )
+        app.apiKey = "test-key-12345678"
+        return (app, notifier, defaults)
+    }
+
+    func testAlertPreferencesBackwardCompatibleDecodeAndPersistenceForRacing() throws {
+        let legacy = Data(#"{"masterEnabled":true,"virusReadyEnabled":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacy)
+        XCTAssertTrue(decoded.raceFinishedEnabled)
+        XCTAssertFalse(decoded.racingIdleEnabled)
+        XCTAssertFalse(decoded.virusReadyEnabled)
+
+        let store = UserDefaults.createMockDefaults()
+        let (firstLaunch, _, _) = makeApp(defaults: store)
+        firstLaunch.alertPreferences.raceFinishedEnabled = false
+        firstLaunch.alertPreferences.racingIdleEnabled = true
+
+        let (secondLaunch, _, _) = makeApp(defaults: store)
+        XCTAssertFalse(secondLaunch.alertPreferences.raceFinishedEnabled)
+        XCTAssertTrue(secondLaunch.alertPreferences.racingIdleEnabled)
+    }
+
+    func testRacingAlertTogglesGateNotificationsIndependently() {
+        let (app, notifier, _) = makeApp()
+
+        app.alertPreferences.raceFinishedEnabled = false
+        app.alertPreferences.racingIdleEnabled = false
+        app.sendAlert(title: "Race finished", body: "Done", type: .raceFinished)
+        app.sendAlert(title: "Racing idle", body: "Join", type: .racingIdle)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        app.alertPreferences.raceFinishedEnabled = true
+        app.sendAlert(title: "Race finished", body: "Done", type: .raceFinished)
+        XCTAssertEqual(notifier.sent.map(\.type), [.raceFinished])
+
+        app.alertPreferences.racingIdleEnabled = true
+        app.sendAlert(title: "Racing idle", body: "Join", type: .racingIdle)
+        XCTAssertEqual(notifier.sent.map(\.type), [.raceFinished, .racingIdle])
+    }
+
+    func testFetchRacingRespects120sThrottleAndRereadsImmediatelyAfterFinish() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let mock = MockNetworkSession()
+        let (app, notifier, _) = makeApp(session: mock, clock: clock)
+
+        // Poll 1 at t=0: active race finishing at t+60.
+        try mock.setSuccessResponse(json: [
+            "races": [
+                ["id": 501, "title": "Mudpit", "status": "in_progress", "schedule": ["end": 1_700_000_060]],
+            ],
+        ])
+        await app.fetchRacingIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/races"), 1)
+        XCTAssertEqual(app.player.racing?.activeRace?.id, 501)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Poll 2 at t+30: race still running => skipped with 0 network calls.
+        clock.advance(30)
+        await app.fetchRacingIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/races"), 1)
+
+        // Poll 3 at t+65 (< 120s minimumInterval, but finish timestamp passed) => re-reads immediately!
+        clock.advance(35)
+        try mock.setSuccessResponse(json: [
+            "races": [
+                ["id": 501, "title": "Mudpit", "status": "finished", "schedule": ["end": 1_700_000_060]],
+            ],
+        ])
+        await app.fetchRacingIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/races"), 2)
+        XCTAssertTrue(app.player.racing?.isIdle == true)
+        XCTAssertEqual(notifier.sent.map(\.type), [.raceFinished])
+
+        // Poll 4 at t+120 (55s after poll 3, < 120s) while idle => throttled.
+        clock.advance(55)
+        await app.fetchRacingIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/races"), 2)
+
+        // Poll 5 at t+190 (125s after poll 3, >= 120s) while idle => allowed, no duplicate alert.
+        clock.advance(70)
+        await app.fetchRacingIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/races"), 3)
+        XCTAssertEqual(notifier.sent.map(\.type), [.raceFinished])
+    }
+
+    func testRacingIdleAlertFiresOnTransitionWhenRaceFinishedDisabled() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(clock: clock)
+        app.alertPreferences.raceFinishedEnabled = false
+        app.alertPreferences.racingIdleEnabled = true
+
+        // First sight active -> seeds false.
+        app.applyRacingStatus(RacingStatus(activeRace: ActiveRace(id: 10, title: "Parkland", finishesAt: 1_700_000_300)))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Transitions to idle -> fires .racingIdle once.
+        clock.advance(310)
+        app.applyRacingStatus(RacingStatus(activeRace: nil))
+        XCTAssertEqual(notifier.sent.map(\.type), [.racingIdle])
+
+        // Staying idle does not re-alert.
+        app.applyRacingStatus(RacingStatus(activeRace: nil))
+        XCTAssertEqual(notifier.sent.map(\.type), [.racingIdle])
+    }
+
+    func testCustomKeyWithoutRacesSkipsRacingEndpointWithZeroErrorBanner() async throws {
+        let mock = MockNetworkSession()
+        let (app, _, _) = makeApp(session: mock)
+        let keyInfoJSON: [String: Any] = [
+            "info": [
+                "access": ["level": 3, "type": "Custom", "faction": false, "company": false],
+                "user": ["id": 42, "faction_id": NSNull(), "company_id": NSNull()],
+                "selections": [
+                    "user": ["bars", "cooldowns"],
+                    "faction": [],
+                    "market": [],
+                    "property": [],
+                    "torn": [],
+                    "racing": [],
+                    "forum": [],
+                    "key": ["info"],
+                    "company": [],
+                ],
+            ],
+        ]
+        let keyInfo = try JSONDecoder().decode(
+            TornKeyInfo.Response.self,
+            from: try JSONSerialization.data(withJSONObject: keyInfoJSON)
+        ).info
+        app.requester.adopt(keyInfo, at: app.time.now)
+
+        await app.fetchRacingIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/races"), 0)
+        XCTAssertNil(app.player.racing)
+        XCTAssertNil(app.errorMsg)
+    }
+
+    func testActiveRaceAppearsInMenuBarNextEventAndWidgetSnapshot() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, _, _) = makeApp(clock: clock)
+        defer { app.liveTimer.stop() }
+        app.menuBarNextEventEnabled = true
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"energy":{"current":150,"maximum":150},"nerve":{"current":150,"maximum":150},"life":{"current":150,"maximum":150},"happy":{"current":150,"maximum":150}}"#.utf8)
+        )
+        app.player.lastFetchTime = clock.now
+        app.applyRacingStatus(RacingStatus(activeRace: ActiveRace(id: 88, title: "Mudpit", finishesAt: 1_700_000_300)))
+
+        XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .racing, seconds: 300))
+
+        let widget = try XCTUnwrap(app.makeWidgetSnapshot())
+        let raceEvent = try XCTUnwrap(widget.events.first { $0.id == NextActionCategory.racing.rawValue })
+        XCTAssertEqual(raceEvent.title, "Race finishes")
+        XCTAssertEqual(raceEvent.symbol, "flag.checkered")
+    }
+}
