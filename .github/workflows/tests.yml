@@ -19,8 +19,8 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
 
 jobs:
-  unit-tests:
-    name: Unit Tests and Coverage
+  build-debug:
+    name: Build Debug for Testing
     runs-on: macos-15
     timeout-minutes: 30
 
@@ -44,22 +44,91 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-xcode-16.4-spm-
 
-      - name: Run unit tests with coverage
+      - name: Cache Debug DerivedData
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: DerivedData/Debug
+          key: ${{ runner.os }}-xcode-16.4-dd-debug-${{ hashFiles('MacTorn/MacTorn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ hashFiles('MacTorn/**/*.swift', 'MacTorn/**/*.plist', 'MacTorn/**/*.entitlements', 'MacTorn/**/*.xcassets/**', 'MacTorn/MacTorn.xcodeproj/project.pbxproj', 'MacTorn/MacTorn.xcodeproj/xcshareddata/**') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-16.4-dd-debug-${{ hashFiles('MacTorn/MacTorn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
+            ${{ runner.os }}-xcode-16.4-dd-debug-
+
+      - name: Build Debug scheme for testing
         run: |
           set -o pipefail
-          mkdir -p TestResults
-          xcodebuild test \
+          rm -f DerivedData/Debug/Build/Products/*.xctestrun
+          xcodebuild build-for-testing \
             -project MacTorn/MacTorn.xcodeproj \
             -scheme MacTorn \
+            -destination 'platform=macOS' \
+            -derivedDataPath DerivedData/Debug \
+            -clonedSourcePackagesDirPath DerivedData/SourcePackages \
+            -enableCodeCoverage YES \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO
+
+      # Archive with tar so macOS bundle symlinks and executable permissions survive
+      # artifact upload/download across runners.
+      - name: Archive Debug test products
+        run: |
+          set -euo pipefail
+          tar -cf debug-build-products.tar DerivedData/Debug/Build/Products
+
+      - name: Upload Debug test products
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debug-build-products
+          path: debug-build-products.tar
+          compression-level: 1
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
+  unit-tests:
+    name: Unit Tests and Coverage
+    needs: build-debug
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify toolchain
+        run: |
+          xcodebuild -version
+          test "$(xcodebuild -version | head -1)" = "Xcode 16.4"
+
+      - name: Download Debug test products
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: debug-build-products
+
+      - name: Extract Debug test products
+        run: |
+          set -euo pipefail
+          tar -xf debug-build-products.tar
+          rm -f debug-build-products.tar
+
+      - name: Run unit tests with coverage
+        run: |
+          set -euo pipefail
+          mkdir -p TestResults
+          shopt -s nullglob
+          xctestruns=(DerivedData/Debug/Build/Products/*.xctestrun)
+          if [[ "${#xctestruns[@]}" -ne 1 ]]; then
+            echo "Expected exactly one .xctestrun file in DerivedData/Debug/Build/Products, found ${#xctestruns[@]}" >&2
+            ls -la DerivedData/Debug/Build/Products >&2 || true
+            exit 1
+          fi
+          xcodebuild test-without-building \
+            -xctestrun "${xctestruns[0]}" \
             -destination 'platform=macOS' \
             -only-testing:MacTornTests \
             -parallel-testing-enabled NO \
             -resultBundlePath TestResults/UnitTests.xcresult \
-            -derivedDataPath DerivedData/UnitTests \
-            -clonedSourcePackagesDirPath DerivedData/SourcePackages \
+            -derivedDataPath DerivedData/Debug \
             -enableCodeCoverage YES \
-            CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
             | tee TestResults/unit-tests.log
 
       # Reliability-critical modules stay >= 80% line-covered. SwiftUI views are
@@ -83,6 +152,7 @@ jobs:
 
   ui-tests:
     name: Fixture UI Tests
+    needs: build-debug
     runs-on: macos-15
     timeout-minutes: 30
 
@@ -95,29 +165,35 @@ jobs:
           xcodebuild -version
           test "$(xcodebuild -version | head -1)" = "Xcode 16.4"
 
-      - name: Cache SwiftPM packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Download Debug test products
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          path: DerivedData/SourcePackages
-          key: ${{ runner.os }}-xcode-16.4-spm-${{ hashFiles('MacTorn/MacTorn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-          restore-keys: |
-            ${{ runner.os }}-xcode-16.4-spm-
+          name: debug-build-products
+
+      - name: Extract Debug test products
+        run: |
+          set -euo pipefail
+          tar -xf debug-build-products.tar
+          rm -f debug-build-products.tar
 
       - name: Run hermetic fixture UI suite
         run: |
-          set -o pipefail
+          set -euo pipefail
           mkdir -p TestResults
-          xcodebuild test \
-            -project MacTorn/MacTorn.xcodeproj \
-            -scheme MacTorn \
+          shopt -s nullglob
+          xctestruns=(DerivedData/Debug/Build/Products/*.xctestrun)
+          if [[ "${#xctestruns[@]}" -ne 1 ]]; then
+            echo "Expected exactly one .xctestrun file in DerivedData/Debug/Build/Products, found ${#xctestruns[@]}" >&2
+            ls -la DerivedData/Debug/Build/Products >&2 || true
+            exit 1
+          fi
+          xcodebuild test-without-building \
+            -xctestrun "${xctestruns[0]}" \
             -destination 'platform=macOS' \
             -only-testing:MacTornUITests \
             -parallel-testing-enabled NO \
             -resultBundlePath TestResults/UITests.xcresult \
-            -derivedDataPath DerivedData/UITests \
-            -clonedSourcePackagesDirPath DerivedData/SourcePackages \
-            CODE_SIGN_IDENTITY="-" \
-            CODE_SIGNING_REQUIRED=NO \
+            -derivedDataPath DerivedData/Debug \
             | tee TestResults/ui-tests.log
 
       - name: Upload UI-test xcresult
@@ -150,6 +226,17 @@ jobs:
           key: ${{ runner.os }}-xcode-16.4-spm-${{ hashFiles('MacTorn/MacTorn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
           restore-keys: |
             ${{ runner.os }}-xcode-16.4-spm-
+
+      - name: Cache Analyze and Release DerivedData
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            DerivedData/Analyze
+            DerivedData/Release
+          key: ${{ runner.os }}-xcode-16.4-dd-analyze-release-${{ hashFiles('MacTorn/MacTorn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ hashFiles('MacTorn/**/*.swift', 'MacTorn/**/*.plist', 'MacTorn/**/*.entitlements', 'MacTorn/**/*.xcassets/**', 'MacTorn/MacTorn.xcodeproj/project.pbxproj', 'MacTorn/MacTorn.xcodeproj/xcshareddata/**') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-16.4-dd-analyze-release-${{ hashFiles('MacTorn/MacTorn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
+            ${{ runner.os }}-xcode-16.4-dd-analyze-release-
 
       - name: Validate app icon assets
         run: bash scripts/validate-app-icon.sh
