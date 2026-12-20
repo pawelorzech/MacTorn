@@ -1,5 +1,10 @@
 import Foundation
 
+private enum ForumPollWork: Sendable {
+    case thread(Int)
+    case factionCategory
+}
+
 extension AppState {
     @discardableResult
     func addWatchedThread(input: String) -> Bool {
@@ -38,10 +43,19 @@ extension AppState {
             return
         }
         let identity = accountSession.identity
-        await ConcurrencyLimiter.run(forumWatch.threads.map(\.id), limit: ConcurrencyLimiter.defaultLimit) { [weak self] threadID in
-            await self?.checkThread(threadID)
+        var work: [ForumPollWork] = forumWatch.threads.map { .thread($0.id) }
+        if forumWatch.config.factionForumAutoMonitor,
+           let categoryID = forumWatch.config.factionForumCategoryId, categoryID > 0 {
+            work.append(.factionCategory)
         }
-        await checkFactionForumForNewThreads()
+        await ConcurrencyLimiter.run(work, limit: ConcurrencyLimiter.defaultLimit) { [weak self] item in
+            switch item {
+            case .thread(let threadID):
+                await self?.checkThread(threadID)
+            case .factionCategory:
+                await self?.checkFactionForumForNewThreads()
+            }
+        }
         guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
         lastForumFetchAt = time.now
         forumWatch.save()

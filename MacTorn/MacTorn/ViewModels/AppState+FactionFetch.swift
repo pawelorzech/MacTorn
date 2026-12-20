@@ -16,15 +16,29 @@ extension AppState {
     /// Ranked wars and news are heavy and slow-changing, and news is row-based, so both
     /// are read on the registry's five-minute interval rather than every poll.
     func fetchFactionV2Data() async {
-        if requester.isDue("faction.rankedwars"),
-           let wars = await requester.fetch("faction.rankedwars", decode: FactionStore.decodeWars).value {
-            faction.wars = wars
-            syncEnemyRosterForActiveWar()
+        let warsDue = requester.isDue("faction.rankedwars")
+        let newsDue = requester.isDue("faction.news")
+        guard warsDue || newsDue else { return }
+        async let warsTask: Void = fetchFactionRankedWars(isDue: warsDue)
+        async let newsTask: Void = fetchFactionNews(isDue: newsDue)
+        _ = await (warsTask, newsTask)
+    }
+
+    private func fetchFactionRankedWars(isDue: Bool) async {
+        guard isDue,
+              let wars = await requester.fetch("faction.rankedwars", decode: FactionStore.decodeWars).value else {
+            return
         }
-        if requester.isDue("faction.news"),
-           let news = await requester.fetch("faction.news", decode: FactionStore.decodeNews).value {
-            faction.news = news
+        faction.wars = wars
+        syncEnemyRosterForActiveWar()
+    }
+
+    private func fetchFactionNews(isDue: Bool) async {
+        guard isDue,
+              let news = await requester.fetch("faction.news", decode: FactionStore.decodeNews).value else {
+            return
         }
+        faction.news = news
     }
 
     // MARK: - Ranked War Enemy Roster
