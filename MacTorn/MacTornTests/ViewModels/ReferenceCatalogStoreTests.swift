@@ -15,7 +15,7 @@ final class ReferenceCatalogStoreTests: XCTestCase {
         defaults: UserDefaults = .createMockDefaults(),
         time: TimeSource = SystemTimeSource()
     ) -> ReferenceCatalogStore {
-        let accountSession = AccountSessionStore(defaults: defaults, credentialStore: StubKeyStore())
+        let accountSession = AccountSessionStore(defaults: defaults, credentialStore: StubKeyStore(), hydrateSynchronously: true)
         let requester = TornRequester(session: session, time: time, account: accountSession)
         return ReferenceCatalogStore(defaults: defaults, time: time, requester: requester, accountSession: accountSession)
     }
@@ -107,7 +107,7 @@ final class ReferenceCatalogStoreTests: XCTestCase {
             session: MockNetworkSession(),
             connectivity: ControllableConnectivity(),
             defaults: defaults,
-            accountSession: AccountSessionStore(defaults: defaults, credentialStore: keyStore)
+            accountSession: AccountSessionStore(defaults: defaults, credentialStore: keyStore, hydrateSynchronously: true)
         )
 
         // Seed persistent dedup state and session-scoped store state.

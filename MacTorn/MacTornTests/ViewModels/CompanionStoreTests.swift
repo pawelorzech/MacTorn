@@ -33,7 +33,7 @@ final class CompanionStoreTests: XCTestCase {
                          time: TimeSource = SystemTimeSource()) -> AppState {
         AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults,
                  time: time,
-                 accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore()))
+                 accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true))
     }
 
     private func waitForCompanion(_ app: AppState) async {
@@ -169,7 +169,7 @@ final class CompanionStoreTests: XCTestCase {
         let defaults = UserDefaults.createMockDefaults()
         let app = AppState(session: MockNetworkSession(mockData: Self.recruitingJSON), connectivity: ControllableConnectivity(),
                            defaults: defaults,
-                           accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore()),
+                           accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true),
                            notifier: notifier)
         app.alertPreferences.masterEnabled = master
         app.companion.minimumCPR = 70
@@ -1187,7 +1187,7 @@ private final class MockCompanionEnvironment: CompanionEnvironment {
         hasActiveOrganizedCrime: Bool = false
     ) {
         let connectivity = ControllableConnectivity()
-        let accountSession = AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore())
+        let accountSession = AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true)
         let requester = TornRequester(session: session, time: time, account: accountSession)
         let catalogStore = ReferenceCatalogStore(defaults: defaults, time: time, requester: requester, accountSession: accountSession)
         let notificationSettings = NotificationSettingsStore(defaults: defaults, notifier: notifier, time: time)

@@ -37,10 +37,15 @@ final class ForeignStockStore {
 
     private(set) var watchRules: [ForeignStockWatchRule] = [] {
         didSet {
+            if !isApplyingWatchRulesHydration {
+                watchRulesHydrationGeneration &+= 1
+            }
             rebuildWatchRuleIndexes()
             watchRulesVersion &+= 1
         }
     }
+    @ObservationIgnored private(set) var watchRulesHydrationGeneration: UInt = 0
+    @ObservationIgnored private var isApplyingWatchRulesHydration = false
     /// Monotonic version bumped whenever `watchRules` updates, enabling O(1) change detection.
     private(set) var watchRulesVersion: UInt = 0
     /// O(1) lookup index kept in sync with `watchRules`. Tracked by `@Observable` so inline
@@ -68,25 +73,30 @@ final class ForeignStockStore {
         session: NetworkSession = URLSession.shared,
         preferences: PreferencesStore,
         time: TimeSource = SystemTimeSource(),
-        providers: [ForeignStockProvider] = ForeignStockProvider.fallbackOrder
+        providers: [ForeignStockProvider] = ForeignStockProvider.fallbackOrder,
+        loadPersistedState: Bool = true
     ) {
         self.service = ForeignStockService(session: session, providers: providers)
         self.preferences = preferences
         self.time = time
-        loadWatchRules()
+        if loadPersistedState {
+            loadWatchRules()
+        }
     }
 
     convenience init(
         session: NetworkSession = URLSession.shared,
         defaults: UserDefaults = .standard,
         time: TimeSource = SystemTimeSource(),
-        providers: [ForeignStockProvider] = ForeignStockProvider.fallbackOrder
+        providers: [ForeignStockProvider] = ForeignStockProvider.fallbackOrder,
+        loadPersistedState: Bool = true
     ) {
         self.init(
             session: session,
             preferences: PreferencesStore(defaults: defaults),
             time: time,
-            providers: providers
+            providers: providers,
+            loadPersistedState: loadPersistedState
         )
     }
 
@@ -105,6 +115,24 @@ final class ForeignStockStore {
             // Top-level JSON is not a valid array; let PersistedList lock and back it up.
             _ = watchRulesStorage.load(from: preferences.defaults)
             watchRules = []
+        }
+    }
+
+    func applyHydratedWatchRules(
+        _ result: PersistedListDecodeResult<ForeignStockWatchRule>,
+        expectedGeneration: UInt
+    ) {
+        guard watchRulesHydrationGeneration == expectedGeneration else { return }
+        let hadActive = hasActiveWatchRules
+        isApplyingWatchRulesHydration = true
+        defer { isApplyingWatchRulesHydration = false }
+        if let saved = watchRulesStorage.applyDecoded(result, to: preferences.defaults) {
+            watchRules = saved
+        } else {
+            watchRules = []
+        }
+        if hasActiveWatchRules != hadActive {
+            onWatchStateChanged?()
         }
     }
 

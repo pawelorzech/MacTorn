@@ -127,7 +127,7 @@ final class AppStateFeedbackTests: XCTestCase {
 
     // MARK: - Persistence
 
-    func testStatePersistsAcrossAppStateInstances() {
+    func testStatePersistsAcrossAppStateInstances() async {
         // Set a specific first launch date and dismiss once
         appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-86400)
         appState.feedbackState?.dismissCount = 1
@@ -135,6 +135,7 @@ final class AppStateFeedbackTests: XCTestCase {
 
         // Create a new AppState instance (simulates app restart)
         let newAppState = AppState(session: mockSession, defaults: testDefaults)
+        await newAppState.waitForHydration()
 
         XCTAssertNotNil(newAppState.feedbackState)
         XCTAssertEqual(newAppState.feedbackState!.dismissCount, 1)

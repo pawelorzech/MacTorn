@@ -2217,7 +2217,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertEqual(notifier.sent.map(\.type), [.life, .life])
     }
 
-    func testUpdateNotificationRuleClampsThresholdAndPersists() {
+    func testUpdateNotificationRuleClampsThresholdAndPersists() async {
         let store = UserDefaults.createMockDefaults()
         let (app, _, _) = makeApp(defaults: store)
 
@@ -2229,6 +2229,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
 
         app.updateNotificationRule(id: "energy_high", enabled: true, threshold: 75)
         let (reloaded, _, _) = makeApp(defaults: store)
+        await reloaded.waitForHydration()
         let rule = reloaded.notificationRules.first { $0.id == "energy_high" }
         XCTAssertEqual(rule?.enabled, true)
         XCTAssertEqual(rule?.threshold, 75)
@@ -2442,7 +2443,7 @@ final class SteppedChainAlertTests: XCTestCase {
         XCTAssertEqual(notifier.sent.count, 1, "must fire at 60s remaining on serverNow")
     }
 
-    func testRelaunchMidDangerWindowDoesNotRepeatAlreadyFiredThreshold() {
+    func testRelaunchMidDangerWindowDoesNotRepeatAlreadyFiredThreshold() async {
         let store = UserDefaults.createMockDefaults()
         let baseUnix = 1_700_000_000
         let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
@@ -2456,6 +2457,7 @@ final class SteppedChainAlertTests: XCTestCase {
         // Relaunch 20 seconds later while still below 120s (100s remaining) and above 30s.
         clock.advance(20)
         let (secondLaunch, secondNotifier, _) = makeApp(defaults: store, clock: clock)
+        await secondLaunch.waitForHydration()
         setChain(on: secondLaunch, timeout: baseUnix + 120)
         secondLaunch.checkChainNotification(fromPoll: true)
         secondLaunch.tick()
@@ -2596,7 +2598,7 @@ final class SteppedChainAlertTests: XCTestCase {
         app.liveTimer.stop()
     }
 
-    func testChainSoundDefaultOverridesNonDefaultGlobalSoundWhileNilInheritsGlobalSound() {
+    func testChainSoundDefaultOverridesNonDefaultGlobalSoundWhileNilInheritsGlobalSound() async {
         let store = UserDefaults.createMockDefaults()
         let baseUnix = 1_700_000_000
         let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
@@ -2626,6 +2628,7 @@ final class SteppedChainAlertTests: XCTestCase {
 
         // Explicit .default persists across relaunch without collapsing to nil.
         let (relaunched, _, _) = makeApp(defaults: store, clock: clock)
+        await relaunched.waitForHydration()
         XCTAssertEqual(relaunched.alertPreferences.chainSound, .default)
         XCTAssertEqual(relaunched.alertPreferences.effectiveChainSound, .default)
 

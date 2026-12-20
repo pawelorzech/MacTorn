@@ -158,6 +158,9 @@ struct MenuBarLabel: View {
             // Without this, VoiceOver reads the raw glyphs ("airplane, flag of United
             // Kingdom, 2 colon 35") instead of the state they stand for.
             .accessibilityLabel(accessibilityText)
+            .task {
+                await appState.hydrateCredentialsIfNeeded()
+            }
             #if DEBUG
             // The menu-bar label renders at launch even for an accessory app, so it's the one
             // reliable place to explicitly open the UI-test window (a MenuBarExtra's own content

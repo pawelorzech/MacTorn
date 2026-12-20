@@ -56,12 +56,15 @@ final class SettingsCoordinator {
     /// while its old request is in flight. Updating the key advances the account
     /// generation and cancels those stale tasks.
     var canSaveKey: Bool {
-        !trimmedInputKey.isEmpty
+        !appState.accountSession.isSavingAPIKey
+            && !appState.accountSession.isHydratingCredentials
+            && !trimmedInputKey.isEmpty
             && !(appState.isLoading && trimmedInputKey == appState.apiKey)
     }
 
     var canTestConnection: Bool {
         appState.keyValidation != .validating
+            && !appState.accountSession.isHydratingCredentials
             && !(trimmedInputKey.isEmpty && appState.apiKey.isEmpty)
     }
 
@@ -69,8 +72,9 @@ final class SettingsCoordinator {
         inputKey = appState.apiKey
     }
 
-    func saveAndConnect() {
-        appState.apiKey = trimmedInputKey
+    func saveAndConnect() async {
+        guard !appState.accountSession.isSavingAPIKey else { return }
+        _ = await appState.updateAPIKey(trimmedInputKey)
         guard appState.accountSession.persistenceError == nil else { return }
         appState.refreshNow()
     }

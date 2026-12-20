@@ -54,6 +54,9 @@ struct MarketPriceAlert: Equatable {
 final class MarketWatchService {
     var items: [WatchlistItem] = [] {
         didSet {
+            if !isApplyingHydration {
+                hydrationGeneration &+= 1
+            }
             let updatedPrices = Dictionary(
                 items.compactMap { $0.lowestPrice > 0 ? ($0.id, $0.lowestPrice) : nil },
                 uniquingKeysWith: { first, _ in first }
@@ -71,6 +74,8 @@ final class MarketWatchService {
     private(set) var lowestPricesVersion: UInt = 0
     /// AppState keeps the price-alert timer in step with the thresholds through this.
     @ObservationIgnored var onItemsChanged: () -> Void = {}
+    @ObservationIgnored private(set) var hydrationGeneration: UInt = 0
+    @ObservationIgnored private var isApplyingHydration = false
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -84,11 +89,24 @@ final class MarketWatchService {
         if let saved = stored.load(from: defaults) { items = saved }
     }
 
+    func applyHydratedWatchlist(
+        _ result: PersistedListDecodeResult<WatchlistItem>,
+        expectedGeneration: UInt
+    ) {
+        guard hydrationGeneration == expectedGeneration else { return }
+        isApplyingHydration = true
+        defer { isApplyingHydration = false }
+        if let saved = stored.applyDecoded(result, to: defaults) {
+            items = saved
+        }
+    }
+
     func save() {
         stored.save(items, to: defaults)
     }
 
     private func allowPersistenceAfterUserEdit() {
+        hydrationGeneration &+= 1
         stored.userEdited()
     }
 

@@ -35,9 +35,18 @@ final class StakeoutService {
         case limitReached(Int)
     }
 
-    var targets: [StakeoutTarget] = []
+    var targets: [StakeoutTarget] = [] {
+        didSet {
+            if !isApplyingHydration {
+                targetsHydrationGeneration &+= 1
+            }
+        }
+    }
     var config = StakeoutConfig() {
         didSet {
+            if !isApplyingHydration {
+                configHydrationGeneration &+= 1
+            }
             guard config != oldValue else { return }
             onConfigChanged()
         }
@@ -46,6 +55,9 @@ final class StakeoutService {
     /// AppState re-syncs the stakeout poll timer when cadence, pause state, or target count changes.
     @ObservationIgnored var onConfigChanged: () -> Void = {}
     @ObservationIgnored var onTargetsChanged: () -> Void = {}
+    @ObservationIgnored private(set) var targetsHydrationGeneration: UInt = 0
+    @ObservationIgnored private(set) var configHydrationGeneration: UInt = 0
+    @ObservationIgnored private var isApplyingHydration = false
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var storedTargets = PersistedList<StakeoutTarget>(key: "stakeoutTargets")
@@ -64,12 +76,39 @@ final class StakeoutService {
         }
     }
 
+    func applyHydratedTargets(
+        _ result: PersistedListDecodeResult<StakeoutTarget>,
+        expectedGeneration: UInt
+    ) {
+        guard targetsHydrationGeneration == expectedGeneration else { return }
+        isApplyingHydration = true
+        defer { isApplyingHydration = false }
+        if let saved = storedTargets.applyDecoded(result, to: defaults) {
+            targets = Array(saved.prefix(StakeoutConfig.maxTargets))
+            if !targets.isEmpty {
+                onTargetsChanged()
+            }
+        }
+    }
+
+    func applyHydratedConfig(
+        _ result: PersistedValueDecodeResult<StakeoutConfig>,
+        expectedGeneration: UInt
+    ) {
+        guard configHydrationGeneration == expectedGeneration else { return }
+        guard case .decoded(let decoded) = result else { return }
+        isApplyingHydration = true
+        defer { isApplyingHydration = false }
+        config = decoded
+    }
+
     func save() {
         storedTargets.save(targets, to: defaults)
         defaults.setEncoded(config, forKey: Self.configKey)
     }
 
     private func allowPersistenceAfterUserEdit() {
+        targetsHydrationGeneration &+= 1
         storedTargets.userEdited()
     }
 

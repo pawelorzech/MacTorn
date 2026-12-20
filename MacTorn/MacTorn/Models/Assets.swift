@@ -108,7 +108,7 @@ struct StockHolding: Codable, Identifiable {
 }
 
 // MARK: - Stock Metadata (global lookup from torn/?selections=stocks)
-struct StockMetadata: Codable, Identifiable, Equatable {
+struct StockMetadata: Codable, Identifiable, Equatable, Sendable {
     static func isValidPrice(_ value: Double) -> Bool {
         NumericSafety.integerAmount(value) != nil
     }

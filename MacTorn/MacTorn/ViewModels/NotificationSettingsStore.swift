@@ -54,15 +54,32 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     static var alertPreferencesKey: String { "alertPreferences" }
     static let chainWarningThreshold = 60
 
-    var notificationRules: [NotificationRule] = []
-    var travelNotificationSettings: [TravelNotificationSetting] = []
+    var notificationRules: [NotificationRule] = NotificationRule.defaults {
+        didSet {
+            if !isApplyingHydration {
+                notificationRulesHydrationGeneration &+= 1
+            }
+        }
+    }
+    var travelNotificationSettings: [TravelNotificationSetting] = TravelNotificationSetting.defaults {
+        didSet {
+            if !isApplyingHydration {
+                travelSettingsHydrationGeneration &+= 1
+            }
+        }
+    }
     var alertPreferences: AlertPreferences = AlertPreferences() {
         didSet {
+            if !isApplyingHydration {
+                alertPreferencesHydrationGeneration &+= 1
+            }
             guard alertPreferences != oldValue else { return }
             if alertPreferences.chainThresholds != oldValue.chainThresholds {
                 cachedEnabledChainThresholds = alertPreferences.enabledChainThresholds
             }
-            saveAlertPreferences()
+            if !isApplyingHydration {
+                saveAlertPreferences()
+            }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
                 || alertPreferences.sound != oldValue.sound {
                 onTravelNotificationSettingsChanged?()
@@ -78,6 +95,11 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             }
         }
     }
+
+    @ObservationIgnored private(set) var alertPreferencesHydrationGeneration: UInt = 0
+    @ObservationIgnored private(set) var notificationRulesHydrationGeneration: UInt = 0
+    @ObservationIgnored private(set) var travelSettingsHydrationGeneration: UInt = 0
+    @ObservationIgnored private var isApplyingHydration = false
 
     /// Pre-sorted enabled chain alert thresholds cached in memory so `tick()` and
     /// `checkChainNotification` never re-filter or re-sort `alertPreferences.chainThresholds`.
@@ -108,7 +130,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         defaults: UserDefaults,
         notifier: Notifying,
         time: TimeSource,
-        refreshInterval: TimeInterval = 30
+        refreshInterval: TimeInterval = 30,
+        loadPersistedState: Bool = true
     ) {
         self.defaults = defaults
         self.notifier = notifier
@@ -116,12 +139,64 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         self.coordinator = NotificationCoordinator(defaults: defaults, time: time)
         self.coordinator.refreshInterval = refreshInterval
 
-        if let storedAlerts = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
-            self.alertPreferences = storedAlerts
+        if loadPersistedState {
+            if let storedAlerts = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
+                self.alertPreferences = storedAlerts
+            }
+            self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
+            loadNotificationRules()
+            loadTravelNotificationSettings()
+        } else {
+            self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
         }
-        self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
-        loadNotificationRules()
-        loadTravelNotificationSettings()
+    }
+
+    func applyHydratedAlertPreferences(
+        _ result: PersistedValueDecodeResult<AlertPreferences>,
+        expectedGeneration: UInt
+    ) {
+        guard alertPreferencesHydrationGeneration == expectedGeneration else { return }
+        guard case .decoded(let storedAlerts) = result else { return }
+        isApplyingHydration = true
+        defer { isApplyingHydration = false }
+        alertPreferences = storedAlerts
+        cachedEnabledChainThresholds = alertPreferences.enabledChainThresholds
+    }
+
+    func applyHydratedNotificationRules(
+        _ result: PersistedValueDecodeResult<[NotificationRule]>,
+        expectedGeneration: UInt
+    ) {
+        guard notificationRulesHydrationGeneration == expectedGeneration else { return }
+        isApplyingHydration = true
+        defer { isApplyingHydration = false }
+        switch result {
+        case .decoded(let rules):
+            notificationRules = rules
+        case .missing:
+            notificationRules = NotificationRule.defaults
+        case .unreadable:
+            notificationRules = NotificationRule.defaults
+            saveNotificationRules()
+        }
+    }
+
+    func applyHydratedTravelNotificationSettings(
+        _ result: PersistedValueDecodeResult<[TravelNotificationSetting]>,
+        expectedGeneration: UInt
+    ) {
+        guard travelSettingsHydrationGeneration == expectedGeneration else { return }
+        isApplyingHydration = true
+        defer { isApplyingHydration = false }
+        switch result {
+        case .decoded(let settings):
+            travelNotificationSettings = settings
+        case .missing:
+            travelNotificationSettings = TravelNotificationSetting.defaults
+        case .unreadable:
+            travelNotificationSettings = TravelNotificationSetting.defaults
+            saveTravelNotificationSettings()
+        }
     }
 
     /// Clears session-scoped notification state (pending landing alerts and in-memory chain

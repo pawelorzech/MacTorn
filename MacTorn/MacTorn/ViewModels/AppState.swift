@@ -24,21 +24,32 @@ class AppState {
     var apiKey: String {
         get { accountSession.apiKey }
         set {
-            guard accountSession.updateAPIKey(newValue) else { return }
-            resetAccountScopedState()
-            // Dedup latches are per-account facts (this chain already alerted, this OC was announced, this
-            // bounty was reported), so switching accounts must forget them. Done here rather than in
-            // `resetAccountScopedState()` on purpose: that method also runs on a transient permanent-key
-            // error, where clearing the latches would re-fire alerts the user has already seen.
-            notifications.resetDeduplicationForAPIKeyChange()
-            if newValue.isEmpty {
-                stopPolling()
-                stopForumPolling()
-                stopStakeoutPolling()
-                stopEnemyRosterPolling()
-            }
-            keyValidation = .idle
+            guard accountSession.updateAPIKeySynchronously(newValue) else { return }
+            applyAPIKeyChange(newValue)
         }
+    }
+
+    @discardableResult
+    func updateAPIKey(_ newValue: String) async -> Bool {
+        guard await accountSession.updateAPIKey(newValue) else { return false }
+        applyAPIKeyChange(newValue)
+        return true
+    }
+
+    private func applyAPIKeyChange(_ newValue: String) {
+        resetAccountScopedState()
+        // Dedup latches are per-account facts (this chain already alerted, this OC was announced, this
+        // bounty was reported), so switching accounts must forget them. Done here rather than in
+        // `resetAccountScopedState()` on purpose: that method also runs on a transient permanent-key
+        // error, where clearing the latches would re-fire alerts the user has already seen.
+        notifications.resetDeduplicationForAPIKeyChange()
+        if newValue.isEmpty {
+            stopPolling()
+            stopForumPolling()
+            stopStakeoutPolling()
+            stopEnemyRosterPolling()
+        }
+        keyValidation = .idle
     }
 
     /// True after a permanent key error (Torn codes 1/2/18) halted polling.
@@ -192,10 +203,28 @@ class AppState {
     var widgetStore: WidgetSnapshotStore?
     @ObservationIgnored var widgetPublicationTask: Task<Void, Never>?
     @ObservationIgnored var reloadWidgetTimelines: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
-    var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults
+    var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults {
+        didSet {
+            if !isApplyingQuickLinksHydration {
+                quickLinksHydrationGeneration &+= 1
+            }
+        }
+    }
     var updateAvailable: GitHubRelease?
-    var feedbackState: AppFeedbackState?
+    var feedbackState: AppFeedbackState? {
+        didSet {
+            if !isApplyingFeedbackHydration {
+                feedbackStateHydrationGeneration &+= 1
+            }
+        }
+    }
     var showFeedbackPrompt: Bool = false
+    private(set) var isHydratingPersistedState: Bool = false
+    @ObservationIgnored private(set) var quickLinksHydrationGeneration: UInt = 0
+    @ObservationIgnored private var isApplyingQuickLinksHydration = false
+    @ObservationIgnored var feedbackStateHydrationGeneration: UInt = 0
+    @ObservationIgnored var isApplyingFeedbackHydration = false
+    @ObservationIgnored private(set) var persistedStateHydrationTask: Task<Void, Never>?
     static let feedbackThresholds: [TimeInterval] = [3600, 7 * 86400, 30 * 86400]
 
     // MARK: - Derived Account Properties
@@ -228,12 +257,18 @@ class AppState {
          pollingCoordinator: PollingCoordinator? = nil,
          accountSession: AccountSessionStore? = nil,
          userSnapshotService: UserSnapshotServicing? = nil,
-         notifier: Notifying = SilentNotifier()) {
+         notifier: Notifying = SilentNotifier(),
+         hydratePersistedStateSynchronously: Bool = false,
+         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil) {
         let resolvedDefaults = preferences?.defaults ?? defaults
         let resolvedPreferences = preferences ?? PreferencesStore(defaults: resolvedDefaults)
         let resolvedConnectivity = connectivity ?? NetworkMonitor.shared
         let resolvedAccountSession = accountSession
-            ?? AccountSessionStore(defaults: resolvedDefaults, credentialStore: InMemoryAPIKeyStore())
+            ?? AccountSessionStore(
+                defaults: resolvedDefaults,
+                credentialStore: InMemoryAPIKeyStore(),
+                hydrateSynchronously: true
+            )
         let factionStore = FactionStore()
         let watchlistService = MarketWatchService(defaults: resolvedDefaults)
         let forumWatchService = ForumWatchService(defaults: resolvedDefaults)
@@ -260,7 +295,8 @@ class AppState {
             defaults: resolvedDefaults,
             notifier: notifier,
             time: time,
-            refreshInterval: TimeInterval(pollingStore.refreshInterval)
+            refreshInterval: TimeInterval(pollingStore.refreshInterval),
+            loadPersistedState: hydratePersistedStateSynchronously
         )
         let liveNextActionStore = LiveNextActionStore(
             preferences: resolvedPreferences,
@@ -291,7 +327,12 @@ class AppState {
 
         self.preferences = resolvedPreferences
         self.companion = companionStore
-        self.foreignStocks = ForeignStockStore(session: session, preferences: resolvedPreferences, time: time)
+        self.foreignStocks = ForeignStockStore(
+            session: session,
+            preferences: resolvedPreferences,
+            time: time,
+            loadPersistedState: hydratePersistedStateSynchronously
+        )
         self.referenceCatalog = referenceCatalogStore
         self.notifications = notificationStore
         self.liveNextAction = liveNextActionStore
@@ -318,7 +359,9 @@ class AppState {
             resolvedAccountSession,
             liveNextActionStore,
         ]
-        self.quickLinks = QuickLinks.load(from: resolvedDefaults)
+        if hydratePersistedStateSynchronously {
+            self.quickLinks = QuickLinks.load(from: resolvedDefaults)
+        }
 
         companionEnvironment.hasActiveOrganizedCrimeProvider = { [weak self] in
             self?.player.organizedCrime != nil
@@ -386,11 +429,15 @@ class AppState {
             self?.stopForeignStockPolling(cancelInFlight: cancelInFlight)
         }
 
-        watchlist.load()
-        forumWatch.load()
-        stakeouts.load()
-        loadFeedbackState()
-        referenceCatalog.loadStocksMetadataFromCache()
+        if hydratePersistedStateSynchronously {
+            watchlist.load()
+            forumWatch.load()
+            stakeouts.load()
+            loadFeedbackState()
+            referenceCatalog.loadStocksMetadataFromCache()
+        } else {
+            startPersistedStateHydration(decoder: startupHydrationDecoder)
+        }
         referenceCatalog.loadItemCatalogFromCache()
 
         resolvedPreferences.onMenuBarNextEventChanged = { [weak self] _ in
@@ -421,6 +468,144 @@ class AppState {
         }
         stakeouts.onConfigChanged = { [weak self] in self?.syncStakeoutPolling() }
         stakeouts.onTargetsChanged = { [weak self] in self?.syncStakeoutPolling() }
+    }
+
+    // MARK: - Startup Hydration
+
+    private func startPersistedStateHydration(
+        decoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)?
+    ) {
+        let snapshot = StartupHydrationSnapshot(defaults: defaults)
+        if snapshot.appFeedbackStateData == nil {
+            isApplyingFeedbackHydration = true
+            feedbackState = AppFeedbackState(
+                firstLaunchDate: time.now,
+                hasResponded: false,
+                dismissCount: 0,
+                lastDismissedDate: nil
+            )
+            isApplyingFeedbackHydration = false
+        }
+
+        guard snapshot.hasAnyData else {
+            isHydratingPersistedState = false
+            return
+        }
+
+        let expectedAccountGeneration = accountSession.generation
+        let expectedWatchlistGeneration = watchlist.hydrationGeneration
+        let expectedForumThreadsGeneration = forumWatch.threadsHydrationGeneration
+        let expectedForumConfigGeneration = forumWatch.configHydrationGeneration
+        let expectedStakeoutTargetsGeneration = stakeouts.targetsHydrationGeneration
+        let expectedStakeoutConfigGeneration = stakeouts.configHydrationGeneration
+        let expectedFeedbackGeneration = feedbackStateHydrationGeneration
+        let expectedStocksMetadataGeneration = referenceCatalog.stocksMetadataHydrationGeneration
+        let expectedAlertPrefsGeneration = notifications.alertPreferencesHydrationGeneration
+        let expectedNotificationRulesGeneration = notifications.notificationRulesHydrationGeneration
+        let expectedTravelSettingsGeneration = notifications.travelSettingsHydrationGeneration
+        let expectedForeignWatchRulesGeneration = foreignStocks.watchRulesHydrationGeneration
+        let expectedQuickLinksGeneration = quickLinksHydrationGeneration
+
+        let decode = decoder ?? { await StartupHydrationCoordinator.decodeOffMainActor($0) }
+        isHydratingPersistedState = true
+
+        persistedStateHydrationTask = Task { @MainActor [weak self] in
+            let payload = await decode(snapshot)
+            guard let self else { return }
+            defer {
+                self.isHydratingPersistedState = false
+                self.persistedStateHydrationTask = nil
+            }
+            guard !Task.isCancelled, self.accountSession.generation == expectedAccountGeneration else {
+                return
+            }
+
+            self.watchlist.applyHydratedWatchlist(
+                payload.watchlist,
+                expectedGeneration: expectedWatchlistGeneration
+            )
+            self.forumWatch.applyHydratedThreads(
+                payload.forumWatchedThreads,
+                expectedGeneration: expectedForumThreadsGeneration
+            )
+            self.forumWatch.applyHydratedConfig(
+                payload.forumWatchConfig,
+                expectedGeneration: expectedForumConfigGeneration
+            )
+            self.stakeouts.applyHydratedTargets(
+                payload.stakeoutTargets,
+                expectedGeneration: expectedStakeoutTargetsGeneration
+            )
+            self.stakeouts.applyHydratedConfig(
+                payload.stakeoutConfig,
+                expectedGeneration: expectedStakeoutConfigGeneration
+            )
+            self.applyHydratedFeedbackState(
+                payload.appFeedbackState,
+                expectedGeneration: expectedFeedbackGeneration
+            )
+            self.referenceCatalog.applyHydratedStocksMetadata(
+                payload.stocksMetadataCache,
+                expectedGeneration: expectedStocksMetadataGeneration
+            )
+            self.notifications.applyHydratedAlertPreferences(
+                payload.alertPreferences,
+                expectedGeneration: expectedAlertPrefsGeneration
+            )
+            self.notifications.applyHydratedNotificationRules(
+                payload.notificationRules,
+                expectedGeneration: expectedNotificationRulesGeneration
+            )
+            self.notifications.applyHydratedTravelNotificationSettings(
+                payload.travelNotificationSettings,
+                expectedGeneration: expectedTravelSettingsGeneration
+            )
+            self.foreignStocks.applyHydratedWatchRules(
+                payload.foreignStockWatchRules,
+                expectedGeneration: expectedForeignWatchRulesGeneration
+            )
+            self.applyHydratedQuickLinks(
+                payload.quickLinks,
+                expectedGeneration: expectedQuickLinksGeneration
+            )
+        }
+    }
+
+    private func applyHydratedQuickLinks(
+        _ result: PersistedValueDecodeResult<[KeyboardShortcut]>,
+        expectedGeneration: UInt
+    ) {
+        guard quickLinksHydrationGeneration == expectedGeneration else { return }
+        guard case .decoded(let saved) = result else { return }
+        isApplyingQuickLinksHydration = true
+        defer { isApplyingQuickLinksHydration = false }
+        quickLinks = saved
+    }
+
+    /// Hydrates Keychain credentials off `@MainActor` after scene creation and automatically
+    /// starts polling once a non-empty API key resolves.
+    func hydrateCredentialsIfNeeded() async {
+        let wasHydrated = accountSession.hasHydratedCredentials
+        await accountSession.hydrateCredentials()
+        guard !wasHydrated else { return }
+        if !apiKey.isEmpty {
+            startPolling()
+            startForumPolling()
+            startStakeoutPolling()
+        }
+    }
+
+    /// Waits for startup JSON hydration to finish. Intended for deterministic unit tests.
+    func waitForPersistedStateHydration() async {
+        await persistedStateHydrationTask?.value
+    }
+
+    /// Waits for both startup JSON hydration and credential hydration to finish.
+    func waitForHydration() async {
+        await persistedStateHydrationTask?.value
+        if accountSession.isHydratingCredentials {
+            await accountSession.hydrateCredentials()
+        }
     }
 
     /// Removes data that belongs to the previously authenticated Torn account. Local
