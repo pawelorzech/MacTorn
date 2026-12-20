@@ -457,7 +457,7 @@ final class PollingSessionCoordinator: AccountResettable {
         }
         keyValidation = .validating
         guard let request = requester.prepare("key.info", key: trimmed) else {
-            keyValidation = .failure(requester.denial("key.info")?.userExplanation
+            keyValidation = .failure(requester.denial("key.info", key: trimmed)?.userExplanation
                 ?? "Request limit reached. Please try again shortly.")
             return
         }

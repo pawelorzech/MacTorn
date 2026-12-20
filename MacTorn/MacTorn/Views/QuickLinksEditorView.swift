@@ -2,28 +2,48 @@ import SwiftUI
 
 /// Editor for the Status tab's "Open in Torn" quick links inside Settings → Quick Links.
 struct QuickLinksEditorView: View {
-    private enum CustomLinkField: Hashable {
-        case name
-        case url
+    private enum Field: Hashable {
+        case editName
+        case editURL
+        case customName
+        case customURL
+
+        var isEdit: Bool {
+            self == .editName || self == .editURL
+        }
     }
 
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Binding private var isInterceptingEscape: Bool
+    private let escapeRequestToken: Int
+    private let onExitCommandUnhandled: (() -> Void)?
+
     @State private var editingLinkID: String?
     @State private var editName = ""
     @State private var editURL = ""
+    @State private var attemptedEditSave = false
+    @State private var hasFinishedEditingEditURL = false
 
     @State private var customName = ""
     @State private var customURL = ""
     @State private var attemptedAdd = false
     @State private var hasFinishedEditingCustomURL = false
-    @FocusState private var focusedCustomField: CustomLinkField?
+    @FocusState private var focusedField: Field?
 
     let undo: UndoController<PendingQuickLinkUndo>
 
-    init(undo: UndoController<PendingQuickLinkUndo>) {
+    init(
+        undo: UndoController<PendingQuickLinkUndo>,
+        isInterceptingEscape: Binding<Bool> = .constant(false),
+        escapeRequestToken: Int = 0,
+        onExitCommandUnhandled: (() -> Void)? = nil
+    ) {
         self.undo = undo
+        self._isInterceptingEscape = isInterceptingEscape
+        self.escapeRequestToken = escapeRequestToken
+        self.onExitCommandUnhandled = onExitCommandUnhandled
     }
 
     var body: some View {
@@ -58,21 +78,38 @@ struct QuickLinksEditorView: View {
                     .padding(.top, Board.Space.m)
             }
         }
-        .onChange(of: focusedCustomField) { oldValue, newValue in
-            if oldValue == .url && newValue != .url {
+        .onChange(of: focusedField) { oldValue, newValue in
+            if oldValue == .customURL && newValue != .customURL {
                 let hasInput = !customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || !customURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 if hasInput {
                     hasFinishedEditingCustomURL = true
                 }
             }
+            if oldValue == .editURL && newValue != .editURL && editingLinkID != nil {
+                hasFinishedEditingEditURL = true
+            }
+            syncEscapeInterception()
+        }
+        .onChange(of: editingLinkID) { _, _ in
+            syncEscapeInterception()
+        }
+        .onChange(of: escapeRequestToken) { _, _ in
+            _ = handleLocalEscape()
+        }
+        .onExitCommand {
+            if !handleLocalEscape() {
+                isInterceptingEscape = false
+                onExitCommandUnhandled?()
+            }
         }
         .onChange(of: appState.quickLinks.map(\.id)) { _, ids in
             if let editingLinkID, !ids.contains(editingLinkID) {
-                self.editingLinkID = nil
+                cancelEditing()
             }
         }
         .onDisappear {
+            isInterceptingEscape = false
             undo.reset()
         }
     }
@@ -177,6 +214,7 @@ struct QuickLinksEditorView: View {
                     .foregroundStyle(Board.inkSecondary)
                 TextField("Label", text: $editName)
                     .textFieldStyle(.board)
+                    .focused($focusedField, equals: .editName)
                     .onSubmit { saveEdit(for: link.id) }
             }
 
@@ -187,6 +225,7 @@ struct QuickLinksEditorView: View {
                 TextField("URL or Torn path", text: $editURL)
                     .textFieldStyle(.board)
                     .font(.system(size: 12, design: .monospaced))
+                    .focused($focusedField, equals: .editURL)
                     .onSubmit { saveEdit(for: link.id) }
             }
 
@@ -200,7 +239,7 @@ struct QuickLinksEditorView: View {
             HStack(spacing: Board.Space.s) {
                 Spacer(minLength: 0)
                 Button("Cancel") {
-                    editingLinkID = nil
+                    cancelEditing()
                 }
                 .buttonStyle(.board)
 
@@ -208,7 +247,6 @@ struct QuickLinksEditorView: View {
                     saveEdit(for: link.id)
                 }
                 .buttonStyle(.boardPrimary)
-                .disabled(editValidationError != nil)
             }
         }
     }
@@ -221,34 +259,27 @@ struct QuickLinksEditorView: View {
                 .font(.boardStrong)
                 .foregroundStyle(Board.ink)
 
-            HStack(alignment: .bottom, spacing: Board.Space.xs) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Label")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-                    TextField("Bank", text: $customName)
-                        .textFieldStyle(.board)
-                        .focused($focusedCustomField, equals: .name)
-                        .onSubmit(submitCustomLink)
-                        .accessibilityIdentifier("settings.quickLinks.customName")
-                }
-                .frame(width: 84)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Label")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                TextField("Bank", text: $customName)
+                    .textFieldStyle(.board)
+                    .focused($focusedField, equals: .customName)
+                    .onSubmit(submitCustomLink)
+                    .accessibilityIdentifier("settings.quickLinks.customName")
+            }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("URL or Torn path")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-                    TextField("bank.php", text: $customURL)
-                        .textFieldStyle(.board)
-                        .focused($focusedCustomField, equals: .url)
-                        .onSubmit(submitCustomLink)
-                        .accessibilityIdentifier("settings.quickLinks.customURL")
-                }
-                .frame(maxWidth: .infinity)
-
-                Button("Add", action: submitCustomLink)
-                    .buttonStyle(.boardPrimary)
-                    .accessibilityIdentifier("settings.quickLinks.addCustom")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("URL or Torn path")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                TextField("bank.php", text: $customURL)
+                    .textFieldStyle(.board)
+                    .font(.system(size: 12, design: .monospaced))
+                    .focused($focusedField, equals: .customURL)
+                    .onSubmit(submitCustomLink)
+                    .accessibilityIdentifier("settings.quickLinks.customURL")
             }
 
             if let error = customFormErrorMessage {
@@ -258,19 +289,25 @@ struct QuickLinksEditorView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.quickLinks.validationError")
             }
+
+            HStack(spacing: Board.Space.s) {
+                Spacer(minLength: 0)
+                Button("Add", action: submitCustomLink)
+                    .buttonStyle(.boardPrimary)
+                    .accessibilityIdentifier("settings.quickLinks.addCustom")
+            }
         }
     }
 
     // MARK: - Validation & Actions
 
     private var editValidationError: String? {
-        if editName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return QuickLinkValidationError.emptyName.localizedDescription
-        }
-        if case .failure(let error) = QuickLinks.normalizedURL(from: editURL) {
-            return error.localizedDescription
-        }
-        return nil
+        QuickLinks.customFormValidationError(
+            name: editName,
+            url: editURL,
+            attemptedSubmit: attemptedEditSave,
+            hasFinishedEditingURL: hasFinishedEditingEditURL
+        )?.localizedDescription
     }
 
     private var customFormErrorMessage: String? {
@@ -283,14 +320,52 @@ struct QuickLinksEditorView: View {
     }
 
     private func beginEditing(_ link: KeyboardShortcut) {
-        editingLinkID = link.id
+        let targetID = link.id
+        editingLinkID = targetID
         editName = link.name
         editURL = link.url
+        attemptedEditSave = false
+        hasFinishedEditingEditURL = false
+        focusedField = nil
+        // Deferred one runloop turn, because focus set before the inline row mounts is dropped.
+        DispatchQueue.main.async {
+            if editingLinkID == targetID {
+                focusedField = .editName
+            }
+        }
+    }
+
+    private func cancelEditing() {
+        editingLinkID = nil
+        attemptedEditSave = false
+        hasFinishedEditingEditURL = false
+        if focusedField?.isEdit == true {
+            focusedField = nil
+        }
+        syncEscapeInterception()
+    }
+
+    private func handleLocalEscape() -> Bool {
+        if editingLinkID != nil {
+            cancelEditing()
+            return true
+        }
+        if focusedField != nil {
+            focusedField = nil
+            syncEscapeInterception()
+            return true
+        }
+        return false
+    }
+
+    private func syncEscapeInterception() {
+        isInterceptingEscape = editingLinkID != nil || focusedField != nil
     }
 
     private func saveEdit(for id: String) {
+        attemptedEditSave = true
         if case .success = appState.updateQuickLink(id: id, name: editName, url: editURL) {
-            editingLinkID = nil
+            cancelEditing()
         }
     }
 
@@ -316,7 +391,7 @@ struct QuickLinksEditorView: View {
             announcement: pending.scheduleAnnouncement
         ) {
             if editingLinkID == link.id {
-                editingLinkID = nil
+                cancelEditing()
             }
             appState.removeQuickLink(id: link.id)
         }
@@ -330,7 +405,7 @@ struct QuickLinksEditorView: View {
             reduceMotion: reduceMotion,
             announcement: pending.scheduleAnnouncement
         ) {
-            editingLinkID = nil
+            cancelEditing()
             appState.resetQuickLinks()
         }
     }

@@ -35,7 +35,7 @@ struct MacTornApp: App {
             notifier: NotificationManager.shared
         )
         if WidgetSnapshotStore.groupID != nil { state.widgetStore = .shared }
-        state.clearWidgets()
+        if state.apiKey.isEmpty { state.clearWidgets() }
         _appState = State(initialValue: state)
     }
 
@@ -158,16 +158,20 @@ struct MenuBarLabel: View {
             // Without this, VoiceOver reads the raw glyphs ("airplane, flag of United
             // Kingdom, 2 colon 35") instead of the state they stand for.
             .accessibilityLabel(accessibilityText)
-            #if DEBUG
-            // The menu-bar label renders at launch even for an accessory app, so it's the one
-            // reliable place to explicitly open the UI-test window (a MenuBarExtra's own content
-            // only appears on click, which XCUITest can't trigger). Inert on a normal launch.
+            // The menu-bar label renders at launch even for an accessory app (LSUIElement = true),
+            // whereas MenuBarExtra's popover content stays unmounted until clicked. Start background
+            // polling and one-time launch services here in both Debug and Release builds while
+            // keeping UI-test and unit-test host launches hermetic.
             .onAppear {
+                if !UITestConfiguration.isIsolated {
+                    appState.startBackgroundServices()
+                }
+                #if DEBUG
                 if UITestConfiguration.showsTestWindow {
                     openWindow(id: "uitest-window")
                 }
+                #endif
             }
-            #endif
     }
 
     @ViewBuilder

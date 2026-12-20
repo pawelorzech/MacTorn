@@ -136,11 +136,26 @@ final class TornRequester: AccountResettable {
         guard let endpoint = TornEndpointRegistry.endpoint(id: endpointID) else { return nil }
         let resolvedKey = key ?? account.apiKey
         guard !resolvedKey.isEmpty else { return nil }
-        return endpoint.url(key: resolvedKey, parameter: parameter, granted: keyInfo?.grantedNames(for: endpoint))
+        let granted = resolvedKey == account.apiKey ? keyInfo?.grantedNames(for: endpoint) : nil
+        return endpoint.url(key: resolvedKey, parameter: parameter, granted: granted)
     }
 
-    func denial(_ endpointID: String) -> TornEndpointDenial? {
-        gate.denial(for: endpointID, keyInfo: keyInfo, coordinator: budget)
+    func denial(_ endpointID: String, key: String? = nil) -> TornEndpointDenial? {
+        let resolvedKey = key ?? account.apiKey
+        guard resolvedKey != account.apiKey else {
+            return gate.denial(for: endpointID, keyInfo: keyInfo, coordinator: budget)
+        }
+        guard TornEndpointRegistry.endpoint(id: endpointID) != nil else {
+            return .unknownEndpoint
+        }
+        if case let .paused(until, reason) = gate.denial(for: endpointID, keyInfo: nil, coordinator: budget),
+           reason == .ipBlocked {
+            return .paused(until: until, reason: reason)
+        }
+        if !budget.canMakeRequest() {
+            return .perMinuteCapReached
+        }
+        return nil
     }
 
     func isDue(_ endpointID: String, every interval: TimeInterval? = nil) -> Bool {
@@ -170,7 +185,7 @@ final class TornRequester: AccountResettable {
             guard let extended = components.url else { return nil }
             url = extended
         }
-        guard reserve(endpointID) else { return nil }
+        guard reserve(endpointID, key: key) else { return nil }
         return TornPreparedRequest(endpointID: endpointID, parameter: parameter, url: url, identity: identity, key: key)
     }
 
@@ -183,7 +198,7 @@ final class TornRequester: AccountResettable {
     ) async -> TornFetch<Value> {
         guard !Task.isCancelled else { return .superseded }
         guard let request = prepare(endpointID, parameter: parameter, query: query, key: key) else {
-            return .skipped(denial(endpointID))
+            return .skipped(denial(endpointID, key: key))
         }
         return await send(request)
     }
@@ -258,28 +273,45 @@ final class TornRequester: AccountResettable {
     private func conclude<Value>(_ result: TornServiceResult<Value>, for request: TornPreparedRequest,
                          since start: Date) -> TornFetch<Value> {
         let id = request.endpointID
+        let isOwnKey = request.key == account.apiKey
         switch result {
         case .success(let value, let bytes):
-            gate.noteSuccess(for: id)
+            if isOwnKey {
+                gate.noteSuccess(for: id)
+            }
             record(request, .ok, since: start, bytes: bytes)
             return .loaded(value)
         case .apiError(let error, let bytes) where error.classification == .notAvailable:
-            gate.noteSuccess(for: id)
+            if isOwnKey {
+                gate.noteSuccess(for: id)
+            }
             record(request, .ok, since: start, bytes: bytes)
             return .nothingToServe(code: error.tornCode ?? 0)
         case .apiError(let error, let bytes):
-            if error.isAccountWide, request.key == account.apiKey {
-                // Handled before recording: a permanent-key halt resets account state, and
-                // the failure that caused it must still be in the health readout afterwards.
-                onAccountError(error, id)
-                record(request, .error, since: start, bytes: bytes, errorClass: error.classification)
+            if isOwnKey {
+                if error.isAccountWide {
+                    // Handled before recording: a permanent-key halt resets account state, and
+                    // the failure that caused it must still be in the health readout afterwards.
+                    onAccountError(error, id)
+                    record(request, .error, since: start, bytes: bytes, errorClass: error.classification)
+                } else {
+                    record(request, .error, since: start, bytes: bytes, errorClass: error.classification)
+                    gate.note(error, for: id)
+                    if let pause = error.pauseDuration {
+                        requesterLogger.warning(
+                            "Paused \(id) for \(Int(pause))s after \(error.classification.rawValue) (code \(error.tornCode ?? -1))"
+                        )
+                    }
+                }
             } else {
                 record(request, .error, since: start, bytes: bytes, errorClass: error.classification)
-                gate.note(error, for: id)
-                if let pause = error.pauseDuration {
-                    requesterLogger.warning(
-                        "Paused \(id) for \(Int(pause))s after \(error.classification.rawValue) (code \(error.tornCode ?? -1))"
-                    )
+                if error.classification == .ipBlocked {
+                    gate.noteAccountWideFailure(error)
+                    if let pause = error.pauseDuration {
+                        requesterLogger.warning(
+                            "Paused all endpoints for \(Int(pause))s after \(error.classification.rawValue) (code \(error.tornCode ?? -1))"
+                        )
+                    }
                 }
             }
             return .failed(.api(error))
@@ -307,19 +339,21 @@ final class TornRequester: AccountResettable {
                       responseBytes: bytes, errorClass: errorClass)
     }
 
-    private func reserve(_ endpointID: String) -> Bool {
+    private func reserve(_ endpointID: String, key: String? = nil) -> Bool {
         guard let endpoint = TornEndpointRegistry.endpoint(id: endpointID) else {
             requesterLogger.error("Request skipped for \(endpointID): not in the endpoint registry")
             return false
         }
-        if let denial = denial(endpointID) {
+        if let denial = denial(endpointID, key: key) {
             // Debug, not warning: a skip is the gate working, and a factionless player
             // would otherwise log "faction/basic denied" every thirty seconds.
             requesterLogger.debug("Request skipped for \(endpointID): \(denial.label)")
             return false
         }
         budget.record(endpoint)
-        lastAttempt[endpointID] = time.now
+        if (key ?? account.apiKey) == account.apiKey {
+            lastAttempt[endpointID] = time.now
+        }
         return true
     }
 }

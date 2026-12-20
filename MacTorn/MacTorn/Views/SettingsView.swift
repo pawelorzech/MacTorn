@@ -88,6 +88,8 @@ private struct SettingsShellView: View {
     @State private var quickLinksUndo = UndoController<PendingQuickLinkUndo>()
     @State private var showCredits = false
     @State private var showDiagnostics = false
+    @State private var isQuickLinksInterceptingEscape = false
+    @State private var quickLinksEscapeRequestToken = 0
     @FocusState private var settingsFocus: SettingsFocus?
 
     private let onDismiss: () -> Void
@@ -268,7 +270,12 @@ private struct SettingsShellView: View {
     private var sectionBody: some View {
         switch visibleSection {
         case .quickLinks:
-            QuickLinksEditorView(undo: quickLinksUndo)
+            QuickLinksEditorView(
+                undo: quickLinksUndo,
+                isInterceptingEscape: $isQuickLinksInterceptingEscape,
+                escapeRequestToken: quickLinksEscapeRequestToken,
+                onExitCommandUnhandled: handleEscape
+            )
         default:
             BoardSection(visibleSection.title) {
                 selectedSectionContent
@@ -292,7 +299,12 @@ private struct SettingsShellView: View {
         case .general:
             GeneralSettingsSection(coordinator: coordinator)
         case .quickLinks:
-            QuickLinksEditorView(undo: quickLinksUndo)
+            QuickLinksEditorView(
+                undo: quickLinksUndo,
+                isInterceptingEscape: $isQuickLinksInterceptingEscape,
+                escapeRequestToken: quickLinksEscapeRequestToken,
+                onExitCommandUnhandled: handleEscape
+            )
         case .diagnostics:
             DiagnosticsSettingsSection(showDiagnostics: $showDiagnostics, showCredits: $showCredits)
         }
@@ -310,7 +322,9 @@ private struct SettingsShellView: View {
     }
 
     private func handleEscape() {
-        if settingsFocus != nil {
+        if isQuickLinksInterceptingEscape {
+            quickLinksEscapeRequestToken += 1
+        } else if settingsFocus != nil {
             settingsFocus = nil
         } else if showDiagnostics {
             showDiagnostics = false

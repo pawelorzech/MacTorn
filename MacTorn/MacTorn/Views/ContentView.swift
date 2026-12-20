@@ -55,14 +55,12 @@ struct ContentView: View {
         })
         .onExitCommand(perform: handleEscape)
         .onAppear {
-            appState.startPolling()
-            appState.startForumPolling()
-            appState.startStakeoutPolling()
+            if !appState.apiKey.isEmpty {
+                appState.startPolling()
+                appState.startForumPolling()
+                appState.startStakeoutPolling()
+            }
             checkSentryOptInPrompt()
-        }
-        .task {
-            await appState.notifier.requestPermission()
-            appState.checkForAppUpdates()
         }
     }
 
