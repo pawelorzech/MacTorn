@@ -229,6 +229,8 @@ struct AlertPreferences: Codable, Equatable {
     var ocReadyEnabled: Bool = true
     var virusReadyEnabled: Bool = true
     var educationCompleteEnabled: Bool = true
+    var raceFinishedEnabled: Bool = true
+    var racingIdleEnabled: Bool = false
     var bountyOnMeEnabled: Bool = true
     var cityBankReadyEnabled: Bool = true
     var foreignStockRestockEnabled: Bool = true
@@ -274,6 +276,8 @@ extension AlertPreferences {
         ocReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocReadyEnabled) ?? true
         virusReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .virusReadyEnabled) ?? true
         educationCompleteEnabled = try container.decodeIfPresent(Bool.self, forKey: .educationCompleteEnabled) ?? true
+        raceFinishedEnabled = try container.decodeIfPresent(Bool.self, forKey: .raceFinishedEnabled) ?? true
+        racingIdleEnabled = try container.decodeIfPresent(Bool.self, forKey: .racingIdleEnabled) ?? false
         bountyOnMeEnabled = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMeEnabled) ?? true
         cityBankReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .cityBankReadyEnabled) ?? true
         foreignStockRestockEnabled = try container.decodeIfPresent(Bool.self, forKey: .foreignStockRestockEnabled) ?? true

@@ -135,6 +135,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .ocReady: guard alertPreferences.ocReadyEnabled else { return }
         case .virusReady: guard alertPreferences.virusReadyEnabled else { return }
         case .educationComplete: guard alertPreferences.educationCompleteEnabled else { return }
+        case .raceFinished: guard alertPreferences.raceFinishedEnabled else { return }
+        case .racingIdle: guard alertPreferences.racingIdleEnabled else { return }
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
         case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
         case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }

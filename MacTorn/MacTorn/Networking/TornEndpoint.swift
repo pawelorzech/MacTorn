@@ -209,6 +209,19 @@ enum TornEndpointRegistry {
             minimumInterval: 1_800
         ),
         TornEndpoint(
+            id: "user.races",
+            name: "Racing status",
+            version: .v2,
+            path: "https://api.torn.com/v2/user/races",
+            minimumAccessLevel: .minimal,
+            purpose: "Your active race finish time and idle racing state, for the Next Up countdown and completion alerts.",
+            cadence: "≥2 min (throttled; re-read once the known finish time has passed)",
+            budget: .core,
+            critical: false,
+            requiredCapabilities: ["races"],
+            minimumInterval: 120
+        ),
+        TornEndpoint(
             id: "user.activity",
             name: "User activity",
             version: .v1,

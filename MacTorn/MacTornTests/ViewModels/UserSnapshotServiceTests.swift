@@ -491,6 +491,51 @@ final class UserSnapshotServiceTests: XCTestCase {
         XCTAssertNil(UserSnapshotService.decodeVirus(badData, badJSON))
     }
 
+    func testDecodeRacingStatusParsesActiveOpenIdleAndRejectsMalformedPayloads() throws {
+        // Active in_progress race preferred over open and finished races, choosing soonest end.
+        let activeJSON: [String: Any] = [
+            "races": [
+                ["id": 1, "title": "Finished Race", "status": "finished", "schedule": ["end": 1_699_999_000]],
+                ["id": 2, "title": "Open Race", "status": "open", "schedule": ["start": 1_700_005_000]],
+                ["id": 3, "title": "Later Race", "status": "in_progress", "schedule": ["end": 1_700_009_000]],
+                ["id": 4, "title": "Mudpit", "status": "in_progress", "schedule": ["end": 1_700_001_800]],
+            ],
+        ]
+        let activeData = try TornAPIFixtures.toData(activeJSON)
+        let active = UserSnapshotService.decodeRacingStatus(activeData, activeJSON)
+        XCTAssertEqual(active?.activeRace?.id, 4)
+        XCTAssertEqual(active?.activeRace?.title, "Mudpit")
+        XCTAssertEqual(active?.activeRace?.finishesAt, 1_700_001_800)
+
+        // Open race (no end yet) is active, not idle.
+        let openJSON: [String: Any] = [
+            "races": [
+                ["id": 5, "title": "Waiting", "status": "open", "schedule": ["start": 1_700_002_000, "end": NSNull()]],
+            ],
+        ]
+        let open = UserSnapshotService.decodeRacingStatus(try TornAPIFixtures.toData(openJSON), openJSON)
+        XCTAssertEqual(open?.activeRace?.id, 5)
+        XCTAssertNil(open?.activeRace?.finishesAt)
+        XCTAssertEqual(open?.isIdle, false)
+
+        // Empty array or only finished races => idle.
+        let emptyJSON: [String: Any] = ["races": []]
+        let empty = UserSnapshotService.decodeRacingStatus(try TornAPIFixtures.toData(emptyJSON), emptyJSON)
+        XCTAssertEqual(empty, RacingStatus(activeRace: nil))
+        XCTAssertEqual(empty?.isIdle, true)
+
+        let finishedOnlyJSON: [String: Any] = [
+            "races": [["id": 6, "title": "Done", "status": "finished", "schedule": ["end": 1_700_000_000]]],
+        ]
+        let finished = UserSnapshotService.decodeRacingStatus(try TornAPIFixtures.toData(finishedOnlyJSON), finishedOnlyJSON)
+        XCTAssertEqual(finished, RacingStatus(activeRace: nil))
+
+        // Missing or malformed contract returns nil to preserve last-good state.
+        for bad: [String: Any] in [[:], ["races": "none"], ["races": [["id": "bad", "status": "in_progress"]]]] {
+            XCTAssertNil(UserSnapshotService.decodeRacingStatus(try TornAPIFixtures.toData(bad), bad))
+        }
+    }
+
     // MARK: - Single-pass Decodable transport (TornAPIClient.loadDecodable & TornRequester)
 
     private struct AllOptionalProbe: Decodable {

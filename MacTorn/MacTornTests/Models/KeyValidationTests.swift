@@ -115,6 +115,25 @@ final class KeyValidationTests: XCTestCase {
             $0.endpointID == "user.virus"
         })
         XCTAssertFalse(virus.available)
+        let races = try XCTUnwrap(KeyValidator.validate(info).availability.first {
+            $0.endpointID == "user.races"
+        })
+        XCTAssertFalse(races.available)
+    }
+
+    func testCustomKeyRequiresRacesSelectionForRacingEndpoint() throws {
+        let withoutRaces = try decode(keyInfoJSON(level: 3, type: "Custom", userSelections: fullUserSelections))
+        let missingRaces = try XCTUnwrap(KeyValidator.validate(withoutRaces).availability.first {
+            $0.endpointID == "user.races"
+        })
+        XCTAssertFalse(missingRaces.available)
+        XCTAssertEqual(missingRaces.missingSelections, ["races"])
+
+        let withRaces = try decode(keyInfoJSON(level: 3, type: "Custom", userSelections: fullUserSelections + ["races"]))
+        let grantedRaces = try XCTUnwrap(KeyValidator.validate(withRaces).availability.first {
+            $0.endpointID == "user.races"
+        })
+        XCTAssertTrue(grantedRaces.available)
     }
 
     func testFactionNewsRequiresFactionAPIAccessPermission() throws {

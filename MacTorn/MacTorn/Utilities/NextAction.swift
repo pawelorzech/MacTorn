@@ -8,7 +8,7 @@ import Foundation
 enum NextActionCategory: String, CaseIterable, Codable, Sendable {
     case energy, nerve, happy, life
     case drug, medical, booster
-    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank
+    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing
 
     var label: String {
         switch self {
@@ -29,6 +29,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .stockBonus: return "Stock bonus ready"
         case .virus: return "Virus ready"
         case .cityBank: return "City Bank matures"
+        case .racing: return "Race finishes"
         }
     }
 
@@ -51,6 +52,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .stockBonus: return "gift.fill"
         case .virus: return "externaldrive.badge.checkmark"
         case .cityBank: return "building.columns.fill"
+        case .racing: return "flag.checkered"
         }
     }
 
@@ -95,6 +97,8 @@ struct NextActionSnapshot: Equatable {
     var virusFinishesAt: Int?
     var cityBankMaturesAt: Int?
     var cityBankReady = false
+    var raceFinishesAt: Int?
+    var racingReady = false
     var stockBonusReady = false
     var refillsAvailable: Bool
 
@@ -130,6 +134,7 @@ struct NextActionEngine {
         addFuture(.chain, s.chainTimeoutAt)
         addFuture(.virus, s.virusFinishesAt)
         addFuture(.cityBank, s.cityBankMaturesAt)
+        addFuture(.racing, s.raceFinishesAt)
 
         if s.refillsAvailable && !hidden.contains(.refills) {
             out.append(NextEvent(category: .refills, title: NextActionCategory.refills.label, fireAt: s.now, eta: 0))
@@ -141,6 +146,10 @@ struct NextActionEngine {
 
         if s.cityBankReady && !hidden.contains(.cityBank) && !out.contains(where: { $0.category == .cityBank }) {
             out.append(NextEvent(category: .cityBank, title: NextActionCategory.cityBank.label, fireAt: s.now, eta: 0))
+        }
+
+        if s.racingReady && !hidden.contains(.racing) && !out.contains(where: { $0.category == .racing }) {
+            out.append(NextEvent(category: .racing, title: NextActionCategory.racing.label, fireAt: s.now, eta: 0))
         }
 
         return out.sorted {
