@@ -265,6 +265,33 @@ final class AppStateStakeoutsTests: XCTestCase {
         XCTAssertTrue(appState.stakeoutTimer.isRunning, "resuming stakeouts must restart the timer")
     }
 
+    func testResumeStakeoutsUnpausesRestartsTimerAndTriggersRefresh() async throws {
+        appState.stakeouts.targets = [StakeoutTarget(id: 4242, name: "Duke")]
+        appState.stakeouts.setPaused(true)
+        XCTAssertTrue(appState.stakeouts.config.isPaused)
+        XCTAssertFalse(appState.stakeoutTimer.isRunning)
+
+        try mockSession.setSuccessResponse(json: profileJSON(state: "Okay", lastActionStatus: "Online"))
+        appState.resumeStakeouts()
+        await settle()
+
+        XCTAssertFalse(appState.stakeouts.config.isPaused)
+        XCTAssertTrue(appState.stakeoutTimer.isRunning)
+        XCTAssertEqual(stakeoutRequests.count, 1)
+        XCTAssertEqual(appState.stakeouts.targets.first?.statusState, "Okay")
+        XCTAssertNotNil(appState.stakeouts.targets.first?.lastChecked)
+    }
+
+    func testEnableStakeoutAlertsTurnsOnMasterAndStakeoutPreferences() {
+        appState.alertPreferences.masterEnabled = false
+        appState.alertPreferences.stakeoutEnabled = false
+
+        appState.enableStakeoutAlerts()
+
+        XCTAssertTrue(appState.alertPreferences.masterEnabled)
+        XCTAssertTrue(appState.alertPreferences.stakeoutEnabled)
+    }
+
     func testPermanentKeyErrorStopsStakeoutTimerAndBlocksRequests() async throws {
         appState.stakeouts.targets = [StakeoutTarget(id: 4242, name: "Duke")]
         try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))

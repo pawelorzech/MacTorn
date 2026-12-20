@@ -74,6 +74,20 @@ extension AppState {
         stakeoutTimer.stop()
     }
 
+    /// Unpauses stakeout polling and triggers an immediate refresh so stale targets update right away.
+    func resumeStakeouts() {
+        stakeouts.setPaused(false)
+        refreshStakeouts()
+    }
+
+    /// Enables both global and stakeout alerts in a single preference update.
+    func enableStakeoutAlerts() {
+        var prefs = alertPreferences
+        prefs.masterEnabled = true
+        prefs.stakeoutEnabled = true
+        alertPreferences = prefs
+    }
+
     func refreshStakeouts() {
         guard canTalkToTorn, !stakeouts.targets.isEmpty else {
             if stakeouts.targets.isEmpty {
