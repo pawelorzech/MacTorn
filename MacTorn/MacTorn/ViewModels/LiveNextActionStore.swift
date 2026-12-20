@@ -14,12 +14,9 @@ final class LiveNextActionStore: AccountResettable {
     static let coarseLiveTimerInterval: TimeInterval = LiveTimerCadence.coarse.interval
     static let coarseLiveTimerTolerance: TimeInterval = LiveTimerCadence.coarse.tolerance
 
-    var menuBarNextEventEnabled: Bool = false {
-        didSet {
-            guard menuBarNextEventEnabled != oldValue else { return }
-            defaults.set(menuBarNextEventEnabled, forKey: StoredPreference.menuBarNextEvent)
-            manageLiveTimer()
-        }
+    var menuBarNextEventEnabled: Bool {
+        get { preferences.menuBarNextEvent }
+        set { preferences.menuBarNextEvent = newValue }
     }
 
     var hiddenNextActionCategories: Set<NextActionCategory> = [] {
@@ -39,7 +36,8 @@ final class LiveNextActionStore: AccountResettable {
     @ObservationIgnored var nextActionScheduleBuildCount: Int = 0
     @ObservationIgnored let liveTimer = RepeatingTimer()
 
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let preferences: PreferencesStore
+    @ObservationIgnored private var defaults: UserDefaults { preferences.defaults }
     @ObservationIgnored private let time: TimeSource
     @ObservationIgnored private let faction: FactionStore
     @ObservationIgnored private let notifications: NotificationSettingsStore
@@ -48,20 +46,19 @@ final class LiveNextActionStore: AccountResettable {
     @ObservationIgnored var onHiddenCategoriesChanged: (() -> Void)?
 
     init(
-        defaults: UserDefaults,
+        preferences: PreferencesStore,
         time: TimeSource,
         faction: FactionStore,
         notifications: NotificationSettingsStore,
         playerProvider: @escaping @MainActor () -> PlayerState,
         stockBonusReadyProvider: @escaping @MainActor (Date) -> Bool = { _ in false }
     ) {
-        self.defaults = defaults
+        self.preferences = preferences
         self.time = time
         self.faction = faction
         self.notifications = notifications
         self.playerProvider = playerProvider
         self.stockBonusReadyProvider = stockBonusReadyProvider
-        self.menuBarNextEventEnabled = defaults.bool(forKey: StoredPreference.menuBarNextEvent)
         loadHiddenNextActionCategories()
     }
 

@@ -1,0 +1,125 @@
+import Foundation
+import Observation
+
+/// Single source of truth for shared user preferences, backed by an injectable `UserDefaults`
+/// suite. Every preference is cached in memory at initialization so hot paths (such as
+/// `AppState.tick()`) perform zero `UserDefaults` reads, while mutations write through once
+/// when the value actually changes.
+@MainActor
+@Observable
+final class PreferencesStore {
+    @ObservationIgnored let defaults: UserDefaults
+
+    /// Invoked whenever `menuBarNextEvent` changes so `AppState` can immediately update
+    /// its live countdown timer without mirroring the preference in a second stored property.
+    @ObservationIgnored var onMenuBarNextEventChanged: ((Bool) -> Void)?
+
+    var appearanceMode: AppearanceMode {
+        didSet {
+            guard appearanceMode != oldValue else { return }
+            defaults.set(appearanceMode.rawValue, forKey: StoredPreference.appearanceMode)
+        }
+    }
+
+    var reduceTransparency: Bool {
+        didSet {
+            guard reduceTransparency != oldValue else { return }
+            defaults.set(reduceTransparency, forKey: StoredPreference.reduceTransparency)
+        }
+    }
+
+    var preferredBrowser: PreferredBrowser {
+        didSet {
+            guard preferredBrowser != oldValue else { return }
+            defaults.set(preferredBrowser.rawValue, forKey: StoredPreference.preferredBrowser)
+        }
+    }
+
+    var boosterCooldownTarget: BoosterCooldownTarget {
+        didSet {
+            guard boosterCooldownTarget != oldValue else { return }
+            defaults.set(boosterCooldownTarget.rawValue, forKey: StoredPreference.boosterCooldownTarget)
+        }
+    }
+
+    var privateIsland: Bool {
+        didSet {
+            guard privateIsland != oldValue else { return }
+            defaults.set(privateIsland, forKey: StoredPreference.privateIsland)
+        }
+    }
+
+    var menuBarNextEvent: Bool {
+        didSet {
+            guard menuBarNextEvent != oldValue else { return }
+            defaults.set(menuBarNextEvent, forKey: StoredPreference.menuBarNextEvent)
+            onMenuBarNextEventChanged?(menuBarNextEvent)
+        }
+    }
+
+    var menuBarStyle: MenuBarStyle {
+        didSet {
+            guard menuBarStyle != oldValue else { return }
+            defaults.set(menuBarStyle.rawValue, forKey: StoredPreference.menuBarStyle)
+        }
+    }
+
+    var travelFlightMethod: TornDestination.FlightMethod {
+        didSet {
+            guard travelFlightMethod != oldValue else { return }
+            defaults.set(travelFlightMethod.rawValue, forKey: StoredPreference.travelFlightMethod)
+        }
+    }
+
+    var sentryEnabled: Bool {
+        didSet {
+            guard sentryEnabled != oldValue else { return }
+            defaults.set(sentryEnabled, forKey: SentryManager.enabledKey)
+        }
+    }
+
+    var liveForeignStocksEnabled: Bool {
+        didSet {
+            guard liveForeignStocksEnabled != oldValue else { return }
+            defaults.set(liveForeignStocksEnabled, forKey: StoredPreference.liveForeignStocksEnabled)
+        }
+    }
+
+    var travelItemCapacity: Int {
+        didSet {
+            let clamped = ForeignStockLimits.clampedCapacity(travelItemCapacity)
+            if travelItemCapacity != clamped {
+                travelItemCapacity = clamped
+                return
+            }
+            guard travelItemCapacity != oldValue else { return }
+            defaults.set(clamped, forKey: StoredPreference.travelItemCapacity)
+        }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.appearanceMode = defaults.string(forKey: StoredPreference.appearanceMode)
+            .flatMap(AppearanceMode.init(rawValue:)) ?? .system
+        self.reduceTransparency = defaults.bool(forKey: StoredPreference.reduceTransparency)
+        self.preferredBrowser = PreferredBrowser(
+            storedValue: defaults.string(forKey: StoredPreference.preferredBrowser)
+        )
+        self.boosterCooldownTarget = defaults.string(forKey: StoredPreference.boosterCooldownTarget)
+            .flatMap(BoosterCooldownTarget.init(rawValue:)) ?? .boosters
+        self.privateIsland = defaults.bool(forKey: StoredPreference.privateIsland)
+        self.menuBarNextEvent = defaults.bool(forKey: StoredPreference.menuBarNextEvent)
+        self.menuBarStyle = defaults.string(forKey: StoredPreference.menuBarStyle)
+            .flatMap(MenuBarStyle.init(rawValue:)) ?? .compact
+        self.travelFlightMethod = defaults.string(forKey: StoredPreference.travelFlightMethod)
+            .flatMap(TornDestination.FlightMethod.init(rawValue:)) ?? .standard
+        self.sentryEnabled = defaults.bool(forKey: SentryManager.enabledKey)
+        self.liveForeignStocksEnabled = defaults.bool(forKey: StoredPreference.liveForeignStocksEnabled)
+
+        if let storedCapacity = defaults.object(forKey: StoredPreference.travelItemCapacity) as? Int {
+            self.travelItemCapacity = ForeignStockLimits.clampedCapacity(storedCapacity)
+        } else {
+            self.travelItemCapacity = ForeignStockLimits.defaultCapacity
+        }
+    }
+}

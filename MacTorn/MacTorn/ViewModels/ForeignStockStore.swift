@@ -14,7 +14,7 @@ final class ForeignStockStore {
     static let minimumRefreshCooldown: TimeInterval = 60
 
     @ObservationIgnored private let service: ForeignStockService
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let preferences: PreferencesStore
     @ObservationIgnored private let time: TimeSource
     @ObservationIgnored private var generation: UInt = 0
     @ObservationIgnored private(set) var fetchTask: Task<Void, Never>?
@@ -26,16 +26,13 @@ final class ForeignStockStore {
     @ObservationIgnored var onWatchRuleUpserted: ((ForeignStockWatchRule) -> Void)?
     @ObservationIgnored var onSnapshotUpdated: ((ForeignStockSnapshot) -> Void)?
 
-    private(set) var isEnabled: Bool
+    var isEnabled: Bool {
+        preferences.liveForeignStocksEnabled
+    }
+
     var travelCapacity: Int {
-        didSet {
-            let clamped = ForeignStockLimits.clampedCapacity(travelCapacity)
-            if travelCapacity != clamped {
-                travelCapacity = clamped
-                return
-            }
-            defaults.set(clamped, forKey: StoredPreference.travelItemCapacity)
-        }
+        get { preferences.travelItemCapacity }
+        set { preferences.travelItemCapacity = newValue }
     }
 
     private(set) var watchRules: [ForeignStockWatchRule] = [] {
@@ -69,28 +66,34 @@ final class ForeignStockStore {
 
     init(
         session: NetworkSession = URLSession.shared,
-        defaults: UserDefaults = .standard,
+        preferences: PreferencesStore,
         time: TimeSource = SystemTimeSource(),
         providers: [ForeignStockProvider] = ForeignStockProvider.fallbackOrder
     ) {
         self.service = ForeignStockService(session: session, providers: providers)
-        self.defaults = defaults
+        self.preferences = preferences
         self.time = time
-        self.isEnabled = defaults.bool(forKey: StoredPreference.liveForeignStocksEnabled)
-
-        if let storedCapacity = defaults.object(forKey: StoredPreference.travelItemCapacity) as? Int {
-            self.travelCapacity = ForeignStockLimits.clampedCapacity(storedCapacity)
-        } else {
-            self.travelCapacity = ForeignStockLimits.defaultCapacity
-        }
-
         loadWatchRules()
+    }
+
+    convenience init(
+        session: NetworkSession = URLSession.shared,
+        defaults: UserDefaults = .standard,
+        time: TimeSource = SystemTimeSource(),
+        providers: [ForeignStockProvider] = ForeignStockProvider.fallbackOrder
+    ) {
+        self.init(
+            session: session,
+            preferences: PreferencesStore(defaults: defaults),
+            time: time,
+            providers: providers
+        )
     }
 
     // MARK: - Watch Rules
 
     func loadWatchRules() {
-        guard let data = defaults.data(forKey: StoredPreference.foreignStockWatchRules) else {
+        guard let data = preferences.defaults.data(forKey: StoredPreference.foreignStockWatchRules) else {
             watchRulesStorage.userEdited()
             watchRules = []
             return
@@ -100,13 +103,13 @@ final class ForeignStockStore {
             watchRules = saved
         } else {
             // Top-level JSON is not a valid array; let PersistedList lock and back it up.
-            _ = watchRulesStorage.load(from: defaults)
+            _ = watchRulesStorage.load(from: preferences.defaults)
             watchRules = []
         }
     }
 
     func saveWatchRules() {
-        watchRulesStorage.save(watchRules, to: defaults)
+        watchRulesStorage.save(watchRules, to: preferences.defaults)
     }
 
     func watchRule(id: String) -> ForeignStockWatchRule? {
@@ -219,9 +222,8 @@ final class ForeignStockStore {
     /// Enables or disables live foreign stock fetching. Disabling immediately cancels any
     /// in-flight request and suppresses further third-party calls.
     func setEnabled(_ enabled: Bool) {
-        guard isEnabled != enabled else { return }
-        isEnabled = enabled
-        defaults.set(enabled, forKey: StoredPreference.liveForeignStocksEnabled)
+        guard preferences.liveForeignStocksEnabled != enabled else { return }
+        preferences.liveForeignStocksEnabled = enabled
         if !enabled {
             cancel()
             statusNotice = nil

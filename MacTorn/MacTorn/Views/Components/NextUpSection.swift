@@ -133,7 +133,7 @@ enum NextUpSchedule {
 /// countdown row leaf (and `ChainView`) owns its own precision-matched timeline.
 struct NextUpSection: View {
     @Environment(AppState.self) private var appState
-    @AppStorage(StoredPreference.boosterCooldownTarget) private var boosterTarget: BoosterCooldownTarget = .boosters
+    @Environment(PreferencesStore.self) private var preferences
     @State private var timeZoneRevision = 0
 
     struct ReadyAction: Identifiable, Equatable {
@@ -235,7 +235,7 @@ struct NextUpSection: View {
             events: events,
             player: appState.player,
             hiddenCategories: appState.hiddenNextActionCategories,
-            boosterTarget: boosterTarget,
+            boosterTarget: preferences.boosterCooldownTarget,
             now: now
         )
     }

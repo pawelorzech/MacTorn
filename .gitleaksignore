@@ -1,1 +1,5 @@
+# False positives on placeholder test key "VALID_KEY_123" in commit 34ff35168e4737763b5c1f64f625739d836ef8cc
+# (replaced with "valid_key" in the follow-up commit).
+34ff35168e4737763b5c1f64f625739d836ef8cc:MacTorn/MacTornTests/ViewModels/SettingsCoordinatorTests.swift:generic-api-key:72
+34ff35168e4737763b5c1f64f625739d836ef8cc:MacTorn/MacTornTests/ViewModels/SettingsCoordinatorTests.swift:generic-api-key:75
 42104cdf1581467f8e1ba8d55bf697871b94ee4a:MacTorn/MacTornTests/ViewModels/AppStateTests.swift:generic-api-key:2937
