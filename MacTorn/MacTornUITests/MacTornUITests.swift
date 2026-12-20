@@ -264,13 +264,10 @@ final class MacTornUITests: XCTestCase {
 
         let settingsSections: [(id: String, title: String)] = [
             ("account", "Account"),
-            ("refresh", "Refresh"),
-            ("notifications", "Notifications"),
-            ("modules", "Modules"),
-            ("privacy", "Privacy"),
-            ("general", "General"),
-            ("quickLinks", "Quick Links"),
-            ("diagnostics", "Diagnostics & About"),
+            ("notifications", "Alerts"),
+            ("display", "Display"),
+            ("modules", "Polling & Modules"),
+            ("quickLinks", "Links & About"),
         ]
         for section in settingsSections {
             let button = win.buttons["settings.section.\(section.id)"]
@@ -421,10 +418,19 @@ final class MacTornUITests: XCTestCase {
             "Event row label '\(eventRow.label)' must carry the (HTML-stripped) event text"
         )
 
-        // MARK: Credits — static rows reachable from Settings > Diagnostics & About.
+        // MARK: Credits — static rows reachable from Settings > Links & About.
         win.buttons["uitest.openSettings"].click()
-        win.buttons["settings.section.diagnostics"].click()
-        win.buttons["Credits"].click()
+        win.buttons["settings.section.quickLinks"].click()
+        let settingsScroll = win.scrollViews.firstMatch
+        let creditsButton = win.buttons["Credits"]
+        if !creditsButton.isHittable, settingsScroll.waitForExistence(timeout: 5) {
+            for _ in 0..<12 {
+                settingsScroll.swipeUp()
+                if creditsButton.exists && creditsButton.isHittable { break }
+            }
+        }
+        XCTAssertTrue(creditsButton.waitForExistence(timeout: 10))
+        creditsButton.click()
 
         // Credits is a long scrolling list in the same bounded surface.
         let creditsScroll = win.scrollViews.firstMatch

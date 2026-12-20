@@ -3,7 +3,7 @@ import SwiftUI
 
 struct NotificationsSettingsSection: View {
     @Environment(AppState.self) private var appState
-    let coordinator: SettingsCoordinator
+    @Bindable var coordinator: SettingsCoordinator
 
     var body: some View {
         @Bindable var appState = appState
@@ -87,18 +87,60 @@ struct NotificationsSettingsSection: View {
                 ) {
                     LandingAlertChips()
                 }
+
+                alertGroupHeading("Watchers & modules")
+                SwitchRow(
+                    title: "Alert on new threads in a forum category",
+                    isOn: $coordinator.forumCategoryMonitoring
+                )
+
+                if appState.forumWatch.config.factionForumAutoMonitor {
+                    BoardRow {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: Board.Space.s) {
+                                Text("Category ID")
+                                    .font(.boardBody)
+                                    .foregroundStyle(Board.ink)
+                                Spacer(minLength: Board.Space.s)
+                                TextField("e.g. 4", text: $coordinator.forumCategoryIDText)
+                                    .textFieldStyle(.board)
+                                    .accessibilityLabel("Forum category ID")
+                                    .frame(width: 80)
+                            }
+                            // Without a category id the watch fetches nothing and reports nothing,
+                            // so the switch reads as armed while being permanently inert. Say so.
+                            if appState.forumWatch.config.factionForumCategoryId == nil {
+                                BoardNotice(
+                                    tone: .counting,
+                                    message: "Enter a category ID, nothing is being watched yet."
+                                )
+                            }
+                            Text("Find the ID in the forum URL: torn.com/forums.php#/p=forums&f=4 is category 4. The first check only learns which threads are already there, so alerts start from the next one.")
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+
+                ForEach(CompanionStore.Feature.allCases.filter(\.canAlert), id: \.self) { feature in
+                    let isModuleEnabled = appState.companion.enabled.contains(feature)
+                    SwitchRow(
+                        title: feature.title,
+                        detail: isModuleEnabled
+                            ? "Notify on changes."
+                            : "Enable this module in Polling & Modules to receive alerts.",
+                        isOn: Binding(
+                            get: { appState.companion.alerts.contains(feature) },
+                            set: { appState.companion.setAlerts(feature, $0) }
+                        )
+                    )
+                    .disabled(!isModuleEnabled)
+                    .opacity(isModuleEnabled ? 1 : 0.55)
+                }
             }
             .disabled(!appState.alertPreferences.masterEnabled)
             .opacity(appState.alertPreferences.masterEnabled ? 1 : 0.55)
-
-            alertGroupHeading("Display")
-            SwitchRow(
-                title: "Menu bar unread badge",
-                detail: "Show unread indicator beside the menu bar timer.",
-                isOn: $appState.alertPreferences.menuBarUnreadBadgeEnabled
-            )
-            .uiTestID("uitest.alerts.menuBarUnreadBadge")
-            nextActionConfigSection
         }
         .task {
             await coordinator.refreshNotificationAuthStatus()
@@ -301,41 +343,6 @@ struct NotificationsSettingsSection: View {
                     .controlSize(.small)
                     .labelsHidden()
                     .accessibilityLabel("\(rule.displayTitle) alert")
-            }
-        }
-    }
-
-    private var nextActionConfigSection: some View {
-        BoardRow {
-            DisclosureGroup {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Choose which countdowns appear under Next up on Status and in the widgets. A hidden one is not counted down anywhere on Status; Drug, Medical and Booster still show under Ready now once they are over.")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-
-                    ForEach(NextActionCategory.allCases, id: \.self) { category in
-                        Toggle(isOn: Binding(
-                            get: { !appState.hiddenNextActionCategories.contains(category) },
-                            set: { show in
-                                if show {
-                                    appState.hiddenNextActionCategories.remove(category)
-                                } else {
-                                    appState.hiddenNextActionCategories.insert(category)
-                                }
-                            }
-                        )) {
-                            Label(category.label, systemImage: category.systemImage)
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                        }
-                        .toggleStyle(.checkbox)
-                    }
-                }
-                .padding(.top, Board.Space.s)
-            } label: {
-                Text("Status & widget countdowns")
-                    .font(.boardStrong)
-                    .foregroundStyle(Board.ink)
             }
         }
     }
