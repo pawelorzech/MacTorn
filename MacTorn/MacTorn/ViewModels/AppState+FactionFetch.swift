@@ -8,9 +8,15 @@ extension AppState {
         // Torn's `chain.timeout` is seconds remaining, not a timestamp. Resolve it to an
         // absolute server-clock expiry here, at the boundary, so every consumer downstream
         // compares it against `serverNow` — see `FactionChain.resolvingExpiry`.
-        faction.basic = payload.resolvingChainExpiry(fetchedAt: time.now, clock: player.serverClock)
+        let resolved = payload.resolvingChainExpiry(fetchedAt: time.now, clock: player.serverClock)
+        let basicChanged = faction.basic != resolved
+        if basicChanged {
+            faction.basic = resolved
+        }
         checkChainNotification(fromPoll: true)
-        manageLiveTimer()
+        if basicChanged {
+            scheduleLiveTimerUpdate()
+        }
     }
 
     /// Ranked wars and news are heavy and slow-changing, and news is row-based, so both
@@ -29,7 +35,9 @@ extension AppState {
               let wars = await requester.fetch("faction.rankedwars", decode: FactionStore.decodeWars).value else {
             return
         }
-        faction.wars = wars
+        if faction.wars != wars {
+            faction.wars = wars
+        }
         syncEnemyRosterForActiveWar()
     }
 
@@ -38,7 +46,9 @@ extension AppState {
               let news = await requester.fetch("faction.news", decode: FactionStore.decodeNews).value else {
             return
         }
-        faction.news = news
+        if faction.news != news {
+            faction.news = news
+        }
     }
 
     // MARK: - Ranked War Enemy Roster

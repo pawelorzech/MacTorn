@@ -35,6 +35,8 @@ final class LiveNextActionStore: AccountResettable {
     @ObservationIgnored var nextActionScheduleCacheKey: NextActionScheduleCacheKey?
     @ObservationIgnored var nextActionScheduleBuildCount: Int = 0
     @ObservationIgnored let liveTimer = RepeatingTimer()
+    @ObservationIgnored private var liveTimerBatchDepth: Int = 0
+    @ObservationIgnored private var liveTimerSyncPending: Bool = false
 
     @ObservationIgnored private let preferences: PreferencesStore
     @ObservationIgnored private var defaults: UserDefaults { preferences.defaults }
@@ -66,11 +68,37 @@ final class LiveNextActionStore: AccountResettable {
         liveTimer.stop()
         cachedFutureNextEvents.removeAll()
         nextActionScheduleCacheKey = nil
+        liveTimerSyncPending = false
     }
 
     func manageLiveTimer() {
         let desiredCadence = performTick()
         applyLiveTimerCadence(desiredCadence, startIfStopped: true)
+    }
+
+    /// Coalesces poll-driven live timer syncs while a `fetchData()` batch is open;
+    /// outside a batch, updates immediately.
+    func scheduleLiveTimerUpdate() {
+        if liveTimerBatchDepth > 0 {
+            liveTimerSyncPending = true
+            return
+        }
+        manageLiveTimer()
+    }
+
+    func beginLiveTimerBatch() {
+        liveTimerBatchDepth += 1
+    }
+
+    func endLiveTimerBatch(flush: Bool = true) {
+        guard liveTimerBatchDepth > 0 else { return }
+        liveTimerBatchDepth -= 1
+        guard liveTimerBatchDepth == 0 else { return }
+        let shouldFlush = liveTimerSyncPending && flush
+        liveTimerSyncPending = false
+        if shouldFlush {
+            manageLiveTimer()
+        }
     }
 
     func tick() {

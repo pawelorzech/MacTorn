@@ -168,6 +168,73 @@ final class TornResponseTests: XCTestCase {
 
         XCTAssertEqual(event.date, Date(timeIntervalSince1970: 1700000000))
     }
+
+    // MARK: - V1 Model Equatable Conformance
+
+    func testV1Models_conformToEquatableAndAttackResultIgnoresFallbackUUID() throws {
+        let data = try TornAPIFixtures.toData(TornAPIFixtures.validFullResponse())
+        let responseA = try JSONDecoder().decode(TornResponse.self, from: data)
+        let responseB = try JSONDecoder().decode(TornResponse.self, from: data)
+        XCTAssertEqual(responseA, responseB)
+
+        let timestampOnlyA = TornResponse(
+            name: "Tester", playerId: 1, energy: Bar(current: 100, maximum: 150),
+            nerve: nil, life: nil, happy: nil, cooldowns: nil, travel: nil, status: nil,
+            events: nil, serverTimestamp: 1_700_000_000, legacyTimestamp: nil
+        )
+        let timestampOnlyB = TornResponse(
+            name: "Tester", playerId: 1, energy: Bar(current: 100, maximum: 150),
+            nerve: nil, life: nil, happy: nil, cooldowns: nil, travel: nil, status: nil,
+            events: nil, serverTimestamp: 1_700_000_030, legacyTimestamp: nil
+        )
+        XCTAssertNotEqual(timestampOnlyA, timestampOnlyB)
+        XCTAssertTrue(timestampOnlyA.equalsIgnoringTimestamps(timestampOnlyB))
+        XCTAssertEqual(timestampOnlyA.scheduleInputs, timestampOnlyB.scheduleInputs)
+
+        let eventA = try event("Hello").identified(by: "ev1")
+        let eventB = try event("Hello").identified(by: "ev1")
+        let eventC = try event("Hello").identified(by: "ev2")
+        XCTAssertEqual(eventA, eventB)
+        XCTAssertNotEqual(eventA, eventC)
+
+        let statsA = BattleStats(strength: 100, defense: 200, speed: 300, dexterity: 400)
+        let statsB = BattleStats(strength: 100, defense: 200, speed: 300, dexterity: 400)
+        let statsC = BattleStats(strength: 101, defense: 200, speed: 300, dexterity: 400)
+        XCTAssertEqual(statsA, statsB)
+        XCTAssertNotEqual(statsA, statsC)
+
+        // Nil-code AttackResult generates a fallback UUID for `id`, which must not break equality.
+        let attackA = AttackResult(
+            code: nil, timestampStarted: 1000, timestampEnded: 1005,
+            attackerId: 1, attackerName: "Alice", defenderId: 2, defenderName: "Bob",
+            result: "Attacked", respect: 2.5
+        )
+        let attackB = AttackResult(
+            code: nil, timestampStarted: 1000, timestampEnded: 1005,
+            attackerId: 1, attackerName: "Alice", defenderId: 2, defenderName: "Bob",
+            result: "Attacked", respect: 2.5
+        )
+        let attackDifferent = AttackResult(
+            code: nil, timestampStarted: 1000, timestampEnded: 1005,
+            attackerId: 1, attackerName: "Alice", defenderId: 2, defenderName: "Bob",
+            result: "Mugged", respect: 2.5
+        )
+        XCTAssertNotEqual(attackA.id, attackB.id)
+        XCTAssertEqual(attackA, attackB)
+        XCTAssertNotEqual(attackA, attackDifferent)
+
+        let chainA = FactionChain(current: 10, max: 100, timeout: 1_700_000_300, cooldown: 0, end: 1_700_000_300)
+        let chainB = FactionChain(current: 10, max: 100, timeout: 1_700_000_300, cooldown: 0, end: 1_700_000_300)
+        let chainC = FactionChain(current: 11, max: 100, timeout: 1_700_000_300, cooldown: 0, end: 1_700_000_300)
+        XCTAssertEqual(chainA, chainB)
+        XCTAssertNotEqual(chainA, chainC)
+
+        let factionA = FactionData(name: "Guild", factionId: 42, respect: 5000, chain: chainA)
+        let factionB = FactionData(name: "Guild", factionId: 42, respect: 5000, chain: chainB)
+        let factionC = FactionData(name: "Guild", factionId: 42, respect: 5001, chain: chainB)
+        XCTAssertEqual(factionA, factionB)
+        XCTAssertNotEqual(factionA, factionC)
+    }
 }
 
 // MARK: - URL Redactor (F-02)

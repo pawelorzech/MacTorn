@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import MacTorn
 
@@ -198,6 +199,295 @@ final class MenuBarNextEventTests: XCTestCase {
             MenuBarLabel.accessibilityText(base: base, unreadMessages: 2, unreadEvents: 1, showBadge: true),
             "\(base), 2 unread messages, 1 unread event"
         )
+    }
+
+    @MainActor
+    func testIdenticalConsecutivePollsProduceZeroVersionBumpsAndZeroScheduleRebuilds() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = PollBatchRoutingSession()
+        session.factionJSON = [
+            "name": "Steady Faction",
+            "ID": 42,
+            "respect": 5000,
+            "chain": ["current": 15, "max": 100, "timeout": 120, "cooldown": 0, "end": 1_700_000_120]
+        ]
+
+        let defaults = UserDefaults.createMockDefaults()
+        defaults.set(true, forKey: StoredPreference.menuBarNextEvent)
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock
+        )
+        defer { app.stopPolling(); app.liveTimer.stop() }
+        app.apiKey = "valid_key"
+        app.requester.testKeyInfo = TornKeyInfo.testFixture()
+
+        func makePayload(serverTime: Int) -> UserSnapshotPayload {
+            UserSnapshotPayload(
+                snapshot: TornResponse(
+                    name: "SteadyPlayer",
+                    playerId: 123,
+                    energy: Bar(current: 150, maximum: 150, fulltime: 0),
+                    nerve: Bar(current: 50, maximum: 50, fulltime: 0),
+                    life: Bar(current: 5000, maximum: 5000, fulltime: 0),
+                    happy: Bar(current: 5000, maximum: 5000, fulltime: 0),
+                    cooldowns: Cooldowns(drug: 0, medical: 0, booster: 0),
+                    travel: Travel(destination: "Torn", timestamp: 0, departed: 0, timeLeft: 0),
+                    status: Status(description: "Okay", details: nil, state: "Okay", until: 0),
+                    events: nil,
+                    serverTimestamp: serverTime,
+                    legacyTimestamp: nil
+                ),
+                money: MoneyData(cash: 1_000_000, vault: 500_000, points: 25, tokens: 0, cayman: 0, cityBankAmount: 0, cityBankTimeLeft: nil),
+                battleStats: BattleStats(strength: 1000, defense: 1000, speed: 1000, dexterity: 1000),
+                recentAttacks: [
+                    AttackResult(
+                        code: nil, timestampStarted: 1_699_999_000, timestampEnded: 1_699_999_010,
+                        attackerId: 123, attackerName: "SteadyPlayer", defenderId: 456, defenderName: "Target",
+                        result: "Attacked", respect: 2.1
+                    )
+                ],
+                properties: [PropertyInfo(id: 1, propertyType: "Private Island", status: "Owned by you", cost: 500_000_000, marketprice: 450_000_000, happy: 5025, rented: false, rentDaysLeft: nil)],
+                stocks: [StockHolding(stockId: 1, totalShares: 1000, transactions: [StockTransaction(shares: 1000, boughtPrice: 500, timeBought: 1_699_000_000)])]
+            )
+        }
+
+        let v2Payload = UserV2Payload(
+            organizedCrime: .replace(OrganizedCrime2(id: 7, name: "Vault Job", readyAt: 1_700_003_600)),
+            refills: .replace(Refills(energy: true, nerve: true, token: true)),
+            education: .replace(EducationStatus(complete: [1, 2], current: CurrentEducation(id: 3, until: 1_700_007_200))),
+            bounties: .replace([]),
+            bountiesTimestamp: 1_700_000_000,
+            bountiesDelay: 60,
+            notifications: .replace(TornNotifications(messages: 0, events: 0, awards: 0, competition: 0)),
+            malformedSelections: []
+        )
+
+        // Poll 1 populates all stores and builds the schedule.
+        app.publishSnapshot(makePayload(serverTime: 1_700_000_000), receivedAt: clock.now)
+        app.applyUserV2Payload(v2Payload)
+        await app.fetchFactionData()
+
+        let playerVersionAfterPoll1 = app.player.nextActionInputsVersion
+        let factionVersionAfterPoll1 = app.faction.chainInputsVersion
+        let buildCountAfterPoll1 = app.nextActionScheduleBuildCount
+        XCTAssertGreaterThan(buildCountAfterPoll1, 0)
+
+        // Advance time by 30s; per-poll timestamps advance while all player/v2/faction values stay identical.
+        clock.advance(30)
+        session.factionJSON = [
+            "name": "Steady Faction",
+            "ID": 42,
+            "respect": 5000,
+            "chain": ["current": 15, "max": 100, "timeout": 90, "cooldown": 0, "end": 1_700_000_120]
+        ]
+
+        let unchangedFieldMutated = LockedFlag()
+        withObservationTracking {
+            _ = app.player.data
+            _ = app.player.moneyData
+            _ = app.player.battleStats
+            _ = app.player.recentAttacks
+            _ = app.player.propertiesData
+            _ = app.player.stocksData
+            _ = app.player.organizedCrime
+            _ = app.player.education
+            _ = app.player.refills
+            _ = app.player.notificationCounts
+            _ = app.player.unreadMessages
+            _ = app.faction.basic
+        } onChange: {
+            unchangedFieldMutated.set()
+        }
+
+        // Poll 2 runs the identical state through all three poll handlers.
+        app.publishSnapshot(makePayload(serverTime: 1_700_000_030), receivedAt: clock.now)
+        app.applyUserV2Payload(v2Payload)
+        await app.fetchFactionData()
+
+        XCTAssertFalse(unchangedFieldMutated.value, "identical consecutive polls must not mutate unchanged observable store properties")
+        XCTAssertEqual(app.player.nextActionInputsVersion, playerVersionAfterPoll1, "unchanged poll must not bump nextActionInputsVersion")
+        XCTAssertEqual(app.faction.chainInputsVersion, factionVersionAfterPoll1, "unchanged poll must not bump chainInputsVersion")
+        XCTAssertEqual(app.nextActionScheduleBuildCount, buildCountAfterPoll1, "unchanged poll must trigger zero schedule rebuilds")
+        XCTAssertEqual(app.player.lastFetchTime, clock.now, "lastFetchTime must still update for staleness and widgets")
+        XCTAssertEqual(app.player.lastUpdated, clock.now, "lastUpdated must still update for footer display")
+    }
+
+    @MainActor
+    func testBatchedFetchDataCoalescesUserV2AndFactionChangesIntoSingleScheduleRebuild() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = PollBatchRoutingSession()
+        session.userFastJSON = [
+            "name": "BatchPlayer",
+            "player_id": 123,
+            "server_time": 1_700_000_000,
+            "energy": ["current": 100, "maximum": 150, "fulltime": 3600],
+            "nerve": ["current": 50, "maximum": 50, "fulltime": 0],
+            "life": ["current": 5000, "maximum": 5000, "fulltime": 0],
+            "happy": ["current": 5000, "maximum": 5000, "fulltime": 0],
+            "cooldowns": ["drug": 0, "medical": 0, "booster": 0],
+            "travel": ["destination": "Torn", "timestamp": 0, "departed": 0, "time_left": 0],
+            "status": ["description": "Okay", "state": "Okay", "until": 0]
+        ]
+        session.userV2JSON = [
+            "organizedCrime": ["id": 1, "name": "Job A", "ready_at": 1_700_005_000],
+            "refills": ["energy": true, "nerve": true, "token": true],
+            "education": ["complete": [1], "current": ["id": 2, "until": 1_700_006_000]],
+            "bounties": [],
+            "notifications": ["messages": 0, "events": 0, "awards": 0, "competition": 0]
+        ]
+        session.factionJSON = [
+            "name": "Batch Faction",
+            "ID": 42,
+            "respect": 5000,
+            "chain": ["current": 10, "max": 100, "timeout": 200, "cooldown": 0, "end": 1_700_000_200]
+        ]
+
+        let defaults = UserDefaults.createMockDefaults()
+        defaults.set(true, forKey: StoredPreference.menuBarNextEvent)
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock
+        )
+        defer { app.stopPolling(); app.liveTimer.stop() }
+        app.apiKey = "valid_key"
+        app.requester.testKeyInfo = TornKeyInfo.testFixture()
+
+        // Poll 1: user, v2, and faction all populate in one batched fetchData() cycle -> at most 1 rebuild.
+        XCTAssertTrue(app.fetchData())
+        let poll1Done = await eventually {
+            app.player.data != nil
+                && app.player.organizedCrime?.id == 1
+                && app.faction.basic?.chain.current == 10
+                && app.nextActionScheduleBuildCount >= 1
+        }
+        XCTAssertTrue(poll1Done)
+        XCTAssertEqual(app.nextActionScheduleBuildCount, 1, "first batched fetchData() cycle must build schedule at most once")
+
+        // Poll 2: user, v2, and faction schedule inputs ALL change together -> at most 1 rebuild.
+        clock.advance(30)
+        session.userFastJSON["server_time"] = 1_700_000_030
+        session.userFastJSON["energy"] = ["current": 110, "maximum": 150, "fulltime": 3000]
+        session.userV2JSON["organizedCrime"] = ["id": 2, "name": "Job B", "ready_at": 1_700_008_000]
+        session.userV2JSON["education"] = ["complete": [1, 2], "current": ["id": 3, "until": 1_700_009_000]]
+        session.factionJSON["chain"] = ["current": 11, "max": 100, "timeout": 290, "cooldown": 0, "end": 1_700_000_320]
+
+        XCTAssertTrue(app.fetchData())
+        let poll2Done = await eventually {
+            app.player.organizedCrime?.id == 2
+                && app.faction.basic?.chain.current == 11
+                && app.nextActionScheduleBuildCount >= 2
+        }
+        XCTAssertTrue(poll2Done)
+        XCTAssertEqual(app.nextActionScheduleBuildCount, 2, "changed user+v2+faction poll cycle must rebuild schedule at most once")
+
+        // Standalone applyUserV2Payload outside fetchData() still updates immediately.
+        let standaloneV2 = UserV2Payload(
+            organizedCrime: .replace(OrganizedCrime2(id: 3, name: "Job C", readyAt: 1_700_009_500)),
+            refills: .unchanged,
+            education: .unchanged,
+            bounties: .unchanged,
+            bountiesTimestamp: nil,
+            bountiesDelay: nil,
+            notifications: .unchanged,
+            malformedSelections: []
+        )
+        app.applyUserV2Payload(standaloneV2)
+        XCTAssertEqual(app.nextActionScheduleBuildCount, 3, "standalone handler calls outside fetchData() must update immediately")
+    }
+
+    @MainActor
+    func testEqualityGuardsSuppressDuplicateWritesWhileRealScheduleMutationsStillRebuild() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let app = try makeApp(optedIn: true, clock: clock)
+        defer { app.liveTimer.stop() }
+        app.manageLiveTimer()
+
+        let initialPlayerVersion = app.player.nextActionInputsVersion
+        let initialFactionVersion = app.faction.chainInputsVersion
+        let initialBuildCount = app.nextActionScheduleBuildCount
+
+        // Re-assigning identical values directly on stores must not bump versions or rebuild.
+        let existingData = app.player.data
+        app.player.data = existingData
+        let oc = OrganizedCrime2(id: 9, name: "Heist", readyAt: 1_700_001_000)
+        app.player.organizedCrime = oc
+        let versionAfterOC = app.player.nextActionInputsVersion
+        XCTAssertEqual(versionAfterOC, initialPlayerVersion &+ 1)
+
+        // Writing the exact same OC again is suppressed by the didSet equality guard.
+        app.player.organizedCrime = oc
+        XCTAssertEqual(app.player.nextActionInputsVersion, versionAfterOC)
+
+        let chainFaction = FactionData(
+            name: "Guild",
+            factionId: 42,
+            respect: 1000,
+            chain: FactionChain(current: 5, max: 100, timeout: 1_700_000_300, cooldown: 0, end: 1_700_000_300)
+        )
+        app.faction.basic = chainFaction
+        XCTAssertEqual(app.faction.chainInputsVersion, initialFactionVersion &+ 1)
+
+        // Writing identical faction or respect-only change without chain change must not bump chainInputsVersion.
+        app.faction.basic = chainFaction
+        XCTAssertEqual(app.faction.chainInputsVersion, initialFactionVersion &+ 1)
+
+        app.manageLiveTimer()
+        XCTAssertEqual(app.nextActionScheduleBuildCount, initialBuildCount + 1)
+
+        // Changing the chain timeout DOES bump chainInputsVersion and triggers a rebuild.
+        app.faction.basic = FactionData(
+            name: "Guild",
+            factionId: 42,
+            respect: 1000,
+            chain: FactionChain(current: 6, max: 100, timeout: 1_700_000_360, cooldown: 0, end: 1_700_000_360)
+        )
+        XCTAssertEqual(app.faction.chainInputsVersion, initialFactionVersion &+ 2)
+        app.manageLiveTimer()
+        XCTAssertEqual(app.nextActionScheduleBuildCount, initialBuildCount + 2)
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    func set() {
+        lock.withLock { flag = true }
+    }
+
+    var value: Bool {
+        lock.withLock { flag }
+    }
+}
+
+private final class PollBatchRoutingSession: NetworkSession, @unchecked Sendable {
+    private let lock = NSLock()
+    var userFastJSON: [String: Any] = [:]
+    var userV2JSON: [String: Any] = [:]
+    var factionJSON: [String: Any] = [:]
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = request.url ?? URL(string: "https://api.torn.com")!
+        let payload: [String: Any] = lock.withLock {
+            if url.path == "/user", (url.query ?? "").contains("bars") {
+                return userFastJSON
+            }
+            if url.path == "/v2/user" {
+                return userV2JSON
+            }
+            if url.path == "/faction" {
+                return factionJSON
+            }
+            return [:]
+        }
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        return (data, response)
     }
 }
 
