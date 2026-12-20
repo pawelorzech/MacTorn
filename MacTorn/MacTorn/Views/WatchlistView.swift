@@ -7,6 +7,7 @@ struct WatchlistView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddItem = false
     @State private var itemIdInput = ""
+    @State private var thresholdInput = ""
     @State private var addItemError: String?
     @State private var undo = UndoController<PendingWatchlistUndo>()
 
@@ -79,6 +80,11 @@ struct WatchlistView: View {
                 undoPending()
             }
         }
+        .onAppear {
+            if appState.watchlist.items.isEmpty {
+                showAddItem = true
+            }
+        }
         .task {
             appState.refreshWatchlistPrices()
         }
@@ -108,6 +114,16 @@ struct WatchlistView: View {
                 .buttonStyle(.boardPrimary)
                 .disabled(itemIdInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+
+            TextField("Alert at or under (optional, e.g. $800k)", text: $thresholdInput)
+                .accessibilityLabel("Optional price alert threshold")
+                .textFieldStyle(.board)
+                .onChange(of: thresholdInput) { _, _ in
+                    addItemError = nil
+                }
+                .onSubmit {
+                    commitTypedEntry()
+                }
 
             if let addItemError {
                 BoardNotice(tone: .alert, message: addItemError)
@@ -213,15 +229,34 @@ struct WatchlistView: View {
     /// Keep the panel open and say why when the add is refused — closing it looked
     /// identical to success.
     private func add(name: String, id: Int) {
-        if appState.addToWatchlist(itemId: id, name: name) {
+        let parsedThreshold: Int?
+        switch parseOptionalThreshold() {
+        case .success(let value):
+            parsedThreshold = value
+        case .failure(let message):
+            addItemError = message
+            return
+        }
+
+        if appState.addToWatchlist(itemId: id, name: name, priceThreshold: parsedThreshold) {
             addItemError = nil
             itemIdInput = ""
+            thresholdInput = ""
             withAnimation(reduceMotion ? nil : .default) {
                 showAddItem = false
             }
         } else {
             addItemError = "\(name) is already on your watchlist."
         }
+    }
+
+    private func parseOptionalThreshold() -> Result<Int?, String> {
+        let trimmed = thresholdInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .success(nil) }
+        if let value = TornPriceInput.value(from: trimmed) {
+            return .success(value)
+        }
+        return .failure(TornPriceInput.errorMessage(for: trimmed) ?? "Enter a valid price.")
     }
 
     /// The fallback shortlist, shown only until Torn's item catalog arrives.
@@ -239,7 +274,16 @@ struct WatchlistView: View {
     }
 
     private func addItemByID() {
-        switch appState.addToWatchlist(input: itemIdInput) {
+        let parsedThreshold: Int?
+        switch parseOptionalThreshold() {
+        case .success(let value):
+            parsedThreshold = value
+        case .failure(let message):
+            addItemError = message
+            return
+        }
+
+        switch appState.addToWatchlist(input: itemIdInput, priceThreshold: parsedThreshold) {
         case .notANumber:
             addItemError = "Enter a positive item ID."
             return
@@ -253,6 +297,7 @@ struct WatchlistView: View {
             break
         }
         itemIdInput = ""
+        thresholdInput = ""
         addItemError = nil
         withAnimation(reduceMotion ? nil : .default) {
             showAddItem = false
@@ -359,7 +404,7 @@ struct WatchlistPriceRow: View {
     @State private var thresholdError: String?
 
     private var thresholdValue: Int? {
-        PositiveIntegerInput.value(from: thresholdText)
+        TornPriceInput.value(from: thresholdText)
     }
 
     /// The lowest price is at or under the alert the player set.
@@ -500,23 +545,41 @@ struct WatchlistPriceRow: View {
                 .font(.boardStrong)
                 .foregroundStyle(Board.ink)
 
-            TextField("Price", text: $thresholdText)
+            TextField("Price (e.g. $800k)", text: $thresholdText)
                 .accessibilityLabel("Price alert threshold")
                 .textFieldStyle(.board)
-                .frame(width: 140)
+                .frame(width: 176)
                 .onChange(of: thresholdText) { _, newValue in
-                    thresholdError = PositiveIntegerInput.errorMessage(for: newValue)
+                    thresholdError = TornPriceInput.errorMessage(for: newValue)
                 }
                 .onSubmit {
                     submitThreshold()
                 }
+
+            if item.lowestPrice > 0 {
+                HStack(spacing: 4) {
+                    ForEach([5, 10, 15], id: \.self) { percent in
+                        if let preset = TornPriceInput.discountedPrice(from: item.lowestPrice, percentOff: percent) {
+                            Button("-\(percent)%") {
+                                thresholdText = String(preset)
+                                thresholdError = nil
+                            }
+                            .buttonStyle(.boardFill)
+                            .accessibilityLabel(
+                                "Set threshold to \(percent) percent below current price, \(TornFormatter.formatMoney(preset))"
+                            )
+                        }
+                    }
+                }
+                .frame(width: 176)
+            }
 
             if let thresholdError {
                 Text(thresholdError)
                     .font(.boardDetail)
                     .foregroundStyle(Board.Tone.alert.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 140, alignment: .leading)
+                    .frame(width: 176, alignment: .leading)
                     .accessibilityLabel("Price threshold error: \(thresholdError)")
             }
 
@@ -533,7 +596,7 @@ struct WatchlistPriceRow: View {
                 .buttonStyle(.boardPrimary)
                 .disabled(thresholdValue == nil)
             }
-            .frame(width: 140)
+            .frame(width: 176)
         }
         .padding(Board.Space.m)
     }
@@ -549,7 +612,7 @@ struct WatchlistPriceRow: View {
 
     private func submitThreshold() {
         guard let thresholdValue else {
-            thresholdError = PositiveIntegerInput.errorMessage(for: thresholdText)
+            thresholdError = TornPriceInput.errorMessage(for: thresholdText)
             return
         }
 

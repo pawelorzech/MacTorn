@@ -175,6 +175,27 @@ final class ForumWatchService {
         return valid(Int(match.drop(while: { !$0.isNumber })))
     }
 
+    /// Parses a Torn forum category ID from either a raw positive integer or a pasted
+    /// forum URL containing `f=<id>` (for example `torn.com/forums.php#/p=forums&f=4`).
+    func parseCategoryInput(_ input: String) -> Int? {
+        func valid(_ id: Int?) -> Int? {
+            guard let id, id > 0 else { return nil }
+            return id
+        }
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let id = Int(trimmed) {
+            return valid(id)
+        }
+        guard let range = trimmed.range(
+            of: #"[?&#/]f=(\d+)"#,
+            options: .regularExpression
+        ) else {
+            return nil
+        }
+        let match = trimmed[range]
+        return valid(Int(match.drop(while: { !$0.isNumber })))
+    }
+
     func add(input: String) -> Int? {
         guard let threadID = parseThreadInput(input),
               !threads.contains(where: { $0.id == threadID }) else {
