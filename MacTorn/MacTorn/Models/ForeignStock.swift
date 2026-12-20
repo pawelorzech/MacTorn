@@ -1,5 +1,13 @@
 import Foundation
 
+struct ForeignStockWatchQuantityPreset: Identifiable, Equatable, Sendable {
+    let quantity: Int
+    let title: String
+    let accessibilityLabel: String
+
+    var id: Int { quantity }
+}
+
 /// Validation bounds for third-party foreign stock payloads and travel capacity inputs.
 enum ForeignStockLimits {
     static let maxEntries = 2_000
@@ -18,6 +26,21 @@ enum ForeignStockLimits {
 
     static func clampedWatchQuantity(_ value: Int) -> Int {
         min(maxQuantity, max(minWatchQuantity, value))
+    }
+
+    static func watchQuantityPresets(travelCapacity: Int) -> [ForeignStockWatchQuantityPreset] {
+        let capacity = clampedCapacity(travelCapacity)
+        let values = Array(Set([minWatchQuantity, capacity, 50, 100])).sorted()
+        return values.map { value in
+            let isCapacity = value == capacity && value != minWatchQuantity
+            return ForeignStockWatchQuantityPreset(
+                quantity: value,
+                title: isCapacity ? "Cap (\(value))" : TornFormatter.formatNumber(value),
+                accessibilityLabel: isCapacity
+                    ? "travel capacity, \(value) items"
+                    : "\(value) \(value == 1 ? "item" : "items")"
+            )
+        }
     }
 
     static func validatedQuantity(_ raw: Int) -> Int {

@@ -140,6 +140,10 @@ extension AppState {
 
     static let foreignStockPollInterval: TimeInterval = 300
 
+    var foreignStockAlertDeliveryState: ForeignStockAlertDeliveryState {
+        notifications.foreignStockAlertDeliveryState
+    }
+
     var isForeignStockBackgroundPollingEligible: Bool {
         foreignStocks.isEnabled
             && foreignStocks.hasActiveWatchRules
