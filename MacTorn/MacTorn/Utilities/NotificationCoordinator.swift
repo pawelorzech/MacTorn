@@ -45,10 +45,14 @@ final class NotificationCoordinator {
     /// one-hour floor would swallow. A day still keeps a holiday quiet.
     static let cooldownStalenessWindow: TimeInterval = 24 * 60 * 60
 
+    /// Fraction of `stalenessWindow(for:)` after which an unchanged latch refreshes its
+    /// persisted timestamp so an app restart never mistakes an actively polled latch for stale.
+    static let heartbeatWindowFraction: Double = 0.25
+
     private let defaults: UserDefaults
     private let time: TimeSource
-    private static let latchesStoreID = "notifications.latched.v2"
-    private static let epochsStoreID = "notifications.epochs.v2"
+    static let latchesStoreID = "notifications.latched.v2"
+    static let epochsStoreID = "notifications.epochs.v2"
     /// Legacy uncapped stores in a different encoding; dropped on first launch. Worst case is one alert
     /// suppressed or repeated on the upgrade poll.
     private static let retiredStoreIDs = ["notifications.latched.v1", "notifications.epochs.v1"]
@@ -73,6 +77,12 @@ final class NotificationCoordinator {
         AlertKey.isCooldown(key) || key == AlertKey.cityBankReady
             ? max(Self.cooldownStalenessWindow, stalenessWindow)
             : stalenessWindow
+    }
+
+    /// Elapsed time since the last persisted write after which an unchanged latch
+    /// refreshes its on-disk timestamp.
+    func heartbeatWindow(for key: String) -> TimeInterval {
+        stalenessWindow(for: key) * Self.heartbeatWindowFraction
     }
 
     /// Last observed `active` state per edge key, with the instant it was observed.
@@ -140,9 +150,11 @@ final class NotificationCoordinator {
         let firstSight = observed.map { isStale($0.observedAt, now: now, window: stalenessWindow(for: key)) } ?? true
         let wasActive = !firstSight && observed?.value == Self.latchedValue
         let fire = active && !wasActive && !(firstSight && seedOnFirstSight)
-        latches.record(key, as: active ? Self.latchedValue : Self.clearedValue, at: now)
-        latchesDirty = true
-        if batchDepth == 0 { flush() }
+        let result = latches.record(key, as: active ? Self.latchedValue : Self.clearedValue, at: now)
+        if shouldPersistLatch(result, for: key, now: now) {
+            latchesDirty = true
+            if batchDepth == 0 { flush() }
+        }
         return fire
     }
 
@@ -170,9 +182,11 @@ final class NotificationCoordinator {
             previousCount = nil
         }
 
-        latches.record(key, as: String(sanitizedCurrent), at: now)
-        latchesDirty = true
-        if batchDepth == 0 { flush() }
+        let result = latches.record(key, as: String(sanitizedCurrent), at: now)
+        if shouldPersistLatch(result, for: key, now: now) {
+            latchesDirty = true
+            if batchDepth == 0 { flush() }
+        }
 
         if let previousCount {
             return sanitizedCurrent > previousCount ? sanitizedCurrent - previousCount : nil
@@ -190,9 +204,11 @@ final class NotificationCoordinator {
     @discardableResult
     func shouldFireOnce(_ key: String, epoch: String) -> Bool {
         let alreadyAlerted = (epochs.entry(for: key)?.value == epoch)
-        epochs.record(key, as: epoch, at: time.now)
-        epochsDirty = true
-        if batchDepth == 0 { flush() }
+        let result = epochs.record(key, as: epoch, at: time.now)
+        if shouldPersistEpoch(result) {
+            epochsDirty = true
+            if batchDepth == 0 { flush() }
+        }
         return !alreadyAlerted
     }
 
@@ -203,9 +219,11 @@ final class NotificationCoordinator {
     func newlyAvailable(forKey key: String, values: Set<String>) -> Set<String> {
         let encoded = Self.encodeSet(values)
         let previous = epochs.entry(for: key)?.value
-        epochs.record(key, as: encoded, at: time.now)
-        epochsDirty = true
-        if batchDepth == 0 { flush() }
+        let result = epochs.record(key, as: encoded, at: time.now)
+        if shouldPersistEpoch(result) {
+            epochsDirty = true
+            if batchDepth == 0 { flush() }
+        }
         guard let previous else { return [] }
         return values.subtracting(Self.decodeSet(previous))
     }
@@ -215,9 +233,11 @@ final class NotificationCoordinator {
     @discardableResult
     func hasSnapshotChanged(forKey key: String, snapshot: String) -> Bool {
         let previous = epochs.entry(for: key)?.value
-        epochs.record(key, as: snapshot, at: time.now)
-        epochsDirty = true
-        if batchDepth == 0 { flush() }
+        let result = epochs.record(key, as: snapshot, at: time.now)
+        if shouldPersistEpoch(result) {
+            epochsDirty = true
+            if batchDepth == 0 { flush() }
+        }
         guard let previous else { return false }
         return previous != snapshot
     }
@@ -248,20 +268,42 @@ final class NotificationCoordinator {
         return now.timeIntervalSince(observedAt) > window
     }
 
+    private func shouldPersistLatch(
+        _ result: BoundedRecencyStore.RecordResult,
+        for key: String,
+        now: Date
+    ) -> Bool {
+        if result.inserted || result.valueChanged || result.evicted {
+            return true
+        }
+        guard let lastPersistedAt = result.previousPersistedObservedAt else {
+            return true
+        }
+        return now.timeIntervalSince(lastPersistedAt) >= heartbeatWindow(for: key)
+    }
+
+    private func shouldPersistEpoch(_ result: BoundedRecencyStore.RecordResult) -> Bool {
+        result.inserted || result.valueChanged || result.evicted
+    }
+
     /// Forget all dedup state (used when the key changes, or in tests).
     func reset() {
         latches.removeAll()
         epochs.removeAll()
+        latchesDirty = false
+        epochsDirty = false
         defaults.removeObject(forKey: Self.latchesStoreID)
         defaults.removeObject(forKey: Self.epochsStoreID)
     }
 
     private func persistLatches() {
         defaults.set(latches.encoded, forKey: Self.latchesStoreID)
+        latches.markAllPersisted()
     }
 
     private func persistEpochs() {
         defaults.set(epochs.encoded, forKey: Self.epochsStoreID)
+        epochs.markAllPersisted()
     }
 }
 
@@ -276,9 +318,10 @@ final class NotificationCoordinator {
 /// builds. Rows written by a build from before the timestamp existed still parse — they
 /// simply carry no instant, which callers read as "age unknown".
 ///
-/// The instant is refreshed on *every* observation, not only when the value changes: it answers "how
-/// long ago did we last look at this key", so a value that has held steady for days while the app
-/// polls must not read as ancient. Every observation is therefore worth persisting.
+/// The instant is refreshed in memory on *every* observation, not only when the value changes: it
+/// answers "how long ago did we last look at this key", so a value that has held steady for days
+/// while the app polls must not read as ancient. `NotificationCoordinator` persists the store
+/// synchronously on state changes, evictions, missing timestamps, and periodic latch heartbeats.
 private struct BoundedRecencyStore {
     private static let separator: Character = "\u{1F}"
 
@@ -286,6 +329,15 @@ private struct BoundedRecencyStore {
         var value: String
         /// `nil` for rows migrated from a build that stored no timestamp.
         var observedAt: Date?
+        /// Timestamp last written to (or loaded from) `UserDefaults`.
+        var persistedObservedAt: Date?
+    }
+
+    struct RecordResult {
+        let inserted: Bool
+        let valueChanged: Bool
+        let evicted: Bool
+        let previousPersistedObservedAt: Date?
     }
 
     private let capacity: Int
@@ -307,7 +359,7 @@ private struct BoundedRecencyStore {
             guard !name.isEmpty else { continue }
             let entry: Entry
             if fields.count == 2 {
-                entry = Entry(value: String(fields[1]), observedAt: nil)
+                entry = Entry(value: String(fields[1]), observedAt: nil, persistedObservedAt: nil)
             } else {
                 // Value keeps any interior separators it somehow acquired; the trailing
                 // field is the instant.
@@ -318,7 +370,7 @@ private struct BoundedRecencyStore {
                 let observedAt = Double(fields[fields.count - 1])
                     .flatMap { $0 > 0 && $0 < Self.latestPlausibleInstant ? $0 : nil }
                     .map(Date.init(timeIntervalSince1970:))
-                entry = Entry(value: value, observedAt: observedAt)
+                entry = Entry(value: value, observedAt: observedAt, persistedObservedAt: observedAt)
             }
             if entries.updateValue(entry, forKey: name) != nil,
                let existing = order.firstIndex(of: name) {
@@ -332,14 +384,35 @@ private struct BoundedRecencyStore {
     func entry(for name: String) -> Entry? { entries[name] }
 
     /// Stores `value` under `name`, stamps it as observed at `date`, and marks it the most
-    /// recently touched entry.
-    mutating func record(_ name: String, as value: String, at date: Date) {
-        if entries.updateValue(Entry(value: value, observedAt: date), forKey: name) != nil,
-           let existing = order.firstIndex(of: name) {
+    /// recently touched entry. Preserves `persistedObservedAt` until `markAllPersisted()` is
+    /// called after an actual `UserDefaults` write.
+    @discardableResult
+    mutating func record(_ name: String, as value: String, at date: Date) -> RecordResult {
+        let previous = entries[name]
+        let inserted = previous == nil
+        let valueChanged = previous.map { $0.value != value } ?? false
+        entries[name] = Entry(
+            value: value,
+            observedAt: date,
+            persistedObservedAt: previous?.persistedObservedAt
+        )
+        if !inserted, let existing = order.firstIndex(of: name) {
             order.remove(at: existing)
         }
         order.append(name)
-        trim()
+        let evicted = trim()
+        return RecordResult(
+            inserted: inserted,
+            valueChanged: valueChanged,
+            evicted: evicted,
+            previousPersistedObservedAt: previous?.persistedObservedAt
+        )
+    }
+
+    mutating func markAllPersisted() {
+        for name in order {
+            entries[name]?.persistedObservedAt = entries[name]?.observedAt
+        }
     }
 
     @discardableResult
@@ -365,11 +438,15 @@ private struct BoundedRecencyStore {
         }
     }
 
-    private mutating func trim() {
+    @discardableResult
+    private mutating func trim() -> Bool {
+        var evictedAny = false
         while order.count > capacity {
             let evicted = order.removeFirst()
             entries.removeValue(forKey: evicted)
+            evictedAny = true
         }
+        return evictedAny
     }
 }
 
