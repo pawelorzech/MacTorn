@@ -819,4 +819,39 @@ final class WatchlistHourlyCacheTests: XCTestCase {
         XCTAssertEqual(state.watchlistPresentationState.kind, .stale,
                        "a window plus two alert ticks with no read means something stopped")
     }
+
+    func testPostPriceAlertsFormatsZeroSingleAndMultiAlertBatches() {
+        state.postPriceAlerts([])
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        state.postPriceAlerts([MarketPriceAlert(name: "Xanax", price: 825_000)])
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.last?.title, "Price Alert: Xanax")
+        XCTAssertEqual(notifier.sent.last?.body, "Lowest price dropped to \(TornFormatter.formatMoney(825_000))")
+        XCTAssertEqual(notifier.sent.last?.type, .priceAlert)
+
+        state.postPriceAlerts([
+            MarketPriceAlert(name: "Xanax", price: 800_000),
+            MarketPriceAlert(name: "Donator Pack", price: 23_000_000),
+        ])
+        XCTAssertEqual(notifier.sent.last?.title, "2 price alerts")
+        XCTAssertEqual(notifier.sent.last?.body, "Xanax, Donator Pack")
+
+        state.postPriceAlerts([
+            MarketPriceAlert(name: "Xanax", price: 800_000),
+            MarketPriceAlert(name: "Donator Pack", price: 23_000_000),
+            MarketPriceAlert(name: "Feathery Hotel Coupon", price: 13_000_000),
+        ])
+        XCTAssertEqual(notifier.sent.last?.title, "3 price alerts")
+        XCTAssertEqual(notifier.sent.last?.body, "Xanax, Donator Pack, Feathery Hotel Coupon")
+
+        state.postPriceAlerts([
+            MarketPriceAlert(name: "Xanax", price: 800_000),
+            MarketPriceAlert(name: "Donator Pack", price: 23_000_000),
+            MarketPriceAlert(name: "Feathery Hotel Coupon", price: 13_000_000),
+            MarketPriceAlert(name: "Drug Pack", price: 4_000_000),
+        ])
+        XCTAssertEqual(notifier.sent.last?.title, "4 price alerts")
+        XCTAssertEqual(notifier.sent.last?.body, "Xanax, Donator Pack, Feathery Hotel Coupon +1 more")
+    }
 }

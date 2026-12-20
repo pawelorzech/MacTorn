@@ -107,6 +107,10 @@ final class AccountSessionStore: AccountResettable {
         self.identity == identity
     }
 
+    func canTalkToTorn(using connectivity: NetworkConnectivity) -> Bool {
+        !apiKey.isEmpty && !isHalted && connectivity.isConnected
+    }
+
     func startTask(
         _ kind: AccountTaskKind,
         operation: @escaping @MainActor () async -> Void

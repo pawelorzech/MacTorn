@@ -428,6 +428,26 @@ final class FactionServiceTests: XCTestCase {
         XCTAssertFalse(state.enemyRosterTimer.isRunning)
     }
 
+    func testLiveChainMapsFactionBasicChainAndReturnsNilWhenMissing() {
+        let store = FactionStore()
+        XCTAssertNil(store.liveChain)
+
+        store.basic = FactionData(
+            name: "Faction A",
+            factionId: 1,
+            respect: 2,
+            chain: FactionChain(current: 42, max: 100, timeout: 250, cooldown: 15)
+        )
+
+        XCTAssertEqual(store.liveChain?.current, 42)
+        XCTAssertEqual(store.liveChain?.maximum, 100)
+        XCTAssertEqual(store.liveChain?.timeout, 250)
+        XCTAssertEqual(store.liveChain?.cooldown, 15)
+
+        store.reset()
+        XCTAssertNil(store.liveChain)
+    }
+
     private func makeService() -> (FactionStore, MockNetworkSession) {
         (FactionStore(), MockNetworkSession())
     }

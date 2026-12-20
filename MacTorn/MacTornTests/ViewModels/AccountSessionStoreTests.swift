@@ -116,6 +116,29 @@ final class AccountSessionStoreTests: XCTestCase {
         await fulfillment(of: [cancelled], timeout: 1)
     }
 
+    func testCanTalkToTornRequiresKeyUnhaltedSessionAndConnectivity() {
+        let connectivity = ControllableConnectivity(connected: true)
+        let store = AccountSessionStore(
+            defaults: UserDefaults.createMockDefaults(),
+            credentialStore: MemoryAPIKeyStore()
+        )
+
+        XCTAssertFalse(store.canTalkToTorn(using: connectivity), "empty key cannot talk to Torn")
+
+        store.updateAPIKey("valid_key")
+        XCTAssertTrue(store.canTalkToTorn(using: connectivity))
+
+        store.isHalted = true
+        XCTAssertFalse(store.canTalkToTorn(using: connectivity), "halted session cannot talk to Torn")
+
+        store.isHalted = false
+        connectivity.goOffline()
+        XCTAssertFalse(store.canTalkToTorn(using: connectivity), "offline session cannot talk to Torn")
+
+        connectivity.goOnline()
+        XCTAssertTrue(store.canTalkToTorn(using: connectivity))
+    }
+
     /// Regression pin for GitHub issue #62.
     ///
     /// `KeychainStore.set` deliberately writes the API key with

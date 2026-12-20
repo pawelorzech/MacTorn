@@ -72,34 +72,35 @@ extension AppState {
     }
 
     private func fetchPrice(itemID: Int, into batch: PriceAlertBatch) async {
-        switch await requester.fetch("market.item", parameter: itemID, decode: MarketWatchService.decodePrice) {
+        let result = await requester.fetch("market.item", parameter: itemID, decode: MarketWatchService.decodePrice)
+        switch result {
         case .loaded(let snapshot?):
             if let alert = watchlist.apply(snapshot.localized(using: player.serverClock), to: itemID, at: time.now) {
                 batch.alerts.append(alert)
             }
         case .loaded(nil):
             watchlist.setError("No listings", for: itemID, checkedAt: time.now)
-        case .failed(let failure):
-            watchlist.setError(failure.userMessage, for: itemID)
-        case .skipped(let denial?):
-            watchlist.setError(denial.userExplanation, for: itemID)
-        case .skipped(nil), .nothingToServe, .superseded:
-            break
+        default:
+            if let message = result.userErrorMessage {
+                watchlist.setError(message, for: itemID)
+            }
         }
     }
 
     /// One banner for a single alert, a summary for several.
     func postPriceAlerts(_ alerts: [MarketPriceAlert]) {
-        guard let first = alerts.first else { return }
-        if alerts.count == 1 {
-            sendAlert(title: "Price Alert: \(first.name)",
-                      body: "Lowest price dropped to \(TornFormatter.formatMoney(first.price))",
-                      type: .priceAlert)
-            return
-        }
-        let preview = alerts.prefix(3).map(\.name).joined(separator: ", ")
-        let extra = alerts.count > 3 ? " +\(alerts.count - 3) more" : ""
-        sendAlert(title: "\(alerts.count) price alerts", body: "\(preview)\(extra)", type: .priceAlert)
+        postBatchAlert(
+            alerts,
+            type: .priceAlert,
+            single: { alert in
+                (
+                    title: "Price Alert: \(alert.name)",
+                    body: "Lowest price dropped to \(TornFormatter.formatMoney(alert.price))"
+                )
+            },
+            batchTitle: { "\($0) price alerts" },
+            summaryLabel: \.name
+        )
     }
 
     /// Sets or clears an item's alert threshold. A new threshold re-arms the alert.

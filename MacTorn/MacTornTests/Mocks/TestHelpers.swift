@@ -74,6 +74,8 @@ final class ControllableConnectivity: NetworkConnectivity {
     }
 
     func goOffline() { isConnected = false }
+
+    func goOnline() { isConnected = true }
 }
 
 // MARK: - UserDefaults Test Helpers

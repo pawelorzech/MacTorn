@@ -63,7 +63,8 @@ extension AppState {
     /// Reads one thread's post count. A thread just added has no previous count, so its
     /// first read only records one and never announces.
     private func checkThread(_ threadID: Int) async {
-        switch await requester.fetch("forum.thread", parameter: threadID, decode: ForumWatchService.decodeThread) {
+        let result = await requester.fetch("forum.thread", parameter: threadID, decode: ForumWatchService.decodeThread)
+        switch result {
         case .loaded(let snapshot):
             if let update = forumWatch.apply(snapshot, to: threadID) {
                 sendAlert(title: "Forum: \(update.title)",
@@ -71,12 +72,10 @@ extension AppState {
                           type: .forumNewPosts,
                           url: TornLink.forumThread(threadID))
             }
-        case .failed(let failure):
-            forumWatch.setError(failure.userMessage, for: threadID)
-        case .skipped(let denial?):
-            forumWatch.setError(denial.userExplanation, for: threadID)
-        case .skipped(nil), .nothingToServe, .superseded:
-            break
+        default:
+            if let message = result.userErrorMessage {
+                forumWatch.setError(message, for: threadID)
+            }
         }
     }
 }

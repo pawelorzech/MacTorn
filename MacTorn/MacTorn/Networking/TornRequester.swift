@@ -49,6 +49,17 @@ enum TornFetch<Value> {
         if case .loaded(let value) = self { return value }
         return nil
     }
+
+    var userErrorMessage: String? {
+        switch self {
+        case .failed(let failure):
+            return failure.userMessage
+        case .skipped(let denial?):
+            return denial.userExplanation
+        case .loaded, .nothingToServe, .skipped(nil), .superseded:
+            return nil
+        }
+    }
 }
 
 /// A request that has been built and charged to the budget, waiting to be sent.

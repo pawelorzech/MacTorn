@@ -66,7 +66,7 @@ final class DefaultCompanionEnvironment: CompanionEnvironment {
     }
 
     var canTalkToTorn: Bool {
-        !accountSession.apiKey.isEmpty && !accountSession.isHalted && connectivity.isConnected
+        accountSession.canTalkToTorn(using: connectivity)
     }
 
     var hasActiveOrganizedCrime: Bool {
