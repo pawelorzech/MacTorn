@@ -1564,10 +1564,10 @@ final class ForeignStockTests: XCTestCase {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
         let app = AppState(
             session: session,
-            notifier: notifier,
             connectivity: ControllableConnectivity(),
             defaults: defaults,
-            time: clock
+            time: clock,
+            notifier: notifier
         )
         app.apiKey = "valid_key"
         app.startPolling()
