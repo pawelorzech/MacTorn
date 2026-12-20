@@ -192,6 +192,8 @@ class AppState {
     var widgetStore: WidgetSnapshotStore?
     @ObservationIgnored var widgetPublicationTask: Task<Void, Never>?
     @ObservationIgnored var reloadWidgetTimelines: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    @ObservationIgnored private var hasStartedLaunchServices = false
+    @ObservationIgnored var backgroundServicesTask: Task<Void, Never>?
     var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults
     var updateAvailable: GitHubRelease?
     var feedbackState: AppFeedbackState?
@@ -421,6 +423,27 @@ class AppState {
         }
         stakeouts.onConfigChanged = { [weak self] in self?.syncStakeoutPolling() }
         stakeouts.onTargetsChanged = { [weak self] in self?.syncStakeoutPolling() }
+    }
+
+    /// Starts background polling timers and one-time launch tasks (notification permission
+    /// and update check) at app launch without waiting for `ContentView` to mount.
+    /// Safe to call repeatedly across view appearances.
+    func startBackgroundServices() {
+        guard !apiKey.isEmpty else {
+            clearWidgets()
+            return
+        }
+        startPolling()
+        startForumPolling()
+        startStakeoutPolling()
+        guard !hasStartedLaunchServices else { return }
+        hasStartedLaunchServices = true
+        backgroundServicesTask = Task { [weak self] in
+            guard let self else { return }
+            await self.notifier.requestPermission()
+            guard !Task.isCancelled else { return }
+            self.checkForAppUpdates()
+        }
     }
 
     /// Removes data that belongs to the previously authenticated Torn account. Local
