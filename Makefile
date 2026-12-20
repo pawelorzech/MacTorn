@@ -1,10 +1,11 @@
 # MacTorn Makefile
 # Run tests and build commands for local development
 
-.PHONY: test test-unit test-ui test-all build analyze clean coverage coverage-gate help \
+.PHONY: test test-unit test-ui test-all build build-for-testing analyze clean coverage coverage-gate help \
 	release verify-release release-signed diagnose-xctest hooks scan quick-test watch \
 	open test-summary icon-check
 
+DEBUG_DERIVED_DATA ?= DerivedData/Debug
 RELEASE_DERIVED_DATA ?= DerivedData/Release
 RELEASE_APP := $(RELEASE_DERIVED_DATA)/Build/Products/Release/MacTorn.app
 
@@ -12,20 +13,21 @@ RELEASE_APP := $(RELEASE_DERIVED_DATA)/Build/Products/Release/MacTorn.app
 help:
 	@echo "MacTorn Build Commands:"
 	@echo ""
-	@echo "  make test            - Run all unit tests"
-	@echo "  make test-ui         - Run UI tests"
-	@echo "  make build           - Build the app in Debug mode"
-	@echo "  make analyze         - Run Xcode static analysis"
-	@echo "  make icon-check      - Validate app icon formats and dimensions"
-	@echo "  make release         - Build the app in Release mode (ad-hoc signed, dev only)"
-	@echo "  make verify-release  - Verify universal architectures and strict ad-hoc signature"
-	@echo "  make release-signed  - Build Release signed with Developer ID (set DEVELOPER_ID)"
-	@echo "  make diagnose-xctest - Collect read-only local XCTest runner diagnostics"
-	@echo "  make clean           - Clean build artifacts"
-	@echo "  make coverage        - Run tests with code coverage"
-	@echo "  make coverage-gate   - Enforce >=80% coverage on critical modules"
-	@echo "  make hooks           - Install the gitleaks pre-commit secret scan"
-	@echo "  make scan            - Scan full git history for secrets"
+	@echo "  make test              - Run all unit tests"
+	@echo "  make test-ui           - Run UI tests"
+	@echo "  make build             - Build the app in Debug mode"
+	@echo "  make build-for-testing - Build Debug test products into $(DEBUG_DERIVED_DATA)"
+	@echo "  make analyze           - Run Xcode static analysis"
+	@echo "  make icon-check        - Validate app icon formats and dimensions"
+	@echo "  make release           - Build the app in Release mode (ad-hoc signed, dev only)"
+	@echo "  make verify-release    - Verify universal architectures and strict ad-hoc signature"
+	@echo "  make release-signed    - Build Release signed with Developer ID (set DEVELOPER_ID)"
+	@echo "  make diagnose-xctest   - Collect read-only local XCTest runner diagnostics"
+	@echo "  make clean             - Clean build artifacts"
+	@echo "  make coverage          - Run tests with code coverage"
+	@echo "  make coverage-gate     - Enforce >=80% coverage on critical modules"
+	@echo "  make hooks             - Install the gitleaks pre-commit secret scan"
+	@echo "  make scan              - Scan full git history for secrets"
 	@echo ""
 	@echo "  Example:"
 	@echo "    make release-signed DEVELOPER_ID=\"Developer ID Application: NAME (TEAMID)\""
@@ -70,6 +72,18 @@ build: icon-check
 		-scheme MacTorn \
 		-configuration Debug \
 		-destination 'platform=macOS' \
+		CODE_SIGN_IDENTITY="-" \
+		CODE_SIGNING_REQUIRED=NO
+
+# Build Debug test products once for xcodebuild test-without-building (mirrors CI build-debug)
+build-for-testing:
+	rm -f '$(DEBUG_DERIVED_DATA)'/Build/Products/*.xctestrun
+	xcodebuild build-for-testing \
+		-project MacTorn/MacTorn.xcodeproj \
+		-scheme MacTorn \
+		-destination 'platform=macOS' \
+		-derivedDataPath '$(DEBUG_DERIVED_DATA)' \
+		-enableCodeCoverage YES \
 		CODE_SIGN_IDENTITY="-" \
 		CODE_SIGNING_REQUIRED=NO
 
