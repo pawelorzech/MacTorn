@@ -1,6 +1,6 @@
 import AppKit
 
-enum PreferredBrowser: String, CaseIterable, Identifiable {
+enum PreferredBrowser: String, CaseIterable, Identifiable, Sendable {
     case system = "System Default"
     case safari = "Safari"
     case chrome = "Google Chrome"
@@ -61,9 +61,13 @@ enum PreferredBrowser: String, CaseIterable, Identifiable {
     }
 
     var installedApplicationURL: URL? {
+        installedApplicationURL { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    }
+
+    func installedApplicationURL(using bundleLookup: (String) -> URL?) -> URL? {
         guard let bundleIdentifiers else { return nil }
         for bundleIdentifier in bundleIdentifiers {
-            if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
+            if let appURL = bundleLookup(bundleIdentifier) {
                 return appURL
             }
         }
@@ -74,8 +78,40 @@ enum PreferredBrowser: String, CaseIterable, Identifiable {
         self == .system || installedApplicationURL != nil
     }
 
-    static func availableBrowsers() -> [PreferredBrowser] {
-        PreferredBrowser.allCases.filter { $0.isInstalled }
+    static func availableBrowsers(
+        using bundleLookup: ((String) -> URL?)? = nil
+    ) -> [PreferredBrowser] {
+        let lookup = bundleLookup ?? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+        return PreferredBrowser.allCases.filter { browser in
+            browser == .system || browser.installedApplicationURL(using: lookup) != nil
+        }
+    }
+
+    nonisolated static func loadAvailableBrowsers(
+        using bundleLookup: (@Sendable (String) -> URL?)? = nil
+    ) async -> [PreferredBrowser] {
+        await Task.detached(priority: .userInitiated) {
+            PreferredBrowser.availableBrowsers(using: bundleLookup)
+        }.value
+    }
+
+    /// Initial picker list before the background scan finishes, seeded with `.system`
+    /// plus the stored non-system browser so SwiftUI's `Picker` has a matching tag
+    /// without running synchronous LaunchServices IPC.
+    static func initialBrowsers(storedValue: String?) -> [PreferredBrowser] {
+        let stored = PreferredBrowser(storedValue: storedValue)
+        return stored == .system ? [.system] : [.system, stored]
+    }
+
+    /// Resolves a stored browser raw value against the scanned list, falling back to
+    /// `.system` when the previously chosen browser is no longer installed.
+    static func resolvedStoredPreference(
+        _ storedValue: String,
+        availableBrowsers: [PreferredBrowser]
+    ) -> String {
+        availableBrowsers.contains(where: { $0.rawValue == storedValue })
+            ? storedValue
+            : PreferredBrowser.system.rawValue
     }
 
     init(storedValue: String?) {
