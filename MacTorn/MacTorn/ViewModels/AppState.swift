@@ -35,6 +35,7 @@ class AppState {
                 stopPolling()
                 stopForumPolling()
                 stopStakeoutPolling()
+                stopEnemyRosterPolling()
             }
             keyValidation = .idle
         }
@@ -73,6 +74,7 @@ class AppState {
     var priceAlertTimer: RepeatingTimer { polling.priceAlertTimer }
     var foreignStockTimer: RepeatingTimer { polling.foreignStockTimer }
     var stakeoutTimer: RepeatingTimer { polling.stakeoutTimer }
+    var enemyRosterTimer: RepeatingTimer { polling.enemyRosterTimer }
     var lastForumFetchAt: Date? {
         get { polling.lastForumFetchAt }
         set { polling.lastForumFetchAt = newValue }

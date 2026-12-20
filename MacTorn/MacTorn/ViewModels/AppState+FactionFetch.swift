@@ -19,10 +19,94 @@ extension AppState {
         if requester.isDue("faction.rankedwars"),
            let wars = await requester.fetch("faction.rankedwars", decode: FactionStore.decodeWars).value {
             faction.wars = wars
+            syncEnemyRosterForActiveWar()
         }
         if requester.isDue("faction.news"),
            let news = await requester.fetch("faction.news", decode: FactionStore.decodeNews).value {
             faction.news = news
         }
+    }
+
+    // MARK: - Ranked War Enemy Roster
+
+    /// Clears cached enemy roster state and stops polling when the active Ranked War ends
+    /// or the opposing faction changes.
+    func syncEnemyRosterForActiveWar() {
+        guard let war = faction.wars.first(where: { $0.isActive }) else {
+            faction.clearEnemyRoster()
+            stopEnemyRosterPolling()
+            return
+        }
+        if let myFactionId = faction.basic?.factionId,
+           let opponentId = war.opponent(of: myFactionId)?.id,
+           let loadedId = faction.enemyFactionId,
+           loadedId != opponentId {
+            faction.clearEnemyRoster()
+            stopEnemyRosterPolling()
+        }
+    }
+
+    func refreshEnemyRoster(opponentFactionId: Int) {
+        guard canTalkToTorn else { return }
+        accountSession.startTask(.enemyRoster) {
+            await self.fetchEnemyRoster(opponentFactionId: opponentFactionId)
+        }
+    }
+
+    func fetchEnemyRoster(opponentFactionId: Int) async {
+        guard canTalkToTorn else { return }
+        let identity = accountSession.identity
+        faction.isLoadingEnemyMembers = true
+        faction.enemyMembersError = nil
+
+        let result = await requester.fetch(
+            "faction.members",
+            parameter: opponentFactionId,
+            decode: FactionStore.decodeMembers
+        )
+
+        guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
+        faction.isLoadingEnemyMembers = false
+
+        switch result {
+        case .loaded(let members):
+            guard faction.wars.contains(where: { $0.isActive }) else {
+                faction.clearEnemyRoster()
+                stopEnemyRosterPolling()
+                return
+            }
+            faction.enemyFactionId = opponentFactionId
+            faction.enemyMembers = members
+            faction.enemyMembersUpdatedAt = time.now
+            faction.enemyMembersError = nil
+        case .failed(let failure):
+            faction.enemyMembersError = failure.userMessage
+        case .skipped(let denial?):
+            faction.enemyMembersError = denial.userExplanation
+        case .skipped(nil), .nothingToServe, .superseded:
+            break
+        }
+    }
+
+    func startEnemyRosterPolling(opponentFactionId: Int, cadence: EnemyRosterPollCadence) {
+        guard cadence != .off,
+              canTalkToTorn,
+              faction.wars.contains(where: { $0.isActive }) else {
+            stopEnemyRosterPolling()
+            return
+        }
+        enemyRosterTimer.start(every: Double(cadence.rawValue)) { [weak self] in
+            guard let self else { return }
+            guard self.faction.wars.contains(where: { $0.isActive }) else {
+                self.faction.clearEnemyRoster()
+                self.stopEnemyRosterPolling()
+                return
+            }
+            self.refreshEnemyRoster(opponentFactionId: opponentFactionId)
+        }
+    }
+
+    func stopEnemyRosterPolling() {
+        enemyRosterTimer.stop()
     }
 }

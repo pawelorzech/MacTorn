@@ -8,6 +8,12 @@ final class FactionStore: AccountResettable {
     var basic: FactionData? { didSet { chainInputsVersion &+= 1 } }
     var wars: [RankedWar] = []
     var news: [FactionNews] = []
+    /// Opposing Ranked War faction members currently loaded for the inline enemy roster.
+    var enemyFactionId: Int?
+    var enemyMembers: [EnemyFactionMember] = []
+    var enemyMembersUpdatedAt: Date?
+    var enemyMembersError: String?
+    var isLoadingEnemyMembers: Bool = false
     /// Monotonic counter bumped whenever `basic` (and its live chain) changes.
     @ObservationIgnored private(set) var chainInputsVersion: UInt = 0
 
@@ -15,10 +21,19 @@ final class FactionStore: AccountResettable {
         reset()
     }
 
+    func clearEnemyRoster() {
+        enemyFactionId = nil
+        enemyMembers = []
+        enemyMembersUpdatedAt = nil
+        enemyMembersError = nil
+        isLoadingEnemyMembers = false
+    }
+
     func reset() {
         basic = nil
         wars = []
         news = []
+        clearEnemyRoster()
     }
 
     /// `FactionData`'s decoder forgives missing fields for UI compatibility, so the wire
@@ -96,5 +111,47 @@ final class FactionStore: AccountResettable {
             items.append(FactionNews(id: id, text: text, timestamp: timestamp))
         }
         return items
+    }
+
+    nonisolated static func decodeMembers(_ data: Data, _ json: [String: Any]) -> [EnemyFactionMember]? {
+        guard let rows = json["members"] as? [[String: Any]] else { return nil }
+        var members: [EnemyFactionMember] = []
+        members.reserveCapacity(rows.count)
+        for row in rows {
+            guard let id = row["id"] as? Int, id > 0,
+                  let name = StakeoutService.boundedText(row["name"]),
+                  let level = row["level"] as? Int else { return nil }
+
+            let status = row["status"] as? [String: Any]
+            let statusState = StakeoutService.boundedText(status?["state"], maxLength: 32)
+            let statusDescription = StakeoutService.boundedText(status?["description"], maxLength: 120)
+            let statusDetails = StakeoutService.boundedText(status?["details"], maxLength: 160)
+
+            let statusUntil: Int?
+            if let rawUntil = status?["until"] as? Int {
+                statusUntil = rawUntil > 0 ? rawUntil : nil
+            } else if let text = status?["until"] as? String, let parsed = Int(text) {
+                statusUntil = parsed > 0 ? parsed : nil
+            } else {
+                statusUntil = nil
+            }
+
+            let lastAction = row["last_action"] as? [String: Any]
+            let lastActionStatus = StakeoutService.boundedText(lastAction?["status"], maxLength: 32)
+
+            members.append(
+                EnemyFactionMember(
+                    id: id,
+                    name: name,
+                    level: level,
+                    statusState: statusState,
+                    statusDescription: statusDescription,
+                    statusDetails: statusDetails,
+                    statusUntil: statusUntil,
+                    lastActionStatus: lastActionStatus
+                )
+            )
+        }
+        return members
     }
 }
