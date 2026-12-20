@@ -492,7 +492,6 @@ class AppState {
             return
         }
 
-        let expectedAccountGeneration = accountSession.generation
         let expectedWatchlistGeneration = watchlist.hydrationGeneration
         let expectedForumThreadsGeneration = forumWatch.threadsHydrationGeneration
         let expectedForumConfigGeneration = forumWatch.configHydrationGeneration
@@ -516,7 +515,7 @@ class AppState {
                 self.isHydratingPersistedState = false
                 self.persistedStateHydrationTask = nil
             }
-            guard !Task.isCancelled, self.accountSession.generation == expectedAccountGeneration else {
+            guard !Task.isCancelled else {
                 return
             }
 
