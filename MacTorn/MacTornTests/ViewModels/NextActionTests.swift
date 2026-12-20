@@ -88,21 +88,21 @@ final class NextActionTests: XCTestCase {
         appState.player.data = try JSONDecoder().decode(TornResponse.self, from: jsonData)
 
         // At fetch time (t = 0), energy full ETA is 600s
-        let eventsAtT0 = appState.nextEvents(now: fetchTime)
+        let eventsAtT0 = appState.liveNextAction.nextEvents(now: fetchTime)
         XCTAssertEqual(eventsAtT0.count, 1)
         XCTAssertEqual(eventsAtT0.first?.category, .energy)
         XCTAssertEqual(eventsAtT0.first?.eta, 600)
 
         // 300s later (t = 300), without re-fetching, energy full ETA must count down to 300s
         let t300 = fetchTime.addingTimeInterval(300)
-        let eventsAtT300 = appState.nextEvents(now: t300)
+        let eventsAtT300 = appState.liveNextAction.nextEvents(now: t300)
         XCTAssertEqual(eventsAtT300.count, 1)
         XCTAssertEqual(eventsAtT300.first?.category, .energy)
         XCTAssertEqual(eventsAtT300.first?.eta, 300)
 
         // 600s later (t = 600), energy is full, so event should be dropped
         let t600 = fetchTime.addingTimeInterval(600)
-        let eventsAtT600 = appState.nextEvents(now: t600)
+        let eventsAtT600 = appState.liveNextAction.nextEvents(now: t600)
         XCTAssertTrue(eventsAtT600.isEmpty)
     }
 
@@ -124,12 +124,12 @@ final class NextActionTests: XCTestCase {
         let jsonData = try JSONSerialization.data(withJSONObject: dict)
         appState.player.data = try JSONDecoder().decode(TornResponse.self, from: jsonData)
 
-        let eventsAtT0 = appState.nextEvents(now: fetchTime)
+        let eventsAtT0 = appState.liveNextAction.nextEvents(now: fetchTime)
         XCTAssertEqual(eventsAtT0.first?.category, .travel)
         XCTAssertEqual(eventsAtT0.first?.eta, 120)
 
         let t50 = fetchTime.addingTimeInterval(50)
-        let eventsAtT50 = appState.nextEvents(now: t50)
+        let eventsAtT50 = appState.liveNextAction.nextEvents(now: t50)
         XCTAssertEqual(eventsAtT50.first?.category, .travel)
         XCTAssertEqual(eventsAtT50.first?.eta, 70)
     }
@@ -172,7 +172,7 @@ final class NextActionTests: XCTestCase {
     @MainActor
     func testAppStateMakeNextActionSnapshot_cityBankAnchoredToServerClockAndTransitionsToReady() {
         let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
-        defer { appState.stopPolling() }
+        defer { appState.polling.stopPolling() }
 
         let fetchTime = Date(timeIntervalSince1970: 1_700_000_000)
         // Simulate a +90s server clock skew: Torn is 90s ahead of the Mac.
@@ -182,42 +182,42 @@ final class NextActionTests: XCTestCase {
         appState.player.moneyData = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 600)
         XCTAssertEqual(appState.player.nextActionInputsVersion, versionBeforeMoneyUpdate &+ 1)
 
-        let snapAtT0 = appState.makeNextActionSnapshot(now: fetchTime)
+        let snapAtT0 = appState.liveNextAction.makeNextActionSnapshot(now: fetchTime)
         XCTAssertEqual(snapAtT0.cityBankMaturesAt, 1_700_000_690)
         XCTAssertFalse(snapAtT0.cityBankReady)
-        let eventsAtT0 = appState.nextEvents(now: fetchTime)
+        let eventsAtT0 = appState.liveNextAction.nextEvents(now: fetchTime)
         XCTAssertEqual(eventsAtT0.first?.category, .cityBank)
         XCTAssertEqual(eventsAtT0.first?.eta, 600)
 
         // 250s later on the Mac clock, ETA drops to 350s despite clock skew.
         let t250 = fetchTime.addingTimeInterval(250)
-        XCTAssertEqual(appState.nextEvents(now: t250).first?.eta, 350)
+        XCTAssertEqual(appState.liveNextAction.nextEvents(now: t250).first?.eta, 350)
 
         // At maturity (600s later), it transitions to Ready without waiting for a poll.
         let t600 = fetchTime.addingTimeInterval(600)
-        let snapAtT600 = appState.makeNextActionSnapshot(now: t600)
+        let snapAtT600 = appState.liveNextAction.makeNextActionSnapshot(now: t600)
         XCTAssertNil(snapAtT600.cityBankMaturesAt)
         XCTAssertTrue(snapAtT600.cityBankReady)
-        XCTAssertTrue(appState.nextEvents(now: t600).first?.isReady == true)
+        XCTAssertTrue(appState.liveNextAction.nextEvents(now: t600).first?.isReady == true)
 
         // Zero balance produces no City Bank event.
         appState.player.moneyData = MoneyData(cityBankAmount: 0, cityBankTimeLeft: 0)
-        let emptySnap = appState.makeNextActionSnapshot(now: fetchTime)
+        let emptySnap = appState.liveNextAction.makeNextActionSnapshot(now: fetchTime)
         XCTAssertNil(emptySnap.cityBankMaturesAt)
         XCTAssertFalse(emptySnap.cityBankReady)
 
         // Overflowing time_left does not falsely mark ready.
         appState.player.moneyData = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: Int.max)
-        let overflowSnap = appState.makeNextActionSnapshot(now: fetchTime)
+        let overflowSnap = appState.liveNextAction.makeNextActionSnapshot(now: fetchTime)
         XCTAssertNil(overflowSnap.cityBankMaturesAt)
         XCTAssertFalse(overflowSnap.cityBankReady)
 
         // Positive balance with missing/invalid time_left stays unconfirmed (never marked ready).
         appState.player.moneyData = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: nil)
-        let unknownTimerSnap = appState.makeNextActionSnapshot(now: fetchTime)
+        let unknownTimerSnap = appState.liveNextAction.makeNextActionSnapshot(now: fetchTime)
         XCTAssertNil(unknownTimerSnap.cityBankMaturesAt)
         XCTAssertFalse(unknownTimerSnap.cityBankReady)
-        XCTAssertTrue(appState.nextEvents(now: fetchTime).filter { $0.category == .cityBank }.isEmpty)
+        XCTAssertTrue(appState.liveNextAction.nextEvents(now: fetchTime).filter { $0.category == .cityBank }.isEmpty)
     }
 }
 

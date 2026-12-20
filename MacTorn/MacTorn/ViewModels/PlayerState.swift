@@ -43,6 +43,14 @@ final class PlayerState {
     var menuBarDisplay: MenuBarDisplay = .fallbackIcon
     @ObservationIgnored var previousTravel: Travel?
     /// Monotonic counter bumped whenever any player field that feeds timed Next Action
-    /// deadlines changes, allowing `AppState` to cache sorted deadlines across ticks.
+    /// deadlines changes, allowing `LiveNextActionStore` to cache sorted deadlines across ticks.
     @ObservationIgnored private(set) var nextActionInputsVersion: UInt = 0
+    @ObservationIgnored private let time: TimeSource
+
+    init(time: TimeSource = SystemTimeSource()) {
+        self.time = time
+    }
+
+    var serverNow: Date { serverClock.serverNow(time.now) }
+    var serverFetchTime: Date { serverClock.serverNow(lastFetchTime) }
 }

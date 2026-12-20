@@ -4,7 +4,7 @@ import AppKit
 /// Local, read-only diagnostics. Shows environment, network/permission state,
 /// the API budget and per-endpoint health, and copies a PII-safe report to the clipboard.
 struct DiagnosticsView: View {
-    let appState: AppState
+    let diagnostics: DiagnosticsStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var report: DiagnosticsReport?
@@ -120,7 +120,7 @@ struct DiagnosticsView: View {
     // MARK: - Data
 
     private func load() async {
-        report = await appState.makeDiagnosticsReport()
+        report = await diagnostics.makeDiagnosticsReport()
         copied = false
     }
 

@@ -49,8 +49,8 @@ final class ServerClockOffsetTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        app.stopPolling()
-        app.liveTimer.stop()
+        app.polling.stopPolling()
+        app.liveNextAction.liveTimer.stop()
         app = nil
         session = nil
         clock = nil
@@ -77,9 +77,9 @@ final class ServerClockOffsetTests: XCTestCase {
         if let status { json["status"] = status }
         if let cooldowns { json["cooldowns"] = cooldowns }
 
-        app.apiKey = "valid_key"
+        app.accountSession.updateAPIKey("valid_key")
         try session.setSuccessResponse(json: json)
-        app.fetchData()
+        app.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
     }
 
@@ -87,7 +87,7 @@ final class ServerClockOffsetTests: XCTestCase {
     private func eta(_ category: NextActionCategory,
                      file: StaticString = #filePath,
                      line: UInt = #line) throws -> Int {
-        let events = app.nextEvents(now: clock.now)
+        let events = app.liveNextAction.nextEvents(now: clock.now)
         let event = try XCTUnwrap(
             events.first { $0.category == category },
             "expected a \(category.rawValue) event, got \(events.map(\.category.rawValue))",
@@ -100,7 +100,7 @@ final class ServerClockOffsetTests: XCTestCase {
     private func fireAt(_ category: NextActionCategory,
                         file: StaticString = #filePath,
                         line: UInt = #line) throws -> Int {
-        let events = app.nextEvents(now: clock.now)
+        let events = app.liveNextAction.nextEvents(now: clock.now)
         let event = try XCTUnwrap(
             events.first { $0.category == category },
             "expected a \(category.rawValue) event, got \(events.map(\.category.rawValue))",
@@ -470,7 +470,7 @@ final class ServerClockOffsetTests: XCTestCase {
             clock: clock,
             decodeSeconds: 5
         )
-        app.stopPolling()
+        app.polling.stopPolling()
         app = AppState(session: session,
                        connectivity: ControllableConnectivity(connected: true),
                        defaults: .createMockDefaults(),

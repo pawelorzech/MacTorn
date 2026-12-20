@@ -29,8 +29,8 @@ struct MacTornApp: App {
             accountSession: AccountSessionStore(defaults: .standard, credentialStore: KeychainAPIKeyStore()),
             notifier: NotificationManager.shared
         )
-        if WidgetSnapshotStore.groupID != nil { state.widgetStore = .shared }
-        state.clearWidgets()
+        if WidgetSnapshotStore.groupID != nil { state.widgets.widgetStore = .shared }
+        state.widgets.clearWidgets()
         _appState = State(initialValue: state)
     }
 
@@ -106,13 +106,13 @@ struct MacTornCommands: Commands {
 
         CommandMenu("Commands") {
             Button(MacTornCommand.refresh.title) {
-                appState.refreshNow()
+                appState.polling.refreshNow()
             }
             .keyboardShortcut(
                 KeyEquivalent(MacTornCommand.refresh.keyEquivalent),
                 modifiers: .command
             )
-            .disabled(appState.apiKey.isEmpty)
+            .disabled(appState.accountSession.apiKey.isEmpty)
 
             Divider()
 
@@ -121,7 +121,7 @@ struct MacTornCommands: Commands {
                     if let tab = command.tab { navigation.select(tab) }
                 }
                 .keyboardShortcut(KeyEquivalent(command.keyEquivalent), modifiers: .command)
-                .disabled(appState.apiKey.isEmpty)
+                .disabled(appState.accountSession.apiKey.isEmpty)
             }
         }
     }
@@ -208,7 +208,7 @@ struct MenuBarLabel: View {
     }
 
     private var unreadBadgeText: String? {
-        guard appState.alertPreferences.menuBarUnreadBadgeEnabled else { return nil }
+        guard appState.notifications.alertPreferences.menuBarUnreadBadgeEnabled else { return nil }
         return Self.formatUnreadBadge(messages: unreadMessagesCount, events: unreadEventsCount)
     }
 
@@ -237,7 +237,7 @@ struct MenuBarLabel: View {
     }
 
     private var idleState: IdleState {
-        if appState.errorMsg != nil { return .error }
+        if appState.polling.errorMsg != nil { return .error }
         if let travel = appState.player.data?.travel, travel.isAbroad { return .abroad }
         if let energy = appState.player.data?.bars?.energy, energy.current >= energy.maximum { return .energyFull }
         return .idle
@@ -255,7 +255,7 @@ struct MenuBarLabel: View {
             base: baseAccessibilityText,
             unreadMessages: unreadMessagesCount,
             unreadEvents: unreadEventsCount,
-            showBadge: appState.alertPreferences.menuBarUnreadBadgeEnabled
+            showBadge: appState.notifications.alertPreferences.menuBarUnreadBadgeEnabled
         )
     }
 

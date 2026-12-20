@@ -19,7 +19,7 @@ final class AppStateStocksMetadataTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        appState.stopPolling()
+        appState.polling.stopPolling()
         appState = nil
         mockSession = nil
         testDefaults.removeObject(forKey: Self.cacheKey)
@@ -27,7 +27,7 @@ final class AppStateStocksMetadataTests: XCTestCase {
     }
 
     func testFetchStocksMetadata_populatesDictionaryAndPersistsToUserDefaults() async throws {
-        appState.apiKey = "test_key"
+        appState.accountSession.updateAPIKey("test_key")
         try mockSession.setSuccessResponse(json: [
             "stocks": [
                 "1": ["name": "Torn City Stock Exchange", "acronym": "TCSE", "current_price": 1234.56],
@@ -35,11 +35,11 @@ final class AppStateStocksMetadataTests: XCTestCase {
             ]
         ])
 
-        await appState.fetchStocksMetadata()
+        await appState.referenceCatalog.fetchStocksMetadata()
 
-        XCTAssertEqual(appState.stocksMetadata.count, 2)
-        XCTAssertEqual(appState.stocksMetadata[1]?.acronym, "TCSE")
-        XCTAssertEqual(appState.stocksMetadata[16]?.name, "Sym-Sym Pharmaceuticals")
+        XCTAssertEqual(appState.referenceCatalog.stocksMetadata.count, 2)
+        XCTAssertEqual(appState.referenceCatalog.stocksMetadata[1]?.acronym, "TCSE")
+        XCTAssertEqual(appState.referenceCatalog.stocksMetadata[16]?.name, "Sym-Sym Pharmaceuticals")
 
         // Persisted to cache
         let cached = testDefaults.data(forKey: Self.cacheKey)
@@ -58,23 +58,23 @@ final class AppStateStocksMetadataTests: XCTestCase {
 
         let freshAppState = AppState(session: MockNetworkSession(), defaults: testDefaults)
 
-        XCTAssertEqual(freshAppState.stocksMetadata[7]?.acronym, "BAG")
-        XCTAssertEqual(freshAppState.stocksMetadata[7]?.currentPrice ?? 0, 42.5, accuracy: 0.001)
+        XCTAssertEqual(freshAppState.referenceCatalog.stocksMetadata[7]?.acronym, "BAG")
+        XCTAssertEqual(freshAppState.referenceCatalog.stocksMetadata[7]?.currentPrice ?? 0, 42.5, accuracy: 0.001)
     }
 
     func testFetchStocksMetadata_emptyApiKey_isNoop() async {
-        appState.apiKey = ""
-        await appState.fetchStocksMetadata()
-        XCTAssertTrue(appState.stocksMetadata.isEmpty)
+        appState.accountSession.updateAPIKey("")
+        await appState.referenceCatalog.fetchStocksMetadata()
+        XCTAssertTrue(appState.referenceCatalog.stocksMetadata.isEmpty)
     }
 
     func testFetchStocksMetadataPropagatesPermanentKeyError() async throws {
-        appState.apiKey = "revoked-key"
+        appState.accountSession.updateAPIKey("revoked-key")
         try mockSession.setTornAPIError(code: 2, message: "Incorrect key")
 
-        await appState.fetchStocksMetadata()
+        await appState.referenceCatalog.fetchStocksMetadata()
 
-        XCTAssertTrue(appState.keyHalted)
+        XCTAssertTrue(appState.accountSession.isHalted)
         XCTAssertEqual(appState.requester.health.latest(for: "torn.stocks")?.errorClass, .permanentKey)
     }
 
@@ -84,7 +84,7 @@ final class AppStateStocksMetadataTests: XCTestCase {
                                               file: StaticString = #filePath, line: UInt = #line) async {
         let before = await session.requestCount
         let retry = Task {
-            if catalog { await app.fetchItemCatalog() } else { await app.fetchStocksMetadata() }
+            if catalog { await app.referenceCatalog.fetchItemCatalog() } else { await app.referenceCatalog.fetchStocksMetadata() }
         }
         var sent = false
         for _ in 0..<200 {
@@ -102,17 +102,17 @@ final class AppStateStocksMetadataTests: XCTestCase {
             let session = HeldMetadataSession { index in if index == 0 { requested.fulfill() } }
             let app = AppState(session: session, connectivity: ControllableConnectivity(connected: true),
                                defaults: .createMockDefaults())
-            app.apiKey = "account-a"
+            app.accountSession.updateAPIKey("account-a")
             let old = Task {
-                if catalog { await app.fetchItemCatalog() }
-                else { await app.fetchStocksMetadata() }
+                if catalog { await app.referenceCatalog.fetchItemCatalog() }
+                else { await app.referenceCatalog.fetchStocksMetadata() }
             }
             await fulfillment(of: [requested], timeout: 2)
-            app.apiKey = "account-b"
+            app.accountSession.updateAPIKey("account-b")
             await session.finish(Data(#"{"error":{"code":2,"error":"Incorrect key"}}"#.utf8))
             await old.value
-            XCTAssertFalse(app.keyHalted, "An old metadata error must not halt account B")
-            XCTAssertNil(app.errorMsg)
+            XCTAssertFalse(app.accountSession.isHalted, "An old metadata error must not halt account B")
+            XCTAssertNil(app.polling.errorMsg)
             await assertNextFetchIsNotHeldBack(app, session, catalog: catalog)
         }
     }
@@ -124,13 +124,13 @@ final class AppStateStocksMetadataTests: XCTestCase {
             let session = HeldMetadataSession { index in if index == 0 { requested.fulfill() } }
             let app = AppState(session: session, connectivity: ControllableConnectivity(connected: true),
                                defaults: .createMockDefaults())
-            app.apiKey = "account-a"
+            app.accountSession.updateAPIKey("account-a")
             let first = Task {
-                if catalog { await app.fetchItemCatalog() } else { await app.fetchStocksMetadata() }
+                if catalog { await app.referenceCatalog.fetchItemCatalog() } else { await app.referenceCatalog.fetchStocksMetadata() }
             }
             await fulfillment(of: [requested], timeout: 2)
             let duplicate = Task {
-                if catalog { await app.fetchItemCatalog() } else { await app.fetchStocksMetadata() }
+                if catalog { await app.referenceCatalog.fetchItemCatalog() } else { await app.referenceCatalog.fetchStocksMetadata() }
                 duplicateFinished.fulfill()
             }
             await fulfillment(of: [duplicateFinished], timeout: 2)
@@ -153,14 +153,14 @@ final class AppStateStocksMetadataTests: XCTestCase {
             }
             let app = AppState(session: session, connectivity: ControllableConnectivity(connected: true),
                                defaults: .createMockDefaults())
-            app.apiKey = "account-a"
+            app.accountSession.updateAPIKey("account-a")
             let old = Task {
-                if catalog { await app.fetchItemCatalog() } else { await app.fetchStocksMetadata() }
+                if catalog { await app.referenceCatalog.fetchItemCatalog() } else { await app.referenceCatalog.fetchStocksMetadata() }
             }
             await fulfillment(of: [firstRequest], timeout: 2)
-            app.apiKey = "account-b"
+            app.accountSession.updateAPIKey("account-b")
             let new = Task {
-                if catalog { await app.fetchItemCatalog() } else { await app.fetchStocksMetadata() }
+                if catalog { await app.referenceCatalog.fetchItemCatalog() } else { await app.referenceCatalog.fetchStocksMetadata() }
             }
             await fulfillment(of: [secondRequest], timeout: 2)
             let endpoint = catalog ? "torn.items" : "torn.stocks"
@@ -180,16 +180,16 @@ final class AppStateStocksMetadataTests: XCTestCase {
             let session = HeldMetadataSession { index in if index == 0 { requested.fulfill() } }
             let app = AppState(session: session, connectivity: ControllableConnectivity(connected: true),
                                defaults: .createMockDefaults())
-            app.apiKey = "account-a"
+            app.accountSession.updateAPIKey("account-a")
             let task = Task {
-                if catalog { await app.fetchItemCatalog() }
-                else { await app.fetchStocksMetadata() }
+                if catalog { await app.referenceCatalog.fetchItemCatalog() }
+                else { await app.referenceCatalog.fetchStocksMetadata() }
             }
             await fulfillment(of: [requested], timeout: 2)
             task.cancel()
             await session.finish(Data(#"{"error":{"code":2,"error":"Incorrect key"}}"#.utf8))
             await task.value
-            XCTAssertFalse(app.keyHalted)
+            XCTAssertFalse(app.accountSession.isHalted)
             await assertNextFetchIsNotHeldBack(app, session, catalog: catalog)
         }
     }

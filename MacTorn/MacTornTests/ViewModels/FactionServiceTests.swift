@@ -200,7 +200,7 @@ final class FactionServiceTests: XCTestCase {
             defaults: .createMockDefaults()
         )
         let service = state.faction
-        state.apiKey = "account-a"
+        state.accountSession.updateAPIKey("account-a")
         service.basic = (
             FactionData(
                 name: "Faction A",
@@ -212,13 +212,13 @@ final class FactionServiceTests: XCTestCase {
         service.wars = []
         service.news = []
 
-        XCTAssertEqual(state.factionData?.name, "Faction A")
+        XCTAssertEqual(state.faction.basic?.name, "Faction A")
         XCTAssertEqual(state.faction.wars.count, service.wars.count)
         XCTAssertEqual(state.faction.news.count, service.news.count)
 
-        state.apiKey = "account-b"
+        state.accountSession.updateAPIKey("account-b")
 
-        XCTAssertNil(state.factionData)
+        XCTAssertNil(state.faction.basic)
         XCTAssertTrue(state.faction.wars.isEmpty)
         XCTAssertTrue(state.faction.news.isEmpty)
     }

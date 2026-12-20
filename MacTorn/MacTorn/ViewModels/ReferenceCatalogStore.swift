@@ -2,6 +2,69 @@ import Foundation
 import Observation
 import os.log
 
+// MARK: - Item catalog types
+
+struct TornItemSummary: Codable, Equatable, Sendable, Identifiable {
+    let id: Int
+    let name: String
+}
+
+struct CachedCatalogItem: Codable, Sendable {
+    let name: String
+    let marketPrice: Int
+    let shops: [CachedCatalogShop]
+    let type: String?
+
+    init(name: String, marketPrice: Int, shops: [CachedCatalogShop], type: String? = nil) {
+        self.name = name
+        self.marketPrice = marketPrice
+        self.shops = shops
+        self.type = type
+    }
+}
+
+struct CachedCatalogShop: Codable, Sendable {
+    let country: String
+    let shop: String
+    let buyPrice: Int?
+    let sellPrice: Int?
+}
+
+struct ItemCatalogLookups: Equatable, Sendable {
+    let prices: [Int: Int]
+    let types: [Int: String]
+
+    static let empty = ItemCatalogLookups(prices: [:], types: [:])
+
+    var isEmpty: Bool {
+        prices.isEmpty && types.isEmpty
+    }
+}
+
+struct ItemSearchIndexEntry: Equatable, Sendable {
+    let id: Int
+    let name: String
+    let lowered: String
+    let isASCII: Bool
+}
+
+enum DecodedItemCatalogCache: Sendable {
+    case expanded(
+        names: [Int: String],
+        items: [Int: CachedCatalogItem],
+        lookups: ItemCatalogLookups,
+        searchIndex: [ItemSearchIndexEntry]
+    )
+    case legacy(names: [Int: String], searchIndex: [ItemSearchIndexEntry])
+}
+
+enum ShopCatalogRefreshResult {
+    case success([ShopItem])
+    case pending([ShopItem])
+    case denied(String, [ShopItem])
+    case failed([ShopItem])
+}
+
 /// Owns Torn's slow-changing public reference data: the global item catalog, derived
 /// lookup tables (`ItemCatalogLookups`), pre-sorted search index, lazy shop catalog,
 /// and stocks metadata. Heavy JSON decoding and index building stay off `@MainActor`.
@@ -92,6 +155,11 @@ final class ReferenceCatalogStore {
     }
 
     // MARK: - Stocks Metadata
+
+    func triggerReferenceDataFetchIfNeeded() {
+        triggerStocksMetadataFetchIfNeeded()
+        triggerItemCatalogFetchIfNeeded()
+    }
 
     func loadStocksMetadataFromCache() {
         guard let data = defaults.data(forKey: Self.stocksMetadataCacheKey) else { return }

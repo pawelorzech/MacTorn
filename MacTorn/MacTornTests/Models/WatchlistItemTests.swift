@@ -212,7 +212,7 @@ final class WatchlistItemTests: XCTestCase {
         XCTAssertFalse(item.isRefreshDue(at: Self.now), "reopening the tab seconds later must not re-ask")
         XCTAssertFalse(item.isRefreshDue(at: Self.now.addingTimeInterval(229)))
         XCTAssertTrue(item.isRefreshDue(at: Self.now.addingTimeInterval(230)))
-        XCTAssertLessThan(WatchlistItem.minimumRecheckInterval, AppState.priceAlertPollInterval,
+        XCTAssertLessThan(WatchlistItem.minimumRecheckInterval, PollingSessionCoordinator.priceAlertPollInterval,
                           "the floor must sit under the alert tick, or every other tick would be skipped")
     }
 

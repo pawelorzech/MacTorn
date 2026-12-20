@@ -575,4 +575,82 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             }
         }
     }
+
+    // MARK: - Foreign stock restock alerts
+
+    /// Seeds a watch rule's rising-edge latch against the currently displayed snapshot (if any)
+    /// without posting a banner, so adding or adjusting a rule while stock is below threshold
+    /// fires cleanly on the next restock and adding while already in stock stays silent.
+    func seedForeignStockRestockLatch(for rule: ForeignStockWatchRule, snapshot: ForeignStockSnapshot?) {
+        guard rule.enabled,
+              let entry = snapshot?.entries.first(where: { $0.id == rule.id }) else { return }
+        let isAboveThreshold = entry.quantity >= rule.minimumQuantity
+        _ = coordinator.shouldFireOnEdge(
+            AlertKey.foreignStockRestock(country: rule.country, itemId: rule.itemId),
+            active: isAboveThreshold,
+            seedOnFirstSight: true
+        )
+    }
+
+    /// Evaluates an updated foreign stock snapshot against all enabled watch rules using
+    /// rising-edge latches (`seedOnFirstSight: true`), collapsing multiple restocks from the
+    /// same snapshot into one summary notification.
+    func evaluateForeignStockRestockAlerts(
+        for snapshot: ForeignStockSnapshot,
+        watchRules: [ForeignStockWatchRule]
+    ) {
+        let enabledRules = watchRules.filter(\.enabled)
+        guard !enabledRules.isEmpty else { return }
+
+        let entriesByID = Dictionary(
+            snapshot.entries.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+
+        var triggered: [ForeignStockRestockAlert] = []
+        coordinator.batched {
+            for rule in enabledRules {
+                // A missing row can mean a partial or fallback feed, not an observed zero.
+                guard let entry = entriesByID[rule.id] else { continue }
+                let isAboveThreshold = entry.quantity >= rule.minimumQuantity
+                let shouldFire = coordinator.shouldFireOnEdge(
+                    AlertKey.foreignStockRestock(country: rule.country, itemId: rule.itemId),
+                    active: isAboveThreshold,
+                    seedOnFirstSight: true
+                )
+                if shouldFire {
+                    triggered.append(ForeignStockRestockAlert(rule: rule, entry: entry))
+                }
+            }
+        }
+
+        postForeignStockRestockAlerts(triggered)
+    }
+
+    /// One banner for a single restock, a summary banner for two or more in the same poll.
+    func postForeignStockRestockAlerts(_ alerts: [ForeignStockRestockAlert]) {
+        guard let first = alerts.first else { return }
+        if alerts.count == 1 {
+            let entry = first.entry
+            sendAlert(
+                title: "Restock Alert: \(entry.name)",
+                body: "\(entry.country.rawValue) has \(TornFormatter.formatNumber(entry.quantity)) in stock (Buy \(TornFormatter.formatMoney(entry.buyPrice)))",
+                type: .foreignStockRestock
+            )
+            return
+        }
+        let preview = alerts.prefix(3).map { "\($0.entry.name) (\($0.entry.country.rawValue))" }.joined(separator: ", ")
+        let extra = alerts.count > 3 ? " +\(alerts.count - 3) more" : ""
+        sendAlert(
+            title: "\(alerts.count) foreign stock restocks",
+            body: "\(preview)\(extra)",
+            type: .foreignStockRestock
+        )
+    }
+
+    func checkChainNotification(fromPoll: Bool = true, chain: Chain?, serverNow: Date) {
+        let isActive = chain?.isActive == true
+        let remaining = isActive ? (chain?.timeoutRemaining(at: serverNow) ?? 0) : 0
+        checkChainNotification(fromPoll: fromPoll, remaining: remaining, isActive: isActive)
+    }
 }

@@ -197,7 +197,7 @@ final class ForeignStockTests: XCTestCase {
             defaults: defaults,
             time: MutableTimeSource()
         )
-        app.apiKey = "SUPER_SECRET_TORN_KEY_12345"
+        app.accountSession.updateAPIKey("SUPER_SECRET_TORN_KEY_12345")
 
         app.foreignStocks.setEnabled(true)
         await app.foreignStocks.refreshIfDue(isConnected: true)
@@ -666,7 +666,7 @@ final class ForeignStockTests: XCTestCase {
             time: MutableTimeSource()
         )
         XCTAssertTrue(app.companion.shops.isEmpty)
-        XCTAssertTrue(app.addToWatchlist(itemId: 258, name: "Jaguar Plushie"))
+        XCTAssertTrue(app.watchlist.addToWatchlist(itemId: 258, name: "Jaguar Plushie"))
         app.watchlist.items[0].lowestPrice = 22_000
 
         // Seed a cold itemCatalogCache after init and hold the off-MainActor decoder open.
@@ -679,15 +679,15 @@ final class ForeignStockTests: XCTestCase {
         defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
 
         let decodeGate = SuspendedCatalogHydrationGate()
-        app.itemCatalogCacheDecoder = { data in
+        app.referenceCatalog.itemCatalogCacheDecoder = { data in
             await decodeGate.decode(data)
         }
 
         // Opening ForeignStockPanel triggers background hydration with zero synchronous decode.
-        app.ensureItemCatalogCacheHydratedIfNeeded()
-        XCTAssertTrue(app.isHydratingItemCatalogCache)
-        XCTAssertTrue(app.itemCatalogLookups.isEmpty)
-        XCTAssertNil(app.cachedShopCatalog, "cold open must never synchronously build cachedShopCatalog")
+        app.referenceCatalog.ensureItemCatalogCacheHydratedIfNeeded()
+        XCTAssertTrue(app.referenceCatalog.isHydratingItemCatalogCache)
+        XCTAssertTrue(app.referenceCatalog.itemCatalogLookups.isEmpty)
+        XCTAssertNil(app.referenceCatalog.cachedShopCatalog, "cold open must never synchronously build cachedShopCatalog")
         await decodeGate.waitUntilStarted()
 
         let snapshot = try XCTUnwrap(
@@ -699,7 +699,7 @@ final class ForeignStockTests: XCTestCase {
         // Immediate render uses watchlist prices and name-based types while catalog hydrates.
         coordinator.schedule(
             snapshot: snapshot,
-            catalogLookups: app.itemCatalogLookups,
+            catalogLookups: app.referenceCatalog.itemCatalogLookups,
             watchlistPrices: app.watchlist.lowestPricesByItemID,
             query: query,
             debounced: false
@@ -716,15 +716,15 @@ final class ForeignStockTests: XCTestCase {
 
         // Complete background hydration and confirm profits refresh automatically without building shops.
         await decodeGate.resume()
-        await app.itemCatalogHydrationTask?.value
-        XCTAssertFalse(app.isHydratingItemCatalogCache)
-        XCTAssertNil(app.cachedShopCatalog)
-        XCTAssertEqual(app.itemCatalogLookups.prices[384], 64_000)
-        XCTAssertEqual(app.itemCatalogLookups.types[206], "Drug")
+        await app.referenceCatalog.itemCatalogHydrationTask?.value
+        XCTAssertFalse(app.referenceCatalog.isHydratingItemCatalogCache)
+        XCTAssertNil(app.referenceCatalog.cachedShopCatalog)
+        XCTAssertEqual(app.referenceCatalog.itemCatalogLookups.prices[384], 64_000)
+        XCTAssertEqual(app.referenceCatalog.itemCatalogLookups.types[206], "Drug")
 
         coordinator.schedule(
             snapshot: snapshot,
-            catalogLookups: app.itemCatalogLookups,
+            catalogLookups: app.referenceCatalog.itemCatalogLookups,
             watchlistPrices: app.watchlist.lowestPricesByItemID,
             query: query,
             debounced: false
@@ -745,7 +745,7 @@ final class ForeignStockTests: XCTestCase {
             defaults: .createMockDefaults(),
             time: clock
         )
-        XCTAssertTrue(app.addToWatchlist(itemId: 258, name: "Jaguar Plushie"))
+        XCTAssertTrue(app.watchlist.addToWatchlist(itemId: 258, name: "Jaguar Plushie"))
         app.watchlist.items[0].lowestPrice = 22_000
 
         let snapshot = try XCTUnwrap(
@@ -761,14 +761,14 @@ final class ForeignStockTests: XCTestCase {
         func currentTokens() -> ForeignStockRowCoordinator.VersionTokens {
             ForeignStockRowCoordinator.VersionTokens(
                 snapshotVersion: app.foreignStocks.snapshotVersion,
-                catalogLookupsVersion: app.itemCatalogLookupsVersion,
+                catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
                 watchlistPricesVersion: app.watchlist.lowestPricesVersion
             )
         }
 
         coordinator.schedule(
             snapshot: snapshot,
-            catalogLookups: app.itemCatalogLookups,
+            catalogLookups: app.referenceCatalog.itemCatalogLookups,
             watchlistPrices: app.watchlist.lowestPricesByItemID,
             query: query,
             versionTokens: currentTokens(),
@@ -780,14 +780,14 @@ final class ForeignStockTests: XCTestCase {
 
         // Simulate time.now ticks and unrelated AppState/watchlist metadata updates.
         let initialWatchlistVersion = app.watchlist.lowestPricesVersion
-        let initialCatalogVersion = app.itemCatalogLookupsVersion
+        let initialCatalogVersion = app.referenceCatalog.itemCatalogLookupsVersion
         for _ in 0..<5 {
             clock.advance(1)
-            app.errorMsg = "tick-\(clock.now.timeIntervalSince1970)"
+            app.polling.errorMsg = "tick-\(clock.now.timeIntervalSince1970)"
             app.watchlist.items[0].lastFetchedAt = clock.now
             coordinator.schedule(
                 snapshot: snapshot,
-                catalogLookups: app.itemCatalogLookups,
+                catalogLookups: app.referenceCatalog.itemCatalogLookups,
                 watchlistPrices: app.watchlist.lowestPricesByItemID,
                 query: query,
                 versionTokens: currentTokens(),
@@ -797,7 +797,7 @@ final class ForeignStockTests: XCTestCase {
         await coordinator.computeTask?.value
 
         XCTAssertEqual(app.watchlist.lowestPricesVersion, initialWatchlistVersion)
-        XCTAssertEqual(app.itemCatalogLookupsVersion, initialCatalogVersion)
+        XCTAssertEqual(app.referenceCatalog.itemCatalogLookupsVersion, initialCatalogVersion)
         let finalCount = await recorder.events.count
         XCTAssertEqual(finalCount, 1, "Unrelated time ticks and state updates must not recompute rows")
     }
@@ -983,42 +983,42 @@ final class ForeignStockTests: XCTestCase {
             defaults: .createMockDefaults(),
             time: MutableTimeSource()
         )
-        defer { app.stopPolling() }
+        defer { app.polling.stopPolling() }
 
         // Polling active, but live foreign stocks disabled -> timer must stay off.
-        app.installPollingTimer()
-        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        app.polling.installPollingTimer()
+        XCTAssertFalse(app.polling.foreignStockTimerState.isRunning)
         XCTAssertTrue(session.requests.isEmpty)
 
         // Enabling live foreign stocks with zero watch rules -> timer stays off.
         app.foreignStocks.setEnabled(true)
-        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertFalse(app.polling.foreignStockTimerState.isRunning)
         XCTAssertTrue(session.requests.isEmpty)
 
         // Adding a watch rule starts the background timer at a 5-minute (300 s) cadence.
         let rule = app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
-        XCTAssertTrue(app.foreignStockTimer.isRunning)
-        XCTAssertEqual(app.foreignStockTimer.interval, AppState.foreignStockPollInterval)
+        XCTAssertTrue(app.polling.foreignStockTimerState.isRunning)
+        XCTAssertEqual(app.polling.foreignStockTimerState.interval, PollingSessionCoordinator.foreignStockPollInterval)
 
         // Trigger a background fetch and verify disabling all rules stops timer & cancels fetch.
-        app.refreshForeignStocksInBackground()
+        app.polling.refreshForeignStocksInBackground()
         await fulfillment(of: [started], timeout: 2)
         XCTAssertTrue(app.foreignStocks.isLoading)
 
         app.foreignStocks.updateWatchRule(id: rule.id, enabled: false)
-        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertFalse(app.polling.foreignStockTimerState.isRunning)
         XCTAssertFalse(app.foreignStocks.isLoading)
         XCTAssertNil(app.foreignStocks.fetchTask)
 
         // Re-enabling starts timer again; turning off live foreign stocks stops it immediately.
         app.foreignStocks.updateWatchRule(id: rule.id, enabled: true)
-        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        XCTAssertTrue(app.polling.foreignStockTimerState.isRunning)
         app.foreignStocks.setEnabled(false)
-        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertFalse(app.polling.foreignStockTimerState.isRunning)
     }
 
     func testBackgroundPollingIntervalIs300Seconds() {
-        XCTAssertEqual(AppState.foreignStockPollInterval, 300)
+        XCTAssertEqual(PollingSessionCoordinator.foreignStockPollInterval, 300)
         XCTAssertEqual(ForeignStockStore.minimumRefreshCooldown, 60)
 
         let app = AppState(
@@ -1027,14 +1027,14 @@ final class ForeignStockTests: XCTestCase {
             defaults: .createMockDefaults(),
             time: MutableTimeSource()
         )
-        defer { app.stopPolling() }
+        defer { app.polling.stopPolling() }
 
-        app.installPollingTimer()
+        app.polling.installPollingTimer()
         app.foreignStocks.setEnabled(true)
         app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
 
-        XCTAssertTrue(app.foreignStockTimer.isRunning)
-        XCTAssertEqual(app.foreignStockTimer.interval, 300)
+        XCTAssertTrue(app.polling.foreignStockTimerState.isRunning)
+        XCTAssertEqual(app.polling.foreignStockTimerState.interval, 300)
     }
 
     func testRestockAlertSeedsSilentlyFiresOnRisingEdgeDeduplicatesAndRearms() async {
@@ -1048,7 +1048,7 @@ final class ForeignStockTests: XCTestCase {
             time: clock,
             notifier: notifier
         )
-        defer { app.stopPolling() }
+        defer { app.polling.stopPolling() }
 
         app.foreignStocks.setEnabled(true)
         app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
@@ -1115,7 +1115,7 @@ final class ForeignStockTests: XCTestCase {
             time: MutableTimeSource(now),
             notifier: notifier
         )
-        defer { app.stopPolling() }
+        defer { app.polling.stopPolling() }
 
         app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
         let inStock = try XCTUnwrap(ForeignStockFeedParser.parse(
@@ -1131,9 +1131,9 @@ final class ForeignStockTests: XCTestCase {
             countryUpdatedAt: inStock.countryUpdatedAt
         )
 
-        app.evaluateForeignStockRestockAlerts(for: inStock)
-        app.evaluateForeignStockRestockAlerts(for: omitted)
-        app.evaluateForeignStockRestockAlerts(for: inStock)
+        app.notifications.evaluateForeignStockRestockAlerts(for: inStock, watchRules: app.foreignStocks.watchRules)
+        app.notifications.evaluateForeignStockRestockAlerts(for: omitted, watchRules: app.foreignStocks.watchRules)
+        app.notifications.evaluateForeignStockRestockAlerts(for: inStock, watchRules: app.foreignStocks.watchRules)
         XCTAssertTrue(notifier.sent.isEmpty, "A missing row must not create a false restock")
     }
 
@@ -1148,7 +1148,7 @@ final class ForeignStockTests: XCTestCase {
             time: clock,
             notifier: notifier
         )
-        defer { app.stopPolling() }
+        defer { app.polling.stopPolling() }
 
         app.foreignStocks.setEnabled(true)
         app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
@@ -1189,9 +1189,9 @@ final class ForeignStockTests: XCTestCase {
             time: clock,
             notifier: notifier
         )
-        defer { app.stopPolling() }
+        defer { app.polling.stopPolling() }
 
-        app.alertPreferences.foreignStockRestockEnabled = false
+        app.notifications.alertPreferences.foreignStockRestockEnabled = false
         app.foreignStocks.setEnabled(true)
         app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
 
@@ -1271,9 +1271,9 @@ final class ForeignStockTests: XCTestCase {
             defaults: .createMockDefaults(),
             time: MutableTimeSource()
         )
-        defer { app.stopPolling() }
+        defer { app.polling.stopPolling() }
 
-        app.installPollingTimer()
+        app.polling.installPollingTimer()
         app.foreignStocks.setEnabled(true)
         await app.foreignStocks.refreshIfDue(isConnected: true)
         let snapshot = try XCTUnwrap(app.foreignStocks.snapshot)
@@ -1285,7 +1285,7 @@ final class ForeignStockTests: XCTestCase {
             itemName: "Retired Souvenir",
             minimumQuantity: 10
         )
-        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        XCTAssertTrue(app.polling.foreignStockTimerState.isRunning)
 
         let watchedQuery = ForeignStockFilterQuery(
             watchedOnly: true,
@@ -1345,7 +1345,7 @@ final class ForeignStockTests: XCTestCase {
                 query: watchedQuery
             ).isEmpty
         )
-        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertFalse(app.polling.foreignStockTimerState.isRunning)
     }
 
     func testBackgroundPollingStopsWhenRestockAlertPreferenceOrMasterDisabled() {
@@ -1355,24 +1355,24 @@ final class ForeignStockTests: XCTestCase {
             defaults: .createMockDefaults(),
             time: MutableTimeSource()
         )
-        defer { app.stopPolling() }
+        defer { app.polling.stopPolling() }
 
-        app.installPollingTimer()
+        app.polling.installPollingTimer()
         app.foreignStocks.setEnabled(true)
         app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 100)
-        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        XCTAssertTrue(app.polling.foreignStockTimerState.isRunning)
 
-        app.alertPreferences.foreignStockRestockEnabled = false
-        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        app.notifications.alertPreferences.foreignStockRestockEnabled = false
+        XCTAssertFalse(app.polling.foreignStockTimerState.isRunning)
 
-        app.alertPreferences.foreignStockRestockEnabled = true
-        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        app.notifications.alertPreferences.foreignStockRestockEnabled = true
+        XCTAssertTrue(app.polling.foreignStockTimerState.isRunning)
 
-        app.alertPreferences.masterEnabled = false
-        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        app.notifications.alertPreferences.masterEnabled = false
+        XCTAssertFalse(app.polling.foreignStockTimerState.isRunning)
 
-        app.alertPreferences.masterEnabled = true
-        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        app.notifications.alertPreferences.masterEnabled = true
+        XCTAssertTrue(app.polling.foreignStockTimerState.isRunning)
     }
 
     func testDisablingAlertsOrRemovingLastWatchDoesNotCancelInFlightPanelRefresh() async {
@@ -1390,9 +1390,9 @@ final class ForeignStockTests: XCTestCase {
             time: clock,
             notifier: notifier
         )
-        defer { app.stopPolling() }
+        defer { app.polling.stopPolling() }
 
-        app.installPollingTimer()
+        app.polling.installPollingTimer()
         app.foreignStocks.setEnabled(true)
         let rule = app.foreignStocks.addWatchRule(
             country: .southAfrica,
@@ -1400,7 +1400,7 @@ final class ForeignStockTests: XCTestCase {
             itemName: "Xanax",
             minimumQuantity: 100
         )
-        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        XCTAssertTrue(app.polling.foreignStockTimerState.isRunning)
 
         // 1. Panel initial load (`refreshIfDue`) in flight: disabling restock alerts stops polling
         //    without aborting the foreground load.
@@ -1418,8 +1418,8 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(app.foreignStocks.isLoading)
         XCTAssertEqual(app.foreignStocks.activeFetchOrigin, .foreground)
 
-        app.alertPreferences.foreignStockRestockEnabled = false
-        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        app.notifications.alertPreferences.foreignStockRestockEnabled = false
+        XCTAssertFalse(app.polling.foreignStockTimerState.isRunning)
         XCTAssertTrue(app.foreignStocks.isLoading, "disabling restock alerts must not abort a panel load")
         XCTAssertNotNil(app.foreignStocks.fetchTask)
 
@@ -1431,8 +1431,8 @@ final class ForeignStockTests: XCTestCase {
 
         // 2. Panel manual refresh (`refreshManually`) in flight: removing the last watch rule stops
         //    polling without aborting the manual refresh.
-        app.alertPreferences.foreignStockRestockEnabled = true
-        XCTAssertTrue(app.foreignStockTimer.isRunning)
+        app.notifications.alertPreferences.foreignStockRestockEnabled = true
+        XCTAssertTrue(app.polling.foreignStockTimerState.isRunning)
         clock.advance(ForeignStockStore.minimumRefreshCooldown)
 
         session.setHandler(for: ForeignStockProvider.yata.hostLabel) { _ in
@@ -1448,7 +1448,7 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertEqual(app.foreignStocks.activeFetchOrigin, .foreground)
 
         app.foreignStocks.removeWatchRule(id: rule.id)
-        XCTAssertFalse(app.foreignStockTimer.isRunning)
+        XCTAssertFalse(app.polling.foreignStockTimerState.isRunning)
         XCTAssertTrue(app.foreignStocks.isLoading, "removing the last watch rule must not abort a manual refresh")
         XCTAssertNotNil(app.foreignStocks.fetchTask)
 
@@ -1548,7 +1548,7 @@ private actor SuspendedCatalogHydrationGate {
                 resumeContinuation = continuation
             }
         }
-        return AppState.decodeItemCatalogCache(from: data)
+        return ReferenceCatalogStore.decodeItemCatalogCache(from: data)
     }
 
     func resume() {

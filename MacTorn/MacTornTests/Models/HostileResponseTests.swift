@@ -77,17 +77,17 @@ final class HostileResponseTests: XCTestCase {
         let hostile = String(repeating: "A", count: 10_000)
         let data = try! JSONSerialization.data(withJSONObject: ["items": [["id": 1, "name": hostile]]])
 
-        let parsed = AppState.parseItemCatalog(json: jsonObject(data), logger: logger).mapValues(\.name)
+        let parsed = ReferenceCatalogStore.parseItemCatalog(json: jsonObject(data), logger: logger).mapValues(\.name)
         XCTAssertEqual(parsed[1]?.count, WatchlistItem.maximumNameLength)
     }
 
     func testCatalogIsBoundedSoOneResponseCannotBloatUserDefaults() {
         let logger = Logger(subsystem: "com.mactorn.tests", category: "HostileResponse")
-        let flood = (1...(AppState.itemCatalogMaxEntries + 500)).map { ["id": $0, "name": "Item \($0)"] }
+        let flood = (1...(ReferenceCatalogStore.itemCatalogMaxEntries + 500)).map { ["id": $0, "name": "Item \($0)"] }
         let data = try! JSONSerialization.data(withJSONObject: ["items": flood])
 
-        XCTAssertEqual(AppState.parseItemCatalog(json: jsonObject(data), logger: logger).mapValues(\.name).count,
-                       AppState.itemCatalogMaxEntries)
+        XCTAssertEqual(ReferenceCatalogStore.parseItemCatalog(json: jsonObject(data), logger: logger).mapValues(\.name).count,
+                       ReferenceCatalogStore.itemCatalogMaxEntries)
     }
 
     /// The backfill writes catalog names into the user's persisted watchlist, so it has to

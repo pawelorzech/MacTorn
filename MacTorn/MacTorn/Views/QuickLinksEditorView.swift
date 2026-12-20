@@ -7,7 +7,7 @@ struct QuickLinksEditorView: View {
         case url
     }
 
-    @Environment(AppState.self) private var appState
+    @Environment(QuickLinksStore.self) private var quickLinksStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var editingLinkID: String?
@@ -37,13 +37,13 @@ struct QuickLinksEditorView: View {
             }) {
                 toolbarRow
 
-                if appState.quickLinks.isEmpty {
+                if quickLinksStore.quickLinks.isEmpty {
                     BoardEmptyState(
                         title: "No quick links",
                         detail: "Add a preset or custom link below, or reset to defaults."
                     )
                 } else {
-                    ForEach(Array(appState.quickLinks.enumerated()), id: \.element.id) { index, link in
+                    ForEach(Array(quickLinksStore.quickLinks.enumerated()), id: \.element.id) { index, link in
                         BoardRow {
                             if editingLinkID == link.id {
                                 inlineEditRow(for: link)
@@ -79,9 +79,9 @@ struct QuickLinksEditorView: View {
             HStack(spacing: Board.Space.s) {
                 Menu {
                     ForEach(QuickLinks.presets) { preset in
-                        let isAdded = appState.isQuickLinkPresetAdded(preset)
+                        let isAdded = quickLinksStore.isQuickLinkPresetAdded(preset)
                         Button {
-                            appState.addQuickLinkPreset(preset)
+                            quickLinksStore.addQuickLinkPreset(preset)
                         } label: {
                             if isAdded {
                                 Label("\(preset.name) (Added)", systemImage: "checkmark")
@@ -123,7 +123,7 @@ struct QuickLinksEditorView: View {
     }
 
     private var linksCountLabel: String {
-        let count = appState.quickLinks.count
+        let count = quickLinksStore.quickLinks.count
         return count == 1 ? "1 link" : "\(count) links"
     }
 
@@ -148,14 +148,14 @@ struct QuickLinksEditorView: View {
                     beginEditing(link)
                 }
                 IconButton(systemImage: "arrow.up", label: "Move \(link.name) up") {
-                    appState.moveQuickLinkUp(id: link.id)
+                    quickLinksStore.moveQuickLinkUp(id: link.id)
                 }
                 .disabled(index == 0)
 
                 IconButton(systemImage: "arrow.down", label: "Move \(link.name) down") {
-                    appState.moveQuickLinkDown(id: link.id)
+                    quickLinksStore.moveQuickLinkDown(id: link.id)
                 }
-                .disabled(index == appState.quickLinks.count - 1)
+                .disabled(index == quickLinksStore.quickLinks.count - 1)
 
                 IconButton(systemImage: "trash", label: "Remove \(link.name)", tone: .alert) {
                     removeWithUndo(link)
@@ -284,14 +284,14 @@ struct QuickLinksEditorView: View {
     }
 
     private func saveEdit(for id: String) {
-        if case .success = appState.updateQuickLink(id: id, name: editName, url: editURL) {
+        if case .success = quickLinksStore.updateQuickLink(id: id, name: editName, url: editURL) {
             editingLinkID = nil
         }
     }
 
     private func submitCustomLink() {
         attemptedAdd = true
-        if case .success = appState.addQuickLink(name: customName, url: customURL) {
+        if case .success = quickLinksStore.addQuickLink(name: customName, url: customURL) {
             customName = ""
             customURL = ""
             attemptedAdd = false
@@ -300,23 +300,23 @@ struct QuickLinksEditorView: View {
     }
 
     private func removeWithUndo(_ link: KeyboardShortcut) {
-        guard let index = appState.quickLinks.firstIndex(where: { $0.id == link.id }) else {
+        guard let index = quickLinksStore.quickLinks.firstIndex(where: { $0.id == link.id }) else {
             return
         }
-        let removedLink = appState.quickLinks[index]
+        let removedLink = quickLinksStore.quickLinks[index]
         undo.schedule(.linkRemoved(link: removedLink, index: index), reduceMotion: reduceMotion) {
             if editingLinkID == link.id {
                 editingLinkID = nil
             }
-            appState.removeQuickLink(id: link.id)
+            quickLinksStore.removeQuickLink(id: link.id)
         }
     }
 
     private func resetWithUndo() {
-        let previousLinks = appState.quickLinks
+        let previousLinks = quickLinksStore.quickLinks
         undo.schedule(.resetToDefaults(previous: previousLinks), reduceMotion: reduceMotion) {
             editingLinkID = nil
-            appState.resetQuickLinks()
+            quickLinksStore.resetQuickLinks()
         }
     }
 
@@ -324,10 +324,10 @@ struct QuickLinksEditorView: View {
         undo.undo(reduceMotion: reduceMotion) { pending in
             switch pending {
             case .linkRemoved(let link, let index):
-                appState.restoreQuickLink(link, at: index)
+                quickLinksStore.restoreQuickLink(link, at: index)
             case .resetToDefaults(let previous):
                 editingLinkID = nil
-                appState.restoreQuickLinks(previous)
+                quickLinksStore.restoreQuickLinks(previous)
             }
         }
     }

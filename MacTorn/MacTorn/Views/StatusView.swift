@@ -3,18 +3,21 @@ import SwiftUI
 /// "You, right now": the four bars, what is ready, what is counting down, and what is
 /// waiting. The player's name and state are in the panel header above.
 struct StatusView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(PlayerState.self) private var player
+    @Environment(DiagnosticsStore.self) private var diagnostics
+    @Environment(PollingSessionCoordinator.self) private var polling
+    @Environment(QuickLinksStore.self) private var quickLinksStore
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
 
     var body: some View {
         BoardPage {
             ModuleStateView(
-                state: appState.presentationState(for: .status, hasContent: appState.player.data != nil),
-                onRetry: appState.refreshNow,
-                detail: appState.errorMsg
+                state: diagnostics.presentationState(for: .status, hasContent: player.data != nil),
+                onRetry: polling.refreshNow,
+                detail: polling.errorMsg
             )
 
-            if let bars = appState.player.data?.bars {
+            if let bars = player.data?.bars {
                 MeterGrid(meters: [
                     MeterReading(name: "Energy", current: bars.energy.current, maximum: bars.energy.maximum, color: Board.Meter.energy),
                     MeterReading(name: "Nerve", current: bars.nerve.current, maximum: bars.nerve.maximum, color: Board.Meter.nerve),
@@ -24,11 +27,11 @@ struct StatusView: View {
             }
 
             // Someone placed a bounty on you: a safety signal, so it sits above the board.
-            if !appState.player.bountiesOnMe.isEmpty {
+            if !player.bountiesOnMe.isEmpty {
                 bountyRow
             }
 
-            if appState.player.data != nil {
+            if player.data != nil {
                 NextUpSection()
             }
 
@@ -36,15 +39,15 @@ struct StatusView: View {
             // `unreadMessages` while it is present would render an empty section, because
             // that value comes from the slower activity poll and can still be non-zero
             // after the counters have gone to zero.
-            if appState.player.notificationCounts?.hasAny == true
-                || (appState.player.notificationCounts == nil && appState.player.unreadMessages > 0) {
+            if player.notificationCounts?.hasAny == true
+                || (player.notificationCounts == nil && player.unreadMessages > 0) {
                 waitingSection
             }
 
             CompetitionPanel()
 
-            if !appState.player.activityEvents.isEmpty {
-                EventsView(events: appState.player.activityEvents, serverClock: appState.player.serverClock)
+            if !player.activityEvents.isEmpty {
+                EventsView(events: player.activityEvents, serverClock: player.serverClock)
             }
 
             BoardSection(title: "Open in Torn", trailing: {
@@ -70,7 +73,7 @@ struct StatusView: View {
     // MARK: - Bounty
 
     private var bountyRow: some View {
-        let bounties = appState.player.bountiesOnMe
+        let bounties = player.bountiesOnMe
         let total = NumericSafety.total(bounties.map(\.reward))
         let amount = total.map { TornFormatter.formatMoney($0) } ?? "Unavailable"
         let title = bounties.count == 1 ? "Bounty on you" : "\(bounties.count) bounties on you"
@@ -88,8 +91,8 @@ struct StatusView: View {
 
     /// Torn's own header counters: what is sitting unread. Each opens its page.
     private var waitingSection: some View {
-        let counts = appState.player.notificationCounts
-        let messages = counts?.messages ?? appState.player.unreadMessages
+        let counts = player.notificationCounts
+        let messages = counts?.messages ?? player.unreadMessages
         let items: [(count: Int, noun: String, url: URL)] = [
             (messages, "message", TornLink.messages),
             (counts?.events ?? 0, "event", TornLink.events),
@@ -118,7 +121,7 @@ struct StatusView: View {
     // MARK: - Links
 
     private var tornLinks: [TornLinks.Link] {
-        appState.quickLinks.compactMap { shortcut in
+        quickLinksStore.quickLinks.compactMap { shortcut in
             guard let url = URL(string: shortcut.url), BrowserManager.isWebURL(url) else { return nil }
             return TornLinks.Link(id: shortcut.id, title: shortcut.name, url: url)
         }

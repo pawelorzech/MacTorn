@@ -4,7 +4,12 @@ import SwiftUI
 /// and per-country update ages. Shown in the Travel tab only when the user opts in via
 /// Settings › Modules.
 struct ForeignStockPanel: View {
-    @Environment(AppState.self) private var app
+    @Environment(ForeignStockStore.self) private var foreignStocks
+    @Environment(ReferenceCatalogStore.self) private var referenceCatalog
+    @Environment(MarketWatchService.self) private var watchlist
+    @Environment(PlayerState.self) private var player
+    @Environment(PollingSessionCoordinator.self) private var polling
+    @Environment(LiveNextActionStore.self) private var liveNextAction
     @Binding var flightMethodRawValue: String
 
     @State private var selectedCountry: TornDestination?
@@ -32,17 +37,17 @@ struct ForeignStockPanel: View {
 
     private var discreteInputs: DiscreteInputs {
         DiscreteInputs(
-            snapshotVersion: app.foreignStocks.snapshotVersion,
-            capacity: app.foreignStocks.travelCapacity,
+            snapshotVersion: foreignStocks.snapshotVersion,
+            capacity: foreignStocks.travelCapacity,
             flightMethodRawValue: flightMethodRawValue,
             selectedCountry: selectedCountry,
             selectedItemType: selectedItemType,
             inStockOnly: inStockOnly,
             watchedOnly: watchedOnly,
-            watchedRulesVersion: watchedOnly ? app.foreignStocks.watchRulesVersion : 0,
+            watchedRulesVersion: watchedOnly ? foreignStocks.watchRulesVersion : 0,
             selectedSort: selectedSort,
-            catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
-            watchlistPricesVersion: app.watchlist.lowestPricesVersion
+            catalogLookupsVersion: referenceCatalog.itemCatalogLookupsVersion,
+            watchlistPricesVersion: watchlist.lowestPricesVersion
         )
     }
 
@@ -52,8 +57,8 @@ struct ForeignStockPanel: View {
 
     private var capacityBinding: Binding<Int> {
         Binding(
-            get: { app.foreignStocks.travelCapacity },
-            set: { app.foreignStocks.travelCapacity = $0 }
+            get: { foreignStocks.travelCapacity },
+            set: { foreignStocks.travelCapacity = $0 }
         )
     }
 
@@ -65,7 +70,7 @@ struct ForeignStockPanel: View {
         }
         .onAppear {
             preselectDestination()
-            app.ensureItemCatalogCacheHydratedIfNeeded()
+            referenceCatalog.ensureItemCatalogCacheHydratedIfNeeded()
             scheduleRows(debounced: false)
         }
         .onDisappear {
@@ -77,10 +82,10 @@ struct ForeignStockPanel: View {
         .onChange(of: discreteInputs) { _, _ in
             scheduleRows(debounced: false)
         }
-        .task(id: app.foreignStocks.isEnabled) {
-            guard app.foreignStocks.isEnabled else { return }
-            while !Task.isCancelled && app.foreignStocks.isEnabled {
-                await app.foreignStocks.refreshIfDue(isConnected: app.connectivity.isConnected)
+        .task(id: foreignStocks.isEnabled) {
+            guard foreignStocks.isEnabled else { return }
+            while !Task.isCancelled && foreignStocks.isEnabled {
+                await foreignStocks.refreshIfDue(isConnected: polling.isConnected)
                 do {
                     try await Task.sleep(for: .seconds(ForeignStockStore.minimumRefreshCooldown))
                 } catch {
@@ -94,20 +99,20 @@ struct ForeignStockPanel: View {
 
     @ViewBuilder
     private var freshnessControl: some View {
-        let now = app.time.now
-        let cooldown = app.foreignStocks.secondsUntilNextRefresh(at: now)
-        let canRefresh = app.connectivity.isConnected && cooldown == 0
+        let now = liveNextAction.now
+        let cooldown = foreignStocks.secondsUntilNextRefresh(at: now)
+        let canRefresh = polling.isConnected && cooldown == 0
 
-        if app.foreignStocks.isLoading {
+        if foreignStocks.isLoading {
             ProgressView()
                 .controlSize(.mini)
                 .accessibilityLabel("Loading live foreign stocks")
         } else {
             Button {
-                app.foreignStocks.refreshManually(isConnected: app.connectivity.isConnected)
+                foreignStocks.refreshManually(isConnected: polling.isConnected)
             } label: {
                 HStack(spacing: 4) {
-                    if let snapshot = app.foreignStocks.snapshot {
+                    if let snapshot = foreignStocks.snapshot {
                         Text("\(snapshot.provider.displayName) · \(TornFormatter.relativeDate(snapshot.fetchedAt, relativeTo: now, abbreviated: true))")
                     } else {
                         Text("Refresh")
@@ -129,16 +134,16 @@ struct ForeignStockPanel: View {
 
     @ViewBuilder
     private var statusNotices: some View {
-        if !app.connectivity.isConnected {
+        if !polling.isConnected {
             BoardNotice(
                 tone: .counting,
                 message: "No internet connection",
-                detail: app.foreignStocks.snapshot == nil
+                detail: foreignStocks.snapshot == nil
                     ? "Live foreign stocks load when you reconnect."
                     : "Showing the last valid stock snapshot."
             )
             .padding(.top, Board.Space.s)
-        } else if let notice = app.foreignStocks.statusNotice {
+        } else if let notice = foreignStocks.statusNotice {
             BoardNotice(tone: .counting, message: notice)
                 .padding(.top, Board.Space.s)
         }
@@ -153,14 +158,14 @@ struct ForeignStockPanel: View {
                     value: capacityBinding,
                     in: ForeignStockLimits.minCapacity...ForeignStockLimits.maxCapacity
                 ) {
-                    Text("Capacity: \(app.foreignStocks.travelCapacity)")
+                    Text("Capacity: \(foreignStocks.travelCapacity)")
                         .font(.boardCaption.weight(.medium))
                         .foregroundStyle(Board.ink)
                         .lineLimit(1)
                 }
                 .controlSize(.small)
                 .accessibilityLabel("Travel item capacity")
-                .accessibilityValue("\(app.foreignStocks.travelCapacity) items")
+                .accessibilityValue("\(foreignStocks.travelCapacity) items")
 
                 Spacer(minLength: 4)
 
@@ -237,13 +242,13 @@ struct ForeignStockPanel: View {
     @ViewBuilder
     private var contentBody: some View {
         let orphanedRules = ForeignStockCatalog.orphanedWatchRules(
-            from: app.foreignStocks.watchRules,
-            snapshot: app.foreignStocks.snapshot,
+            from: foreignStocks.watchRules,
+            snapshot: foreignStocks.snapshot,
             catalogTypes: activeCatalogLookups.types,
             query: currentFilterQuery
         )
 
-        if let snapshot = app.foreignStocks.snapshot {
+        if let snapshot = foreignStocks.snapshot {
             let rows = coordinator.rows
             let totalCount = rows.count + orphanedRules.count
             if rows.isEmpty && orphanedRules.isEmpty && !coordinator.hasComputedRows && coordinator.isComputing {
@@ -253,15 +258,15 @@ struct ForeignStockPanel: View {
                 )
             } else if totalCount == 0 {
                 BoardEmptyState(
-                    title: watchedOnly && app.foreignStocks.watchRules.isEmpty
+                    title: watchedOnly && foreignStocks.watchRules.isEmpty
                         ? "No watched foreign stocks"
                         : "No foreign stocks match",
-                    detail: watchedOnly && app.foreignStocks.watchRules.isEmpty
+                    detail: watchedOnly && foreignStocks.watchRules.isEmpty
                         ? "Click the bell on any item to get notified when it restocks."
                         : "Try widening your search, type, or filter settings."
                 )
             } else {
-                let nowUnix = Int(app.time.now.timeIntervalSince1970)
+                let nowUnix = Int(liveNextAction.now.timeIntervalSince1970)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
                         Text("\(TornFormatter.formatNumber(totalCount)) \(totalCount == 1 ? "item" : "items")")
@@ -310,7 +315,7 @@ struct ForeignStockPanel: View {
                     }
                 }
             }
-        } else if app.foreignStocks.isLoading {
+        } else if foreignStocks.isLoading {
             BoardEmptyState(
                 title: "Loading live foreign stocks…",
                 detail: "Fetching current quantities from community feeds."
@@ -330,7 +335,7 @@ struct ForeignStockPanel: View {
         let primarySuffix = selectedSort == .profitPerTrip ? "/trip" : "/hr"
         let secondaryProfit = selectedSort == .profitPerTrip ? row.profitPerHour : row.profitPerTrip
         let secondarySuffix = selectedSort == .profitPerTrip ? "/hr" : "/trip"
-        let watchRule = app.foreignStocks.watchRule(for: entry)
+        let watchRule = foreignStocks.watchRule(for: entry)
         let isWatched = watchRule != nil
         let isExpanded = isWatched && expandedWatchRuleID == entry.id
 
@@ -509,7 +514,7 @@ struct ForeignStockPanel: View {
             if watchRule != nil {
                 expandedWatchRuleID = expandedWatchRuleID == entry.id ? nil : entry.id
             } else {
-                app.foreignStocks.addWatchRule(for: entry)
+                foreignStocks.addWatchRule(for: entry)
                 expandedWatchRuleID = entry.id
             }
         } label: {
@@ -545,12 +550,12 @@ struct ForeignStockPanel: View {
 
     private func watchRuleEditor(for rule: ForeignStockWatchRule) -> some View {
         let minQuantityBinding = Binding<Int>(
-            get: { app.foreignStocks.watchRule(id: rule.id)?.minimumQuantity ?? rule.minimumQuantity },
-            set: { app.foreignStocks.updateWatchRule(id: rule.id, minimumQuantity: $0) }
+            get: { foreignStocks.watchRule(id: rule.id)?.minimumQuantity ?? rule.minimumQuantity },
+            set: { foreignStocks.updateWatchRule(id: rule.id, minimumQuantity: $0) }
         )
         let enabledBinding = Binding<Bool>(
-            get: { app.foreignStocks.watchRule(id: rule.id)?.enabled ?? rule.enabled },
-            set: { app.foreignStocks.updateWatchRule(id: rule.id, enabled: $0) }
+            get: { foreignStocks.watchRule(id: rule.id)?.enabled ?? rule.enabled },
+            set: { foreignStocks.updateWatchRule(id: rule.id, enabled: $0) }
         )
 
         return VStack(spacing: 0) {
@@ -589,7 +594,7 @@ struct ForeignStockPanel: View {
                     .help(rule.enabled ? "Pause restock alert" : "Resume restock alert")
 
                 Button("Remove") {
-                    app.foreignStocks.removeWatchRule(id: rule.id)
+                    foreignStocks.removeWatchRule(id: rule.id)
                     if expandedWatchRuleID == rule.id {
                         expandedWatchRuleID = nil
                     }
@@ -608,12 +613,12 @@ struct ForeignStockPanel: View {
     // MARK: - Helpers
 
     private var activeCatalogLookups: ItemCatalogLookups {
-        app.referenceCatalog.itemCatalogLookups
+        referenceCatalog.itemCatalogLookups
     }
 
     private var currentFilterQuery: ForeignStockFilterQuery {
         ForeignStockFilterQuery(
-            capacity: app.foreignStocks.travelCapacity,
+            capacity: foreignStocks.travelCapacity,
             flightMethod: selectedFlightMethod,
             country: selectedCountry,
             search: search,
@@ -621,21 +626,21 @@ struct ForeignStockPanel: View {
             inStockOnly: inStockOnly,
             sort: selectedSort,
             watchedOnly: watchedOnly,
-            watchedRuleIDs: watchedOnly ? app.foreignStocks.watchedRuleIDs : []
+            watchedRuleIDs: watchedOnly ? foreignStocks.watchedRuleIDs : []
         )
     }
 
     private func scheduleRows(debounced: Bool) {
         let catalogLookups = activeCatalogLookups
         let tokens = ForeignStockRowCoordinator.VersionTokens(
-            snapshotVersion: app.foreignStocks.snapshotVersion,
-            catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
-            watchlistPricesVersion: app.watchlist.lowestPricesVersion
+            snapshotVersion: foreignStocks.snapshotVersion,
+            catalogLookupsVersion: referenceCatalog.itemCatalogLookupsVersion,
+            watchlistPricesVersion: watchlist.lowestPricesVersion
         )
         coordinator.schedule(
-            snapshot: app.foreignStocks.snapshot,
+            snapshot: foreignStocks.snapshot,
             catalogLookups: catalogLookups,
-            watchlistPrices: app.watchlist.lowestPricesByItemID,
+            watchlistPrices: watchlist.lowestPricesByItemID,
             query: currentFilterQuery,
             versionTokens: tokens,
             debounced: debounced
@@ -644,7 +649,7 @@ struct ForeignStockPanel: View {
 
     private func preselectDestination() {
         guard selectedCountry == nil,
-              let travel = app.player.data?.travel,
+              let travel = player.data?.travel,
               travel.isTraveling || travel.isAbroad,
               let destinationName = travel.destination,
               let destination = TornDestination(rawValue: destinationName) else { return }
@@ -652,7 +657,7 @@ struct ForeignStockPanel: View {
     }
 
     private func footnote(for snapshot: ForeignStockSnapshot) -> String {
-        let capacity = app.foreignStocks.travelCapacity
+        let capacity = foreignStocks.travelCapacity
         let method = selectedFlightMethod.rawValue.lowercased()
         return "Source: \(snapshot.provider.displayName). Profit assumes \(capacity) \(capacity == 1 ? "item" : "items") and \(method) round-trip times using watchlist or catalog market prices."
     }

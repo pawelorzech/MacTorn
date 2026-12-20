@@ -1,6 +1,33 @@
 import Foundation
+import Observation
 
-extension AppState {
+/// Owns app update checks and the periodic in-app feedback prompt state.
+@MainActor
+@Observable
+final class AppFeedbackStore {
+    static let feedbackThresholds: [TimeInterval] = [3600, 7 * 86400, 30 * 86400]
+    private static var feedbackStateKey: String { "appFeedbackState" }
+
+    var updateAvailable: GitHubRelease?
+    var feedbackState: AppFeedbackState?
+    var showFeedbackPrompt: Bool = false
+
+    @ObservationIgnored var updateCheckTask: Task<Void, Never>?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let time: TimeSource
+    @ObservationIgnored private let updateManager: UpdateManager
+
+    init(
+        defaults: UserDefaults = .standard,
+        time: TimeSource = SystemTimeSource(),
+        updateManager: UpdateManager
+    ) {
+        self.defaults = defaults
+        self.time = time
+        self.updateManager = updateManager
+        loadFeedbackState()
+    }
+
     func checkForAppUpdates() {
         updateCheckTask = Task {
             if let release = await updateManager.checkForUpdates(currentVersion: BuildInfo.appVersion) {
@@ -11,9 +38,11 @@ extension AppState {
         }
     }
 
-    // MARK: - Feedback Prompt
+    func cancelUpdateCheck() {
+        updateCheckTask?.cancel()
+    }
 
-    private static var feedbackStateKey: String { "appFeedbackState" }
+    // MARK: - Feedback Prompt
 
     func loadFeedbackState() {
         if let state = defaults.decoded(AppFeedbackState.self, forKey: Self.feedbackStateKey) {

@@ -3,19 +3,23 @@ import SwiftUI
 /// "What am I worth right now": the total across everything MacTorn can see, then the cash
 /// and vault it is made of.
 struct MoneyView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(PlayerState.self) private var player
+    @Environment(DiagnosticsStore.self) private var diagnostics
+    @Environment(PollingSessionCoordinator.self) private var polling
+    @Environment(ReferenceCatalogStore.self) private var referenceCatalog
+    @Environment(LiveNextActionStore.self) private var liveNextAction
 
     var body: some View {
         BoardPage {
             ModuleStateView(
-                state: appState.presentationState(for: .money, hasContent: appState.player.moneyData != nil),
-                onRetry: appState.refreshNow
+                state: diagnostics.presentationState(for: .money, hasContent: player.moneyData != nil),
+                onRetry: polling.refreshNow
             )
 
-            if let money = appState.player.moneyData {
+            if let money = player.moneyData {
                 totalHero(money)
                 moneySection(money)
-            } else if appState.isLoading {
+            } else if polling.isLoading {
                 Text("Loading money")
                     .font(.boardCaption)
                     .foregroundStyle(Board.inkSecondary)
@@ -46,9 +50,9 @@ struct MoneyView: View {
     // MARK: - Total
 
     private func totalHero(_ money: MoneyData) -> some View {
-        let propertyMarketTotal = NumericSafety.total((appState.player.propertiesData ?? []).map(\.marketprice))
-        let stocksMarketTotal = NumericSafety.optionalTotal(appState.player.stocksData.map {
-            $0.marketValue(using: appState.stocksMetadata)
+        let propertyMarketTotal = NumericSafety.total((player.propertiesData ?? []).map(\.marketprice))
+        let stocksMarketTotal = NumericSafety.optionalTotal(player.stocksData.map {
+            $0.marketValue(using: referenceCatalog.stocksMetadata)
         })
         let totalTracked = NumericSafety.optionalTotal([
             money.cash,
@@ -149,10 +153,10 @@ struct MoneyView: View {
         if timeLeft == 0 {
             return ("Ready to collect", .ready)
         }
-        guard let maturesAt = appState.cityBankMaturesAt() else {
+        guard let maturesAt = liveNextAction.cityBankMaturesAt() else {
             return (nil, nil)
         }
-        let remaining = max(0, maturesAt - appState.player.serverClock.serverUnix(now))
+        let remaining = max(0, maturesAt - player.serverClock.serverUnix(now))
         guard remaining > 0 else {
             return ("Ready to collect", .ready)
         }

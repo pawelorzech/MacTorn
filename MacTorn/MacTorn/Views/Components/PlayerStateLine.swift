@@ -4,10 +4,10 @@ import SwiftUI
 /// Torn", "Flying to Japan", "In hospital 2:05". The release countdown itself also appears
 /// in "Next up"; this line is the standing answer to "what state am I in".
 struct PlayerStateLine: View {
-    @Environment(AppState.self) private var appState
+    @Environment(PlayerState.self) private var player
 
     var body: some View {
-        if let data = appState.player.data {
+        if let data = player.data {
             let status = data.status
             if let status, status.isInHospital {
                 confinement(status, word: "In hospital", spoken: "In hospital", id: "uitest.status.hospital",
@@ -23,7 +23,7 @@ struct PlayerStateLine: View {
     /// Hospital and jail tick against Torn's clock (issue #46), like every other countdown.
     private func confinement(_ status: Status, word: String, spoken: String, id: String, place: Travel?) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let remaining = status.timeRemaining(at: appState.player.serverClock.serverNow(context.date))
+            let remaining = status.timeRemaining(at: player.serverClock.serverNow(context.date))
             let clock = TornFormatter.clock(remaining, zeroText: "0:00")
             let abroad = place.flatMap { $0.isAbroad ? $0.destination : nil }
             HStack(spacing: 6) {

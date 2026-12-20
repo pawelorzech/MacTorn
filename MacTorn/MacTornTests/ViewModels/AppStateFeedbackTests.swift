@@ -17,7 +17,7 @@ final class AppStateFeedbackTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        appState.stopPolling()
+        appState.polling.stopPolling()
         appState = nil
         mockSession = nil
         testDefaults.removeObject(forKey: "appFeedbackState")
@@ -28,144 +28,144 @@ final class AppStateFeedbackTests: XCTestCase {
 
     func testBeforeOneHour_promptDoesNotShow() {
         // firstLaunchDate is just now, so less than 1 hour has elapsed
-        appState.checkFeedbackPrompt()
-        XCTAssertFalse(appState.showFeedbackPrompt)
+        appState.feedback.checkFeedbackPrompt()
+        XCTAssertFalse(appState.feedback.showFeedbackPrompt)
     }
 
     func testAfterOneHour_promptShows() {
-        appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-3601)
-        appState.saveFeedbackState()
+        appState.feedback.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-3601)
+        appState.feedback.saveFeedbackState()
 
-        appState.checkFeedbackPrompt()
-        XCTAssertTrue(appState.showFeedbackPrompt)
+        appState.feedback.checkFeedbackPrompt()
+        XCTAssertTrue(appState.feedback.showFeedbackPrompt)
     }
 
     func testAfterDismissOnce_needsOneWeek() {
         // Set first launch to 2 hours ago, dismiss once
-        appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-2 * 3600)
-        appState.feedbackState?.dismissCount = 1
-        appState.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-600) // 10 min ago (past cooldown)
-        appState.saveFeedbackState()
+        appState.feedback.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-2 * 3600)
+        appState.feedback.feedbackState?.dismissCount = 1
+        appState.feedback.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-600) // 10 min ago (past cooldown)
+        appState.feedback.saveFeedbackState()
 
-        appState.checkFeedbackPrompt()
+        appState.feedback.checkFeedbackPrompt()
         // 2 hours < 1 week, so should not show
-        XCTAssertFalse(appState.showFeedbackPrompt)
+        XCTAssertFalse(appState.feedback.showFeedbackPrompt)
     }
 
     func testAfterDismissOnce_afterOneWeek_promptShows() {
-        appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-8 * 86400) // 8 days ago
-        appState.feedbackState?.dismissCount = 1
-        appState.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-600)
-        appState.saveFeedbackState()
+        appState.feedback.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-8 * 86400) // 8 days ago
+        appState.feedback.feedbackState?.dismissCount = 1
+        appState.feedback.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-600)
+        appState.feedback.saveFeedbackState()
 
-        appState.checkFeedbackPrompt()
-        XCTAssertTrue(appState.showFeedbackPrompt)
+        appState.feedback.checkFeedbackPrompt()
+        XCTAssertTrue(appState.feedback.showFeedbackPrompt)
     }
 
     func testAfterDismissTwice_needsOneMonth() {
-        appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-14 * 86400) // 14 days ago
-        appState.feedbackState?.dismissCount = 2
-        appState.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-600)
-        appState.saveFeedbackState()
+        appState.feedback.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-14 * 86400) // 14 days ago
+        appState.feedback.feedbackState?.dismissCount = 2
+        appState.feedback.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-600)
+        appState.feedback.saveFeedbackState()
 
-        appState.checkFeedbackPrompt()
+        appState.feedback.checkFeedbackPrompt()
         // 14 days < 30 days, so should not show
-        XCTAssertFalse(appState.showFeedbackPrompt)
+        XCTAssertFalse(appState.feedback.showFeedbackPrompt)
     }
 
     func testAfterDismissTwice_afterOneMonth_promptShows() {
-        appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-31 * 86400) // 31 days ago
-        appState.feedbackState?.dismissCount = 2
-        appState.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-600)
-        appState.saveFeedbackState()
+        appState.feedback.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-31 * 86400) // 31 days ago
+        appState.feedback.feedbackState?.dismissCount = 2
+        appState.feedback.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-600)
+        appState.feedback.saveFeedbackState()
 
-        appState.checkFeedbackPrompt()
-        XCTAssertTrue(appState.showFeedbackPrompt)
+        appState.feedback.checkFeedbackPrompt()
+        XCTAssertTrue(appState.feedback.showFeedbackPrompt)
     }
 
     func testAfterDismissThreeTimes_neverShows() {
-        appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-365 * 86400) // 1 year ago
-        appState.feedbackState?.dismissCount = 3
-        appState.saveFeedbackState()
+        appState.feedback.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-365 * 86400) // 1 year ago
+        appState.feedback.feedbackState?.dismissCount = 3
+        appState.feedback.saveFeedbackState()
 
-        appState.checkFeedbackPrompt()
-        XCTAssertFalse(appState.showFeedbackPrompt)
+        appState.feedback.checkFeedbackPrompt()
+        XCTAssertFalse(appState.feedback.showFeedbackPrompt)
     }
 
     // MARK: - Responses
 
     func testResponse_setsHasRespondedAndHidesPrompt() {
-        appState.showFeedbackPrompt = true
-        appState.feedbackResponded()
+        appState.feedback.showFeedbackPrompt = true
+        appState.feedback.feedbackResponded()
 
-        XCTAssertTrue(appState.feedbackState!.hasResponded)
-        XCTAssertFalse(appState.showFeedbackPrompt)
+        XCTAssertTrue(appState.feedback.feedbackState!.hasResponded)
+        XCTAssertFalse(appState.feedback.showFeedbackPrompt)
     }
 
     // MARK: - Dismiss
 
     func testDismiss_incrementsDismissCount() {
-        XCTAssertEqual(appState.feedbackState!.dismissCount, 0)
+        XCTAssertEqual(appState.feedback.feedbackState!.dismissCount, 0)
 
-        appState.feedbackDismissed()
+        appState.feedback.feedbackDismissed()
 
-        XCTAssertEqual(appState.feedbackState!.dismissCount, 1)
-        XCTAssertFalse(appState.showFeedbackPrompt)
-        XCTAssertNotNil(appState.feedbackState!.lastDismissedDate)
+        XCTAssertEqual(appState.feedback.feedbackState!.dismissCount, 1)
+        XCTAssertFalse(appState.feedback.showFeedbackPrompt)
+        XCTAssertNotNil(appState.feedback.feedbackState!.lastDismissedDate)
     }
 
     // MARK: - After Responded
 
     func testAfterResponded_neverShowsAgain() {
-        appState.feedbackState?.hasResponded = true
-        appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-365 * 86400)
-        appState.saveFeedbackState()
+        appState.feedback.feedbackState?.hasResponded = true
+        appState.feedback.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-365 * 86400)
+        appState.feedback.saveFeedbackState()
 
-        appState.checkFeedbackPrompt()
-        XCTAssertFalse(appState.showFeedbackPrompt)
+        appState.feedback.checkFeedbackPrompt()
+        XCTAssertFalse(appState.feedback.showFeedbackPrompt)
     }
 
     // MARK: - Persistence
 
     func testStatePersistsAcrossAppStateInstances() {
         // Set a specific first launch date and dismiss once
-        appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-86400)
-        appState.feedbackState?.dismissCount = 1
-        appState.saveFeedbackState()
+        appState.feedback.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-86400)
+        appState.feedback.feedbackState?.dismissCount = 1
+        appState.feedback.saveFeedbackState()
 
         // Create a new AppState instance (simulates app restart)
         let newAppState = AppState(session: mockSession, defaults: testDefaults)
 
-        XCTAssertNotNil(newAppState.feedbackState)
-        XCTAssertEqual(newAppState.feedbackState!.dismissCount, 1)
+        XCTAssertNotNil(newAppState.feedback.feedbackState)
+        XCTAssertEqual(newAppState.feedback.feedbackState!.dismissCount, 1)
         // firstLaunchDate should be approximately 1 day ago
-        let elapsed = Date().timeIntervalSince(newAppState.feedbackState!.firstLaunchDate)
+        let elapsed = Date().timeIntervalSince(newAppState.feedback.feedbackState!.firstLaunchDate)
         XCTAssertTrue(elapsed > 86300 && elapsed < 86500)
 
-        newAppState.stopPolling()
+        newAppState.polling.stopPolling()
     }
 
     // MARK: - Cooldown
 
     func testFiveMinuteCooldown_preventsImmediateReshow() {
         // Set eligible threshold (1 hour elapsed, dismissCount 0)
-        appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-3601)
+        appState.feedback.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-3601)
         // But dismissed just 2 minutes ago
-        appState.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-120)
+        appState.feedback.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-120)
         // dismissCount is still 0 since we're simulating the state manually
-        appState.saveFeedbackState()
+        appState.feedback.saveFeedbackState()
 
-        appState.checkFeedbackPrompt()
-        XCTAssertFalse(appState.showFeedbackPrompt)
+        appState.feedback.checkFeedbackPrompt()
+        XCTAssertFalse(appState.feedback.showFeedbackPrompt)
     }
 
     func testAfterCooldown_promptCanShow() {
-        appState.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-3601)
+        appState.feedback.feedbackState?.firstLaunchDate = Date().addingTimeInterval(-3601)
         // Dismissed 6 minutes ago (past the 5-minute cooldown)
-        appState.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-360)
-        appState.saveFeedbackState()
+        appState.feedback.feedbackState?.lastDismissedDate = Date().addingTimeInterval(-360)
+        appState.feedback.saveFeedbackState()
 
-        appState.checkFeedbackPrompt()
-        XCTAssertTrue(appState.showFeedbackPrompt)
+        appState.feedback.checkFeedbackPrompt()
+        XCTAssertTrue(appState.feedback.showFeedbackPrompt)
     }
 }

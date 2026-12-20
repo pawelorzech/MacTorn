@@ -21,7 +21,7 @@ final class MenuBarNextEventTests: XCTestCase {
     func testOffByDefaultKeepsTheIcon() throws {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
         let app = try makeApp(optedIn: false, clock: clock)
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
     }
 
@@ -29,16 +29,16 @@ final class MenuBarNextEventTests: XCTestCase {
     func testOptedInShowsTheSoonestEventAndCountsDown() throws {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
         let app = try makeApp(optedIn: true, clock: clock)
-        app.tick()
+        app.liveNextAction.tick()
         guard case .nextEvent(let category, let seconds) = app.player.menuBarDisplay else {
             return XCTFail("expected .nextEvent, got \(app.player.menuBarDisplay)")
         }
         XCTAssertEqual(category, .energy)
         XCTAssertEqual(seconds, 600)
         clock.advance(60)
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 540))
-        app.liveTimer.stop()
+        app.liveNextAction.liveTimer.stop()
     }
 
     @MainActor
@@ -46,17 +46,17 @@ final class MenuBarNextEventTests: XCTestCase {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
         let app = try makeApp(optedIn: true, clock: clock)
         app.player.cooldownEnds = CooldownEnds(drugEndsAt: 1100, boosterEndsAt: 0, medicalEndsAt: 0)
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 100))
-        app.liveTimer.stop()
+        app.liveNextAction.liveTimer.stop()
     }
 
     @MainActor
     func testHiddenCategoriesAreNotShown() throws {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
         let app = try makeApp(optedIn: true, clock: clock)
-        app.hiddenNextActionCategories = [.energy]
-        app.tick()
+        app.liveNextAction.hiddenNextActionCategories = [.energy]
+        app.liveNextAction.tick()
         XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
     }
 
@@ -72,7 +72,7 @@ final class MenuBarNextEventTests: XCTestCase {
         )
         app.player.lastFetchTime = clock.now
 
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 8100))
         XCTAssertEqual(MenuBarLabel.formatNextEventTime(8100), "2h 15m")
         XCTAssertEqual(MenuBarLabel.formatNextEventTime(183_600), "2d 3h")
@@ -86,13 +86,13 @@ final class MenuBarNextEventTests: XCTestCase {
         // Intermediate seconds inside the same minute bucket must not mutate menuBarDisplay.
         for _ in 1...59 {
             clock.advance(1)
-            app.tick()
+            app.liveNextAction.tick()
             XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 8100))
         }
 
         // Crossing into the next minute bucket updates to 2h 14m (8040s).
         clock.advance(1)
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 8040))
     }
 
@@ -109,63 +109,63 @@ final class MenuBarNextEventTests: XCTestCase {
         app.player.lastFetchTime = clock.now
 
         // First call populates the cached schedule once.
-        app.manageLiveTimer()
-        XCTAssertEqual(app.nextActionScheduleBuildCount, 1)
-        XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+        app.liveNextAction.manageLiveTimer()
+        XCTAssertEqual(app.liveNextAction.nextActionScheduleBuildCount, 1)
+        XCTAssertEqual(app.liveNextAction.liveTimer.interval, LiveNextActionStore.coarseLiveTimerInterval)
 
         defaults.readCount = 0
 
         for _ in 0..<60 {
             clock.advance(1)
-            app.tick()
+            app.liveNextAction.tick()
         }
-        app.manageLiveTimer()
+        app.liveNextAction.manageLiveTimer()
 
         XCTAssertEqual(defaults.readCount, 0, "steady-state ticks must perform zero UserDefaults reads")
-        XCTAssertEqual(app.nextActionScheduleBuildCount, 1, "steady-state ticks must reuse cached sorted deadlines")
-        app.liveTimer.stop()
+        XCTAssertEqual(app.liveNextAction.nextActionScheduleBuildCount, 1, "steady-state ticks must reuse cached sorted deadlines")
+        app.liveNextAction.liveTimer.stop()
     }
 
     @MainActor
     func testPreferenceAndScheduleMutationsInvalidateCacheAndUpdateMenuBarImmediately() throws {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
         let app = try makeApp(optedIn: false, clock: clock)
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
-        XCTAssertFalse(app.liveTimer.isRunning)
+        XCTAssertFalse(app.liveNextAction.liveTimer.isRunning)
 
         // Enabling menuBarNextEventEnabled immediately updates display and starts the timer.
-        app.menuBarNextEventEnabled = true
+        app.liveNextAction.menuBarNextEventEnabled = true
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 600))
-        XCTAssertTrue(app.liveTimer.isRunning)
-        XCTAssertEqual(app.nextActionScheduleBuildCount, 1)
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
+        XCTAssertEqual(app.liveNextAction.nextActionScheduleBuildCount, 1)
 
         // Hiding the active category invalidates the schedule cache and updates the menu bar immediately.
-        app.hiddenNextActionCategories = [.energy]
+        app.liveNextAction.hiddenNextActionCategories = [.energy]
         XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
-        XCTAssertFalse(app.liveTimer.isRunning)
-        XCTAssertEqual(app.nextActionScheduleBuildCount, 2)
+        XCTAssertFalse(app.liveNextAction.liveTimer.isRunning)
+        XCTAssertEqual(app.liveNextAction.nextActionScheduleBuildCount, 2)
 
         // Unhiding restores the event immediately.
-        app.hiddenNextActionCategories = []
+        app.liveNextAction.hiddenNextActionCategories = []
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 600))
-        XCTAssertTrue(app.liveTimer.isRunning)
-        XCTAssertEqual(app.nextActionScheduleBuildCount, 3)
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
+        XCTAssertEqual(app.liveNextAction.nextActionScheduleBuildCount, 3)
 
         // Changing serverClock invalidates cached deadlines.
         app.player.serverClock = ServerClock(offset: 120)
-        app.tick()
-        XCTAssertEqual(app.nextActionScheduleBuildCount, 4)
+        app.liveNextAction.tick()
+        XCTAssertEqual(app.liveNextAction.nextActionScheduleBuildCount, 4)
 
         // Updating chain thresholds keeps cachedEnabledChainThresholds in sync.
-        app.updateChainThreshold(id: "chain_120s", enabled: true)
-        app.updateChainThreshold(id: "chain_60s", enabled: false)
-        XCTAssertEqual(app.cachedEnabledChainThresholds.map(\.secondsRemaining), [120])
+        app.notifications.updateChainThreshold(id: "chain_120s", enabled: true)
+        app.notifications.updateChainThreshold(id: "chain_60s", enabled: false)
+        XCTAssertEqual(app.notifications.cachedEnabledChainThresholds.map(\.secondsRemaining), [120])
 
         // Toggling menuBarNextEventEnabled off immediately clears the display and stops the timer.
-        app.menuBarNextEventEnabled = false
+        app.liveNextAction.menuBarNextEventEnabled = false
         XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
-        XCTAssertFalse(app.liveTimer.isRunning)
+        XCTAssertFalse(app.liveNextAction.liveTimer.isRunning)
     }
 
     @MainActor

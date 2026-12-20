@@ -3,38 +3,41 @@ import SwiftUI
 /// "How is my faction doing": the faction and its chain, then my own organized crime, the
 /// active war, what happened lately, and the armoury.
 struct FactionView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(FactionStore.self) private var faction
+    @Environment(PlayerState.self) private var player
+    @Environment(DiagnosticsStore.self) private var diagnostics
+    @Environment(PollingSessionCoordinator.self) private var polling
 
     var body: some View {
         BoardPage {
             ModuleStateView(
-                state: appState.presentationState(
+                state: diagnostics.presentationState(
                     for: .faction,
-                    hasContent: appState.factionData != nil
-                        || appState.player.organizedCrime != nil
-                        || appState.player.organizedCrimeUnavailableReason != nil
-                        || !appState.faction.wars.isEmpty
-                        || !appState.faction.news.isEmpty
+                    hasContent: faction.basic != nil
+                        || player.organizedCrime != nil
+                        || player.organizedCrimeUnavailableReason != nil
+                        || !faction.wars.isEmpty
+                        || !faction.news.isEmpty
                 ),
-                onRetry: appState.refreshNow
+                onRetry: polling.refreshNow
             )
 
             factionSection
 
             // Organized Crime 2.0 (your own current OC)
-            if let oc = appState.player.organizedCrime {
-                OC2StatusView(oc: oc, playerId: appState.player.data?.playerId, serverClock: appState.player.serverClock)
-            } else if let reason = appState.player.organizedCrimeUnavailableReason {
+            if let oc = player.organizedCrime {
+                OC2StatusView(oc: oc, playerId: player.data?.playerId, serverClock: player.serverClock)
+            } else if let reason = player.organizedCrimeUnavailableReason {
                 BoardNotice(tone: .idle, message: "OC 2.0 unavailable", detail: reason)
             }
 
             // Active ranked war (score vs target)
-            if let war = appState.faction.wars.first(where: { $0.isActive }) {
-                RankedWarView(war: war, myFactionId: appState.factionData?.factionId)
+            if let war = faction.wars.first(where: { $0.isActive }) {
+                RankedWarView(war: war, myFactionId: faction.basic?.factionId)
             }
 
-            if !appState.faction.news.isEmpty {
-                FactionNewsView(news: appState.faction.news)
+            if !faction.news.isEmpty {
+                FactionNewsView(news: faction.news)
             }
 
             RecruitingPanel()
@@ -57,21 +60,21 @@ struct FactionView: View {
 
     @ViewBuilder
     private var factionSection: some View {
-        if let faction = appState.factionData {
+        if let factionData = faction.basic {
             VStack(alignment: .leading, spacing: Board.Space.m) {
                 HStack(alignment: .firstTextBaseline, spacing: Board.Space.m) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(faction.name)
+                        Text(factionData.name)
                             .font(.boardTitle)
                             .foregroundStyle(Board.ink)
                             .lineLimit(2)
-                        Text(verbatim: "Faction ID \(faction.factionId)")
+                        Text(verbatim: "Faction ID \(factionData.factionId)")
                             .font(.boardDetail)
                             .foregroundStyle(Board.inkSecondary)
                     }
                     Spacer(minLength: Board.Space.s)
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(TornFormatter.formatNumber(faction.respect))
+                        Text(TornFormatter.formatNumber(factionData.respect))
                             .font(.figure(24))
                             .foregroundStyle(Board.ink)
                             .lineLimit(1)
@@ -82,14 +85,14 @@ struct FactionView: View {
                     .accessibilityElement(children: .combine)
                 }
 
-                if let chain = appState.liveChain, faction.chain.current > 0 {
+                if let chain = faction.liveChain, factionData.chain.current > 0 {
                     VStack(spacing: 0) {
                         Board.ink.frame(height: 1)
-                        ChainView(chain: chain, serverClock: appState.player.serverClock)
+                        ChainView(chain: chain, serverClock: player.serverClock)
                     }
                 }
             }
-        } else if !appState.isLoading {
+        } else if !polling.isLoading {
             // "Loading" only while nothing has ever arrived. Once a refresh has completed,
             // absent faction data is a state, not progress: a player with no faction sat on
             // "Loading" forever. While loading, the module bar above already says so.
@@ -118,7 +121,7 @@ struct FactionView: View {
             }
             .padding(.top, Board.Space.s)
         }
-        .disabled(appState.factionData == nil)
+        .disabled(faction.basic == nil)
     }
 }
 

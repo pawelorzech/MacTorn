@@ -292,7 +292,7 @@ final class UserSnapshotServiceTests: XCTestCase {
 
         let state = AppState(session: mock, defaults: .createMockDefaults())
         state.player.organizedCrime = OrganizedCrime2(id: 99, name: "Stale", readyAt: 1)
-        state.applyUserV2Payload(payload)
+        state.userSnapshots.applyUserV2Payload(payload)
         XCTAssertNil(state.player.organizedCrime)
         XCTAssertEqual(state.player.organizedCrimeUnavailableReason, message)
         XCTAssertEqual(state.player.notificationCounts?.messages, 4)

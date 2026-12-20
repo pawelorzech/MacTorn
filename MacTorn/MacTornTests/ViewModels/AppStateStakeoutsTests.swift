@@ -22,14 +22,14 @@ final class AppStateStakeoutsTests: XCTestCase {
             time: clock,
             notifier: notifier
         )
-        appState.apiKey = "stakeout-test-\(UUID().uuidString)"
+        appState.accountSession.updateAPIKey("stakeout-test-\(UUID().uuidString)")
         appState.stakeouts.targets = []
         appState.stakeouts.config = StakeoutConfig()
     }
 
     override func tearDown() async throws {
-        appState.stopPolling()
-        appState.stopStakeoutPolling()
+        appState.polling.stopPolling()
+        appState.polling.stopStakeoutPolling()
         appState = nil
         mockSession = nil
         notifier = nil
@@ -73,7 +73,7 @@ final class AppStateStakeoutsTests: XCTestCase {
         ]
         try mockSession.setSuccessResponse(json: profileJSON(state: "Okay", lastActionStatus: "Online"))
 
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         XCTAssertTrue(notifier.sent.isEmpty, "first observation must seed silently instead of firing")
         XCTAssertEqual(appState.stakeouts.targets.first?.statusState, "Okay")
@@ -86,12 +86,12 @@ final class AppStateStakeoutsTests: XCTestCase {
         ]
 
         try mockSession.setSuccessResponse(json: profileJSON(state: "Hospital", until: Int(clock.now.timeIntervalSince1970) + 60))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
         XCTAssertTrue(notifier.sent.isEmpty)
 
         clock.advance(30)
         try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         XCTAssertEqual(notifier.sent.count, 1, "Hospital -> Okay must fire Okay, not Landed")
         let alert = try XCTUnwrap(notifier.sent.first)
@@ -102,7 +102,7 @@ final class AppStateStakeoutsTests: XCTestCase {
 
         // Steady-state poll must not re-alert.
         clock.advance(30)
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
         XCTAssertEqual(notifier.sent.count, 1)
     }
 
@@ -112,12 +112,12 @@ final class AppStateStakeoutsTests: XCTestCase {
         ]
 
         try mockSession.setSuccessResponse(json: profileJSON(state: "Traveling", description: "Traveling to Torn"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
         XCTAssertTrue(notifier.sent.isEmpty)
 
         clock.advance(30)
         try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         XCTAssertEqual(notifier.sent.count, 1, "simultaneous Landed + Okay should coalesce into one banner")
         let alert = try XCTUnwrap(notifier.sent.first)
@@ -133,17 +133,17 @@ final class AppStateStakeoutsTests: XCTestCase {
         ]
 
         try mockSession.setSuccessResponse(json: profileJSON(state: "Traveling", description: "Traveling to Torn"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
         XCTAssertTrue(notifier.sent.isEmpty)
 
         clock.advance(30)
         try mockSession.setSuccessResponse(json: profileJSON(state: "Hospital", until: Int(clock.now.timeIntervalSince1970) + 60))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
         XCTAssertTrue(notifier.sent.isEmpty, "entering Hospital after Traveling must reset the landing latch without alerting")
 
         clock.advance(30)
         try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         XCTAssertEqual(notifier.sent.count, 1, "Hospital -> Okay after Traveling must emit Okay/release, not Landed")
         let releaseAlert = try XCTUnwrap(notifier.sent.first)
@@ -156,12 +156,12 @@ final class AppStateStakeoutsTests: XCTestCase {
         // A later direct Traveling -> Okay still fires Landed.
         clock.advance(30)
         try mockSession.setSuccessResponse(json: profileJSON(state: "Traveling", description: "Traveling to Torn"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
         XCTAssertEqual(notifier.sent.count, 1)
 
         clock.advance(30)
         try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         XCTAssertEqual(notifier.sent.count, 2)
         let landedAlert = try XCTUnwrap(notifier.sent.last)
@@ -175,17 +175,17 @@ final class AppStateStakeoutsTests: XCTestCase {
         ]
 
         try mockSession.setSuccessResponse(json: profileJSON(state: "Abroad", description: "In Switzerland"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
         XCTAssertTrue(notifier.sent.isEmpty)
 
         clock.advance(30)
         try mockSession.setSuccessResponse(json: profileJSON(state: "Jail", until: Int(clock.now.timeIntervalSince1970) + 60))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
         XCTAssertTrue(notifier.sent.isEmpty, "entering Jail after Abroad must reset the landing latch without alerting")
 
         clock.advance(30)
         try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         XCTAssertEqual(notifier.sent.count, 1, "Jail -> Okay after Abroad must emit Okay/release, not Landed")
         let alert = try XCTUnwrap(notifier.sent.first)
@@ -202,12 +202,12 @@ final class AppStateStakeoutsTests: XCTestCase {
         ]
 
         try mockSession.setSuccessResponse(json: profileJSON(state: "Hospital", lastActionStatus: "Offline"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
         XCTAssertTrue(notifier.sent.isEmpty)
 
         clock.advance(30)
         try mockSession.setSuccessResponse(json: profileJSON(state: "Hospital", lastActionStatus: "Online"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         XCTAssertEqual(notifier.sent.count, 1)
         XCTAssertEqual(notifier.sent.first?.title, "Stakeout: Duke is Online")
@@ -220,14 +220,14 @@ final class AppStateStakeoutsTests: XCTestCase {
         ]
 
         try mockSession.setSuccessResponse(json: profileJSON(state: "Hospital"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
         XCTAssertTrue(notifier.sent.isEmpty)
 
         // Advance past the 1-hour staleness floor, simulating a long quit/sleep.
-        clock.advance(appState.notificationCoordinator.stalenessWindow + 60)
+        clock.advance(appState.notifications.coordinator.stalenessWindow + 60)
 
         try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         XCTAssertTrue(notifier.sent.isEmpty, "stale post-restart observation must re-seed silently")
     }
@@ -236,14 +236,14 @@ final class AppStateStakeoutsTests: XCTestCase {
         appState.stakeouts.targets = [
             StakeoutTarget(id: 4242, name: "Duke", alertOnOkay: true)
         ]
-        appState.alertPreferences.stakeoutEnabled = false
+        appState.notifications.alertPreferences.stakeoutEnabled = false
 
         try mockSession.setSuccessResponse(json: profileJSON(state: "Hospital"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         clock.advance(30)
         try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         XCTAssertTrue(notifier.sent.isEmpty, "disabling alertPreferences.stakeoutEnabled must suppress banners")
     }
@@ -251,35 +251,35 @@ final class AppStateStakeoutsTests: XCTestCase {
     // MARK: - Polling Lifecycle, Pause, Key Halt & Error Preservation
 
     func testEmptyListAndPauseStopStakeoutTimer() {
-        appState.startStakeoutPolling()
-        XCTAssertFalse(appState.stakeoutTimer.isRunning, "empty stakeout list must not start timer")
+        appState.polling.startStakeoutPolling()
+        XCTAssertFalse(appState.polling.stakeoutTimerState.isRunning, "empty stakeout list must not start timer")
 
         appState.stakeouts.targets = [StakeoutTarget(id: 4242, name: "Duke")]
-        appState.syncStakeoutPolling()
-        XCTAssertTrue(appState.stakeoutTimer.isRunning)
+        appState.polling.syncStakeoutPolling()
+        XCTAssertTrue(appState.polling.stakeoutTimerState.isRunning)
 
         appState.stakeouts.setPaused(true)
-        XCTAssertFalse(appState.stakeoutTimer.isRunning, "pausing stakeouts must stop the timer")
+        XCTAssertFalse(appState.polling.stakeoutTimerState.isRunning, "pausing stakeouts must stop the timer")
 
         appState.stakeouts.setPaused(false)
-        XCTAssertTrue(appState.stakeoutTimer.isRunning, "resuming stakeouts must restart the timer")
+        XCTAssertTrue(appState.polling.stakeoutTimerState.isRunning, "resuming stakeouts must restart the timer")
     }
 
     func testPermanentKeyErrorStopsStakeoutTimerAndBlocksRequests() async throws {
         appState.stakeouts.targets = [StakeoutTarget(id: 4242, name: "Duke")]
         try mockSession.setSuccessResponse(json: profileJSON(state: "Okay"))
 
-        appState.syncStakeoutPolling()
-        XCTAssertTrue(appState.stakeoutTimer.isRunning)
+        appState.polling.syncStakeoutPolling()
+        XCTAssertTrue(appState.polling.stakeoutTimerState.isRunning)
 
-        appState.handlePermanentKeyError(.permanentKey(code: 2, message: "Incorrect key"))
-        XCTAssertFalse(appState.stakeoutTimer.isRunning)
+        appState.polling.handlePermanentKeyError(.permanentKey(code: 2, message: "Incorrect key"))
+        XCTAssertFalse(appState.polling.stakeoutTimerState.isRunning)
 
-        appState.startStakeoutPolling()
-        appState.refreshStakeouts()
+        appState.polling.startStakeoutPolling()
+        appState.stakeouts.refreshStakeouts()
         await settle()
 
-        XCTAssertFalse(appState.stakeoutTimer.isRunning)
+        XCTAssertFalse(appState.polling.stakeoutTimerState.isRunning)
         XCTAssertTrue(stakeoutRequests.isEmpty)
     }
 
@@ -289,7 +289,7 @@ final class AppStateStakeoutsTests: XCTestCase {
         ]
         mockSession.setHTTPError(statusCode: 503)
 
-        await appState.checkStakeoutTarget(4242)
+        await appState.stakeouts.checkStakeoutTarget(4242)
 
         let target = try XCTUnwrap(appState.stakeouts.targets.first)
         XCTAssertNotNil(target.error)

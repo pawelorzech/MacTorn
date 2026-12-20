@@ -2,9 +2,24 @@ import Foundation
 import Observation
 import os.log
 
-/// Owns polling timers (`pollTimer`, `forumTimer`, `priceAlertTimer`), key-capability
-/// handshake state, key validation state, manual refresh debouncing, and account-wide
-/// error handling.
+/// Read-only snapshot of a coordinator-owned `RepeatingTimer`, exposed for `@testable` assertions
+/// without leaking mutable timer controls outside `PollingSessionCoordinator`.
+struct PollingTimerState: Equatable {
+    let isRunning: Bool
+    let interval: TimeInterval?
+    let startedAt: Date?
+
+    @MainActor
+    init(_ timer: RepeatingTimer) {
+        self.isRunning = timer.isRunning
+        self.interval = timer.interval
+        self.startedAt = timer.startedAt
+    }
+}
+
+/// Owns all five polling timers (`pollTimer`, `forumTimer`, `priceAlertTimer`,
+/// `foreignStockTimer`, `stakeoutTimer`), key-capability handshake state, key validation
+/// state, manual refresh debouncing, and account-wide error handling.
 @MainActor
 @Observable
 final class PollingSessionCoordinator: AccountResettable {
@@ -14,6 +29,7 @@ final class PollingSessionCoordinator: AccountResettable {
     static let manualRefreshMinInterval: TimeInterval = 3
     static let keyInfoMaxAge: TimeInterval = 3_600
     static let priceAlertPollInterval: TimeInterval = 300
+    static let foreignStockPollInterval: TimeInterval = 300
 
     var refreshInterval: Int = 30 {
         didSet {
@@ -38,13 +54,13 @@ final class PollingSessionCoordinator: AccountResettable {
     }
 
     @ObservationIgnored var keyValidationGeneration: UInt = 0
-    @ObservationIgnored let pollTimer = RepeatingTimer()
-    @ObservationIgnored let forumTimer = RepeatingTimer()
-    @ObservationIgnored let priceAlertTimer = RepeatingTimer()
+    @ObservationIgnored private let pollTimer = RepeatingTimer()
+    @ObservationIgnored private let forumTimer = RepeatingTimer()
+    @ObservationIgnored private let priceAlertTimer = RepeatingTimer()
     /// Runs only while polling does, live foreign stocks are enabled, and at least one watch rule is enabled.
-    @ObservationIgnored let foreignStockTimer = RepeatingTimer()
+    @ObservationIgnored private let foreignStockTimer = RepeatingTimer()
     /// Runs only while authenticated, unpaused, and at least one player is staked out.
-    @ObservationIgnored let stakeoutTimer = RepeatingTimer()
+    @ObservationIgnored private let stakeoutTimer = RepeatingTimer()
     @ObservationIgnored var lastForumFetchAt: Date?
     @ObservationIgnored var lastStakeoutFetchAt: Date?
     @ObservationIgnored var pollSequence: UInt = 0
@@ -55,7 +71,6 @@ final class PollingSessionCoordinator: AccountResettable {
     @ObservationIgnored var firstFetchGeneration: UInt = 0
     @ObservationIgnored var awaitingFirstKeyInfo = false
     @ObservationIgnored var keyResumeTask: Task<Void, Never>?
-    @ObservationIgnored var updateCheckTask: Task<Void, Never>?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let time: TimeSource
@@ -64,17 +79,15 @@ final class PollingSessionCoordinator: AccountResettable {
     @ObservationIgnored private let requester: TornRequester
     @ObservationIgnored private let watchlist: MarketWatchService
     @ObservationIgnored private let forumWatch: ForumWatchService
+    @ObservationIgnored private let foreignStocks: ForeignStockStore
+    @ObservationIgnored private let notifications: NotificationSettingsStore
+    @ObservationIgnored private let stakeouts: StakeoutService
 
     @ObservationIgnored var onRefreshIntervalChanged: ((Int) -> Void)?
     @ObservationIgnored var onFetchData: ((Bool) -> Bool)?
     @ObservationIgnored var onTriggerReferenceData: (() -> Void)?
     @ObservationIgnored var onResetAccountScopedState: (() -> Void)?
-    @ObservationIgnored var onRefreshForumWatch: (() -> Void)?
-    @ObservationIgnored var onRefreshPriceAlerts: (() -> Void)?
-    @ObservationIgnored var onSyncForeignStockPolling: (() -> Void)?
-    @ObservationIgnored var onStopForeignStockPolling: ((Bool) -> Void)?
-    @ObservationIgnored var onSyncStakeoutPolling: (() -> Void)?
-    @ObservationIgnored var onStopStakeoutPolling: (() -> Void)?
+    @ObservationIgnored var onCancelUpdateCheck: (() -> Void)?
     @ObservationIgnored var lastFetchTimeProvider: () -> Date
 
     init(
@@ -85,6 +98,9 @@ final class PollingSessionCoordinator: AccountResettable {
         requester: TornRequester,
         watchlist: MarketWatchService,
         forumWatch: ForumWatchService,
+        foreignStocks: ForeignStockStore,
+        notifications: NotificationSettingsStore,
+        stakeouts: StakeoutService,
         lastFetchTimeProvider: @escaping () -> Date = { .distantPast }
     ) {
         self.defaults = defaults
@@ -94,6 +110,9 @@ final class PollingSessionCoordinator: AccountResettable {
         self.requester = requester
         self.watchlist = watchlist
         self.forumWatch = forumWatch
+        self.foreignStocks = foreignStocks
+        self.notifications = notifications
+        self.stakeouts = stakeouts
         self.lastFetchTimeProvider = lastFetchTimeProvider
 
         if let stored = defaults.object(forKey: "refreshInterval") as? Int,
@@ -102,12 +121,38 @@ final class PollingSessionCoordinator: AccountResettable {
         }
     }
 
+    // MARK: - Read-only timer inspection (for `@testable` assertions)
+
+    var pollTimerState: PollingTimerState { PollingTimerState(pollTimer) }
+    var forumTimerState: PollingTimerState { PollingTimerState(forumTimer) }
+    var priceAlertTimerState: PollingTimerState { PollingTimerState(priceAlertTimer) }
+    var foreignStockTimerState: PollingTimerState { PollingTimerState(foreignStockTimer) }
+    var stakeoutTimerState: PollingTimerState { PollingTimerState(stakeoutTimer) }
+
+    var isConnected: Bool { connectivity.isConnected }
+
     private var canTalkToTorn: Bool {
         !accountSession.apiKey.isEmpty && !accountSession.isHalted && connectivity.isConnected
     }
 
     var hasPriceThresholds: Bool {
-        watchlist.items.contains { $0.priceThreshold != nil }
+        watchlist.hasPriceThresholds
+    }
+
+    var isForeignStockBackgroundPollingEligible: Bool {
+        foreignStocks.isEnabled
+            && foreignStocks.hasActiveWatchRules
+            && notifications.alertPreferences.masterEnabled
+            && notifications.alertPreferences.foreignStockRestockEnabled
+    }
+
+    /// Stakeout polling runs only when authenticated, not halted on a permanent key error,
+    /// not paused by the user, and at least one player is being watched.
+    var isStakeoutPollingEligible: Bool {
+        !accountSession.isHalted
+            && !accountSession.apiKey.isEmpty
+            && !stakeouts.targets.isEmpty
+            && !stakeouts.config.isPaused
     }
 
     func resetForAccountChange() {
@@ -121,10 +166,8 @@ final class PollingSessionCoordinator: AccountResettable {
         awaitingFirstKeyInfo = false
         pollTimer.stop()
         stopPriceAlertPolling()
-        foreignStockTimer.stop()
-        onStopForeignStockPolling?(true)
-        stakeoutTimer.stop()
-        onStopStakeoutPolling?()
+        stopForeignStockPolling(cancelInFlight: true)
+        stopStakeoutPolling()
         keyResumeTask?.cancel()
         keyResumeTask = nil
     }
@@ -191,18 +234,22 @@ final class PollingSessionCoordinator: AccountResettable {
             self.onTriggerReferenceData?()
         }
         syncPriceAlertPolling()
-        onSyncForeignStockPolling?()
-        onSyncStakeoutPolling?()
+        syncForeignStockPolling()
+        syncStakeoutPolling()
     }
 
     func stopPolling() {
         pollTimer.stop()
         stopPriceAlertPolling()
-        foreignStockTimer.stop()
-        onStopForeignStockPolling?(true)
-        stakeoutTimer.stop()
-        onStopStakeoutPolling?()
-        updateCheckTask?.cancel()
+        stopForeignStockPolling(cancelInFlight: true)
+        stopStakeoutPolling()
+        onCancelUpdateCheck?()
+    }
+
+    func stopAllPolling() {
+        stopPolling()
+        stopForumPolling()
+        stopStakeoutPolling()
     }
 
     func refreshNow() {
@@ -238,7 +285,7 @@ final class PollingSessionCoordinator: AccountResettable {
         }
     }
 
-    // MARK: - Forum & Price Alert Timers
+    // MARK: - Forum, Price Alert, Foreign Stock, and Stakeout Timers
 
     func startForumPolling() {
         guard !accountSession.isHalted else { return }
@@ -249,14 +296,20 @@ final class PollingSessionCoordinator: AccountResettable {
         }
         forumTimer.stop()
         guard !accountSession.apiKey.isEmpty else { return }
-        onRefreshForumWatch?()
+        forumWatch.refreshForumWatch()
         installForumTimer()
     }
 
     func installForumTimer() {
         forumTimer.start(every: Double(forumWatch.config.pollingIntervalSeconds)) { [weak self] in
-            self?.onRefreshForumWatch?()
+            self?.forumWatch.refreshForumWatch()
         }
+    }
+
+    func syncForumPollingInterval() {
+        guard forumTimer.isRunning,
+              forumTimer.interval != Double(forumWatch.config.pollingIntervalSeconds) else { return }
+        installForumTimer()
     }
 
     func stopForumPolling() {
@@ -270,12 +323,85 @@ final class PollingSessionCoordinator: AccountResettable {
         }
         guard !priceAlertTimer.isRunning else { return }
         priceAlertTimer.start(every: Self.priceAlertPollInterval) { [weak self] in
-            self?.onRefreshPriceAlerts?()
+            self?.watchlist.refreshPriceAlerts()
         }
     }
 
     func stopPriceAlertPolling() {
         priceAlertTimer.stop()
+    }
+
+    /// Background foreign stock polling runs only while app polling is active, live foreign
+    /// stocks are opted in, at least one watch rule is enabled, and restock alerts are enabled.
+    /// Turning any of these off stops the timer and cancels any in-flight polling-owned fetch
+    /// without interrupting an open panel's initial load or manual refresh.
+    func syncForeignStockPolling() {
+        guard pollTimer.isRunning, isForeignStockBackgroundPollingEligible else {
+            let shouldCancel = !isForeignStockBackgroundPollingEligible
+            stopForeignStockPolling(cancelInFlight: shouldCancel)
+            return
+        }
+        guard !foreignStockTimer.isRunning else { return }
+        foreignStockTimer.start(every: Self.foreignStockPollInterval) { [weak self] in
+            self?.refreshForeignStocksInBackground()
+        }
+    }
+
+    func stopForeignStockPolling(cancelInFlight: Bool = false) {
+        foreignStockTimer.stop()
+        if cancelInFlight {
+            foreignStocks.cancelBackgroundPollingFetch()
+        }
+    }
+
+    func refreshForeignStocksInBackground() {
+        guard isForeignStockBackgroundPollingEligible else {
+            stopForeignStockPolling(cancelInFlight: true)
+            return
+        }
+        Task { [weak self] in
+            guard let self, self.isForeignStockBackgroundPollingEligible else { return }
+            await self.foreignStocks.refreshIfDue(
+                isConnected: self.connectivity.isConnected,
+                origin: .backgroundPolling
+            )
+        }
+    }
+
+    func syncStakeoutPolling() {
+        guard isStakeoutPollingEligible else {
+            stopStakeoutPolling()
+            return
+        }
+        let desiredInterval = Double(stakeouts.config.pollingIntervalSeconds)
+        if !stakeoutTimer.isRunning || stakeoutTimer.interval != desiredInterval {
+            installStakeoutTimer()
+        }
+    }
+
+    func startStakeoutPolling() {
+        guard isStakeoutPollingEligible else {
+            stopStakeoutPolling()
+            return
+        }
+        if stakeoutTimer.isRunning,
+           let last = lastStakeoutFetchAt,
+           time.now.timeIntervalSince(last) < Double(stakeouts.config.pollingIntervalSeconds) / 2 {
+            return
+        }
+        stakeoutTimer.stop()
+        stakeouts.refreshStakeouts()
+        installStakeoutTimer()
+    }
+
+    func installStakeoutTimer() {
+        stakeoutTimer.start(every: Double(stakeouts.config.pollingIntervalSeconds)) { [weak self] in
+            self?.stakeouts.refreshStakeouts()
+        }
+    }
+
+    func stopStakeoutPolling() {
+        stakeoutTimer.stop()
     }
 
     // MARK: - Account-wide errors
@@ -304,10 +430,7 @@ final class PollingSessionCoordinator: AccountResettable {
         accountSession.isHalted = true
         keyValidation = .failure(error.userMessage)
         errorMsg = error.userMessage
-        stopPolling()
-        stopForumPolling()
-        stakeoutTimer.stop()
-        onStopStakeoutPolling?()
+        stopAllPolling()
         Self.logger.error("Polling halted on permanent key error (code \(error.tornCode ?? -1))")
     }
 

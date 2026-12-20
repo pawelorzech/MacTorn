@@ -3,7 +3,9 @@ import SwiftUI
 /// "Is anything at or under my price?" The watched items lead, each with Torn's lowest
 /// price as its figure; adding and removing are kept quiet. Shop prices live in Travel.
 struct WatchlistView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(MarketWatchService.self) private var watchlist
+    @Environment(ReferenceCatalogStore.self) private var referenceCatalog
+    @Environment(DiagnosticsStore.self) private var diagnostics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddItem = false
     @State private var itemIdInput = ""
@@ -14,16 +16,16 @@ struct WatchlistView: View {
         BoardPage {
             // With nothing watched there is nothing to fetch; the list's own empty
             // state explains that, so a "No data yet, Retry" strip would contradict it.
-            if !appState.watchlist.items.isEmpty {
+            if !watchlist.items.isEmpty {
                 ModuleStateView(state: moduleState) {
-                    appState.refreshWatchlistPrices()
+                    watchlist.refreshWatchlistPrices()
                 }
             }
 
             BoardSection(title: "Watched items", trailing: {
                 HStack(spacing: 0) {
                     IconButton(systemImage: "arrow.clockwise", label: "Refresh watched prices") {
-                        appState.refreshWatchlistPrices()
+                        watchlist.refreshWatchlistPrices()
                     }
                     IconButton(
                         systemImage: showAddItem ? "minus" : "plus",
@@ -39,13 +41,13 @@ struct WatchlistView: View {
                     addPanel
                 }
 
-                if appState.watchlist.items.isEmpty && !showAddItem {
+                if watchlist.items.isEmpty && !showAddItem {
                     BoardEmptyState(
                         title: "No items watched",
                         detail: "Use the plus button to add an item and follow its lowest Item Market price."
                     )
                 } else {
-                    ForEach(appState.watchlist.items) { item in
+                    ForEach(watchlist.items) { item in
                         WatchlistPriceRow(item: item) {
                             openTorn(TornLink.itemMarket(itemID: item.id))
                         } onRemove: {
@@ -60,7 +62,7 @@ struct WatchlistView: View {
             // Torn's item-market data is globally cached and published late on
             // purpose. Said once, so a price that is an hour old reads as Torn's
             // schedule rather than as MacTorn falling behind.
-            if let lag = appState.watchlist.publishedPriceLag {
+            if let lag = watchlist.publishedPriceLag {
                 Text("Torn's API publishes item-market prices at least \(TornFormatter.spelledDuration(Int(lag))) late. Alerts follow Torn's price, not the live market.")
                     .font(.boardDetail)
                     .foregroundStyle(Board.inkSecondary)
@@ -80,7 +82,7 @@ struct WatchlistView: View {
             }
         }
         .task {
-            appState.refreshWatchlistPrices()
+            watchlist.refreshWatchlistPrices()
         }
         .onDisappear {
             undo.reset()
@@ -153,7 +155,7 @@ struct WatchlistView: View {
     /// treated as an item id.
     private var isSearchingByName: Bool {
         let typed = itemIdInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !typed.isEmpty && Int(typed) == nil && !appState.itemCatalog.isEmpty
+        return !typed.isEmpty && Int(typed) == nil && !referenceCatalog.itemCatalog.isEmpty
     }
 
     /// Commits whatever is in the field. It accepts a name or an id, and Return honours both.
@@ -180,12 +182,12 @@ struct WatchlistView: View {
         // Six rows, not the search default of twelve: this list renders inside the add
         // panel inside the fixed-size panel, and twelve suggestions push the rest of the
         // watchlist off the visible area entirely.
-        return appState.searchItems(typed, limit: 6)
+        return referenceCatalog.searchItems(typed, limit: 6)
     }
 
     /// The field accepts a name only once the catalog is there to resolve it.
     private var searchFieldPrompt: String {
-        appState.itemCatalog.isEmpty ? "Item ID" : "Item name or ID"
+        referenceCatalog.itemCatalog.isEmpty ? "Item ID" : "Item name or ID"
     }
 
     private func suggestionRow(name: String, id: Int) -> some View {
@@ -213,7 +215,7 @@ struct WatchlistView: View {
     /// Keep the panel open and say why when the add is refused — closing it looked
     /// identical to success.
     private func add(name: String, id: Int) {
-        if appState.addToWatchlist(itemId: id, name: name) {
+        if watchlist.addToWatchlist(itemId: id, name: name) {
             addItemError = nil
             itemIdInput = ""
             withAnimation(reduceMotion ? nil : .default) {
@@ -235,11 +237,11 @@ struct WatchlistView: View {
     ]
 
     private var moduleState: ModulePresentationState {
-        appState.watchlistPresentationState
+        diagnostics.watchlistPresentationState
     }
 
     private func addItemByID() {
-        switch appState.addToWatchlist(input: itemIdInput) {
+        switch watchlist.addToWatchlist(input: itemIdInput) {
         case .notANumber:
             addItemError = "Enter a positive item ID."
             return
@@ -260,37 +262,37 @@ struct WatchlistView: View {
     }
 
     private func removeWithUndo(_ item: WatchlistItem) {
-        guard let index = appState.watchlist.items.firstIndex(where: { $0.id == item.id }) else {
+        guard let index = watchlist.items.firstIndex(where: { $0.id == item.id }) else {
             return
         }
-        let removedItem = appState.watchlist.items[index]
+        let removedItem = watchlist.items[index]
 
         scheduleUndo(.itemRemoved(item: removedItem, index: index)) {
-            appState.watchlist.remove(itemID: item.id)
+            watchlist.remove(itemID: item.id)
         }
     }
 
     /// Clearing a price-alert threshold offers Undo like item removal; setting one
     /// (a non-nil value) skips it, since that isn't destructive.
     private func setThreshold(_ threshold: Int?, for item: WatchlistItem) {
-        guard let index = appState.watchlist.items.firstIndex(where: { $0.id == item.id }) else {
+        guard let index = watchlist.items.firstIndex(where: { $0.id == item.id }) else {
             return
         }
 
         guard threshold == nil else {
-            appState.setWatchlistThreshold(threshold, for: item.id)
+            watchlist.setWatchlistThreshold(threshold, for: item.id)
             return
         }
 
-        let previousThreshold = appState.watchlist.items[index].priceThreshold
-        let previousAlertedPrice = appState.watchlist.items[index].lastAlertedPrice
+        let previousThreshold = watchlist.items[index].priceThreshold
+        let previousAlertedPrice = watchlist.items[index].lastAlertedPrice
         scheduleUndo(.thresholdCleared(
             itemId: item.id,
             name: item.name,
             threshold: previousThreshold,
             lastAlertedPrice: previousAlertedPrice
         )) {
-            appState.setWatchlistThreshold(nil, for: item.id)
+            watchlist.setWatchlistThreshold(nil, for: item.id)
         }
     }
 
@@ -302,9 +304,9 @@ struct WatchlistView: View {
         undo.undo(reduceMotion: reduceMotion) { pending in
             switch pending {
             case .itemRemoved(let item, let index):
-                appState.watchlist.restore(item, at: index)
+                watchlist.restore(item, at: index)
             case .thresholdCleared(let itemId, _, let threshold, let lastAlertedPrice):
-                appState.restoreWatchlistThreshold(itemId: itemId, threshold: threshold, lastAlertedPrice: lastAlertedPrice)
+                watchlist.restoreWatchlistThreshold(itemId: itemId, threshold: threshold, lastAlertedPrice: lastAlertedPrice)
             }
         }
     }

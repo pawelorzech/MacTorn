@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct FeedbackPromptView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(AppFeedbackStore.self) private var feedback
 
     var body: some View {
         VStack(alignment: .leading, spacing: Board.Space.m) {
@@ -19,20 +19,20 @@ struct FeedbackPromptView: View {
 
             VStack(spacing: 6) {
                 Button("Yes, leave a review") {
-                    appState.feedbackResponded()
+                    feedback.feedbackResponded()
                     BrowserManager.shared.open(TornLink.page("forums.php#/p=threads&f=67&t=16532308"))
                 }
                 .buttonStyle(BoardButtonStyle(kind: .primary, fillsWidth: true))
 
                 Button("Not really, send feedback") {
-                    appState.feedbackResponded()
+                    feedback.feedbackResponded()
                     NSWorkspace.shared.open(URL(string: "mailto:pawel@orzech.me?subject=MacTorn%20Feedback")!)
                 }
                 .buttonStyle(.boardFill)
             }
 
             Button("Not now") {
-                appState.feedbackDismissed()
+                feedback.feedbackDismissed()
             }
             .buttonStyle(.boardInline)
             .frame(maxWidth: .infinity)

@@ -8,23 +8,23 @@ final class WidgetSnapshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let app = AppState(defaults: .createMockDefaults())
-        app.widgetStore = WidgetSnapshotStore(directory: directory)
+        app.widgets.widgetStore = WidgetSnapshotStore(directory: directory)
         app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
         var reloads = 0
-        app.reloadWidgetTimelines = { reloads += 1 }
-        app.publishWidgets()
-        app.publishWidgets()
+        app.widgets.reloadWidgetTimelines = { reloads += 1 }
+        app.widgets.publishWidgets()
+        app.widgets.publishWidgets()
         app.player.lastFetchTime = Date(timeIntervalSince1970: 1000)
-        app.publishWidgets()
-        await app.widgetPublicationTask?.value
+        app.widgets.publishWidgets()
+        await app.widgets.widgetPublicationTask?.value
         XCTAssertEqual(reloads, 1)
-        XCTAssertEqual(app.widgetStore?.read()?.updatedAt, app.player.lastFetchTime)
+        XCTAssertEqual(app.widgets.widgetStore?.read()?.updatedAt, app.player.lastFetchTime)
 
         app.player.lastFetchTime = Date(timeIntervalSince1970: 1100)
-        app.publishWidgets()
-        await app.widgetPublicationTask?.value
+        app.widgets.publishWidgets()
+        await app.widgets.widgetPublicationTask?.value
         XCTAssertEqual(reloads, 2, "Unchanged values must still publish a fresh fetch timestamp")
-        XCTAssertEqual(app.widgetStore?.read()?.updatedAt, app.player.lastFetchTime)
+        XCTAssertEqual(app.widgets.widgetStore?.read()?.updatedAt, app.player.lastFetchTime)
     }
 
     func testAccountResetCancelsQueuedWidgetWrite() async throws {
@@ -32,16 +32,16 @@ final class WidgetSnapshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let app = AppState(defaults: .createMockDefaults())
-        app.widgetStore = WidgetSnapshotStore(directory: directory)
+        app.widgets.widgetStore = WidgetSnapshotStore(directory: directory)
         app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
         var reloads = 0
-        app.reloadWidgetTimelines = { reloads += 1 }
-        app.publishWidgets()
-        let pending = app.widgetPublicationTask
+        app.widgets.reloadWidgetTimelines = { reloads += 1 }
+        app.widgets.publishWidgets()
+        let pending = app.widgets.widgetPublicationTask
         app.resetAccountScopedState()
         await pending?.value
-        XCTAssertNil(app.widgetStore?.read())
-        XCTAssertNil(app.widgetPublicationTask)
+        XCTAssertNil(app.widgets.widgetStore?.read())
+        XCTAssertNil(app.widgets.widgetPublicationTask)
         XCTAssertEqual(reloads, 1, "Only the immediate reset should reload widgets")
     }
 
@@ -53,7 +53,7 @@ final class WidgetSnapshotTests: XCTestCase {
         app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("""
         {"travel":{"destination":"Japan","timestamp":1690,"departed":790,"time_left":600}}
         """.utf8))
-        let snapshot = try XCTUnwrap(app.makeWidgetSnapshot())
+        let snapshot = try XCTUnwrap(app.widgets.makeWidgetSnapshot())
         XCTAssertEqual(snapshot.arrival, Date(timeIntervalSince1970: 1600))
         XCTAssertEqual(snapshot.departure, Date(timeIntervalSince1970: 700))
         XCTAssertEqual(snapshot.events.first?.date, snapshot.arrival)
@@ -68,8 +68,8 @@ final class WidgetSnapshotTests: XCTestCase {
         {"travel":{"destination":"Torn","time_left":600}}
         """.utf8))
         clock.advance(100)
-        XCTAssertEqual(app.makeWidgetSnapshot()?.arrival, Date(timeIntervalSince1970: 1600))
-        XCTAssertEqual(app.makeWidgetSnapshot()?.updatedAt, Date(timeIntervalSince1970: 1000))
+        XCTAssertEqual(app.widgets.makeWidgetSnapshot()?.arrival, Date(timeIntervalSince1970: 1600))
+        XCTAssertEqual(app.widgets.makeWidgetSnapshot()?.updatedAt, Date(timeIntervalSince1970: 1000))
     }
 
     func testStoreRoundTripCorruptionAndAccountReset() throws {
@@ -82,15 +82,15 @@ final class WidgetSnapshotTests: XCTestCase {
         try store.write(sample)
         XCTAssertEqual(store.read(), sample)
         let app = AppState(defaults: .createMockDefaults())
-        app.widgetStore = store
+        app.widgets.widgetStore = store
         app.resetAccountScopedState()
         XCTAssertNil(store.read())
-        XCTAssertNil(app.makeWidgetSnapshot())
+        XCTAssertNil(app.widgets.makeWidgetSnapshot())
         try Data("broken".utf8).write(to: directory.appendingPathComponent("widget-snapshot.json"))
         XCTAssertNil(store.read())
         try store.write(sample)
         XCTAssertEqual(store.read(), sample)
-        app.apiKey = "different-test-key"
+        app.accountSession.updateAPIKey("different-test-key")
         XCTAssertNil(store.read())
     }
 

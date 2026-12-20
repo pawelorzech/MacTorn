@@ -19,7 +19,7 @@ final class AppStateWatchlistTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        appState.stopPolling()
+        appState.polling.stopPolling()
         appState = nil
         mockSession = nil
         testDefaults.removeObject(forKey: "watchlist")
@@ -29,10 +29,10 @@ final class AppStateWatchlistTests: XCTestCase {
     // MARK: - Add Item Tests
 
     func testAddToWatchlist_fetchesPriceImmediately() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.marketItemSuccess)
 
-        appState.addToWatchlist(itemId: 123, name: "Xanax")
+        appState.watchlist.addToWatchlist(itemId: 123, name: "Xanax")
 
         // Wait for price fetch
         try await Task.sleep(for: .milliseconds(500))
@@ -63,7 +63,7 @@ final class AppStateWatchlistTests: XCTestCase {
     // MARK: - Price Refresh Tests
 
     func testRefreshWatchlistPrices_refreshesAllItems() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.marketItemSuccess)
 
         appState.watchlist.items = [
@@ -71,7 +71,7 @@ final class AppStateWatchlistTests: XCTestCase {
             WatchlistItem(id: 456, name: "Donator Pack", lowestPrice: 0, lowestPriceQuantity: 0, secondLowestPrice: 0, lastUpdated: nil, error: nil)
         ]
 
-        appState.refreshWatchlistPrices()
+        appState.watchlist.refreshWatchlistPrices()
 
         // Wait for price fetches
         try await Task.sleep(for: .seconds(1))
@@ -92,7 +92,7 @@ final class AppStateWatchlistTests: XCTestCase {
             connectivity: ControllableConnectivity(),
             defaults: .createMockDefaults()
         )
-        state.apiKey = "valid_key"
+        state.accountSession.updateAPIKey("valid_key")
         state.watchlist.items = (1...12).map {
             WatchlistItem(
                 id: $0,
@@ -105,7 +105,7 @@ final class AppStateWatchlistTests: XCTestCase {
             )
         }
 
-        state.refreshWatchlistPrices()
+        state.watchlist.refreshWatchlistPrices()
         try await Task.sleep(for: .milliseconds(800))
 
         XCTAssertEqual(probe.requestCount, 12)
@@ -122,7 +122,7 @@ final class AppStateWatchlistTests: XCTestCase {
             connectivity: ControllableConnectivity(),
             defaults: .createMockDefaults()
         )
-        state.apiKey = "account_a"
+        state.accountSession.updateAPIKey("account_a")
         state.watchlist.items = (1...20).map {
             WatchlistItem(
                 id: $0,
@@ -135,9 +135,9 @@ final class AppStateWatchlistTests: XCTestCase {
             )
         }
 
-        state.refreshWatchlistPrices()
+        state.watchlist.refreshWatchlistPrices()
         try await Task.sleep(for: .milliseconds(80))
-        state.apiKey = "account_b"
+        state.accountSession.updateAPIKey("account_b")
         try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertLessThanOrEqual(probe.requestCount, 4)
@@ -163,7 +163,7 @@ final class AppStateWatchlistTests: XCTestCase {
             defaults: .createMockDefaults(),
             notifier: notifier
         )
-        state.apiKey = "valid_key"
+        state.accountSession.updateAPIKey("valid_key")
         // Five items at a 1,000 threshold; the fixture's lowest price is 950. With the
         // queue limit at four, the first wave lands at ~300 ms and item 5 at ~600 ms.
         state.watchlist.items = (1...5).map {
@@ -172,11 +172,11 @@ final class AppStateWatchlistTests: XCTestCase {
                           lastUpdated: nil, error: nil, priceThreshold: 1_000)
         }
 
-        state.refreshWatchlistPrices()
+        state.watchlist.refreshWatchlistPrices()
         try await Task.sleep(for: .milliseconds(450))
         XCTAssertEqual(state.watchlist.items.filter { $0.lastAlertedPrice == 950 }.count, 4,
                        "precondition: the first wave latched its alerts")
-        state.refreshWatchlistPrices()
+        state.watchlist.refreshWatchlistPrices()
         try await Task.sleep(for: .milliseconds(1200))
 
         XCTAssertEqual(notifier.sent.map(\.title).map(Self.alertsAnnounced).reduce(0, +), 5,
@@ -191,10 +191,10 @@ final class AppStateWatchlistTests: XCTestCase {
     // MARK: - Price Update Tests
 
     func testPriceFetch_updatesPrices() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.marketItemSuccess)
 
-        appState.addToWatchlist(itemId: 123, name: "Test Item")
+        appState.watchlist.addToWatchlist(itemId: 123, name: "Test Item")
 
         // Wait for price fetch
         try await Task.sleep(for: .seconds(1))
@@ -212,7 +212,7 @@ final class AppStateWatchlistTests: XCTestCase {
         // The second read has to be far enough after the first to be asked for at all.
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_783_110_000))
         appState = AppState(session: mockSession, defaults: testDefaults, time: clock)
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         appState.watchlist.items = [
             WatchlistItem(id: 123, name: "Xanax", lowestPrice: 0,
                           lowestPriceQuantity: 0, secondLowestPrice: 0,
@@ -224,7 +224,7 @@ final class AppStateWatchlistTests: XCTestCase {
         response["itemmarket"] = market
         try mockSession.setSuccessResponse(json: response)
 
-        appState.refreshWatchlistPrices()
+        appState.watchlist.refreshWatchlistPrices()
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(appState.watchlist.items.first?.lowestPrice, 950)
         XCTAssertEqual(appState.watchlist.items.first?.lastAlertedPrice, 950)
@@ -232,8 +232,8 @@ final class AppStateWatchlistTests: XCTestCase {
         market["listings"] = [["price": 800, "amount": 1], ["price": 850, "amount": 1]]
         response["itemmarket"] = market
         try mockSession.setSuccessResponse(json: response)
-        clock.advance(AppState.priceAlertPollInterval)
-        appState.refreshWatchlistPrices()
+        clock.advance(PollingSessionCoordinator.priceAlertPollInterval)
+        appState.watchlist.refreshWatchlistPrices()
         try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertEqual(appState.watchlist.items.first?.lowestPrice, 950,
@@ -246,10 +246,10 @@ final class AppStateWatchlistTests: XCTestCase {
     }
 
     func testPriceFetch_noListings() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.marketItemNoListings)
 
-        appState.addToWatchlist(itemId: 123, name: "Rare Item")
+        appState.watchlist.addToWatchlist(itemId: 123, name: "Rare Item")
 
         // Wait for price fetch
         try await Task.sleep(for: .seconds(1))
@@ -261,10 +261,10 @@ final class AppStateWatchlistTests: XCTestCase {
     }
 
     func testPriceFetch_networkError() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         mockSession.setNetworkError(MockNetworkError.connectionFailed)
 
-        appState.addToWatchlist(itemId: 123, name: "Test Item")
+        appState.watchlist.addToWatchlist(itemId: 123, name: "Test Item")
 
         // Wait for price fetch
         try await Task.sleep(for: .seconds(1))
@@ -274,10 +274,10 @@ final class AppStateWatchlistTests: XCTestCase {
     }
 
     func testPriceFetch_httpError() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         mockSession.setHTTPError(statusCode: 500)
 
-        appState.addToWatchlist(itemId: 123, name: "Test Item")
+        appState.watchlist.addToWatchlist(itemId: 123, name: "Test Item")
 
         // Wait for price fetch
         try await Task.sleep(for: .seconds(1))
@@ -289,9 +289,9 @@ final class AppStateWatchlistTests: XCTestCase {
     // MARK: - Empty API Key Tests
 
     func testPriceFetch_emptyAPIKey() async throws {
-        appState.apiKey = ""
+        appState.accountSession.updateAPIKey("")
 
-        appState.addToWatchlist(itemId: 123, name: "Test Item")
+        appState.watchlist.addToWatchlist(itemId: 123, name: "Test Item")
 
         // Wait
         try await Task.sleep(for: .milliseconds(500))
@@ -303,19 +303,19 @@ final class AppStateWatchlistTests: XCTestCase {
     // MARK: - Input Validation (F-07)
 
     func testAddToWatchlist_rejectsZeroAndNegativeIds() {
-        appState.addToWatchlist(itemId: 0, name: "Bad")
-        appState.addToWatchlist(itemId: -1, name: "Bad")
+        appState.watchlist.addToWatchlist(itemId: 0, name: "Bad")
+        appState.watchlist.addToWatchlist(itemId: -1, name: "Bad")
         XCTAssertEqual(appState.watchlist.items.count, 0)
     }
 
     func testAddToWatchlist_rejectsImplausiblyLargeIds() {
-        appState.addToWatchlist(itemId: 999_999_999, name: "Bad")
+        appState.watchlist.addToWatchlist(itemId: 999_999_999, name: "Bad")
         XCTAssertEqual(appState.watchlist.items.count, 0)
     }
 
     func testAddToWatchlist_trimsAndCapsName() {
         let longName = "  " + String(repeating: "x", count: 200) + "  "
-        appState.addToWatchlist(itemId: 123, name: longName)
+        appState.watchlist.addToWatchlist(itemId: 123, name: longName)
         let stored = appState.watchlist.items.first?.name ?? ""
         XCTAssertLessThanOrEqual(stored.count, 64)
         XCTAssertFalse(stored.hasPrefix(" "), "leading whitespace not trimmed")
@@ -323,41 +323,41 @@ final class AppStateWatchlistTests: XCTestCase {
     }
 
     func testAddToWatchlist_rejectsWhitespaceOnlyName() {
-        appState.addToWatchlist(itemId: 123, name: "   \n ")
+        appState.watchlist.addToWatchlist(itemId: 123, name: "   \n ")
         XCTAssertTrue(appState.watchlist.items.isEmpty)
     }
 
     // MARK: - Item ID Field (GitHub #49)
 
     func testAddToWatchlistByInput_validNumericIdIsAcceptedAndAdded() {
-        XCTAssertEqual(appState.addToWatchlist(input: "206"), .added(itemId: 206))
+        XCTAssertEqual(appState.watchlist.addToWatchlist(input: "206"), .added(itemId: 206))
         XCTAssertEqual(appState.watchlist.items.count, 1)
         XCTAssertEqual(appState.watchlist.items.first?.id, 206)
     }
 
     func testAddToWatchlistByInput_rejectsNonNumericInput() {
-        XCTAssertEqual(appState.addToWatchlist(input: "abc"), .notANumber)
+        XCTAssertEqual(appState.watchlist.addToWatchlist(input: "abc"), .notANumber)
         XCTAssertTrue(appState.watchlist.items.isEmpty)
     }
 
     func testAddToWatchlistByInput_rejectsEmptyInput() {
-        XCTAssertEqual(appState.addToWatchlist(input: ""), .notANumber)
+        XCTAssertEqual(appState.watchlist.addToWatchlist(input: ""), .notANumber)
         XCTAssertTrue(appState.watchlist.items.isEmpty)
     }
 
     func testAddToWatchlistByInput_rejectsZero() {
-        XCTAssertEqual(appState.addToWatchlist(input: "0"), .notANumber)
+        XCTAssertEqual(appState.watchlist.addToWatchlist(input: "0"), .notANumber)
         XCTAssertTrue(appState.watchlist.items.isEmpty)
     }
 
     func testAddToWatchlistByInput_rejectsNegative() {
-        XCTAssertEqual(appState.addToWatchlist(input: "-1"), .notANumber)
+        XCTAssertEqual(appState.watchlist.addToWatchlist(input: "-1"), .notANumber)
         XCTAssertTrue(appState.watchlist.items.isEmpty)
     }
 
     func testAddToWatchlistByInput_rejectsDuplicateId() {
-        XCTAssertEqual(appState.addToWatchlist(input: "206"), .added(itemId: 206))
-        XCTAssertEqual(appState.addToWatchlist(input: "206"), .alreadyWatched)
+        XCTAssertEqual(appState.watchlist.addToWatchlist(input: "206"), .added(itemId: 206))
+        XCTAssertEqual(appState.watchlist.addToWatchlist(input: "206"), .alreadyWatched)
         XCTAssertEqual(appState.watchlist.items.count, 1)
     }
 
@@ -365,7 +365,7 @@ final class AppStateWatchlistTests: XCTestCase {
     /// come back as a bare `false`, which the panel rendered as "already on your
     /// watchlist" — a statement about an item the user had never added.
     func testAddToWatchlistByInput_rejectsOutOfRangeIdAsOutOfRangeNotDuplicate() {
-        let outcome = appState.addToWatchlist(input: "200000")
+        let outcome = appState.watchlist.addToWatchlist(input: "200000")
         XCTAssertEqual(outcome, .outOfRange(maximum: MarketWatchService.maximumItemID))
         XCTAssertNotEqual(outcome, .alreadyWatched)
         XCTAssertTrue(appState.watchlist.items.isEmpty)
@@ -374,11 +374,11 @@ final class AppStateWatchlistTests: XCTestCase {
     /// The boundary itself is exclusive, and one below it is a normal add.
     func testAddToWatchlistByInput_boundaryIsExclusive() {
         XCTAssertEqual(
-            appState.addToWatchlist(input: String(MarketWatchService.maximumItemID)),
+            appState.watchlist.addToWatchlist(input: String(MarketWatchService.maximumItemID)),
             .outOfRange(maximum: MarketWatchService.maximumItemID)
         )
         XCTAssertEqual(
-            appState.addToWatchlist(input: String(MarketWatchService.maximumItemID - 1)),
+            appState.watchlist.addToWatchlist(input: String(MarketWatchService.maximumItemID - 1)),
             .added(itemId: MarketWatchService.maximumItemID - 1)
         )
     }
@@ -400,7 +400,7 @@ final class AppStateWatchlistTests: XCTestCase {
             )
         ]
 
-        XCTAssertTrue(appState.restoreWatchlistThreshold(itemId: 123, threshold: 900, lastAlertedPrice: 850))
+        XCTAssertTrue(appState.watchlist.restoreWatchlistThreshold(itemId: 123, threshold: 900, lastAlertedPrice: 850))
 
         XCTAssertEqual(appState.watchlist.items.first?.priceThreshold, 900)
         XCTAssertEqual(appState.watchlist.items.first?.lastAlertedPrice, 850)
@@ -409,7 +409,7 @@ final class AppStateWatchlistTests: XCTestCase {
     func testRestoreWatchlistThreshold_returnsFalseForMissingItem() {
         appState.watchlist.items = []
 
-        XCTAssertFalse(appState.restoreWatchlistThreshold(itemId: 999, threshold: 900, lastAlertedPrice: nil))
+        XCTAssertFalse(appState.watchlist.restoreWatchlistThreshold(itemId: 999, threshold: 900, lastAlertedPrice: nil))
     }
 
     func testRestoreWatchlistThreshold_persistsAcrossReload() {
@@ -417,7 +417,7 @@ final class AppStateWatchlistTests: XCTestCase {
             WatchlistItem(id: 123, name: "Xanax", lowestPrice: 1000, lowestPriceQuantity: 5, secondLowestPrice: 1100, lastUpdated: nil, error: nil)
         ]
 
-        XCTAssertTrue(appState.restoreWatchlistThreshold(itemId: 123, threshold: 750, lastAlertedPrice: nil))
+        XCTAssertTrue(appState.watchlist.restoreWatchlistThreshold(itemId: 123, threshold: 750, lastAlertedPrice: nil))
 
         let reloaded = AppState(session: mockSession, defaults: testDefaults)
         XCTAssertEqual(reloaded.watchlist.items.first?.priceThreshold, 750)
@@ -430,10 +430,10 @@ final class AppStateWatchlistTests: XCTestCase {
     /// error is swallowed it gets mis-reported to the user as "No listings"; this
     /// must surface the real message (e.g. rate-limit) instead.
     func testFetchItemPrice_surfacesV2RateLimitError() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setTornAPIErrorV2(code: 5, message: "Too many requests")
 
-        appState.addToWatchlist(itemId: 123, name: "Xanax")
+        appState.watchlist.addToWatchlist(itemId: 123, name: "Xanax")
         try await Task.sleep(for: .milliseconds(800))
 
         XCTAssertEqual(appState.watchlist.items.first?.error, "Too many requests — backing off.",
@@ -441,10 +441,10 @@ final class AppStateWatchlistTests: XCTestCase {
     }
 
     func testFetchItemPrice_surfacesV2IncorrectKeyError() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setTornAPIErrorV2(code: 2, message: "Incorrect key")
 
-        appState.addToWatchlist(itemId: 456, name: "Item")
+        appState.watchlist.addToWatchlist(itemId: 456, name: "Item")
         try await Task.sleep(for: .milliseconds(800))
 
         XCTAssertEqual(appState.watchlist.items.first?.error, "Incorrect key",
@@ -515,24 +515,24 @@ final class WatchlistPriceAlertTimerTests: XCTestCase {
                          connectivity: ControllableConnectivity(),
                          defaults: .createMockDefaults(),
                          notifier: notifier)
-        state.apiKey = "price-alert-\(UUID().uuidString)"
+        state.accountSession.updateAPIKey("price-alert-\(UUID().uuidString)")
     }
 
     override func tearDown() async throws {
-        state.stopPolling()
+        state.polling.stopPolling()
         state = nil
         mockSession = nil
         try await super.tearDown()
     }
 
     func testRemovingTheLastThresholdItemFromTheStoreStopsTheTimer() {
-        state.startPolling()
+        state.polling.startPolling()
         state.watchlist.items = [item(7, threshold: 1_000)]
-        XCTAssertTrue(state.priceAlertTimer.isRunning)
+        XCTAssertTrue(state.polling.priceAlertTimerState.isRunning)
 
         state.watchlist.remove(itemID: 7)
 
-        XCTAssertFalse(state.priceAlertTimer.isRunning, "no threshold left, so nothing to poll for")
+        XCTAssertFalse(state.polling.priceAlertTimerState.isRunning, "no threshold left, so nothing to poll for")
     }
 
     private func item(_ id: Int, threshold: Int?) -> WatchlistItem {
@@ -549,7 +549,7 @@ final class WatchlistPriceAlertTimerTests: XCTestCase {
         try mockSession.setSuccessResponse(json: TornAPIFixtures.marketItemSuccess)
         state.watchlist.items = [item(123, threshold: 1_000)]
 
-        state.refreshPriceAlerts()
+        state.watchlist.refreshPriceAlerts()
         try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertEqual(state.watchlist.items.first?.lastAlertedPrice, 950)
@@ -560,7 +560,7 @@ final class WatchlistPriceAlertTimerTests: XCTestCase {
         try mockSession.setSuccessResponse(json: TornAPIFixtures.marketItemSuccess)
         state.watchlist.items = [item(123, threshold: 1_000), item(456, threshold: nil)]
 
-        state.refreshPriceAlerts()
+        state.watchlist.refreshPriceAlerts()
         try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertEqual(marketRequests.count, 1)
@@ -574,7 +574,7 @@ final class WatchlistPriceAlertTimerTests: XCTestCase {
         fresh.cacheDelay = 600
         state.watchlist.items = [fresh]
 
-        state.refreshPriceAlerts()
+        state.watchlist.refreshPriceAlerts()
         try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertTrue(marketRequests.isEmpty, "a price Torn has not re-cached yet is not re-requested")
@@ -584,58 +584,58 @@ final class WatchlistPriceAlertTimerTests: XCTestCase {
         try mockSession.setSuccessResponse(json: TornAPIFixtures.marketItemSuccess)
         state.watchlist.items = [item(123, threshold: nil)]
 
-        state.refreshPriceAlerts()
-        state.startPolling()
+        state.watchlist.refreshPriceAlerts()
+        state.polling.startPolling()
         try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertTrue(marketRequests.isEmpty)
-        XCTAssertFalse(state.priceAlertTimer.isRunning)
+        XCTAssertFalse(state.polling.priceAlertTimerState.isRunning)
     }
 
     func testTimerFollowsPollingAndThresholds() {
         state.watchlist.items = [item(123, threshold: nil)]
-        state.startPolling()
-        XCTAssertFalse(state.priceAlertTimer.isRunning)
+        state.polling.startPolling()
+        XCTAssertFalse(state.polling.priceAlertTimerState.isRunning)
 
         state.watchlist.items[0].priceThreshold = 1_000
-        XCTAssertTrue(state.priceAlertTimer.isRunning, "setting a threshold starts it")
+        XCTAssertTrue(state.polling.priceAlertTimerState.isRunning, "setting a threshold starts it")
 
         state.watchlist.items[0].priceThreshold = nil
-        XCTAssertFalse(state.priceAlertTimer.isRunning, "clearing the last threshold stops it")
+        XCTAssertFalse(state.polling.priceAlertTimerState.isRunning, "clearing the last threshold stops it")
     }
 
     func testTimerIsGoneAfterKeyClear() {
         state.watchlist.items = [item(123, threshold: 1_000)]
-        state.startPolling()
-        XCTAssertTrue(state.priceAlertTimer.isRunning)
+        state.polling.startPolling()
+        XCTAssertTrue(state.polling.priceAlertTimerState.isRunning)
 
-        state.apiKey = ""
+        state.accountSession.updateAPIKey("")
 
-        XCTAssertFalse(state.priceAlertTimer.isRunning)
+        XCTAssertFalse(state.polling.priceAlertTimerState.isRunning)
     }
 
     func testTimerIsGoneAfterPermanentKeyError() async throws {
         state.watchlist.items = [item(123, threshold: 1_000)]
-        state.startPolling()
-        XCTAssertTrue(state.priceAlertTimer.isRunning)
+        state.polling.startPolling()
+        XCTAssertTrue(state.polling.priceAlertTimerState.isRunning)
 
-        state.handlePermanentKeyError(.permanentKey(code: 2, message: "Incorrect key"))
-        XCTAssertFalse(state.priceAlertTimer.isRunning)
+        state.polling.handlePermanentKeyError(.permanentKey(code: 2, message: "Incorrect key"))
+        XCTAssertFalse(state.polling.priceAlertTimerState.isRunning)
 
         try mockSession.setSuccessResponse(json: TornAPIFixtures.marketItemSuccess)
-        state.refreshPriceAlerts()
+        state.watchlist.refreshPriceAlerts()
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(marketRequests.isEmpty, "a halted key spends nothing")
     }
 
     func testTimerIsGoneAfterStopPolling() {
         state.watchlist.items = [item(123, threshold: 1_000)]
-        state.startPolling()
-        XCTAssertTrue(state.priceAlertTimer.isRunning)
+        state.polling.startPolling()
+        XCTAssertTrue(state.polling.priceAlertTimerState.isRunning)
 
-        state.stopPolling()
+        state.polling.stopPolling()
 
-        XCTAssertFalse(state.priceAlertTimer.isRunning)
+        XCTAssertFalse(state.polling.priceAlertTimerState.isRunning)
     }
 }
 
@@ -667,11 +667,11 @@ final class WatchlistHourlyCacheTests: XCTestCase {
                          defaults: .createMockDefaults(),
                          time: clock,
                          notifier: notifier)
-        state.apiKey = "hourly-cache-\(UUID().uuidString)"
+        state.accountSession.updateAPIKey("hourly-cache-\(UUID().uuidString)")
     }
 
     override func tearDown() async throws {
-        state.stopPolling()
+        state.polling.stopPolling()
         state = nil
         mockSession = nil
         try await super.tearDown()
@@ -717,7 +717,7 @@ final class WatchlistHourlyCacheTests: XCTestCase {
     private func tick(after seconds: TimeInterval, expectRequests expected: Int, _ message: String,
                       file: StaticString = #filePath, line: UInt = #line) async {
         await after(seconds, expectRequests: expected, message,
-                    refresh: { state.refreshPriceAlerts() }, file: file, line: line)
+                    refresh: { state.watchlist.refreshPriceAlerts() }, file: file, line: line)
     }
 
     /// Torn as measured: the snapshot cached at T is served from T + 3,600 s until
@@ -742,7 +742,7 @@ final class WatchlistHourlyCacheTests: XCTestCase {
             try serveAsTornDoes(prices: prices)
             let requestsBefore = marketRequests
             let priceBefore = state.watchlist.items.first?.lowestPrice
-            state.refreshPriceAlerts()
+            state.watchlist.refreshPriceAlerts()
             await quiesce()
             if marketRequests > requestsBefore { requestedAt.append(second) }
             if state.watchlist.items.first?.lowestPrice != priceBefore { priceChangedAt.append(second) }
@@ -761,11 +761,11 @@ final class WatchlistHourlyCacheTests: XCTestCase {
     func testReopeningTheTabDoesNotReAskForPricesItJustRead() async throws {
         state.watchlist.items = [item(123, threshold: nil), item(456, threshold: nil)]
         try serve(cachedAt: Self.firstCache, lowest: 950)
-        let open = { self.state.refreshWatchlistPrices() }
+        let open = { self.state.watchlist.refreshWatchlistPrices() }
 
         await after(0, expectRequests: 2, "opening the tab prices both items", refresh: open)
         await after(30, expectRequests: 2, "reopening it half a minute later asks for nothing", refresh: open)
-        await after(AppState.priceAlertPollInterval, expectRequests: 4,
+        await after(PollingSessionCoordinator.priceAlertPollInterval, expectRequests: 4,
                     "minutes later the snapshot may have changed, so it looks again", refresh: open)
     }
 
@@ -789,10 +789,10 @@ final class WatchlistHourlyCacheTests: XCTestCase {
     func testAThresholdAlreadyMetByTheHeldPriceAlertsOnTheNextTickWithoutARequest() async throws {
         state.watchlist.items = [item(123, threshold: nil)]
         try serve(cachedAt: Self.firstCache, lowest: 950)
-        await after(0, expectRequests: 1, "the tab prices the item") { state.refreshWatchlistPrices() }
+        await after(0, expectRequests: 1, "the tab prices the item") { state.watchlist.refreshWatchlistPrices() }
         XCTAssertTrue(notifier.sent.isEmpty, "no threshold, no alert")
 
-        state.setWatchlistThreshold(1_000, for: 123)
+        state.watchlist.setWatchlistThreshold(1_000, for: 123)
         await tick(after: 60, expectRequests: 1, "the price was read a minute ago; nothing to ask Torn")
 
         XCTAssertEqual(notifier.sent.map(\.title), ["Price Alert: Item 123"])
@@ -808,15 +808,15 @@ final class WatchlistHourlyCacheTests: XCTestCase {
         try serve(cachedAt: Self.firstCache, lowest: 1_500)
         await tick(after: 0, expectRequests: 1, "the first price")
 
-        XCTAssertEqual(state.watchlistPresentationState.kind, .fresh,
+        XCTAssertEqual(state.diagnostics.watchlistPresentationState.kind, .fresh,
                        "a price Torn published 4,000 s ago, read just now, is as fresh as it gets")
-        XCTAssertEqual(state.watchlistPresentationState.updatedAt, Self.start)
+        XCTAssertEqual(state.diagnostics.watchlistPresentationState.updatedAt, Self.start)
 
         clock.advance(3_600)
-        XCTAssertEqual(state.watchlistPresentationState.kind, .fresh, "one cache window without a read is normal")
+        XCTAssertEqual(state.diagnostics.watchlistPresentationState.kind, .fresh, "one cache window without a read is normal")
 
         clock.advance(601)
-        XCTAssertEqual(state.watchlistPresentationState.kind, .stale,
+        XCTAssertEqual(state.diagnostics.watchlistPresentationState.kind, .stale,
                        "a window plus two alert ticks with no read means something stopped")
     }
 }

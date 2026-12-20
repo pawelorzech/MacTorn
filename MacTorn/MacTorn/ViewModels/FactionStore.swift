@@ -11,6 +11,59 @@ final class FactionStore: AccountResettable {
     /// Monotonic counter bumped whenever `basic` (and its live chain) changes.
     @ObservationIgnored private(set) var chainInputsVersion: UInt = 0
 
+    @ObservationIgnored private var requester: TornRequester?
+    @ObservationIgnored private var time: TimeSource = SystemTimeSource()
+    @ObservationIgnored private var serverClockProvider: @MainActor () -> ServerClock = { .synchronized }
+    @ObservationIgnored private var onChainUpdated: (@MainActor () -> Void)?
+
+    var liveChain: Chain? {
+        guard let chain = basic?.chain else { return nil }
+        return Chain(
+            current: chain.current,
+            maximum: chain.max,
+            timeout: chain.timeout,
+            cooldown: chain.cooldown
+        )
+    }
+
+    func configure(
+        requester: TornRequester,
+        time: TimeSource,
+        serverClockProvider: @escaping @MainActor () -> ServerClock,
+        onChainUpdated: @escaping @MainActor () -> Void
+    ) {
+        self.requester = requester
+        self.time = time
+        self.serverClockProvider = serverClockProvider
+        self.onChainUpdated = onChainUpdated
+    }
+
+    func fetchFactionData() async {
+        guard let requester,
+              let payload = await requester.fetch("faction.basic", decode: Self.decodeBasic).value else {
+            return
+        }
+        // Torn's `chain.timeout` is seconds remaining, not a timestamp. Resolve it to an
+        // absolute server-clock expiry here, at the boundary, so every consumer downstream
+        // compares it against `serverNow` — see `FactionChain.resolvingExpiry`.
+        basic = payload.resolvingChainExpiry(fetchedAt: time.now, clock: serverClockProvider())
+        onChainUpdated?()
+    }
+
+    /// Ranked wars and news are heavy and slow-changing, and news is row-based, so both
+    /// are read on the registry's five-minute interval rather than every poll.
+    func fetchFactionV2Data() async {
+        guard let requester else { return }
+        if requester.isDue("faction.rankedwars"),
+           let wars = await requester.fetch("faction.rankedwars", decode: Self.decodeWars).value {
+            self.wars = wars
+        }
+        if requester.isDue("faction.news"),
+           let news = await requester.fetch("faction.news", decode: Self.decodeNews).value {
+            self.news = news
+        }
+    }
+
     func resetForAccountChange() {
         reset()
     }

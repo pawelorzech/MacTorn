@@ -10,19 +10,19 @@ final class DiagnosticsTests: XCTestCase {
                            defaults: .createMockDefaults(), time: clock)
         app.watchlist.items = [makeWatchlistItem(lastUpdated: nil)]
         app.forumWatch.threads = [WatchedThread(id: 1, title: "Thread #1")]
-        XCTAssertNotEqual(app.watchlistPresentationState.kind, .fresh)
-        XCTAssertNotEqual(app.forumPresentationState.kind, .fresh)
+        XCTAssertNotEqual(app.diagnostics.watchlistPresentationState.kind, .fresh)
+        XCTAssertNotEqual(app.diagnostics.forumPresentationState.kind, .fresh)
 
         app.watchlist.items[0].lastUpdated = clock.now
         app.forumWatch.threads[0].lastChecked = clock.now
-        XCTAssertEqual(app.watchlistPresentationState.kind, .fresh)
-        XCTAssertEqual(app.forumPresentationState.kind, .fresh)
+        XCTAssertEqual(app.diagnostics.watchlistPresentationState.kind, .fresh)
+        XCTAssertEqual(app.diagnostics.forumPresentationState.kind, .fresh)
         app.watchlist.items[0].error = "Could not connect"
         app.forumWatch.threads[0].error = "Could not connect"
-        XCTAssertEqual(app.watchlistPresentationState.kind, .stale)
-        XCTAssertEqual(app.forumPresentationState.kind, .stale)
-        XCTAssertEqual(app.watchlistPresentationState.updatedAt, clock.now)
-        XCTAssertEqual(app.forumPresentationState.updatedAt, clock.now)
+        XCTAssertEqual(app.diagnostics.watchlistPresentationState.kind, .stale)
+        XCTAssertEqual(app.diagnostics.forumPresentationState.kind, .stale)
+        XCTAssertEqual(app.diagnostics.watchlistPresentationState.updatedAt, clock.now)
+        XCTAssertEqual(app.diagnostics.forumPresentationState.updatedAt, clock.now)
     }
 
     func testOfflineStateTakesPrecedenceOverPendingInitialLoad() {
@@ -36,10 +36,10 @@ final class DiagnosticsTests: XCTestCase {
         let clock = MutableTimeSource()
         let app = AppState(session: MockNetworkSession(), defaults: .createMockDefaults(), time: clock)
         app.requester.health.record(endpointID: "user.fast", outcome: .ok, latencyMs: 1, responseBytes: 100)
-        XCTAssertEqual(app.presentationState(endpointIDs: ["user.fast"], hasContent: true,
+        XCTAssertEqual(app.diagnostics.presentationState(endpointIDs: ["user.fast"], hasContent: true,
                                              staleAfter: 120).kind, .fresh)
         clock.advance(121)
-        XCTAssertEqual(app.presentationState(endpointIDs: ["user.fast"], hasContent: true,
+        XCTAssertEqual(app.diagnostics.presentationState(endpointIDs: ["user.fast"], hasContent: true,
                                              staleAfter: 120).kind, .stale)
         app.requester.testKeyInfo = TornKeyInfo(
             access: .init(level: 1, type: "Custom", faction: false),
@@ -47,7 +47,7 @@ final class DiagnosticsTests: XCTestCase {
             selections: .init(user: ["bars"], faction: [], market: [], property: [], torn: [],
                               racing: [], forum: [], key: ["info"], company: [])
         )
-        let money = app.presentationState(endpointIDs: ["user.fast"], hasContent: false,
+        let money = app.diagnostics.presentationState(endpointIDs: ["user.fast"], hasContent: false,
                                           staleAfter: 120, requiredUserSelections: ["money"])
         XCTAssertEqual(money.kind, .permission)
         XCTAssertEqual(money.recovery, .settings)
@@ -70,12 +70,12 @@ final class DiagnosticsTests: XCTestCase {
 
     func testAccountSwitchClearsPreviousEndpointHealth() {
         let app = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
-        app.apiKey = "account-a"
+        app.accountSession.updateAPIKey("account-a")
         app.requester.health.record(endpointID: "faction.basic", outcome: .error,
                                   latencyMs: 1, responseBytes: 0, errorClass: .insufficientPermissions)
-        app.apiKey = "account-b"
+        app.accountSession.updateAPIKey("account-b")
         XCTAssertTrue(app.requester.health.all.isEmpty)
-        XCTAssertEqual(app.presentationState(endpointIDs: ["faction.basic"], hasContent: false,
+        XCTAssertEqual(app.diagnostics.presentationState(endpointIDs: ["faction.basic"], hasContent: false,
                                              staleAfter: 360).kind, .empty)
     }
 
@@ -139,9 +139,9 @@ final class DiagnosticsTests: XCTestCase {
     func testPerItemFetchesAreRecordedThroughTheRequester() async throws {
         let mock = MockNetworkSession()
         let app = AppState(session: mock, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
-        app.apiKey = "valid_key"
+        app.accountSession.updateAPIKey("valid_key")
         try mock.setSuccessResponse(json: TornAPIFixtures.marketItemNoListings)
-        app.addToWatchlist(itemId: 123, name: "Rare Item")
+        app.watchlist.addToWatchlist(itemId: 123, name: "Rare Item")
         let recorded = await eventually { app.requester.health.latest(for: "market.item") != nil }
         XCTAssertTrue(recorded, "market.item must have a health slot once an item has been read")
         XCTAssertEqual(app.requester.health.latest(for: "market.item")?.outcome, .ok)
@@ -200,14 +200,14 @@ final class DiagnosticsTests: XCTestCase {
     func testReportBuiltFromALoadedAppCarriesNoSecretsOrPII() async throws {
         let secretKey = "exampleKey123456"
         let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
-        defer { appState.stopPolling() }
-        appState.apiKey = secretKey
+        defer { appState.polling.stopPolling() }
+        appState.accountSession.updateAPIKey(secretKey)
         appState.player.data = try JSONDecoder().decode(
             TornResponse.self, from: TornAPIFixtures.toData(TornAPIFixtures.validFullResponse()))
         appState.player.moneyData = MoneyData(cash: 987_654_321)
         let playerName = try XCTUnwrap(appState.player.data?.name)
 
-        let text = await appState.makeDiagnosticsReport().sanitizedText()
+        let text = await appState.diagnostics.makeDiagnosticsReport().sanitizedText()
 
         XCTAssertTrue(text.contains("API key configured: yes"), "the report must say a key exists")
         XCTAssertFalse(text.contains(secretKey), "must not leak the API key")
@@ -222,15 +222,15 @@ final class DiagnosticsTests: XCTestCase {
     func testARejectedKeyRoutesModulesToSettings() async throws {
         let mock = MockNetworkSession()
         let appState = AppState(session: mock, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
-        defer { appState.stopPolling() }
-        appState.apiKey = "bad_key"
+        defer { appState.polling.stopPolling() }
+        appState.accountSession.updateAPIKey("bad_key")
         appState.requester.testKeyInfo = TornKeyInfo.testFixture()
         try mock.setSuccessResponse(json: ["code": 2, "error": "Incorrect key"])
-        appState.fetchData()
-        let halted = await eventually { appState.keyHalted }
+        appState.userSnapshots.fetchData()
+        let halted = await eventually { appState.accountSession.isHalted }
         XCTAssertTrue(halted)
 
-        let state = appState.presentationState(endpointIDs: ["user.fast"], hasContent: false, staleAfter: 120)
+        let state = appState.diagnostics.presentationState(endpointIDs: ["user.fast"], hasContent: false, staleAfter: 120)
 
         XCTAssertEqual(state.kind, .permission)
         XCTAssertEqual(state.recovery, .settings)
@@ -331,14 +331,14 @@ final class DiagnosticsTests: XCTestCase {
     /// egress channel the doc comment says it never will.
     func testLastErrorSummaryNeverLeaksRawServerMessage() async {
         let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
-        defer { appState.stopPolling() }
+        defer { appState.polling.stopPolling() }
 
         // A distinctive "server" message that would never appear in one of the app's
         // own fixed classification strings by coincidence.
         let rawServerText = "unique_marker_torn_server_says_key_paused_by_owner_9f3a"
-        appState.errorMsg = TornAPIError.permanentKey(code: 18, message: rawServerText).userMessage
+        appState.polling.errorMsg = TornAPIError.permanentKey(code: 18, message: rawServerText).userMessage
 
-        let report = await appState.makeDiagnosticsReport()
+        let report = await appState.diagnostics.makeDiagnosticsReport()
 
         XCTAssertNotEqual(
             report.lastErrorSummary, rawServerText,

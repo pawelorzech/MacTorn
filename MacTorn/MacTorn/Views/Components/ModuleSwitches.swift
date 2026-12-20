@@ -20,22 +20,24 @@ extension CompanionStore.Feature {
 /// When an optional module last heard from Torn, as a small button that asks again:
 /// "checked 26 sec ago". Sits on the right of the module's section heading.
 struct ModuleFreshness: View {
-    @Environment(AppState.self) private var app
+    @Environment(CompanionStore.self) private var companion
+    @Environment(AccountSessionStore.self) private var accountSession
+    @Environment(PollingSessionCoordinator.self) private var polling
     let feature: CompanionStore.Feature
 
     private var canRefresh: Bool {
-        !app.companion.isRefreshing(feature) && !app.keyHalted && app.connectivity.isConnected
+        !companion.isRefreshing(feature) && !accountSession.isHalted && polling.isConnected
     }
 
     var body: some View {
-        if app.companion.isLoading(feature) {
+        if companion.isLoading(feature) {
             ProgressView().controlSize(.mini)
         } else {
             Button {
-                app.companion.retry(feature)
+                companion.retry(feature)
             } label: {
                 HStack(spacing: 4) {
-                    if let checked = feature.endpointIDs.compactMap({ app.companion.fetchedAt[$0] }).min() {
+                    if let checked = feature.endpointIDs.compactMap({ companion.fetchedAt[$0] }).min() {
                         Text("checked ") + Text(checked, style: .relative) + Text(" ago")
                     } else {
                         Text("not checked yet")
@@ -57,17 +59,19 @@ struct ModuleFreshness: View {
 /// Why an optional module has nothing new to show: offline, a paused key, or an endpoint
 /// that answered with an error. Renders nothing when all is well.
 struct ModuleIssues: View {
-    @Environment(AppState.self) private var app
+    @Environment(CompanionStore.self) private var companion
+    @Environment(AccountSessionStore.self) private var accountSession
+    @Environment(PollingSessionCoordinator.self) private var polling
     @Environment(\.openMacTornSettings) private var openSettings
     let feature: CompanionStore.Feature
 
     var body: some View {
-        let errors = feature.endpointIDs.compactMap { app.companion.errors[$0] }
-        if !app.connectivity.isConnected {
+        let errors = feature.endpointIDs.compactMap { companion.errors[$0] }
+        if !polling.isConnected {
             BoardNotice(tone: .counting, message: "No internet connection",
                         detail: "This module refreshes when you reconnect.")
                 .padding(.top, Board.Space.s)
-        } else if app.keyHalted {
+        } else if accountSession.isHalted {
             BoardNotice(tone: .alert, message: "This module needs a working API key") {
                 Button("Settings") { openSettings() }.buttonStyle(.boardInline)
             }
@@ -84,14 +88,14 @@ struct ModuleIssues: View {
 /// Settings: one switch per optional module, with its alert option and filter underneath
 /// once it is on.
 struct ModuleSwitchList: View {
-    @Environment(AppState.self) private var app
+    @Environment(CompanionStore.self) private var companion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(CompanionStore.Feature.allCases, id: \.self) { feature in
                 SwitchRow(title: feature.title, detail: feature.summary, isOn: enabled(feature))
 
-                if app.companion.enabled.contains(feature) {
+                if companion.enabled.contains(feature) {
                     if feature.canAlert {
                         SwitchRow(title: "Notify on changes", isOn: alerts(feature))
                             .padding(.leading, Board.Space.l)
@@ -99,10 +103,10 @@ struct ModuleSwitchList: View {
                     if feature == .recruiting {
                         BoardRow {
                             Stepper(value: Binding(
-                                get: { app.companion.minimumCPR },
-                                set: { app.companion.minimumCPR = $0 }
+                                get: { companion.minimumCPR },
+                                set: { companion.minimumCPR = $0 }
                             ), in: 0...100, step: 5) {
-                                Text("Minimum pass rate: \(app.companion.minimumCPR)%")
+                                Text("Minimum pass rate: \(companion.minimumCPR)%")
                                     .font(.boardBody)
                                     .foregroundStyle(Board.ink)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -117,15 +121,15 @@ struct ModuleSwitchList: View {
     }
 
     private func enabled(_ feature: CompanionStore.Feature) -> Binding<Bool> {
-        Binding(get: { app.companion.enabled.contains(feature) }, set: {
-            app.companion.setEnabled(feature, $0)
-            app.companion.start()
+        Binding(get: { companion.enabled.contains(feature) }, set: {
+            companion.setEnabled(feature, $0)
+            companion.start()
         })
     }
 
     private func alerts(_ feature: CompanionStore.Feature) -> Binding<Bool> {
-        Binding(get: { app.companion.alerts.contains(feature) }, set: {
-            app.companion.setAlerts(feature, $0)
+        Binding(get: { companion.alerts.contains(feature) }, set: {
+            companion.setAlerts(feature, $0)
         })
     }
 }

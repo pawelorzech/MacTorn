@@ -1,94 +1,92 @@
 import Foundation
+import os.log
 
-extension AppState {
-    // MARK: - Polling
+/// Orchestrates user snapshot, v2, activity, and virus fetches and publishes decoded
+/// payloads onto the active `PlayerState`.
+@MainActor
+final class UserSnapshotCoordinator {
+    private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "UserSnapshots")
 
-    func startPolling() {
-        polling.startPolling()
+    private let connectivity: NetworkConnectivity
+    private let accountSession: AccountSessionStore
+    private let requester: TornRequester
+    private let userSnapshotService: UserSnapshotServicing
+    private let polling: PollingSessionCoordinator
+    private let companion: CompanionStore
+    private let faction: FactionStore
+    private let notifications: NotificationSettingsStore
+    private let liveNextAction: LiveNextActionStore
+    private let referenceCatalog: ReferenceCatalogStore
+    private let widgets: WidgetPublicationCoordinator
+    private let feedback: AppFeedbackStore
+    private let time: TimeSource
+    var playerProvider: @MainActor () -> PlayerState
+
+    init(
+        connectivity: NetworkConnectivity,
+        accountSession: AccountSessionStore,
+        requester: TornRequester,
+        userSnapshotService: UserSnapshotServicing,
+        polling: PollingSessionCoordinator,
+        companion: CompanionStore,
+        faction: FactionStore,
+        notifications: NotificationSettingsStore,
+        liveNextAction: LiveNextActionStore,
+        referenceCatalog: ReferenceCatalogStore,
+        widgets: WidgetPublicationCoordinator,
+        feedback: AppFeedbackStore,
+        time: TimeSource,
+        playerProvider: @escaping @MainActor () -> PlayerState
+    ) {
+        self.connectivity = connectivity
+        self.accountSession = accountSession
+        self.requester = requester
+        self.userSnapshotService = userSnapshotService
+        self.polling = polling
+        self.companion = companion
+        self.faction = faction
+        self.notifications = notifications
+        self.liveNextAction = liveNextAction
+        self.referenceCatalog = referenceCatalog
+        self.widgets = widgets
+        self.feedback = feedback
+        self.time = time
+        self.playerProvider = playerProvider
     }
 
-    @discardableResult
-    func startFirstFetch() -> Bool {
-        polling.startFirstFetch()
-    }
+    private var player: PlayerState { playerProvider() }
 
-    func installPollingTimer() {
-        polling.installPollingTimer()
-    }
-
-    func triggerReferenceDataFetchIfNeeded() {
-        triggerStocksMetadataFetchIfNeeded()
-        triggerItemCatalogFetchIfNeeded()
-    }
-
-    func stopPolling() {
-        polling.stopPolling()
-    }
-
-    func refreshNow() {
-        polling.refreshNow()
-    }
-
-    // MARK: - Account-wide errors
-
-    func handleAccountError(_ error: TornAPIError, for endpointID: String) {
-        polling.handleAccountError(error, for: endpointID)
-    }
-
-    func handlePermanentKeyError(_ error: TornAPIError) {
-        polling.handlePermanentKeyError(error)
-    }
-
-    func handleRecoverableKeyError(_ error: TornAPIError) {
-        polling.handleRecoverableKeyError(error)
-    }
-
-    // MARK: - Key capabilities
-
-    func refreshKeyInfoIfNeeded() {
-        polling.refreshKeyInfoIfNeeded()
-    }
-
-    func loadKeyInfoIfNeeded(prepared: TornPreparedRequest? = nil,
-                             expectedIdentity: AccountIdentity? = nil) async {
-        await polling.loadKeyInfoIfNeeded(prepared: prepared, expectedIdentity: expectedIdentity)
-    }
-
-    func validateKey(_ keyOverride: String? = nil) async {
-        await polling.validateKey(keyOverride)
-    }
-
-    // MARK: - User snapshot
+    private var serverNow: Date { player.serverClock.serverNow(time.now) }
 
     @discardableResult
     func fetchData(reusingPollSequence: Bool = false) -> Bool {
         guard connectivity.isConnected else {
-            if errorMsg != "No internet connection" {
-                errorMsg = "No internet connection"
-                logger.warning("Fetch aborted: No internet connection")
+            if polling.errorMsg != "No internet connection" {
+                polling.errorMsg = "No internet connection"
+                Self.logger.warning("Fetch aborted: No internet connection")
             }
             return false
         }
 
         companion.start()
-        guard !apiKey.isEmpty else {
-            errorMsg = "API Key required"
-            logger.warning("Fetch aborted: API Key required")
+        guard !accountSession.apiKey.isEmpty else {
+            polling.errorMsg = "API Key required"
+            Self.logger.warning("Fetch aborted: API Key required")
             return false
         }
         guard requester.url("user.fast") != nil else {
-            errorMsg = "MacTorn couldn't build the Torn request. Please report this."
-            logger.error("Fetch aborted: Invalid URL")
+            polling.errorMsg = "MacTorn couldn't build the Torn request. Please report this."
+            Self.logger.error("Fetch aborted: Invalid URL")
             return false
         }
         guard let request = requester.prepare("user.fast") else { return false }
 
-        if !reusingPollSequence { pollSequence &+= 1 }
-        let myPollSequence = pollSequence
-        isLoading = true
-        errorMsg = nil
+        if !reusingPollSequence { polling.pollSequence &+= 1 }
+        let myPollSequence = polling.pollSequence
+        polling.isLoading = true
+        polling.errorMsg = nil
         let identity = request.identity
-        logger.info("Starting data fetch from: \(tornRedactedURL(request.url))")
+        Self.logger.info("Starting data fetch from: \(tornRedactedURL(request.url))")
 
         accountSession.startTask(.userSnapshot) {
             let startTime = Date()
@@ -100,8 +98,8 @@ extension AppState {
                     if elapsed < 0.5 {
                         try? await Task.sleep(for: .seconds(0.5 - elapsed))
                     }
-                    if self.accountSession.isCurrent(identity), self.pollSequence == myPollSequence {
-                        self.isLoading = false
+                    if self.accountSession.isCurrent(identity), self.polling.pollSequence == myPollSequence {
+                        self.polling.isLoading = false
                     }
                 }
             }
@@ -129,42 +127,42 @@ extension AppState {
             case .loaded(let payload):
                 self.publishSnapshot(payload, receivedAt: receivedAt)
             case .failed(.malformed):
-                self.errorMsg = TornAPIError.malformedResponse(detail: "").userMessage
-                self.logger.error("Data error: Failed to decode user data")
+                self.polling.errorMsg = TornAPIError.malformedResponse(detail: "").userMessage
+                Self.logger.error("Data error: Failed to decode user data")
             case .failed(.api(let error)):
                 // Account-wide errors already set the message through `handleAccountError`.
-                if !error.isAccountWide { self.errorMsg = error.userMessage }
+                if !error.isAccountWide { self.polling.errorMsg = error.userMessage }
                 return
             case .failed(.http(let status)):
                 // Transport 403/404 come from the edge, not the key; the last good
                 // snapshot stays on screen.
-                self.errorMsg = TornAPIError.httpStatusMessage(status)
-                self.logger.error("HTTP Error: \(status)")
+                self.polling.errorMsg = TornAPIError.httpStatusMessage(status)
+                Self.logger.error("HTTP Error: \(status)")
                 return
             case .failed(.transport(let mapped)):
                 if mapped?.classification == .offline,
-                   self.lastManualRefreshGeneration == identity.generation,
-                   self.pollSequence == myPollSequence {
+                   self.polling.lastManualRefreshGeneration == identity.generation,
+                   self.polling.pollSequence == myPollSequence {
                     // NWPath can stay "online" briefly after the transport failed. Reopen
                     // the debounce only for the latest poll of this account.
-                    self.lastManualRefreshAt = nil
-                    self.lastManualRefreshGeneration = nil
+                    self.polling.lastManualRefreshAt = nil
+                    self.polling.lastManualRefreshGeneration = nil
                 }
-                self.errorMsg = mapped?.userMessage ?? "Network request failed. Please try again."
+                self.polling.errorMsg = mapped?.userMessage ?? "Network request failed. Please try again."
                 return
             case .nothingToServe, .skipped, .superseded:
                 return
             }
 
-            async let faction: Void = self.fetchFactionData()
+            async let factionFetch: Void = self.faction.fetchFactionData()
             async let userV2: Void = self.fetchUserV2Data()
-            async let factionV2: Void = self.fetchFactionV2Data()
+            async let factionV2: Void = self.faction.fetchFactionV2Data()
             async let activity: Void = self.fetchActivityData()
             async let virusRead: Void = self.fetchVirusIfNeeded()
-            _ = await (faction, userV2, factionV2, activity, virusRead)
+            _ = await (factionFetch, userV2, factionV2, activity, virusRead)
 
             guard !Task.isCancelled, self.accountSession.isCurrent(identity) else { return }
-            if case .loaded = result { self.triggerReferenceDataFetchIfNeeded() }
+            if case .loaded = result { self.referenceCatalog.triggerReferenceDataFetchIfNeeded() }
         }
         return true
     }
@@ -173,15 +171,21 @@ extension AppState {
     /// never disagree.
     private func publishSnapshot(_ payload: UserSnapshotPayload, receivedAt: Date) {
         let decoded = payload.snapshot
+        let currentPlayer = player
 
         // The skew is re-derived from this snapshot (so it cannot accumulate or latch across a Mac clock
         // correction) and damped against the pinned value, as `CooldownEnds.merged` does for `endsAt`: the
         // raw value wobbles by a second or three per poll and would walk every countdown backwards.
         let derivedClock = ServerClock(anchor: decoded.anchorTimestamp, localNow: receivedAt)
-        player.serverClock = player.serverClock.merged(with: derivedClock)
+        currentPlayer.serverClock = currentPlayer.serverClock.merged(with: derivedClock)
 
-        checkNotifications(newData: decoded, money: payload.money)
-        player.data = decoded
+        notifications.checkNotifications(
+            newData: decoded,
+            money: payload.money,
+            previousTravel: currentPlayer.previousTravel,
+            serverClock: currentPlayer.serverClock
+        )
+        currentPlayer.data = decoded
 
         if let cooldowns = decoded.cooldowns {
             // Deliberately the raw anchor: a cooldown's `endsAt` only has to agree with the
@@ -189,28 +193,28 @@ extension AppState {
             // re-anchor cooldowns from a payload whose timestamp is merely unusual.
             let anchor = decoded.anchorTimestamp ?? Int(receivedAt.timeIntervalSince1970)
             let fresh = CooldownEnds.from(cooldowns: cooldowns, anchor: anchor)
-            player.cooldownEnds = player.cooldownEnds?.merged(with: fresh) ?? fresh
+            currentPlayer.cooldownEnds = currentPlayer.cooldownEnds?.merged(with: fresh) ?? fresh
         } else {
-            player.cooldownEnds = nil
+            currentPlayer.cooldownEnds = nil
         }
 
         // Travel's alert schedules and cancels local notifications, so it still compares
         // against the previous poll; everything else latches in `notificationCoordinator`.
-        player.previousTravel = decoded.travel
+        currentPlayer.previousTravel = decoded.travel
 
-        player.moneyData = payload.money
-        player.battleStats = payload.battleStats
-        if let attacks = payload.recentAttacks { player.recentAttacks = attacks }
-        if let properties = payload.properties { player.propertiesData = properties }
-        player.stocksData = payload.stocks
+        currentPlayer.moneyData = payload.money
+        currentPlayer.battleStats = payload.battleStats
+        if let attacks = payload.recentAttacks { currentPlayer.recentAttacks = attacks }
+        if let properties = payload.properties { currentPlayer.propertiesData = properties }
+        currentPlayer.stocksData = payload.stocks
 
-        player.lastUpdated = time.now
-        player.lastFetchTime = receivedAt
-        errorMsg = nil
+        currentPlayer.lastUpdated = time.now
+        currentPlayer.lastFetchTime = receivedAt
+        polling.errorMsg = nil
 
-        manageLiveTimer()
-        publishWidgets()
-        checkFeedbackPrompt()
+        liveNextAction.manageLiveTimer()
+        widgets.publishWidgets()
+        feedback.checkFeedbackPrompt()
     }
 
     // MARK: - Slower user sources
@@ -233,15 +237,17 @@ extension AppState {
         else { return }
         let wasProgramming = player.virus
         player.virus = value
-        if menuBarNextEventEnabled {
-            manageLiveTimer()
+        if liveNextAction.menuBarNextEventEnabled {
+            liveNextAction.manageLiveTimer()
         }
-        publishWidgets()
+        widgets.publishWidgets()
         if let wasProgramming, value == nil || value?.itemID != wasProgramming.itemID,
-           notificationCoordinator.shouldFireOnce(AlertKey.virusReady, epoch: "\(wasProgramming.until)") {
-            sendAlert(title: "Virus ready 💾",
-                      body: "\(wasProgramming.name) has finished programming",
-                      type: .virusReady)
+           notifications.coordinator.shouldFireOnce(AlertKey.virusReady, epoch: "\(wasProgramming.until)") {
+            notifications.sendAlert(
+                title: "Virus ready 💾",
+                body: "\(wasProgramming.name) has finished programming",
+                type: .virusReady
+            )
         }
     }
 
@@ -262,7 +268,7 @@ extension AppState {
     /// Applies only sections that decoded, so one bad sibling cannot erase another's
     /// last good value.
     func applyUserV2Payload(_ payload: UserV2Payload) {
-        defer { publishWidgets() }
+        defer { widgets.publishWidgets() }
         var scheduleChanged = false
         switch payload.organizedCrime {
         case .unchanged:
@@ -272,7 +278,11 @@ extension AppState {
             player.organizedCrimeUnavailableReason = nil
             scheduleChanged = true
             if shouldNotifyOCReady(value), let value {
-                sendAlert(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
+                notifications.sendAlert(
+                    title: "OC Ready! 💼",
+                    body: "\(value.name) is ready to execute",
+                    type: .ocReady
+                )
             }
         case .unavailable(let message):
             player.organizedCrime = nil
@@ -285,15 +295,15 @@ extension AppState {
             player.education = value
             scheduleChanged = true
             if shouldNotifyEducationComplete(previous: previousCourse, current: value.current) {
-                sendAlert(
+                notifications.sendAlert(
                     title: "Education complete",
                     body: "Your course finished. Enroll in the next one.",
                     type: .educationComplete
                 )
             }
         }
-        if scheduleChanged && menuBarNextEventEnabled {
-            manageLiveTimer()
+        if scheduleChanged && liveNextAction.menuBarNextEventEnabled {
+            liveNextAction.manageLiveTimer()
         }
         if case .replace(let value) = payload.bounties {
             let incoming = payload.bountiesTimestamp.map { Date(timeIntervalSince1970: TimeInterval($0)) }
@@ -308,13 +318,13 @@ extension AppState {
         if case .replace(let counts) = payload.notifications {
             player.notificationCounts = counts
             player.unreadMessages = counts.messages
-            checkInboxNotifications(counts)
+            notifications.checkInboxNotifications(counts)
         }
     }
 
     func shouldNotifyOCReady(_ oc: OrganizedCrime2?) -> Bool {
         guard let oc, oc.isReady(at: serverNow) else { return false }
-        return notificationCoordinator.shouldFireOnce(AlertKey.ocReady, epoch: "\(oc.id)")
+        return notifications.coordinator.shouldFireOnce(AlertKey.ocReady, epoch: "\(oc.id)")
     }
 
     func shouldNotifyEducationComplete(previous: CurrentEducation?, current: CurrentEducation?) -> Bool {
@@ -329,17 +339,17 @@ extension AppState {
         }
         guard let finishedCourse else { return false }
         let epoch = "\(finishedCourse.id ?? 0):\(finishedCourse.until)"
-        return notificationCoordinator.shouldFireOnce(AlertKey.educationComplete, epoch: epoch)
+        return notifications.coordinator.shouldFireOnce(AlertKey.educationComplete, epoch: epoch)
     }
 
     /// `shouldFireOnce` tests and records, keyed by the bounty id, so each bounty
     /// announces itself once and stays quiet for as long as it hangs there.
     private func notifyBountiesOnMe() {
         let fresh = player.bountiesOnMe.filter {
-            notificationCoordinator.shouldFireOnce(AlertKey.bounty($0.id), epoch: $0.id)
+            notifications.coordinator.shouldFireOnce(AlertKey.bounty($0.id), epoch: $0.id)
         }
         guard let banner = Self.bountyBanner(for: fresh) else { return }
-        sendAlert(title: banner.title, body: banner.body, type: .bountyOnMe)
+        notifications.sendAlert(title: banner.title, body: banner.body, type: .bountyOnMe)
     }
 
     /// Several fresh bounties collapse into one summary banner rather than a stack.

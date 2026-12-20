@@ -170,12 +170,12 @@ final class KeyValidationTests: XCTestCase {
         try mock.setSuccessResponse(json: keyInfoJSON(level: 4, type: "Full Access",
                                                       userSelections: fullUserSelections))
         let state = makeState(mock)
-        state.apiKey = "sample-onboarding-value"
+        state.accountSession.updateAPIKey("sample-onboarding-value")
 
-        await state.validateKey()
+        await state.polling.validateKey()
 
-        guard case .success(let result) = state.keyValidation else {
-            return XCTFail("expected success, got \(state.keyValidation)")
+        guard case .success(let result) = state.polling.keyValidation else {
+            return XCTFail("expected success, got \(state.polling.keyValidation)")
         }
         XCTAssertEqual(result.accessType, "Full Access")
         XCTAssertEqual(result.playerID, 42)
@@ -188,11 +188,11 @@ final class KeyValidationTests: XCTestCase {
         let mock = MockNetworkSession()
         try mock.setTornAPIErrorV2(code: 2, message: "Incorrect key")
         let state = makeState(mock)
-        state.apiKey = "sample-onboarding-value"
+        state.accountSession.updateAPIKey("sample-onboarding-value")
 
-        await state.validateKey()
+        await state.polling.validateKey()
 
-        guard case .failure = state.keyValidation else {
+        guard case .failure = state.polling.keyValidation else {
             return XCTFail("expected failure for a bad key")
         }
         XCTAssertNil(state.requester.keyInfo, "a failed validation must not leave stale key info")
@@ -205,17 +205,17 @@ final class KeyValidationTests: XCTestCase {
         let mock = MockNetworkSession()
         try mock.setTornAPIErrorV2(code: 2, message: "Incorrect key")
         let state = makeState(mock)
-        state.apiKey = "revoked-key"
-        await state.validateKey()
-        XCTAssertTrue(state.keyHalted, "precondition: the saved key is halted")
+        state.accountSession.updateAPIKey("revoked-key")
+        await state.polling.validateKey()
+        XCTAssertTrue(state.accountSession.isHalted, "precondition: the saved key is halted")
 
         try mock.setSuccessResponse(json: keyInfoJSON(level: 4, type: "Full Access",
                                                       userSelections: fullUserSelections))
         let before = mock.requestedURLs.count
-        await state.validateKey("replacement-key")
+        await state.polling.validateKey("replacement-key")
 
-        guard case .success = state.keyValidation else {
-            return XCTFail("expected the new key to validate, got \(state.keyValidation)")
+        guard case .success = state.polling.keyValidation else {
+            return XCTFail("expected the new key to validate, got \(state.polling.keyValidation)")
         }
         XCTAssertEqual(mock.requestedURLs.count, before + 1)
     }
@@ -224,11 +224,11 @@ final class KeyValidationTests: XCTestCase {
     func testValidateKeyWithEmptyKeyFailsWithoutNetwork() async {
         let mock = MockNetworkSession()
         let state = makeState(mock)
-        state.apiKey = ""
+        state.accountSession.updateAPIKey("")
 
-        await state.validateKey()
+        await state.polling.validateKey()
 
-        guard case .failure = state.keyValidation else {
+        guard case .failure = state.polling.keyValidation else {
             return XCTFail("empty key should fail fast")
         }
         XCTAssertTrue(mock.requestedURLs.isEmpty, "no request should be made for an empty key")
@@ -244,16 +244,16 @@ final class KeyValidationTests: XCTestCase {
         try mock.setSuccessResponse(json: keyInfoJSON(level: 4, type: "Full Access",
                                                       userSelections: fullUserSelections))
         let state = makeState(mock)
-        state.apiKey = "sample-saved-value"
-        await state.validateKey()
+        state.accountSession.updateAPIKey("sample-saved-value")
+        await state.polling.validateKey()
         XCTAssertEqual(state.requester.keyInfo?.access.level, 4, "precondition: the saved key's info")
 
         try mock.setSuccessResponse(json: keyInfoJSON(level: 1, type: "Public Only",
                                                       userSelections: ["basic"]))
-        await state.validateKey("sample-typed-value")
+        await state.polling.validateKey("sample-typed-value")
 
-        guard case .success(let result) = state.keyValidation else {
-            return XCTFail("the typed key's result must still be reported, got \(state.keyValidation)")
+        guard case .success(let result) = state.polling.keyValidation else {
+            return XCTFail("the typed key's result must still be reported, got \(state.polling.keyValidation)")
         }
         XCTAssertEqual(result.accessType, "Public Only")
         XCTAssertEqual(state.requester.keyInfo?.access.level, 4,
@@ -266,12 +266,12 @@ final class KeyValidationTests: XCTestCase {
         try mock.setSuccessResponse(json: keyInfoJSON(level: 4, type: "Full Access",
                                                       userSelections: fullUserSelections))
         let state = makeState(mock)
-        state.apiKey = "sample-onboarding-value"
-        await state.validateKey()
+        state.accountSession.updateAPIKey("sample-onboarding-value")
+        await state.polling.validateKey()
         XCTAssertNotNil(state.requester.keyInfo)
 
-        state.apiKey = "sample-different-value"
-        XCTAssertEqual(state.keyValidation, .idle)
+        state.accountSession.updateAPIKey("sample-different-value")
+        XCTAssertEqual(state.polling.keyValidation, .idle)
         XCTAssertNil(state.requester.keyInfo)
     }
 }

@@ -10,7 +10,7 @@ final class UITestHarnessTests: XCTestCase {
     @MainActor
     func testUnitTestHostStartsOfflineWithoutProductionCredentialsOrDefaults() {
         let host = UITestConfiguration.makeUnitTestHostState()
-        XCTAssertTrue(host.apiKey.isEmpty)
+        XCTAssertTrue(host.accountSession.apiKey.isEmpty)
         XCTAssertFalse(host.connectivity.isConnected)
         XCTAssertTrue(host.companion.enabled.isEmpty)
         XCTAssertNil(host.player.data)
@@ -97,7 +97,7 @@ final class UITestHarnessTests: XCTestCase {
         let appState = AppState(session: FixtureNetworkSession(scenario: .accessibility),
                                 connectivity: ControllableConnectivity(),
                                 defaults: .createMockDefaults())
-        appState.apiKey = "sample-ax-financial-user"   // resets account-scoped state
+        appState.accountSession.updateAPIKey("sample-ax-financial-user")   // resets account-scoped state
 
         let seeded = try JSONDecoder().decode(
             TornEvent.self,
@@ -107,7 +107,7 @@ final class UITestHarnessTests: XCTestCase {
         ).identified(by: "9002")
         appState.player.activityEvents = [seeded]
 
-        XCTAssertTrue(appState.fetchData(), "The fixture poll should start")
+        XCTAssertTrue(appState.userSnapshots.fetchData(), "The fixture poll should start")
 
         let deadline = Date().addingTimeInterval(10)
         while Date() < deadline,

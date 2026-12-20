@@ -62,7 +62,16 @@ private enum SettingsFocus: Hashable {
 }
 
 struct SettingsView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(AccountSessionStore.self) private var accountSession
+    @Environment(PlayerState.self) private var player
+    @Environment(PollingSessionCoordinator.self) private var polling
+    @Environment(ForumWatchService.self) private var forumWatch
+    @Environment(StakeoutService.self) private var stakeouts
+    @Environment(NotificationSettingsStore.self) private var notifications
+    @Environment(ForeignStockStore.self) private var foreignStocks
+    @Environment(LiveNextActionStore.self) private var liveNextAction
+    @Environment(AppFeedbackStore.self) private var feedback
+    @Environment(DiagnosticsStore.self) private var diagnostics
     @Environment(AppNavigationState.self) private var navigation
     @AppStorage(StoredPreference.appearanceMode) private var appearanceMode: AppearanceMode = .system
     @AppStorage(StoredPreference.reduceTransparency) private var reduceTransparencyOverride: Bool = false
@@ -98,7 +107,7 @@ struct SettingsView: View {
         .onExitCommand(perform: handleEscape)
     }
 
-    private var isFirstRun: Bool { appState.apiKey.isEmpty }
+    private var isFirstRun: Bool { accountSession.apiKey.isEmpty }
 
     private var settingsContent: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -134,7 +143,7 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Board.surface)
         .onAppear {
-            inputKey = appState.apiKey
+            inputKey = accountSession.apiKey
             refreshAvailableBrowsers()
             // First run: put the cursor in the key field so setup needs no pointer.
             // Deferred one runloop turn, because focus set during onAppear is otherwise dropped.
@@ -143,7 +152,7 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $showDiagnostics) {
-            DiagnosticsView(appState: appState)
+            DiagnosticsView(diagnostics: diagnostics)
                 .onExitCommand {
                     showDiagnostics = false
                 }
@@ -282,9 +291,9 @@ struct SettingsView: View {
 
     private var accountSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !isFirstRun, let player = appState.player.data, let name = player.name {
+            if !isFirstRun, let playerData = player.data, let name = playerData.name {
                 ValueRow(label: "Connected as", value: name, isFigure: false)
-                if let id = player.playerId {
+                if let id = playerData.playerId {
                     ValueRow(label: "Player ID", value: String(id))
                 }
             }
@@ -304,8 +313,8 @@ struct SettingsView: View {
                     // field invalidates it; otherwise a green result for key A stays on screen
                     // under a freshly-typed key B, and the user saves B believing it was verified.
                     .onChange(of: inputKey) { _, _ in
-                        if appState.keyValidation != .idle {
-                            appState.keyValidation = .idle
+                        if polling.keyValidation != .idle {
+                            polling.keyValidation = .idle
                         }
                     }
 
@@ -317,9 +326,9 @@ struct SettingsView: View {
 
                     Button {
                         let typed = trimmedInputKey
-                        Task { await appState.validateKey(typed.isEmpty ? nil : typed) }
+                        Task { await polling.validateKey(typed.isEmpty ? nil : typed) }
                     } label: {
-                        if appState.keyValidation == .validating {
+                        if polling.keyValidation == .validating {
                             HStack(spacing: 5) {
                                 ProgressView()
                                     .controlSize(.small)
@@ -330,14 +339,14 @@ struct SettingsView: View {
                         }
                     }
                     .buttonStyle(.board)
-                    .disabled(appState.keyValidation == .validating
-                              || (trimmedInputKey.isEmpty && appState.apiKey.isEmpty))
+                    .disabled(polling.keyValidation == .validating
+                              || (trimmedInputKey.isEmpty && accountSession.apiKey.isEmpty))
                     .uiTestID("uitest.testConnection")
                 }
 
                 keyValidationResult
 
-                if let error = appState.accountSession.persistenceError {
+                if let error = accountSession.persistenceError {
                     BoardNotice(tone: .alert, message: error)
                         .uiTestID("uitest.keyPersistenceError")
                 }
@@ -363,13 +372,13 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingChoiceRow(
                 title: "Main refresh",
-                detail: appState.refreshInterval == AppState.refreshIntervals.first
+                detail: polling.refreshInterval == PollingSessionCoordinator.refreshIntervals.first
                     ? "Torn may cache data for about 30 seconds. A 15-second interval can spend API budget without returning fresher data; 30 seconds is recommended."
                     : nil
             ) {
                 Picker("Main refresh", selection: refreshIntervalBinding) {
-                    ForEach(AppState.refreshIntervals, id: \.self) { seconds in
-                        if seconds == AppState.refreshIntervals.first {
+                    ForEach(PollingSessionCoordinator.refreshIntervals, id: \.self) { seconds in
+                        if seconds == PollingSessionCoordinator.refreshIntervals.first {
                             Text(Self.intervalLabel(seconds))
                                 .accessibilityLabel("\(seconds) seconds, fastest")
                                 .tag(seconds)
@@ -416,7 +425,7 @@ struct SettingsView: View {
 
             SwitchRow(title: "Alert on new threads in a forum category", isOn: forumCategoryMonitorBinding)
 
-            if appState.forumWatch.config.factionForumAutoMonitor {
+            if forumWatch.config.factionForumAutoMonitor {
                 BoardRow {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: Board.Space.s) {
@@ -431,7 +440,7 @@ struct SettingsView: View {
                         }
                         // Without a category id the watch fetches nothing and reports nothing,
                         // so the switch reads as armed while being permanently inert. Say so.
-                        if appState.forumWatch.config.factionForumCategoryId == nil {
+                        if forumWatch.config.factionForumCategoryId == nil {
                             BoardNotice(
                                 tone: .counting,
                                 message: "Enter a category ID, nothing is being watched yet."
@@ -478,7 +487,7 @@ struct SettingsView: View {
                 .uiTestID("uitest.alerts.newEvents")
 
                 alertGroupHeading("Bars")
-                ForEach(appState.notificationRules) { rule in
+                ForEach(notifications.notificationRules) { rule in
                     barRuleRow(rule)
                 }
 
@@ -522,8 +531,8 @@ struct SettingsView: View {
                     LandingAlertChips()
                 }
             }
-            .disabled(!appState.alertPreferences.masterEnabled)
-            .opacity(appState.alertPreferences.masterEnabled ? 1 : 0.55)
+            .disabled(!notifications.alertPreferences.masterEnabled)
+            .opacity(notifications.alertPreferences.masterEnabled ? 1 : 0.55)
 
             alertGroupHeading("Display")
             SwitchRow(
@@ -552,7 +561,7 @@ struct SettingsView: View {
             ) {
                 Button("Enable Notifications") {
                     Task {
-                        await appState.notifier.requestPermission()
+                        await notifications.notifier.requestPermission()
                         await refreshNotificationAuthStatus()
                     }
                 }
@@ -599,9 +608,9 @@ struct SettingsView: View {
                 .accessibilityLabel("Alert sound")
 
                 IconButton(systemImage: "speaker.wave.2", label: "Preview alert sound") {
-                    appState.notifier.play(appState.alertPreferences.sound)
+                    notifications.notifier.play(notifications.alertPreferences.sound)
                 }
-                .disabled(appState.alertPreferences.sound == .none)
+                .disabled(notifications.alertPreferences.sound == .none)
             }
         }
     }
@@ -623,7 +632,7 @@ struct SettingsView: View {
                             .foregroundStyle(Board.ink)
 
                         HStack(spacing: 4) {
-                            ForEach(appState.alertPreferences.chainThresholds) { setting in
+                            ForEach(notifications.alertPreferences.chainThresholds) { setting in
                                 ToggleChip(
                                     title: setting.shortDisplayName,
                                     isOn: chainThresholdBinding(for: setting)
@@ -636,8 +645,8 @@ struct SettingsView: View {
 
                         // Without at least one enabled threshold, `hasActiveChainWatch` stays
                         // false while the switch reads as armed. Say so.
-                        if appState.alertPreferences.chainExpiringEnabled
-                            && appState.alertPreferences.enabledChainThresholds.isEmpty {
+                        if notifications.alertPreferences.chainExpiringEnabled
+                            && notifications.alertPreferences.enabledChainThresholds.isEmpty {
                             BoardNotice(
                                 tone: .counting,
                                 message: "Select at least one threshold, chain alerts are inactive."
@@ -667,16 +676,16 @@ struct SettingsView: View {
                     .fixedSize()
                     .accessibilityLabel("Chain alert sound")
 
-                    let previewSound = appState.alertPreferences.effectiveChainSound ?? appState.alertPreferences.sound
+                    let previewSound = notifications.alertPreferences.effectiveChainSound ?? notifications.alertPreferences.sound
                     IconButton(systemImage: "speaker.wave.2", label: "Preview chain alert sound") {
-                        appState.notifier.play(previewSound)
+                        notifications.notifier.play(previewSound)
                     }
                     .disabled(previewSound == .none)
                 }
                 .padding(.vertical, 8)
             }
-            .disabled(!appState.alertPreferences.chainExpiringEnabled)
-            .opacity(appState.alertPreferences.chainExpiringEnabled ? 1 : 0.55)
+            .disabled(!notifications.alertPreferences.chainExpiringEnabled)
+            .opacity(notifications.alertPreferences.chainExpiringEnabled ? 1 : 0.55)
         }
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
@@ -739,8 +748,8 @@ struct SettingsView: View {
                 title: "Live foreign stocks",
                 detail: "Live quantities, update age, and trip profit in Travel from public community feeds (YATA, Prometheus). While a restock alert is enabled, MacTorn refreshes the public feeds about every 5 minutes in the background; off by default and never sends your Torn API key or account data.",
                 isOn: Binding(
-                    get: { appState.foreignStocks.isEnabled },
-                    set: { appState.foreignStocks.setEnabled($0) }
+                    get: { foreignStocks.isEnabled },
+                    set: { foreignStocks.setEnabled($0) }
                 )
             )
         }
@@ -815,7 +824,7 @@ struct SettingsView: View {
                 isOn: $menuBarNextEvent
             )
             .onChange(of: menuBarNextEvent) { _, newValue in
-                appState.menuBarNextEventEnabled = newValue
+                liveNextAction.menuBarNextEventEnabled = newValue
             }
 
             if menuBarNextEvent {
@@ -853,7 +862,7 @@ struct SettingsView: View {
 
     private var diagnosticsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let update = appState.updateAvailable {
+            if let update = feedback.updateAvailable {
                 BoardNotice(tone: .ready, message: "New version available: \(update.tagName)") {
                     Button("Download update") {
                         // Only a github.com link, whatever the API answered with. See
@@ -918,82 +927,82 @@ struct SettingsView: View {
 
     private var refreshIntervalBinding: Binding<Int> {
         Binding(
-            get: { appState.refreshInterval },
+            get: { polling.refreshInterval },
             set: { newValue in
-                appState.refreshInterval = newValue
-                appState.startPolling()
+                polling.refreshInterval = newValue
+                polling.startPolling()
             }
         )
     }
 
     private var forumPollingBinding: Binding<Int> {
         Binding(
-            get: { appState.forumWatch.config.pollingIntervalSeconds },
+            get: { forumWatch.config.pollingIntervalSeconds },
             set: { newValue in
-                appState.forumWatch.setPollingInterval(newValue)
+                forumWatch.setPollingInterval(newValue)
             }
         )
     }
 
     private var stakeoutPollingBinding: Binding<Int> {
         Binding(
-            get: { appState.stakeouts.config.pollingIntervalSeconds },
+            get: { stakeouts.config.pollingIntervalSeconds },
             set: { newValue in
-                appState.stakeouts.setPollingInterval(newValue)
+                stakeouts.setPollingInterval(newValue)
             }
         )
     }
 
     private var stakeoutPausedBinding: Binding<Bool> {
         Binding(
-            get: { appState.stakeouts.config.isPaused },
+            get: { stakeouts.config.isPaused },
             set: { newValue in
-                appState.stakeouts.setPaused(newValue)
+                stakeouts.setPaused(newValue)
             }
         )
     }
 
     private var forumCategoryMonitorBinding: Binding<Bool> {
         Binding(
-            get: { appState.forumWatch.config.factionForumAutoMonitor },
+            get: { forumWatch.config.factionForumAutoMonitor },
             set: { newValue in
-                appState.forumWatch.setCategoryMonitoring(newValue)
+                forumWatch.setCategoryMonitoring(newValue)
             }
         )
     }
 
     private var forumCategoryIDBinding: Binding<String> {
         Binding(
-            get: { appState.forumWatch.config.factionForumCategoryId.map(String.init) ?? "" },
+            get: { forumWatch.config.factionForumCategoryId.map(String.init) ?? "" },
             set: { newValue in
-                appState.forumWatch.setCategory(PositiveIntegerInput.value(from: newValue))
+                forumWatch.setCategory(PositiveIntegerInput.value(from: newValue))
             }
         )
     }
 
     private func alertPreferenceBinding(_ keyPath: WritableKeyPath<AlertPreferences, Bool>) -> Binding<Bool> {
         Binding(
-            get: { appState.alertPreferences[keyPath: keyPath] },
+            get: { notifications.alertPreferences[keyPath: keyPath] },
             set: { newValue in
-                appState.alertPreferences[keyPath: keyPath] = newValue
+                notifications.alertPreferences[keyPath: keyPath] = newValue
             }
         )
     }
 
     private var alertSoundBinding: Binding<NotificationSound> {
         Binding(
-            get: { appState.alertPreferences.sound },
+            get: { notifications.alertPreferences.sound },
             set: { newValue in
-                appState.alertPreferences.sound = newValue
+                notifications.alertPreferences.sound = newValue
             }
         )
     }
 
     private var chainSoundBinding: Binding<NotificationSound?> {
         Binding(
-            get: { appState.alertPreferences.chainSound },
+            get: { notifications.alertPreferences.chainSound },
             set: { newValue in
-                appState.alertPreferences.chainSound = newValue
+                notifications.alertPreferences.chainSound = newValue
             }
         )
     }
@@ -1001,35 +1010,35 @@ struct SettingsView: View {
     private func chainThresholdBinding(for setting: ChainAlertSetting) -> Binding<Bool> {
         Binding(
             get: {
-                appState.alertPreferences.chainThresholds
+                notifications.alertPreferences.chainThresholds
                     .first { $0.id == setting.id }?.enabled ?? setting.enabled
             },
             set: { newValue in
-                appState.updateChainThreshold(id: setting.id, enabled: newValue)
+                notifications.updateChainThreshold(id: setting.id, enabled: newValue)
             }
         )
     }
 
     private func ruleEnabledBinding(for rule: NotificationRule) -> Binding<Bool> {
         Binding(
-            get: { appState.notificationRules.first { $0.id == rule.id }?.enabled ?? rule.enabled },
+            get: { notifications.notificationRules.first { $0.id == rule.id }?.enabled ?? rule.enabled },
             set: { newValue in
-                appState.updateNotificationRule(id: rule.id, enabled: newValue)
+                notifications.updateNotificationRule(id: rule.id, enabled: newValue)
             }
         )
     }
 
     private func ruleThresholdBinding(for rule: NotificationRule) -> Binding<Int> {
         Binding(
-            get: { appState.notificationRules.first { $0.id == rule.id }?.threshold ?? rule.threshold },
+            get: { notifications.notificationRules.first { $0.id == rule.id }?.threshold ?? rule.threshold },
             set: { newValue in
-                appState.updateNotificationRule(id: rule.id, threshold: newValue)
+                notifications.updateNotificationRule(id: rule.id, threshold: newValue)
             }
         )
     }
 
     private func refreshNotificationAuthStatus() async {
-        notificationAuthStatus = await appState.notifier.authorizationStatusDescription()
+        notificationAuthStatus = await notifications.notifier.authorizationStatusDescription()
     }
 
     private var trimmedInputKey: String {
@@ -1041,13 +1050,13 @@ struct SettingsView: View {
     /// generation and cancels those stale tasks.
     private var canSaveKey: Bool {
         !trimmedInputKey.isEmpty
-            && !(appState.isLoading && trimmedInputKey == appState.apiKey)
+            && !(polling.isLoading && trimmedInputKey == accountSession.apiKey)
     }
 
     private func saveAndConnect() {
-        appState.apiKey = trimmedInputKey
-        guard appState.accountSession.persistenceError == nil else { return }
-        appState.refreshNow()
+        accountSession.updateAPIKey(trimmedInputKey)
+        guard accountSession.persistenceError == nil else { return }
+        polling.refreshNow()
     }
 
     private func handleEscape() {
@@ -1057,7 +1066,7 @@ struct SettingsView: View {
             showDiagnostics = false
         } else if showCredits {
             showCredits = false
-        } else if !appState.apiKey.isEmpty {
+        } else if !accountSession.apiKey.isEmpty {
             onDismiss()
         }
     }
@@ -1082,12 +1091,12 @@ struct SettingsView: View {
 
                     ForEach(NextActionCategory.allCases, id: \.self) { category in
                         Toggle(isOn: Binding(
-                            get: { !appState.hiddenNextActionCategories.contains(category) },
+                            get: { !liveNextAction.hiddenNextActionCategories.contains(category) },
                             set: { show in
                                 if show {
-                                    appState.hiddenNextActionCategories.remove(category)
+                                    liveNextAction.hiddenNextActionCategories.remove(category)
                                 } else {
-                                    appState.hiddenNextActionCategories.insert(category)
+                                    liveNextAction.hiddenNextActionCategories.insert(category)
                                 }
                             }
                         )) {
@@ -1109,7 +1118,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var keyValidationResult: some View {
-        switch appState.keyValidation {
+        switch polling.keyValidation {
         case .idle, .validating:
             EmptyView()
         case .success(let result):

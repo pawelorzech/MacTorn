@@ -1,6 +1,40 @@
 import Foundation
 import Observation
 
+/// A cached future Next Action deadline sorted ascending by `(fireAt, category.order)`.
+struct CachedNextEventDeadline: Equatable {
+    let category: NextActionCategory
+    let fireAt: Int
+}
+
+/// Identifies the input state from which `cachedFutureNextEvents` was built.
+struct NextActionScheduleCacheKey: Equatable {
+    let playerID: ObjectIdentifier
+    let playerInputsVersion: UInt
+    let factionInputsVersion: UInt
+    let hiddenCategoriesVersion: UInt
+}
+
+/// Adaptive cadence for `LiveNextActionStore.liveTimer`.
+enum LiveTimerCadence: Equatable, Sendable {
+    case oneSecond
+    case coarse
+
+    var interval: TimeInterval {
+        switch self {
+        case .oneSecond: return 1.0
+        case .coarse: return 60.0
+        }
+    }
+
+    var tolerance: TimeInterval {
+        switch self {
+        case .oneSecond: return 0.1
+        case .coarse: return 1.0
+        }
+    }
+}
+
 /// Owns the adaptive menu-bar live timer (`liveTimer`), Next Action preferences
 /// (`menuBarNextEventEnabled`, `hiddenNextActionCategories`), and cached future
 /// Next Action deadlines used by per-second ticks.
@@ -64,6 +98,8 @@ final class LiveNextActionStore: AccountResettable {
         self.menuBarNextEventEnabled = defaults.bool(forKey: StoredPreference.menuBarNextEvent)
         loadHiddenNextActionCategories()
     }
+
+    var now: Date { time.now }
 
     func resetForAccountChange() {
         liveTimer.stop()

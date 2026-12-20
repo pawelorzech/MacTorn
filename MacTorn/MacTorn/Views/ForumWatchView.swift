@@ -3,7 +3,9 @@ import SwiftUI
 /// Watched forum threads: each with its post count up front, when it was last checked, and
 /// the notification switch and remove action kept quiet.
 struct ForumWatchView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(ForumWatchService.self) private var forumWatch
+    @Environment(FactionStore.self) private var faction
+    @Environment(DiagnosticsStore.self) private var diagnostics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddThread = false
     @State private var threadInput = ""
@@ -14,16 +16,16 @@ struct ForumWatchView: View {
         BoardPage {
             // With nothing watched there is nothing to fetch; the list's own empty
             // state explains that, so a "No data yet, Retry" strip would contradict it.
-            if !appState.forumWatch.threads.isEmpty {
+            if !forumWatch.threads.isEmpty {
                 ModuleStateView(state: moduleState) {
-                    appState.refreshForumWatch()
+                    forumWatch.refreshForumWatch()
                 }
             }
 
             BoardSection(title: "Watched threads", trailing: {
                 HStack(spacing: 0) {
                     IconButton(systemImage: "arrow.clockwise", label: "Refresh watched threads") {
-                        appState.refreshForumWatch()
+                        forumWatch.refreshForumWatch()
                     }
                     IconButton(
                         systemImage: showAddThread ? "minus" : "plus",
@@ -39,21 +41,21 @@ struct ForumWatchView: View {
                     addPanel
                 }
 
-                if appState.forumWatch.threads.isEmpty && !showAddThread {
+                if forumWatch.threads.isEmpty && !showAddThread {
                     BoardEmptyState(
                         title: "No threads watched",
                         detail: "Use the plus button to add a thread and hear about new posts."
                     )
                 } else {
-                    ForEach(appState.forumWatch.threads) { thread in
+                    ForEach(forumWatch.threads) { thread in
                         ForumThreadRow(
                             thread: thread,
                             onOpen: {
                                 openThread(thread.id)
-                                appState.forumWatch.markAsRead(threadID: thread.id)
+                                forumWatch.markAsRead(threadID: thread.id)
                             },
                             onToggleNotifications: {
-                                appState.forumWatch.toggleNotifications(threadID: thread.id)
+                                forumWatch.toggleNotifications(threadID: thread.id)
                             },
                             onRemove: {
                                 removeWithUndo(thread)
@@ -63,7 +65,7 @@ struct ForumWatchView: View {
                 }
             }
 
-            if appState.factionData != nil {
+            if faction.basic != nil {
                 Text("Paste a faction forum thread URL to watch it.")
                     .font(.boardDetail)
                     .foregroundStyle(Board.inkSecondary)
@@ -124,26 +126,26 @@ struct ForumWatchView: View {
     }
 
     private var moduleState: ModulePresentationState {
-        appState.forumPresentationState
+        diagnostics.forumPresentationState
     }
 
     private var tornLinks: [TornLinks.Link] {
         var links = [TornLinks.Link(title: "Forums", url: TornLink.forums)]
-        if appState.factionData != nil {
+        if faction.basic != nil {
             links.append(TornLinks.Link(
                 title: "Faction forum",
-                url: TornLink.page("forums.php#/p=forums&f=999&b=1&a=\(appState.factionData?.factionId ?? 0)")
+                url: TornLink.page("forums.php#/p=forums&f=999&b=1&a=\(faction.basic?.factionId ?? 0)")
             ))
         }
         return links
     }
 
     private func addThread() {
-        guard appState.forumWatch.parseThreadInput(threadInput) != nil else {
+        guard forumWatch.parseThreadInput(threadInput) != nil else {
             threadInputError = "Enter a positive thread ID or Torn forum URL."
             return
         }
-        guard appState.addWatchedThread(input: threadInput) else {
+        guard forumWatch.addWatchedThread(input: threadInput) else {
             threadInputError = "This thread is already being watched."
             return
         }
@@ -159,19 +161,19 @@ struct ForumWatchView: View {
     }
 
     private func removeWithUndo(_ thread: WatchedThread) {
-        guard let index = appState.forumWatch.threads.firstIndex(where: { $0.id == thread.id }) else {
+        guard let index = forumWatch.threads.firstIndex(where: { $0.id == thread.id }) else {
             return
         }
-        let removedThread = appState.forumWatch.threads[index]
+        let removedThread = forumWatch.threads[index]
 
         undo.schedule(RemovedWatchedThread(thread: removedThread, index: index), reduceMotion: reduceMotion) {
-            appState.forumWatch.remove(threadID: thread.id)
+            forumWatch.remove(threadID: thread.id)
         }
     }
 
     private func undoRemoval() {
         undo.undo(reduceMotion: reduceMotion) { removed in
-            appState.forumWatch.restore(removed.thread, at: removed.index)
+            forumWatch.restore(removed.thread, at: removed.index)
         }
     }
 }

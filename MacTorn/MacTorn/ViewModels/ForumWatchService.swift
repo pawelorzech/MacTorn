@@ -31,9 +31,36 @@ final class ForumWatchService {
     @ObservationIgnored var onConfigChanged: () -> Void = {}
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var accountSession: AccountSessionStore?
+    @ObservationIgnored private var requester: TornRequester?
+    @ObservationIgnored private var connectivity: NetworkConnectivity?
+    @ObservationIgnored private var notifications: NotificationSettingsStore?
+    @ObservationIgnored private var time: TimeSource = SystemTimeSource()
+    @ObservationIgnored private var onFetchCompleted: ((Date) -> Void)?
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
+    }
+
+    func configure(
+        accountSession: AccountSessionStore,
+        requester: TornRequester,
+        connectivity: NetworkConnectivity,
+        notifications: NotificationSettingsStore,
+        time: TimeSource,
+        onFetchCompleted: @escaping (Date) -> Void
+    ) {
+        self.accountSession = accountSession
+        self.requester = requester
+        self.connectivity = connectivity
+        self.notifications = notifications
+        self.time = time
+        self.onFetchCompleted = onFetchCompleted
+    }
+
+    private var canTalkToTorn: Bool {
+        guard let accountSession, let connectivity else { return false }
+        return !accountSession.apiKey.isEmpty && !accountSession.isHalted && connectivity.isConnected
     }
 
     @ObservationIgnored private var storedThreads = PersistedList<WatchedThread>(key: "forumWatchedThreads")
@@ -168,6 +195,84 @@ final class ForumWatchService {
         threads[index].error = error
         if threads[index].lastChecked == nil, threads[index].title == "Loading..." {
             threads[index].title = "Thread #\(threadID)"
+        }
+    }
+
+    // MARK: - Orchestration
+
+    @discardableResult
+    func addWatchedThread(input: String) -> Bool {
+        guard let threadId = add(input: input) else { return false }
+        guard let accountSession else { return true }
+        let identity = accountSession.identity
+        Task {
+            await checkThread(threadId)
+            if accountSession.isCurrent(identity) { save() }
+        }
+        return true
+    }
+
+    func refreshForumWatch() {
+        accountSession?.startTask(.forum) {
+            await self.fetchForumUpdates()
+        }
+    }
+
+    private func fetchForumUpdates() async {
+        guard canTalkToTorn, let accountSession else { return }
+        // Nothing to watch: no request, and no re-encoding two unchanged blobs every poll.
+        guard !threads.isEmpty || config.factionForumAutoMonitor else {
+            onFetchCompleted?(time.now)
+            return
+        }
+        let identity = accountSession.identity
+        await ConcurrencyLimiter.run(threads.map(\.id), limit: ConcurrencyLimiter.defaultLimit) { [weak self] threadID in
+            await self?.checkThread(threadID)
+        }
+        await checkFactionForumForNewThreads()
+        guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
+        onFetchCompleted?(time.now)
+        save()
+    }
+
+    /// Announces threads that appeared in the watched category since the last listing.
+    private func checkFactionForumForNewThreads() async {
+        guard let requester,
+              config.factionForumAutoMonitor,
+              let categoryID = config.factionForumCategoryId, categoryID > 0,
+              let threads = await requester.fetch("forum.threads", parameter: categoryID,
+                                                  decode: Self.decodeCategoryThreads).value
+        else { return }
+        for thread in applyCategory(threads, for: categoryID) {
+            notifications?.sendAlert(
+                title: "New forum thread",
+                body: thread.title,
+                type: .factionNewThread,
+                url: TornLink.forumThread(thread.id)
+            )
+        }
+    }
+
+    /// Reads one thread's post count. A thread just added has no previous count, so its
+    /// first read only records one and never announces.
+    private func checkThread(_ threadID: Int) async {
+        guard let requester else { return }
+        switch await requester.fetch("forum.thread", parameter: threadID, decode: Self.decodeThread) {
+        case .loaded(let snapshot):
+            if let update = apply(snapshot, to: threadID) {
+                notifications?.sendAlert(
+                    title: "Forum: \(update.title)",
+                    body: "\(update.count) new post\(update.count == 1 ? "" : "s")",
+                    type: .forumNewPosts,
+                    url: TornLink.forumThread(threadID)
+                )
+            }
+        case .failed(let failure):
+            setError(failure.userMessage, for: threadID)
+        case .skipped(let denial?):
+            setError(denial.userExplanation, for: threadID)
+        case .skipped(nil), .nothingToServe, .superseded:
+            break
         }
     }
 

@@ -79,11 +79,11 @@ final class UpdateManagerTests: XCTestCase {
     @MainActor
     func testANewerReleaseIsPublishedToTheApp() async throws {
         let appState = AppState(session: try SlowReleaseSession(), defaults: .createMockDefaults())
-        defer { appState.stopPolling() }
+        defer { appState.polling.stopPolling() }
 
-        appState.checkForAppUpdates()
+        appState.feedback.checkForAppUpdates()
 
-        let published = await eventually { appState.updateAvailable?.tagName == "v9.9.9" }
+        let published = await eventually { appState.feedback.updateAvailable?.tagName == "v9.9.9" }
         XCTAssertTrue(published)
     }
 
@@ -91,11 +91,11 @@ final class UpdateManagerTests: XCTestCase {
     func testStoppingPollingDiscardsAnInFlightUpdateCheck() async throws {
         let appState = AppState(session: try SlowReleaseSession(), defaults: .createMockDefaults())
 
-        appState.checkForAppUpdates()
-        appState.stopPolling()
+        appState.feedback.checkForAppUpdates()
+        appState.polling.stopPolling()
         try await Task.sleep(for: .milliseconds(600))
 
-        XCTAssertNil(appState.updateAvailable, "a check cancelled by teardown must not publish a result")
+        XCTAssertNil(appState.feedback.updateAvailable, "a check cancelled by teardown must not publish a result")
     }
 }
 

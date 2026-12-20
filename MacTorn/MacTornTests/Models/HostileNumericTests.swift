@@ -41,11 +41,11 @@ final class HostileNumericTests: XCTestCase {
     func testStockPriceRepresentationsAreRejected() throws {
         for price: Any in ["NaN", "inf", "-inf", "1e300", 1e300, -1, Double(Int.max)] {
             let data = try JSONSerialization.data(withJSONObject: ["stocks": ["1": ["current_price": price]]])
-            XCTAssertTrue(AppState.parseStocksMetadata(json: jsonObject(data), logger: logger).isEmpty)
+            XCTAssertTrue(ReferenceCatalogStore.parseStocksMetadata(json: jsonObject(data), logger: logger).isEmpty)
         }
         for price: Any in ["123.5", 123.5, 123] {
             let data = try JSONSerialization.data(withJSONObject: ["stocks": ["1": ["current_price": price]]])
-            XCTAssertNotNil(AppState.parseStocksMetadata(json: jsonObject(data), logger: logger)[1])
+            XCTAssertNotNil(ReferenceCatalogStore.parseStocksMetadata(json: jsonObject(data), logger: logger)[1])
         }
     }
 
@@ -71,13 +71,13 @@ final class HostileNumericTests: XCTestCase {
         defaults.set(try JSONEncoder().encode(bad), forKey: "stocksMetadataCache")
         let session = MockNetworkSession()
         let state = AppState(session: session, defaults: defaults)
-        defer { state.stopPolling() }
-        XCTAssertTrue(state.stocksMetadata.isEmpty)
+        defer { state.polling.stopPolling() }
+        XCTAssertTrue(state.referenceCatalog.stocksMetadata.isEmpty)
         XCTAssertNil(defaults.data(forKey: "stocksMetadataCache"))
-        state.apiKey = "numeric-fixture"
+        state.accountSession.updateAPIKey("numeric-fixture")
         try session.setSuccessResponse(json: ["stocks": ["1": ["current_price": "12.75"]]])
-        await state.fetchStocksMetadata()
-        XCTAssertEqual(state.stocksMetadata[1]?.currentPrice, 12.75)
+        await state.referenceCatalog.fetchStocksMetadata()
+        XCTAssertEqual(state.referenceCatalog.stocksMetadata[1]?.currentPrice, 12.75)
     }
 
     @MainActor
@@ -88,14 +88,14 @@ final class HostileNumericTests: XCTestCase {
         // This evaluates the accessibility percentage even with VoiceOver disabled.
         _ = MeterGrid(meters: [MeterReading(name: "Energy", current: Int.min, maximum: 1, color: .green)]).body
         let state = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
-        defer { state.stopPolling() }
+        defer { state.polling.stopPolling() }
         let json: [String: Any] = ["energy": ["current": 0, "maximum": 1, "fulltime": Int.max],
             "nerve": ["current": 0, "maximum": 1], "life": ["current": 0, "maximum": 1],
             "happy": ["current": 0, "maximum": 1],
             "travel": ["destination": "Mexico", "time_left": Int.max]]
         state.player.data = try! JSONDecoder().decode(TornResponse.self, from: JSONSerialization.data(withJSONObject: json))
-        XCTAssertNil(state.makeNextActionSnapshot().energyFullAt)
-        XCTAssertNil(state.makeNextActionSnapshot().travelArrivalAt)
+        XCTAssertNil(state.liveNextAction.makeNextActionSnapshot().energyFullAt)
+        XCTAssertNil(state.liveNextAction.makeNextActionSnapshot().travelArrivalAt)
     }
 
     func testDecodedBountyAndPropertyTotals() throws {
@@ -134,13 +134,13 @@ final class HostileNumericTests: XCTestCase {
     @MainActor
     func testHostileValuesRenderWithoutTrapping() throws {
         let state = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
-        defer { state.stopPolling() }
+        defer { state.polling.stopPolling() }
         state.player.moneyData = MoneyData(cash: Int.max, vault: 1)
         state.player.propertiesData = [PropertyInfo(id: 1, marketprice: Int.max), PropertyInfo(id: 2, marketprice: 1)]
         state.player.bountiesOnMe = try JSONDecoder().decode([Bounty].self, from: JSONSerialization.data(withJSONObject: [
             ["target_id": 1, "reward": Int.max], ["target_id": 1, "reward": 1]]))
         state.player.stocksData = [StockHolding(stockId: 1, totalShares: 2, transactions: nil)]
-        state.stocksMetadata = [1: StockMetadata(id: 1, name: "Fixture", acronym: "F", currentPrice: 1e300)]
+        state.referenceCatalog.stocksMetadata = [1: StockMetadata(id: 1, name: "Fixture", acronym: "F", currentPrice: 1e300)]
         render(MoneyView().environment(state))
         render(PropertiesView().environment(state))
         render(StocksView().environment(state))
@@ -160,7 +160,7 @@ final class HostileNumericTests: XCTestCase {
     @MainActor
     func testNegativeChainDurationIsDiscardedAndSafeToRender() throws {
         let state = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
-        defer { state.stopPolling() }
+        defer { state.polling.stopPolling() }
         let data = try JSONSerialization.data(withJSONObject: ["name": "Fixture", "chain": ["current": 1, "timeout": Int.min]])
         let faction = try JSONDecoder().decode(FactionData.self, from: data)
         let resolved = faction.resolvingChainExpiry(fetchedAt: Date(), clock: .synchronized)

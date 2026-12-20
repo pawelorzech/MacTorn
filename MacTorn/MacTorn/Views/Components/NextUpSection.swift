@@ -145,7 +145,10 @@ enum NextUpSchedule {
 /// soonest first. The outer board wakes only at discrete transition boundaries; each
 /// countdown row leaf (and `ChainView`) owns its own precision-matched timeline.
 struct NextUpSection: View {
-    @Environment(AppState.self) private var appState
+    @Environment(PlayerState.self) private var player
+    @Environment(LiveNextActionStore.self) private var liveNextAction
+    @Environment(FactionStore.self) private var faction
+    @Environment(CompanionStore.self) private var companion
     @AppStorage(StoredPreference.boosterCooldownTarget) private var boosterTarget: BoosterCooldownTarget = .boosters
     @State private var timeZoneRevision = 0
 
@@ -157,31 +160,31 @@ struct NextUpSection: View {
     }
 
     private var stockBonusCheckedAt: Date? {
-        guard appState.companion.enabled.contains(.stocks),
-              appState.companion.errors["user.stocksv2"] == nil,
-              appState.companion.stocks.contains(where: { $0.bonus.available }) else {
+        guard companion.enabled.contains(.stocks),
+              companion.errors["user.stocksv2"] == nil,
+              companion.stocks.contains(where: { $0.bonus.available }) else {
             return nil
         }
-        return appState.companion.fetchedAt["user.stocksv2"]
+        return companion.fetchedAt["user.stocksv2"]
     }
 
     var body: some View {
         let _ = timeZoneRevision
-        let anchorNow = appState.time.now
-        let initialEvents = appState.nextEvents(now: anchorNow)
+        let anchorNow = liveNextAction.now
+        let initialEvents = liveNextAction.nextEvents(now: anchorNow)
         let scheduleDates = NextUpSchedule.boardScheduleDates(
             events: initialEvents,
-            cooldownEnds: appState.player.cooldownEnds,
-            serverClock: appState.player.serverClock,
+            cooldownEnds: player.cooldownEnds,
+            serverClock: player.serverClock,
             stockBonusCheckedAt: stockBonusCheckedAt,
             now: anchorNow
         )
 
         TimelineView(.explicit(scheduleDates)) { context in
             let now = context.date
-            let events = now == anchorNow ? initialEvents : appState.nextEvents(now: now)
+            let events = now == anchorNow ? initialEvents : liveNextAction.nextEvents(now: now)
             let ready = readyActions(events: events, now: now)
-            let chain = appState.liveChain.flatMap { ChainView.mode(for: $0) == .hidden ? nil : $0 }
+            let chain = faction.liveChain.flatMap { ChainView.mode(for: $0) == .hidden ? nil : $0 }
             // The chain has its own row (it also knows the hit count), so its bare
             // "Chain timeout" event is left out of the generic list.
             let upcoming = events.filter { !$0.isReady && $0.category != .chain }
@@ -193,14 +196,14 @@ struct NextUpSection: View {
                 if chain != nil || !upcoming.isEmpty {
                     BoardSection("Next up", note: "soonest first") {
                         if let chain {
-                            ChainView(chain: chain, serverClock: appState.player.serverClock)
+                            ChainView(chain: chain, serverClock: player.serverClock)
                         }
                         ForEach(Array(upcoming.enumerated()), id: \.element.id) { index, event in
                             NextUpRow(
                                 event: event,
-                                serverClock: appState.player.serverClock,
+                                serverClock: player.serverClock,
                                 detail: Self.when(
-                                    appState.player.serverClock.localDate(forServerTimestamp: event.fireAt),
+                                    player.serverClock.localDate(forServerTimestamp: event.fireAt),
                                     from: now
                                 ),
                                 staticProgress: staticProgress(for: event),
@@ -232,7 +235,7 @@ struct NextUpSection: View {
                             .uiTestID(index == 0 ? "uitest.nextAction" : "ready.\(action.id)")
                     }
                 }
-                if let unclaimed = appState.player.refills?.unclaimed, !unclaimed.isEmpty,
+                if let unclaimed = player.refills?.unclaimed, !unclaimed.isEmpty,
                    actions.contains(where: { $0.id == "refills" }) {
                     Text("Refills not claimed today: \(unclaimed.joined(separator: ", "))")
                         .font(.boardDetail)
@@ -246,8 +249,8 @@ struct NextUpSection: View {
     private func readyActions(events: [NextEvent], now: Date) -> [ReadyAction] {
         Self.readyActions(
             events: events,
-            player: appState.player,
-            hiddenCategories: appState.hiddenNextActionCategories,
+            player: player,
+            hiddenCategories: liveNextAction.hiddenNextActionCategories,
             boosterTarget: boosterTarget,
             now: now
         )
@@ -335,7 +338,7 @@ struct NextUpSection: View {
 
     /// Static progress for bar rows; `.travel` computes live flight progress inside `NextUpRow`.
     private func staticProgress(for event: NextEvent) -> Double? {
-        let bars = appState.player.data?.bars
+        let bars = player.data?.bars
         switch event.category {
         case .energy: return bars.map { NumericSafety.progress(current: $0.energy.current, maximum: $0.energy.maximum) }
         case .nerve: return bars.map { NumericSafety.progress(current: $0.nerve.current, maximum: $0.nerve.maximum) }
@@ -347,7 +350,7 @@ struct NextUpSection: View {
 
     private func travelBounds(for event: NextEvent) -> (arrival: Int, departure: Int)? {
         guard event.category == .travel,
-              let travel = appState.player.data?.travel,
+              let travel = player.data?.travel,
               let arrival = travel.timestamp,
               let departure = travel.departed else {
             return nil

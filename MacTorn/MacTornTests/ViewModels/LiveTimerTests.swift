@@ -10,15 +10,15 @@ final class LiveTimerTests: XCTestCase {
         let app = AppState(defaults: .createMockDefaults(), time: clock)
         app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
         app.player.cooldownEnds = CooldownEnds(drugEndsAt: 1010, boosterEndsAt: 0, medicalEndsAt: 0)
-        app.manageLiveTimer()
-        XCTAssertTrue(app.liveTimer.isRunning)
+        app.liveNextAction.manageLiveTimer()
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
         clock.advance(10)
-        app.tick()
-        XCTAssertFalse(app.liveTimer.isRunning)
+        app.liveNextAction.tick()
+        XCTAssertFalse(app.liveNextAction.liveTimer.isRunning)
         XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
         app.player.cooldownEnds = CooldownEnds(drugEndsAt: 1030, boosterEndsAt: 0, medicalEndsAt: 0)
-        app.manageLiveTimer()
-        XCTAssertTrue(app.liveTimer.isRunning)
+        app.liveNextAction.manageLiveTimer()
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
         app.resetAccountScopedState()
     }
 
@@ -27,11 +27,11 @@ final class LiveTimerTests: XCTestCase {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
         let app = AppState(defaults: .createMockDefaults(), time: clock)
         app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data(#"{"travel":{"destination":"Japan","time_left":10,"timestamp":1010}}"#.utf8))
-        app.manageLiveTimer()
-        XCTAssertTrue(app.liveTimer.isRunning)
+        app.liveNextAction.manageLiveTimer()
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
         clock.advance(10)
-        app.tick()
-        XCTAssertFalse(app.liveTimer.isRunning)
+        app.liveNextAction.tick()
+        XCTAssertFalse(app.liveNextAction.liveTimer.isRunning)
         XCTAssertEqual(app.player.menuBarDisplay, .traveling(destination: "Japan", seconds: 0))
         XCTAssertEqual(app.player.data?.travel?.isTraveling, true)
     }
@@ -44,33 +44,33 @@ final class LiveTimerTests: XCTestCase {
             chain: FactionChain(current: 15, max: 100, timeout: 1125, cooldown: 0)
         )
 
-        app.manageLiveTimer()
-        XCTAssertTrue(app.liveTimer.isRunning, "active watched chain must start the 1s live timer")
+        app.liveNextAction.manageLiveTimer()
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning, "active watched chain must start the 1s live timer")
 
-        app.alertPreferences.chainExpiringEnabled = false
-        XCTAssertFalse(app.liveTimer.isRunning, "disabling chain expiring must stop the live timer")
+        app.notifications.alertPreferences.chainExpiringEnabled = false
+        XCTAssertFalse(app.liveNextAction.liveTimer.isRunning, "disabling chain expiring must stop the live timer")
 
-        app.alertPreferences.chainExpiringEnabled = true
-        XCTAssertTrue(app.liveTimer.isRunning, "re-enabling chain expiring must restart the live timer")
+        app.notifications.alertPreferences.chainExpiringEnabled = true
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning, "re-enabling chain expiring must restart the live timer")
 
-        app.alertPreferences.masterEnabled = false
-        XCTAssertFalse(app.liveTimer.isRunning, "muting master alerts must stop the chain live timer")
+        app.notifications.alertPreferences.masterEnabled = false
+        XCTAssertFalse(app.liveNextAction.liveTimer.isRunning, "muting master alerts must stop the chain live timer")
 
-        app.alertPreferences.masterEnabled = true
-        XCTAssertTrue(app.liveTimer.isRunning)
+        app.notifications.alertPreferences.masterEnabled = true
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
 
         // Disable all thresholds -> timer stops.
-        for setting in app.alertPreferences.chainThresholds {
-            app.updateChainThreshold(id: setting.id, enabled: false)
+        for setting in app.notifications.alertPreferences.chainThresholds {
+            app.notifications.updateChainThreshold(id: setting.id, enabled: false)
         }
-        XCTAssertFalse(app.liveTimer.isRunning, "disabling all chain thresholds must stop the live timer")
+        XCTAssertFalse(app.liveNextAction.liveTimer.isRunning, "disabling all chain thresholds must stop the live timer")
 
         // Re-enable 60s and advance past expiry -> timer stops on tick.
-        app.updateChainThreshold(id: "chain_60s", enabled: true)
-        XCTAssertTrue(app.liveTimer.isRunning)
+        app.notifications.updateChainThreshold(id: "chain_60s", enabled: true)
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
         clock.advance(125)
-        app.tick()
-        XCTAssertFalse(app.liveTimer.isRunning, "expired chain must stop the live timer")
+        app.liveNextAction.tick()
+        XCTAssertFalse(app.liveNextAction.liveTimer.isRunning, "expired chain must stop the live timer")
     }
 
     @MainActor
@@ -85,28 +85,28 @@ final class LiveTimerTests: XCTestCase {
         )
         app.player.lastFetchTime = clock.now
 
-        app.manageLiveTimer()
-        XCTAssertTrue(app.liveTimer.isRunning)
-        XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+        app.liveNextAction.manageLiveTimer()
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
+        XCTAssertEqual(app.liveNextAction.liveTimer.interval, LiveNextActionStore.coarseLiveTimerInterval)
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 3600))
 
         // Intermediate seconds inside the >= 1h window stay quantized and keep coarse cadence.
         clock.advance(49)
-        app.tick()
-        XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+        app.liveNextAction.tick()
+        XCTAssertEqual(app.liveNextAction.liveTimer.interval, LiveNextActionStore.coarseLiveTimerInterval)
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 3600))
 
         // Crossing below 3600s automatically promotes the timer back to 1.0s cadence.
         clock.advance(2)
-        app.tick()
-        XCTAssertTrue(app.liveTimer.isRunning)
-        XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
+        app.liveNextAction.tick()
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
+        XCTAssertEqual(app.liveNextAction.liveTimer.interval, LiveNextActionStore.fastLiveTimerInterval)
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 3599))
 
         // Reaching expiry stops the timer cleanly.
         clock.advance(3599)
-        app.tick()
-        XCTAssertFalse(app.liveTimer.isRunning)
+        app.liveNextAction.tick()
+        XCTAssertFalse(app.liveNextAction.liveTimer.isRunning)
         XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
     }
 
@@ -122,43 +122,43 @@ final class LiveTimerTests: XCTestCase {
         )
         app.player.lastFetchTime = clock.now
 
-        app.manageLiveTimer()
-        XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+        app.liveNextAction.manageLiveTimer()
+        XCTAssertEqual(app.liveNextAction.liveTimer.interval, LiveNextActionStore.coarseLiveTimerInterval)
 
         // Higher-priority cooldown promotes cadence to 1.0s.
         app.player.cooldownEnds = CooldownEnds(drugEndsAt: 1030, boosterEndsAt: 0, medicalEndsAt: 0)
-        app.manageLiveTimer()
-        XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
+        app.liveNextAction.manageLiveTimer()
+        XCTAssertEqual(app.liveNextAction.liveTimer.interval, LiveNextActionStore.fastLiveTimerInterval)
         XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 30))
 
         // When the cooldown ends and only the distant next event remains, cadence steps back down to 60.0s.
         clock.advance(30)
-        app.tick()
-        XCTAssertTrue(app.liveTimer.isRunning)
-        XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+        app.liveNextAction.tick()
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
+        XCTAssertEqual(app.liveNextAction.liveTimer.interval, LiveNextActionStore.coarseLiveTimerInterval)
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 7140))
 
         // An active watched chain promotes cadence back to 1.0s.
         app.faction.basic = FactionData(
             chain: FactionChain(current: 15, max: 100, timeout: 1150, cooldown: 0)
         )
-        app.manageLiveTimer()
-        XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
+        app.liveNextAction.manageLiveTimer()
+        XCTAssertEqual(app.liveNextAction.liveTimer.interval, LiveNextActionStore.fastLiveTimerInterval)
 
         // Disabling chain alerts alone keeps 1.0s cadence while the active chain countdown
         // remains the soonest visible next event in the menu bar.
-        app.alertPreferences.chainExpiringEnabled = false
-        XCTAssertTrue(app.liveTimer.isRunning)
-        XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
+        app.notifications.alertPreferences.chainExpiringEnabled = false
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
+        XCTAssertEqual(app.liveNextAction.liveTimer.interval, LiveNextActionStore.fastLiveTimerInterval)
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .chain, seconds: 120))
 
         // Clearing the active chain leaves only the distant energy event, stepping cadence back down to 60.0s.
         app.faction.basic = nil
-        app.manageLiveTimer()
-        XCTAssertTrue(app.liveTimer.isRunning)
-        XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+        app.liveNextAction.manageLiveTimer()
+        XCTAssertTrue(app.liveNextAction.liveTimer.isRunning)
+        XCTAssertEqual(app.liveNextAction.liveTimer.interval, LiveNextActionStore.coarseLiveTimerInterval)
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 7140))
 
-        app.liveTimer.stop()
+        app.liveNextAction.liveTimer.stop()
     }
 }

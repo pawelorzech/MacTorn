@@ -3,7 +3,10 @@ import SwiftUI
 /// Where the player is, how long until they land, and what the trip is worth: flight
 /// times, landing alerts and shop prices.
 struct TravelView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(PlayerState.self) private var player
+    @Environment(DiagnosticsStore.self) private var diagnostics
+    @Environment(PollingSessionCoordinator.self) private var polling
+    @Environment(ForeignStockStore.self) private var foreignStocks
     // Deliberately separate from the legacy `privateIsland` preference: owning or
     // renting a PI does not prove that its Airstrip upgrade exists or that a pilot
     // is currently hired.
@@ -17,11 +20,11 @@ struct TravelView: View {
     var body: some View {
         BoardPage {
             ModuleStateView(
-                state: appState.presentationState(for: .travel, hasContent: appState.player.data?.travel != nil),
-                onRetry: appState.refreshNow
+                state: diagnostics.presentationState(for: .travel, hasContent: player.data?.travel != nil),
+                onRetry: polling.refreshNow
             )
 
-            if let travel = appState.player.data?.travel {
+            if let travel = player.data?.travel {
                 if travel.isTraveling {
                     FlightBoard(travel: travel)
                 } else if travel.isAbroad {
@@ -37,11 +40,11 @@ struct TravelView: View {
 
             alertsSection
 
-            if let travel = appState.player.data?.travel, !travel.isTraveling, !travel.isAbroad {
+            if let travel = player.data?.travel, !travel.isTraveling, !travel.isAbroad {
                 flightTimesSection
             }
 
-            if appState.foreignStocks.isEnabled {
+            if foreignStocks.isEnabled {
                 ForeignStockPanel(flightMethodRawValue: $flightMethodRawValue)
             }
             // The catalog lookup covers every Torn shop, not only abroad; the live feed adds to it.
@@ -159,14 +162,14 @@ private struct PlaceLine: View {
 }
 
 /// A flight in progress: the one screen where a single countdown gets the whole width.
-/// Observes `travelSecondsRemaining`, which AppState ticks against Torn's clock.
+/// Observes `travelSecondsRemaining`, which `LiveNextActionStore` ticks against Torn's clock.
 struct FlightBoard: View {
-    @Environment(AppState.self) private var appState
+    @Environment(PlayerState.self) private var player
     /// `destination` is optional because `Travel.isTraveling` only requires a positive
     /// `time_left`: Torn can report an in-progress flight before the destination is set.
     let travel: Travel
 
-    private var secondsRemaining: Int { appState.player.travelSecondsRemaining }
+    private var secondsRemaining: Int { player.travelSecondsRemaining }
 
     private var progress: Double {
         Travel.flightProgress(arrival: travel.timestamp ?? 0, departure: travel.departed ?? 0,
@@ -233,17 +236,17 @@ struct FlightBoard: View {
 
 /// Row of pre-landing reminder chips shared between Travel and Settings.
 struct LandingAlertChips: View {
-    @Environment(AppState.self) private var appState
+    @Environment(NotificationSettingsStore.self) private var notifications
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(appState.travelNotificationSettings) { setting in
+            ForEach(notifications.travelNotificationSettings) { setting in
                 ToggleChip(title: setting.shortDisplayName, isOn: Binding(
                     get: { setting.enabled },
                     set: { newValue in
                         var updated = setting
                         updated.enabled = newValue
-                        appState.updateTravelNotificationSetting(updated)
+                        notifications.updateTravelNotificationSetting(updated)
                     }
                 ))
                 .accessibilityLabel(setting.displayName)

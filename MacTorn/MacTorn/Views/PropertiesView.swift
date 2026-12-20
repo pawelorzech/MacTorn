@@ -3,23 +3,25 @@ import SwiftUI
 /// "What do I own and what is it worth": the combined market value, then one row per
 /// property with the one thing that needs watching, the rent running out.
 struct PropertiesView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(PlayerState.self) private var player
+    @Environment(DiagnosticsStore.self) private var diagnostics
+    @Environment(PollingSessionCoordinator.self) private var polling
 
     var body: some View {
         BoardPage {
             ModuleStateView(
-                state: appState.presentationState(for: .properties, hasContent: appState.player.propertiesData != nil),
-                onRetry: appState.refreshNow
+                state: diagnostics.presentationState(for: .properties, hasContent: player.propertiesData != nil),
+                onRetry: polling.refreshNow
             )
 
-            if let properties = appState.player.propertiesData, !properties.isEmpty {
+            if let properties = player.propertiesData, !properties.isEmpty {
                 totalHero(properties)
                 BoardSection("Your properties", note: properties.count == 1 ? "1 property" : "\(properties.count) properties") {
                     ForEach(properties) { property in
                         PropertyCard(property: property)
                     }
                 }
-            } else if appState.player.propertiesData == nil {
+            } else if player.propertiesData == nil {
                 BoardSection("Your properties") {
                     BoardEmptyState(
                         title: "Property data unavailable",

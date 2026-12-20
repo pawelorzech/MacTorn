@@ -28,6 +28,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Enforce AppState and polling boundaries
+        run: bash scripts/check-appstate-boundaries.sh
+
       - name: Verify toolchain
         run: |
           xcodebuild -version

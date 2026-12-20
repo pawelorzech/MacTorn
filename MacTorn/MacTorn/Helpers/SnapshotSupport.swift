@@ -90,9 +90,9 @@ enum SnapshotRunner {
     static func run(into directory: URL) async {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let appState = UITestConfiguration.makeAppState()
-        let hasAccount = !appState.apiKey.isEmpty
+        let hasAccount = !appState.accountSession.apiKey.isEmpty
         if hasAccount {
-            appState.startPolling()
+            appState.polling.startPolling()
             try? await Task.sleep(for: .seconds(1.5))
         }
 
@@ -117,7 +117,7 @@ enum SnapshotRunner {
                 if hasAccount, UITestConfiguration.snapshotSeedsExtras { SnapshotFixtures.seed(appState) }
                 if UITestConfiguration.snapshotForgetsFailures {
                     appState.requester.health.reset()
-                    appState.errorMsg = nil
+                    appState.polling.errorMsg = nil
                 }
                 let root = rootView(for: screen, appState: appState, navigation: navigation)
                 let file = directory.appendingPathComponent("\(screen.name)-\(appearanceName).png")
@@ -135,7 +135,7 @@ enum SnapshotRunner {
                 .macTornRoot(appState, navigation: navigation)
                 .frame(height: UITestConfiguration.windowHeight))
         case .diagnostics:
-            return AnyView(DiagnosticsView(appState: appState)
+            return AnyView(DiagnosticsView(diagnostics: appState.diagnostics)
                 .macTornRoot(appState, navigation: navigation)
                 .background(Board.surface))
         case .credits:

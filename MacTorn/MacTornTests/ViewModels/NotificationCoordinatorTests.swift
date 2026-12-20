@@ -208,26 +208,26 @@ final class NotificationCoordinatorTests: XCTestCase {
         // Poll repeatedly while the chain sits in the danger window.
         var fireCount = 0
         for _ in 0..<10 {
-            if appState.chainExpiringShouldFire(chain(inSeconds: 45)) { fireCount += 1 }
+            if appState.notifications.chainExpiringShouldFire(chain(inSeconds: 45)) { fireCount += 1 }
         }
         XCTAssertEqual(fireCount, 1, "exactly one alert while timeout stays < 60s")
     }
 
     func testChainAlertReArmsAfterMemberHits() {
         let appState = AppState(session: MockNetworkSession(), defaults: defaults)
-        XCTAssertTrue(appState.chainExpiringShouldFire(chain(inSeconds: 40)), "enters danger → fire")
-        XCTAssertFalse(appState.chainExpiringShouldFire(chain(inSeconds: 40)), "still in danger → silent")
+        XCTAssertTrue(appState.notifications.chainExpiringShouldFire(chain(inSeconds: 40)), "enters danger → fire")
+        XCTAssertFalse(appState.notifications.chainExpiringShouldFire(chain(inSeconds: 40)), "still in danger → silent")
         // A member hits — timeout jumps back above the threshold.
-        XCTAssertFalse(appState.chainExpiringShouldFire(chain(inSeconds: 300)), "safe again → silent + re-arm")
+        XCTAssertFalse(appState.notifications.chainExpiringShouldFire(chain(inSeconds: 300)), "safe again → silent + re-arm")
         // Timer winds down into the danger window again.
-        XCTAssertTrue(appState.chainExpiringShouldFire(chain(inSeconds: 30)), "new danger window → fire again")
+        XCTAssertTrue(appState.notifications.chainExpiringShouldFire(chain(inSeconds: 30)), "new danger window → fire again")
     }
 
     func testChainAlertDoesNotFireWhenInactiveOrAboveThreshold() {
         let appState = AppState(session: MockNetworkSession(), defaults: defaults)
-        XCTAssertFalse(appState.chainExpiringShouldFire(nil))
-        XCTAssertFalse(appState.chainExpiringShouldFire(chain(inSeconds: 300)), "above threshold")
-        XCTAssertFalse(appState.chainExpiringShouldFire(makeChain(current: 0, timeout: 0)), "inactive chain")
+        XCTAssertFalse(appState.notifications.chainExpiringShouldFire(nil))
+        XCTAssertFalse(appState.notifications.chainExpiringShouldFire(chain(inSeconds: 300)), "above threshold")
+        XCTAssertFalse(appState.notifications.chainExpiringShouldFire(makeChain(current: 0, timeout: 0)), "inactive chain")
     }
 
     func testChainExpiringThresholdKeysLatchIndependently() {
@@ -841,11 +841,11 @@ final class NotificationRestartTests: XCTestCase {
     func testTheDedupLearnsThePollCadenceAtLaunchAndWhenItChanges() {
         installStore.set(120, forKey: "refreshInterval")
         let app = launch()
-        XCTAssertEqual(app.notificationCoordinator.refreshInterval, 120,
+        XCTAssertEqual(app.notifications.coordinator.refreshInterval, 120,
                        "the stored cadence must reach the dedup at launch")
 
-        app.refreshInterval = 15
-        XCTAssertEqual(app.notificationCoordinator.refreshInterval, 15,
+        app.polling.refreshInterval = 15
+        XCTAssertEqual(app.notifications.coordinator.refreshInterval, 15,
                        "and a change made in Settings must reach it too")
     }
 
@@ -861,7 +861,7 @@ final class NotificationRestartTests: XCTestCase {
         """)
 
         let firstRun = launch()
-        firstRun.checkNotifications(newData: snapshot)
+        firstRun.notifications.checkNotifications(newData: snapshot, previousTravel: firstRun.player.data?.travel, serverClock: firstRun.player.serverClock)
 
         let secondRun = launch()
         XCTAssertTrue(

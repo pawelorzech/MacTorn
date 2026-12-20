@@ -64,7 +64,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(other.competition).isElimination)
     }
     func testShopsUseNewArrayWithNullablePrices() throws {
-        let catalog = AppState.parseItemCatalog(json: jsonObject(Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flower shop","buy_price":50,"sell_price":null}]}}]}"#.utf8)),
+        let catalog = ReferenceCatalogStore.parseItemCatalog(json: jsonObject(Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flower shop","buy_price":50,"sell_price":null}]}}]}"#.utf8)),
                                                 logger: Logger(subsystem: "tests", category: "shops"))
         let shop = try XCTUnwrap(catalog[2]?.shops.first)
         XCTAssertEqual(shop.buyPrice, 50)
@@ -76,9 +76,9 @@ final class CompanionStoreTests: XCTestCase {
         let session = MockNetworkSession(mockData: payload)
         let app = makeApp(session, defaults: defaults)
 
-        await app.fetchItemCatalog()
+        await app.referenceCatalog.fetchItemCatalog()
         XCTAssertEqual(session.requestedURLs.count, 1)
-        XCTAssertEqual(app.itemCatalog[3], "Name only",
+        XCTAssertEqual(app.referenceCatalog.itemCatalog[3], "Name only",
                        "an item without optional shop details must remain usable for names")
 
         app.companion.setEnabled(.shops, true)
@@ -101,19 +101,19 @@ final class CompanionStoreTests: XCTestCase {
         let defaults = UserDefaults.createMockDefaults()
         let session = MockNetworkSession(mockData: Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flowers","buy_price":50,"sell_price":null}]}}]}"#.utf8))
         let app = makeApp(session, defaults: defaults)
-        await app.fetchItemCatalog()
-        XCTAssertEqual(app.cachedShopItems().count, 1)
+        await app.referenceCatalog.fetchItemCatalog()
+        XCTAssertEqual(app.referenceCatalog.cachedShopItems().count, 1)
 
         session.mockData = Data(#"{"items":"broken"}"#.utf8)
-        await app.fetchItemCatalog()
-        XCTAssertEqual(app.cachedShopItems().count, 1)
-        XCTAssertEqual(app.itemCatalog[2], "Flower")
+        await app.referenceCatalog.fetchItemCatalog()
+        XCTAssertEqual(app.referenceCatalog.cachedShopItems().count, 1)
+        XCTAssertEqual(app.referenceCatalog.itemCatalog[2], "Flower")
     }
     func testShopEnableCoalescesWithCatalogRequestAlreadyInFlight() async {
         let payload = Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flowers","buy_price":50,"sell_price":null}]}}]}"#.utf8)
         let session = CompanionSuspendedSession(responseData: payload)
         let app = makeApp(session)
-        let catalog = Task { await app.fetchItemCatalog() }
+        let catalog = Task { await app.referenceCatalog.fetchItemCatalog() }
         await session.waitForRequest()
 
         app.companion.setEnabled(.shops, true)
@@ -171,7 +171,7 @@ final class CompanionStoreTests: XCTestCase {
                            defaults: defaults,
                            accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore()),
                            notifier: notifier)
-        app.alertPreferences.masterEnabled = master
+        app.notifications.alertPreferences.masterEnabled = master
         app.companion.minimumCPR = 70
         app.companion.setAlerts(.recruiting, true)
         app.companion.setEnabled(.recruiting, true)
@@ -299,7 +299,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNil(app.companion.errors["user.competition"])
         XCTAssertEqual(app.companion.notAvailable["user.competition"], 33)
         XCTAssertEqual(app.requester.health.latest(for: "user.competition")?.outcome, .ok)
-        XCTAssertNil(app.errorMsg)
+        XCTAssertNil(app.polling.errorMsg)
         XCTAssertFalse(session.requestedURLs.map(\.path).contains("/v2/torn/elimination"))
         app.companion.reset()
     }
@@ -415,12 +415,12 @@ final class CompanionStoreTests: XCTestCase {
     func testEnablingV2StocksStillPopulatesStocksDataFromFastPoll() async throws {
         let session = MockNetworkSession()
         let app = makeApp(session)
-        app.apiKey = "valid_key"
+        app.accountSession.updateAPIKey("valid_key")
         app.companion.setEnabled(.stocks, true)
         var json = TornAPIFixtures.validFullResponse()
         json["stocks"] = TornAPIFixtures.stocksData["stocks"]
         try session.setSuccessResponse(json: json)
-        app.fetchData()
+        app.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
         XCTAssertNotNil(app.player.data, "precondition: the fast poll applied")
         XCTAssertFalse(app.player.stocksData.isEmpty,
@@ -475,7 +475,7 @@ final class CompanionStoreTests: XCTestCase {
         app.companion.start()
         let pending = app.companion.featureTasks[.shops]
         await session.waitForRequest()
-        app.apiKey = "other-account"
+        app.accountSession.updateAPIKey("other-account")
         await session.finish()
         await pending?.value
         XCTAssertTrue(app.companion.shops.isEmpty)
@@ -488,7 +488,7 @@ final class CompanionStoreTests: XCTestCase {
         let app = makeApp(session)
         let pending = Task { () -> TradesResponse? in await app.companion.request("user.trades") }
         await session.waitForRequest()
-        app.apiKey = "other-test-key"
+        app.accountSession.updateAPIKey("other-test-key")
         await session.finish()
         let result = await pending.value
         XCTAssertNil(result)
@@ -642,7 +642,7 @@ final class CompanionStoreTests: XCTestCase {
         await session.waitForSuspended("/v2/user/trades")
         await session.waitForSuspended("/v2/user/organizedcrimes")
 
-        app.apiKey = "other-account-key"
+        app.accountSession.updateAPIKey("other-account-key")
         XCTAssertTrue(app.companion.featureTasks.isEmpty)
         XCTAssertFalse(app.companion.isRefreshing)
 

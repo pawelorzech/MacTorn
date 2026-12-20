@@ -169,44 +169,44 @@ final class QuickLinksTests: XCTestCase {
     @MainActor
     func testAppStateQuickLinksLifecyclePreservesHotkeysAndUpdatesLive() throws {
         let appState = AppState(session: MockNetworkSession(), defaults: defaults)
-        XCTAssertEqual(appState.quickLinks, KeyboardShortcut.defaults)
+        XCTAssertEqual(appState.quickLinks.quickLinks, KeyboardShortcut.defaults)
 
         // Add custom link with bare Torn path
-        let added = try appState.addQuickLink(name: "Racing", url: "racing.php").get()
+        let added = try appState.quickLinks.addQuickLink(name: "Racing", url: "racing.php").get()
         XCTAssertEqual(added.url, "https://www.torn.com/racing.php")
-        XCTAssertEqual(appState.quickLinks.last, added)
+        XCTAssertEqual(appState.quickLinks.quickLinks.last, added)
         XCTAssertEqual(QuickLinks.load(from: defaults).last, added)
 
         // Duplicate label gets a distinct id
-        let duplicate = try appState.addQuickLink(name: "Racing", url: "page.php?sid=racing").get()
+        let duplicate = try appState.quickLinks.addQuickLink(name: "Racing", url: "page.php?sid=racing").get()
         XCTAssertNotEqual(added.id, duplicate.id)
-        XCTAssertEqual(appState.quickLinks.filter { $0.name == "Racing" }.count, 2)
+        XCTAssertEqual(appState.quickLinks.quickLinks.filter { $0.name == "Racing" }.count, 2)
 
         // Invalid URL is rejected without mutating state
-        let countBefore = appState.quickLinks.count
-        XCTAssertEqual(appState.addQuickLink(name: "Bad", url: "javascript:alert(1)"), .failure(.invalidURL))
-        XCTAssertEqual(appState.quickLinks.count, countBefore)
+        let countBefore = appState.quickLinks.quickLinks.count
+        XCTAssertEqual(appState.quickLinks.addQuickLink(name: "Bad", url: "javascript:alert(1)"), .failure(.invalidURL))
+        XCTAssertEqual(appState.quickLinks.quickLinks.count, countBefore)
 
         // Editing an existing link preserves its legacy keyEquivalent and modifiers
-        let updatedHome = try appState.updateQuickLink(id: "home", name: "Torn Home", url: "index.php").get()
+        let updatedHome = try appState.quickLinks.updateQuickLink(id: "home", name: "Torn Home", url: "index.php").get()
         XCTAssertEqual(updatedHome.name, "Torn Home")
         XCTAssertEqual(updatedHome.url, "https://www.torn.com/index.php")
         XCTAssertEqual(updatedHome.keyEquivalent, "h")
         XCTAssertEqual(updatedHome.modifiers, ["command", "shift"])
 
         // Reorder up and down
-        appState.moveQuickLinkDown(id: "home")
-        XCTAssertEqual(appState.quickLinks[1].id, "home")
-        appState.moveQuickLinkUp(id: "home")
-        XCTAssertEqual(appState.quickLinks[0].id, "home")
+        appState.quickLinks.moveQuickLinkDown(id: "home")
+        XCTAssertEqual(appState.quickLinks.quickLinks[1].id, "home")
+        appState.quickLinks.moveQuickLinkUp(id: "home")
+        XCTAssertEqual(appState.quickLinks.quickLinks[0].id, "home")
 
         // Remove link
-        appState.removeQuickLink(id: duplicate.id)
-        XCTAssertFalse(appState.quickLinks.contains(where: { $0.id == duplicate.id }))
+        appState.quickLinks.removeQuickLink(id: duplicate.id)
+        XCTAssertFalse(appState.quickLinks.quickLinks.contains(where: { $0.id == duplicate.id }))
 
         // Reset restores defaults and clears customShortcuts key from UserDefaults
-        appState.resetQuickLinks()
-        XCTAssertEqual(appState.quickLinks, KeyboardShortcut.defaults)
+        appState.quickLinks.resetQuickLinks()
+        XCTAssertEqual(appState.quickLinks.quickLinks, KeyboardShortcut.defaults)
         XCTAssertNil(defaults.data(forKey: "customShortcuts"))
     }
 
@@ -235,26 +235,26 @@ final class QuickLinksTests: XCTestCase {
         let bankPreset = try XCTUnwrap(QuickLinks.presets.first(where: { $0.id == "bank" }))
 
         // TRI Hub is already in KeyboardShortcut.defaults
-        XCTAssertTrue(appState.isQuickLinkPresetAdded(triHubPreset))
-        let countBefore = appState.quickLinks.count
-        XCTAssertNil(appState.addQuickLinkPreset(triHubPreset))
-        XCTAssertEqual(appState.quickLinks.count, countBefore)
+        XCTAssertTrue(appState.quickLinks.isQuickLinkPresetAdded(triHubPreset))
+        let countBefore = appState.quickLinks.quickLinks.count
+        XCTAssertNil(appState.quickLinks.addQuickLinkPreset(triHubPreset))
+        XCTAssertEqual(appState.quickLinks.quickLinks.count, countBefore)
 
         // Adding a custom link with a bare Torn path matches the corresponding preset
-        XCTAssertFalse(appState.isQuickLinkPresetAdded(bankPreset))
-        _ = try appState.addQuickLink(name: "My Bank", url: "bank.php").get()
-        XCTAssertTrue(appState.isQuickLinkPresetAdded(bankPreset))
-        let countAfterCustom = appState.quickLinks.count
-        XCTAssertNil(appState.addQuickLinkPreset(bankPreset))
-        XCTAssertEqual(appState.quickLinks.count, countAfterCustom)
+        XCTAssertFalse(appState.quickLinks.isQuickLinkPresetAdded(bankPreset))
+        _ = try appState.quickLinks.addQuickLink(name: "My Bank", url: "bank.php").get()
+        XCTAssertTrue(appState.quickLinks.isQuickLinkPresetAdded(bankPreset))
+        let countAfterCustom = appState.quickLinks.quickLinks.count
+        XCTAssertNil(appState.quickLinks.addQuickLinkPreset(bankPreset))
+        XCTAssertEqual(appState.quickLinks.quickLinks.count, countAfterCustom)
 
         // Removing the custom link allows adding the preset again
-        let bankLink = try XCTUnwrap(appState.quickLinks.first(where: { $0.name == "My Bank" }))
-        appState.removeQuickLink(id: bankLink.id)
-        XCTAssertFalse(appState.isQuickLinkPresetAdded(bankPreset))
-        let addedPreset = appState.addQuickLinkPreset(bankPreset)
+        let bankLink = try XCTUnwrap(appState.quickLinks.quickLinks.first(where: { $0.name == "My Bank" }))
+        appState.quickLinks.removeQuickLink(id: bankLink.id)
+        XCTAssertFalse(appState.quickLinks.isQuickLinkPresetAdded(bankPreset))
+        let addedPreset = appState.quickLinks.addQuickLinkPreset(bankPreset)
         XCTAssertNotNil(addedPreset)
-        XCTAssertTrue(appState.isQuickLinkPresetAdded(bankPreset))
+        XCTAssertTrue(appState.quickLinks.isQuickLinkPresetAdded(bankPreset))
     }
 
     // MARK: - Deferred Custom Form Validation
@@ -351,32 +351,32 @@ final class QuickLinksTests: XCTestCase {
     @MainActor
     func testRestoreQuickLinkReinsertsAtOriginalIndexAndPersists() throws {
         let appState = AppState(session: MockNetworkSession(), defaults: defaults)
-        let originalLinks = appState.quickLinks
+        let originalLinks = appState.quickLinks.quickLinks
         let targetIndex = 2
         let removed = originalLinks[targetIndex]
 
-        appState.removeQuickLink(id: removed.id)
-        XCTAssertEqual(appState.quickLinks.count, originalLinks.count - 1)
-        XCTAssertFalse(appState.quickLinks.contains(where: { $0.id == removed.id }))
+        appState.quickLinks.removeQuickLink(id: removed.id)
+        XCTAssertEqual(appState.quickLinks.quickLinks.count, originalLinks.count - 1)
+        XCTAssertFalse(appState.quickLinks.quickLinks.contains(where: { $0.id == removed.id }))
 
-        appState.restoreQuickLink(removed, at: targetIndex)
-        XCTAssertEqual(appState.quickLinks, originalLinks)
+        appState.quickLinks.restoreQuickLink(removed, at: targetIndex)
+        XCTAssertEqual(appState.quickLinks.quickLinks, originalLinks)
         XCTAssertEqual(QuickLinks.load(from: defaults), originalLinks)
     }
 
     @MainActor
     func testRestoreQuickLinksRestoresFullCustomListAfterReset() throws {
         let appState = AppState(session: MockNetworkSession(), defaults: defaults)
-        let added = try appState.addQuickLink(name: "Bank", url: "bank.php").get()
-        appState.removeQuickLink(id: "gym")
-        let customSnapshot = appState.quickLinks
+        let added = try appState.quickLinks.addQuickLink(name: "Bank", url: "bank.php").get()
+        appState.quickLinks.removeQuickLink(id: "gym")
+        let customSnapshot = appState.quickLinks.quickLinks
         XCTAssertTrue(customSnapshot.contains(added))
 
-        appState.resetQuickLinks()
-        XCTAssertEqual(appState.quickLinks, KeyboardShortcut.defaults)
+        appState.quickLinks.resetQuickLinks()
+        XCTAssertEqual(appState.quickLinks.quickLinks, KeyboardShortcut.defaults)
 
-        appState.restoreQuickLinks(customSnapshot)
-        XCTAssertEqual(appState.quickLinks, customSnapshot)
+        appState.quickLinks.restoreQuickLinks(customSnapshot)
+        XCTAssertEqual(appState.quickLinks.quickLinks, customSnapshot)
         XCTAssertEqual(QuickLinks.load(from: defaults), customSnapshot)
     }
 }

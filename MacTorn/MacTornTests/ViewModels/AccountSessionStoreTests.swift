@@ -8,8 +8,8 @@ final class AccountSessionStoreTests: XCTestCase {
         let store = AccountSessionStore(defaults: defaults, credentialStore: RefusingAPIKeyStore())
         let app = AppState(session: MockNetworkSession(), defaults: defaults, accountSession: store)
         app.player.moneyData = MoneyData(cash: 123)
-        app.apiKey = "new-key"
-        XCTAssertEqual(app.apiKey, "saved-key")
+        app.accountSession.updateAPIKey("new-key")
+        XCTAssertEqual(app.accountSession.apiKey, "saved-key")
         XCTAssertEqual(app.player.moneyData?.cash, 123)
         XCTAssertNotNil(store.persistenceError)
     }

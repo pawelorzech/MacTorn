@@ -4,7 +4,8 @@ import SwiftUI
 /// separated by a short rule rather than named — the icons carry the meaning, and the name
 /// is in the tooltip, the accessibility label and the header of the screen it opens.
 struct ModuleRail: View {
-    @Environment(AppState.self) private var appState
+    @Environment(PollingSessionCoordinator.self) private var polling
+    @Environment(AccountSessionStore.self) private var accountSession
     @Environment(AppNavigationState.self) private var navigation
 
     var body: some View {
@@ -98,13 +99,13 @@ struct ModuleRail: View {
     private func commandButton(_ command: MacTornCommand) -> some View {
         Button(command.title) {
             switch command {
-            case .refresh: appState.refreshNow()
+            case .refresh: polling.refreshNow()
             case .settings: navigation.showSettings()
             case .go(let tab): navigation.select(tab)
             }
         }
         .keyboardShortcut(KeyEquivalent(command.keyEquivalent), modifiers: .command)
-        .disabled(command != .settings && appState.apiKey.isEmpty)
+        .disabled(command != .settings && accountSession.apiKey.isEmpty)
     }
 }
 

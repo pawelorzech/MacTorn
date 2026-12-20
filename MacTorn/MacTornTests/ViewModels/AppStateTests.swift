@@ -6,10 +6,10 @@ final class AppStateTests: XCTestCase {
     func testDelayedKeyInfoFailureCannotOverwriteNewAccountHealth() async {
         let session = SuspendedAccountFailureSession()
         let app = AppState(session: session, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
-        app.apiKey = "account-a"
-        let old = Task { await app.loadKeyInfoIfNeeded() }
+        app.accountSession.updateAPIKey("account-a")
+        let old = Task { await app.polling.loadKeyInfoIfNeeded() }
         await session.waitForRequest()
-        app.apiKey = "account-b"
+        app.accountSession.updateAPIKey("account-b")
         app.requester.health.record(endpointID: "key.info", outcome: .ok, latencyMs: 1, responseBytes: 100)
         let newHealth = app.requester.health.latest(for: "key.info")
         await session.finish()
@@ -21,23 +21,23 @@ final class AppStateTests: XCTestCase {
     func testCancelledNonCooperativeValidationLeavesValidatingState() async {
         let session = SuspendedKeyValidationSession()
         let app = AppState(session: session, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
-        let pending = Task { await app.validateKey("typed-key") }
+        let pending = Task { await app.polling.validateKey("typed-key") }
         await session.waitForRequests(1)
         pending.cancel()
         await session.finish(0)
         await pending.value
-        XCTAssertEqual(app.keyValidation, .idle)
+        XCTAssertEqual(app.polling.keyValidation, .idle)
         XCTAssertNil(app.requester.keyInfo)
     }
 
     func testDelayedFactionFailureCannotOverwriteNewAccountHealth() async {
         let session = SuspendedAccountFailureSession()
         let app = AppState(session: session, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
-        app.apiKey = "account-a"
+        app.accountSession.updateAPIKey("account-a")
         let identity = app.accountSession.identity
-        let old = Task { await app.fetchFactionData() }
+        let old = Task { await app.faction.fetchFactionData() }
         await session.waitForRequest()
-        app.apiKey = "account-b"
+        app.accountSession.updateAPIKey("account-b")
         app.requester.health.record(endpointID: "faction.basic", outcome: .ok, latencyMs: 1, responseBytes: 100)
         let newHealth = app.requester.health.latest(for: "faction.basic")
         await session.finish()
@@ -48,28 +48,28 @@ final class AppStateTests: XCTestCase {
     func testEditingKeyWhileValidationIsPendingDiscardsItsResult() async {
         let session = SuspendedKeyValidationSession()
         let app = AppState(session: session, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
-        let pending = Task { await app.validateKey("typed-key-a") }
+        let pending = Task { await app.polling.validateKey("typed-key-a") }
         await session.waitForRequests(1)
-        app.keyValidation = .idle // Settings invalidates the result as the field is edited.
+        app.polling.keyValidation = .idle // Settings invalidates the result as the field is edited.
         await session.finish(0)
         await pending.value
-        XCTAssertEqual(app.keyValidation, .idle)
+        XCTAssertEqual(app.polling.keyValidation, .idle)
         XCTAssertNil(app.requester.keyInfo)
     }
 
     func testOlderValidationCannotReplaceANewerValidationResult() async {
         let session = SuspendedKeyValidationSession()
         let app = AppState(session: session, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
-        let first = Task { await app.validateKey("typed-key-a") }
+        let first = Task { await app.polling.validateKey("typed-key-a") }
         await session.waitForRequests(1)
-        let second = Task { await app.validateKey("typed-key-b") }
+        let second = Task { await app.polling.validateKey("typed-key-b") }
         await session.waitForRequests(2)
         await session.finish(1)
         await second.value
-        let newest = app.keyValidation
+        let newest = app.polling.keyValidation
         await session.finish(0)
         await first.value
-        XCTAssertEqual(app.keyValidation, newest)
+        XCTAssertEqual(app.polling.keyValidation, newest)
         guard case .success(let result) = newest else { return XCTFail("second validation must succeed") }
         XCTAssertEqual(result.playerID, 43)
     }
@@ -90,7 +90,7 @@ final class AppStateTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        appState.stopPolling()
+        appState.polling.stopPolling()
         appState = nil
         mockSession = nil
         try await super.tearDown()
@@ -105,11 +105,11 @@ final class AppStateTests: XCTestCase {
         let mock = MockNetworkSession()
         let app = AppState(session: mock, connectivity: conn, defaults: .createMockDefaults(),
                            time: MutableTimeSource())
-        defer { app.stopPolling() }
-        app.apiKey = "valid_key"
+        defer { app.polling.stopPolling() }
+        app.accountSession.updateAPIKey("valid_key")
         app.requester.testKeyInfo = TornKeyInfo.testFixture()
 
-        app.refreshNow()
+        app.polling.refreshNow()
         await settle()
         XCTAssertTrue(mock.seenURLs.isEmpty, "an offline refresh must not send anything")
 
@@ -124,22 +124,22 @@ final class AppStateTests: XCTestCase {
     private func haltPollingWithRejectedKey(_ app: AppState, _ mock: MockNetworkSession) async throws {
         app.requester.testKeyInfo = TornKeyInfo.testFixture()
         try mock.setSuccessResponse(json: ["code": 2, "error": "Incorrect key"])
-        app.fetchData()
-        let halted = await eventually { app.keyHalted }
+        app.userSnapshots.fetchData()
+        let halted = await eventually { app.accountSession.isHalted }
         XCTAssertTrue(halted, "a code-2 error must halt polling")
     }
 
     func testAHaltedAppIssuesNoRequests() async throws {
         let mock = MockNetworkSession()
         let app = AppState(session: mock, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
-        defer { app.stopPolling() }
-        app.apiKey = "key"
+        defer { app.polling.stopPolling() }
+        app.accountSession.updateAPIKey("key")
         try await haltPollingWithRejectedKey(app, mock)
         await settle()
         let sentBeforeRestart = mock.seenURLs.count
 
-        app.startPolling()
-        app.refreshNow()
+        app.polling.startPolling()
+        app.polling.refreshNow()
         await settle()
 
         XCTAssertEqual(mock.seenURLs.count, sentBeforeRestart, "a halted key must not be retried")
@@ -149,16 +149,16 @@ final class AppStateTests: XCTestCase {
         let mock = MockNetworkSession()
         let app = AppState(session: mock, connectivity: ControllableConnectivity(), defaults: .createMockDefaults(),
                            time: MutableTimeSource())
-        defer { app.stopPolling() }
-        app.apiKey = "bad_key"
+        defer { app.polling.stopPolling() }
+        app.accountSession.updateAPIKey("bad_key")
         try await haltPollingWithRejectedKey(app, mock)
 
-        app.apiKey = "fresh_key"
-        XCTAssertFalse(app.keyHalted)
+        app.accountSession.updateAPIKey("fresh_key")
+        XCTAssertFalse(app.accountSession.isHalted)
         app.requester.testKeyInfo = TornKeyInfo.testFixture()
         try mock.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
         let before = mock.userPollCount
-        app.refreshNow()
+        app.polling.refreshNow()
 
         let polled = await eventually { mock.userPollCount > before }
         XCTAssertTrue(polled, "the new key must be polled")
@@ -168,27 +168,27 @@ final class AppStateTests: XCTestCase {
         let conn = ControllableConnectivity(connected: true)
         let mock = MockNetworkSession()
         let app = AppState(session: mock, connectivity: conn, defaults: .createMockDefaults())
-        app.apiKey = "bad_key"
-        app.keyValidation = .validating
+        app.accountSession.updateAPIKey("bad_key")
+        app.polling.keyValidation = .validating
         app.player.moneyData = MoneyData(cash: 42)
         try mock.setSuccessResponse(json: ["code": 2, "error": "Incorrect key"]) // HTTP 200 + Torn envelope
-        app.startPolling()
+        app.polling.startPolling()
         try await Task.sleep(for: .seconds(1))
-        XCTAssertTrue(app.keyHalted, "a code-2 error must halt polling")
+        XCTAssertTrue(app.accountSession.isHalted, "a code-2 error must halt polling")
         XCTAssertNil(app.player.data)
         XCTAssertNil(app.player.moneyData, "revoked credentials must not leave stale account data visible")
-        XCTAssertEqual(app.errorMsg, "Incorrect key")
-        guard case .failure = app.keyValidation else {
+        XCTAssertEqual(app.polling.errorMsg, "Incorrect key")
+        guard case .failure = app.polling.keyValidation else {
             return XCTFail("a permanently rejected key must invalidate prior validation")
         }
-        app.stopPolling()
+        app.polling.stopPolling()
     }
 
     func testChangingKeyClearsPreviouslyAuthenticatedAccountData() throws {
         let app = AppState(session: MockNetworkSession(),
                            connectivity: ControllableConnectivity(),
                            defaults: .createMockDefaults())
-        app.apiKey = "account_a"
+        app.accountSession.updateAPIKey("account_a")
         let fullJSON = TornAPIFixtures.validFullResponse()
         let fullData = try TornAPIFixtures.toData(fullJSON)
         app.player.data = try JSONDecoder().decode(TornResponse.self, from: fullData)
@@ -197,7 +197,7 @@ final class AppStateTests: XCTestCase {
         XCTAssertFalse(app.player.activityEvents.isEmpty)
         app.player.lastUpdated = Date()
 
-        app.apiKey = "account_b"
+        app.accountSession.updateAPIKey("account_b")
 
         XCTAssertNil(app.player.data)
         XCTAssertNil(app.player.moneyData)
@@ -214,16 +214,16 @@ final class AppStateTests: XCTestCase {
         let app = AppState(session: delayed,
                            connectivity: ControllableConnectivity(),
                            defaults: .createMockDefaults())
-        app.apiKey = "account_a"
-        app.fetchData()
+        app.accountSession.updateAPIKey("account_a")
+        app.userSnapshots.fetchData()
         try await Task.sleep(for: .milliseconds(50))
 
-        app.apiKey = "account_b"
+        app.accountSession.updateAPIKey("account_b")
         try await Task.sleep(for: .milliseconds(500))
 
         XCTAssertNil(app.player.data, "a non-cooperative response for account A must be discarded")
         XCTAssertNil(app.player.lastUpdated)
-        XCTAssertFalse(app.isLoading)
+        XCTAssertFalse(app.polling.isLoading)
     }
 
     func testKeyValidationFromPreviousKeyCannotOverwriteCurrentAccount() async throws {
@@ -250,28 +250,28 @@ final class AppStateTests: XCTestCase {
         let app = AppState(session: delayed,
                            connectivity: ControllableConnectivity(),
                            defaults: .createMockDefaults())
-        app.apiKey = "account_a"
-        let validation = Task { await app.validateKey() }
+        app.accountSession.updateAPIKey("account_a")
+        let validation = Task { await app.polling.validateKey() }
         try await Task.sleep(for: .milliseconds(50))
 
-        app.apiKey = "account_b"
+        app.accountSession.updateAPIKey("account_b")
         await validation.value
 
-        XCTAssertEqual(app.keyValidation, .idle)
+        XCTAssertEqual(app.polling.keyValidation, .idle)
         XCTAssertNil(app.requester.keyInfo)
     }
 
     // MARK: - API Key Validation Tests
 
     func testFetchData_emptyAPIKey() async {
-        appState.apiKey = ""
+        appState.accountSession.updateAPIKey("")
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
 
         // Wait for async completion
         try? await Task.sleep(for: .milliseconds(100))
 
-        XCTAssertEqual(appState.errorMsg, "API Key required")
+        XCTAssertEqual(appState.polling.errorMsg, "API Key required")
         XCTAssertNil(appState.player.data)
     }
 
@@ -283,39 +283,39 @@ final class AppStateTests: XCTestCase {
     // clearing `data` blanked every panel until the next poll.
 
     func testHTTP403IsTreatedAsTransientAndKeepsTheLastGoodSnapshot() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
         XCTAssertNotNil(appState.player.data, "precondition: a good snapshot is on screen")
 
         mockSession.setHTTPError(statusCode: 403)
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
-        XCTAssertEqual(appState.errorMsg, TornAPIError.httpStatusMessage(403),
+        XCTAssertEqual(appState.polling.errorMsg, TornAPIError.httpStatusMessage(403),
                        "an edge/CDN rejection must not be reported as a bad key")
         XCTAssertNotNil(appState.player.data,
                         "a transient HTTP error must not wipe the last good snapshot")
-        XCTAssertFalse(appState.keyHalted, "polling must keep running")
+        XCTAssertFalse(appState.accountSession.isHalted, "polling must keep running")
     }
 
     /// Cloudflare's challenge page is a 403 with an HTML body: still the edge, not the key.
     func testHTTP403WithAnEdgeHTMLPageKeepsTheLastGoodSnapshot() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         let loaded = await eventually { self.appState.player.data != nil }
         XCTAssertTrue(loaded, "precondition: a good snapshot is on screen")
 
         mockSession.setHTTPError(statusCode: 403)
         mockSession.mockData = Data("<!DOCTYPE html><html><title>Just a moment...</title></html>".utf8)
-        appState.fetchData()
-        let reported = await eventually { self.appState.errorMsg == TornAPIError.httpStatusMessage(403) }
+        appState.userSnapshots.fetchData()
+        let reported = await eventually { self.appState.polling.errorMsg == TornAPIError.httpStatusMessage(403) }
 
         XCTAssertTrue(reported, "an edge page must be reported as a transient HTTP failure")
         XCTAssertNotNil(appState.player.data, "an edge page must not wipe the last good snapshot")
-        XCTAssertFalse(appState.keyHalted)
+        XCTAssertFalse(appState.accountSession.isHalted)
     }
 
     /// Torn v2 with `X-Http-Status-Codes: true` (default from 2027-06-01) answers a rejected key
@@ -323,26 +323,26 @@ final class AppStateTests: XCTestCase {
     func testHTTP401WithATornEnvelopeHaltsLikeTheHTTP200Rejection() async throws {
         let mock = MockNetworkSession()
         let app = AppState(session: mock, connectivity: ControllableConnectivity(), defaults: .createMockDefaults())
-        defer { app.stopPolling() }
-        app.apiKey = "bad_key"
+        defer { app.polling.stopPolling() }
+        app.accountSession.updateAPIKey("bad_key")
         app.player.moneyData = MoneyData(cash: 42)
         app.requester.testKeyInfo = TornKeyInfo.testFixture()
         try mock.setTornAPIError(code: 2, message: "Incorrect key", statusCode: 401)
-        app.fetchData()
+        app.userSnapshots.fetchData()
 
-        let halted = await eventually { app.keyHalted }
+        let halted = await eventually { app.accountSession.isHalted }
         XCTAssertTrue(halted, "a 401 carrying code 2 must halt polling")
         XCTAssertNil(app.player.moneyData, "revoked credentials must not leave stale account data visible")
-        XCTAssertEqual(app.errorMsg, "Incorrect key")
+        XCTAssertEqual(app.polling.errorMsg, "Incorrect key")
     }
 
     // MARK: - Fetch Success Tests
 
     func testFetchData_success() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
 
         // Wait for async completion
         try await Task.sleep(for: .seconds(1))
@@ -350,44 +350,44 @@ final class AppStateTests: XCTestCase {
         XCTAssertNotNil(appState.player.data)
         XCTAssertEqual(appState.player.data?.name, "TestPlayer")
         XCTAssertEqual(appState.player.data?.playerId, 123456)
-        XCTAssertNil(appState.errorMsg)
+        XCTAssertNil(appState.polling.errorMsg)
         XCTAssertNotNil(appState.player.lastUpdated)
     }
 
     func testMalformedResponseDoesNotAdvanceLastSuccessfulRefresh() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: ["energy": "not-an-object"])
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         XCTAssertNil(appState.player.lastUpdated)
-        XCTAssertEqual(appState.errorMsg, "Unexpected response from Torn.")
+        XCTAssertEqual(appState.polling.errorMsg, "Unexpected response from Torn.")
         XCTAssertEqual(appState.requester.health.latest(for: "user.fast")?.outcome, .error)
     }
 
     func testEmptyResponsePreservesLastGoodSnapshotAndTimestamp() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         let goodSnapshot = try XCTUnwrap(appState.player.data)
         let goodTimestamp = try XCTUnwrap(appState.player.lastUpdated)
 
         try mockSession.setSuccessResponse(json: [:])
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.player.data?.playerId, goodSnapshot.playerId)
         XCTAssertEqual(appState.player.data?.name, goodSnapshot.name)
         XCTAssertEqual(appState.player.lastUpdated, goodTimestamp)
-        XCTAssertEqual(appState.errorMsg, "Unexpected response from Torn.")
+        XCTAssertEqual(appState.polling.errorMsg, "Unexpected response from Torn.")
         XCTAssertEqual(appState.requester.health.latest(for: "user.fast")?.outcome, .error)
     }
 
     func testNetworkErrorMessageNeverEchoesSensitiveLocalizedDescription() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         let secret = "TOP_SECRET_API_KEY"
         mockSession.setNetworkError(
             NSError(domain: "test", code: 1, userInfo: [
@@ -395,11 +395,11 @@ final class AppStateTests: XCTestCase {
             ])
         )
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
-        XCTAssertNotNil(appState.errorMsg)
-        XCTAssertFalse(appState.errorMsg?.contains(secret) == true)
+        XCTAssertNotNil(appState.polling.errorMsg)
+        XCTAssertFalse(appState.polling.errorMsg?.contains(secret) == true)
     }
 
     func testAllRequestPathsRespectInjectedHardCap() async throws {
@@ -410,11 +410,11 @@ final class AppStateTests: XCTestCase {
                            connectivity: ControllableConnectivity(),
                            defaults: .createMockDefaults(),
                            pollingCoordinator: coordinator)
-        app.apiKey = "valid_key"
+        app.accountSession.updateAPIKey("valid_key")
 
-        await app.validateKey()
+        await app.polling.validateKey()
         let countAtCap = mock.requestedURLs.count
-        app.addToWatchlist(itemId: 206, name: "Xanax")
+        app.watchlist.addToWatchlist(itemId: 206, name: "Xanax")
         try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertEqual(countAtCap, 1)
@@ -429,13 +429,13 @@ final class AppStateTests: XCTestCase {
 
         let app = AppState(session: MockNetworkSession(), defaults: defaults)
 
-        XCTAssertEqual(app.refreshInterval, 30)
+        XCTAssertEqual(app.polling.refreshInterval, 30)
     }
 
     func testRuntimeRefreshIntervalRejectsUnsafeValue() {
-        appState.refreshInterval = -1
+        appState.polling.refreshInterval = -1
 
-        XCTAssertEqual(appState.refreshInterval, 30)
+        XCTAssertEqual(appState.polling.refreshInterval, 30)
         XCTAssertEqual(testDefaults.integer(forKey: "refreshInterval"), 30)
     }
 
@@ -447,7 +447,7 @@ final class AppStateTests: XCTestCase {
     /// has passed since the fetch.
     func testFetchData_cooldownEnds_computedFromServerTimestampPlusDuration() async throws {
         let serverTs = 1_730_000_000  // arbitrary, not "now" — proves we use the API value, not Date()
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(
             json: TornAPIFixtures.responseWithCooldowns(
                 timestamp: serverTs,
@@ -457,7 +457,7 @@ final class AppStateTests: XCTestCase {
             )
         )
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         let ends = try XCTUnwrap(appState.player.cooldownEnds)
@@ -470,7 +470,7 @@ final class AppStateTests: XCTestCase {
     /// nor the legacy `timestamp` (partial responses). Don't crash, don't drop the
     /// cooldowns — just lose the clock-skew correction.
     func testFetchData_cooldownEnds_fallbackToLocalNow_whenServerTimestampMissing() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         var json = TornAPIFixtures.responseWithCooldowns(
             timestamp: 0,
             drug: 0,
@@ -482,7 +482,7 @@ final class AppStateTests: XCTestCase {
         try mockSession.setSuccessResponse(json: json)
 
         let before = Int(Date().timeIntervalSince1970)
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
         let after = Int(Date().timeIntervalSince1970)
 
@@ -496,7 +496,7 @@ final class AppStateTests: XCTestCase {
     /// back to local `Date()`. Guards the fallback path added alongside the server_time fix.
     func testFetchData_cooldownEnds_anchorsOnLegacyTimestamp_whenServerTimeMissing() async throws {
         let legacyTs = 1_730_000_000  // arbitrary, not "now"
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         var json = TornAPIFixtures.responseWithCooldowns(
             timestamp: 0, drug: 0, booster: 3600, medical: 0
         )
@@ -504,7 +504,7 @@ final class AppStateTests: XCTestCase {
         json["timestamp"] = legacyTs
         try mockSession.setSuccessResponse(json: json)
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         let ends = try XCTUnwrap(appState.player.cooldownEnds)
@@ -519,10 +519,10 @@ final class AppStateTests: XCTestCase {
     /// v1 `faction/crimes` (OC 1.0) feature. The mock returns the same body for every
     /// request; the v1 parse degrades gracefully, but `fetchUserV2Data` picks up the OC.
     func testFetchData_populatesOwnOrganizedCrime_fromV2() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.userV2Response())
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         let oc = try XCTUnwrap(appState.player.organizedCrime, "v2 organized crime should be parsed")
@@ -534,12 +534,12 @@ final class AppStateTests: XCTestCase {
 
     /// A bounty in the v2 response lands in `bountiesOnMe` for the alert badge.
     func testFetchData_populatesBountiesOnMe_fromV2() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(
             json: TornAPIFixtures.userV2Response(bounties: [TornAPIFixtures.bountyOnMe(reward: 3_000_000)])
         )
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.player.bountiesOnMe.count, 1)
@@ -554,7 +554,7 @@ final class AppStateTests: XCTestCase {
         appState.player.bountiesOnMe = [existing]
         appState.player.notificationCounts = TornNotifications(messages: 7)
 
-        appState.applyUserV2Payload(UserV2Payload(
+        appState.userSnapshots.applyUserV2Payload(UserV2Payload(
             organizedCrime: .unchanged,
             refills: .unchanged,
             education: .unchanged,
@@ -576,12 +576,12 @@ final class AppStateTests: XCTestCase {
     /// launch and every bounty still hanging on the player re-announced itself. Five open
     /// bounties meant five banners, on every single start.
     func testBountyNotification_dedupSurvivesRelaunch() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(
             json: TornAPIFixtures.userV2Response(bounties: [TornAPIFixtures.bountyOnMe(reward: 3_000_000)])
         )
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         let bounty = try XCTUnwrap(appState.player.bountiesOnMe.first)
@@ -589,7 +589,7 @@ final class AppStateTests: XCTestCase {
 
         // The fetch consumed the one-shot, so asking again must report "already fired".
         XCTAssertFalse(
-            appState.notificationCoordinator.shouldFireOnce(key, epoch: bounty.id),
+            appState.notifications.coordinator.shouldFireOnce(key, epoch: bounty.id),
             "the bounty should have announced itself during the fetch and latched"
         )
 
@@ -597,7 +597,7 @@ final class AppStateTests: XCTestCase {
         // in-memory set started empty here and the bounty fired again.
         let relaunched = AppState(session: MockNetworkSession(), defaults: testDefaults)
         XCTAssertFalse(
-            relaunched.notificationCoordinator.shouldFireOnce(key, epoch: bounty.id),
+            relaunched.notifications.coordinator.shouldFireOnce(key, epoch: bounty.id),
             "dedup must survive a relaunch — this is the whole of #53"
         )
     }
@@ -608,20 +608,20 @@ final class AppStateTests: XCTestCase {
         let one = try XCTUnwrap(TornAPIFixtures.decodedBounty(reward: 1_000_000))
         let two = try XCTUnwrap(TornAPIFixtures.decodedBounty(reward: 2_500_000, targetId: 999))
 
-        XCTAssertNil(AppState.bountyBanner(for: []), "nothing new means no banner at all")
+        XCTAssertNil(UserSnapshotCoordinator.bountyBanner(for: []), "nothing new means no banner at all")
 
         // Amounts are compared through the formatter the banner uses rather than against
         // a hand-written literal, so the test follows any change to the display format.
         let expected = { (v: Int) in TornFormatter.formatNumber(v) }
 
-        let single = try XCTUnwrap(AppState.bountyBanner(for: [one]))
+        let single = try XCTUnwrap(UserSnapshotCoordinator.bountyBanner(for: [one]))
         XCTAssertEqual(single.title, "⚠️ Bounty on you")
         XCTAssertTrue(
             single.body.contains(expected(1_000_000)),
             "single banner keeps the amount, got \(single.body)"
         )
 
-        let summary = try XCTUnwrap(AppState.bountyBanner(for: [one, two]))
+        let summary = try XCTUnwrap(UserSnapshotCoordinator.bountyBanner(for: [one, two]))
         XCTAssertEqual(summary.title, "⚠️ 2 bounties on you")
         XCTAssertTrue(
             summary.body.contains(expected(3_500_000)),
@@ -638,18 +638,18 @@ final class AppStateTests: XCTestCase {
 
         for bounty in fresh {
             XCTAssertTrue(
-                appState.notificationCoordinator.shouldFireOnce("bounty.\(bounty.id)", epoch: bounty.id)
+                appState.notifications.coordinator.shouldFireOnce("bounty.\(bounty.id)", epoch: bounty.id)
             )
         }
 
-        let summary = try XCTUnwrap(AppState.bountyBanner(for: fresh))
+        let summary = try XCTUnwrap(UserSnapshotCoordinator.bountyBanner(for: fresh))
         let total = Decimal(Int.max) + 1
         let totalText = TornFormatter.formatNumber(total)
         XCTAssertEqual(summary.body, "$\(totalText) total")
 
         for bounty in fresh {
             XCTAssertFalse(
-                appState.notificationCoordinator.shouldFireOnce("bounty.\(bounty.id)", epoch: bounty.id)
+                appState.notifications.coordinator.shouldFireOnce("bounty.\(bounty.id)", epoch: bounty.id)
             )
         }
     }
@@ -666,7 +666,7 @@ final class AppStateTests: XCTestCase {
         appState.player.bountiesOnMe = [existing]
         appState.player.bountiesDataTimestamp = Date(timeIntervalSince1970: 200)
 
-        appState.applyUserV2Payload(UserV2Payload(
+        appState.userSnapshots.applyUserV2Payload(UserV2Payload(
             organizedCrime: .unchanged,
             refills: .unchanged,
             education: .unchanged,
@@ -685,10 +685,10 @@ final class AppStateTests: XCTestCase {
 
     /// Ranked wars from the dedicated v2 faction endpoint land in `rankedWars`.
     func testFetchData_populatesRankedWars_fromV2Faction() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.rankedWarsResponse())
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         XCTAssertTrue(appState.faction.wars.contains { $0.isActive },
@@ -698,12 +698,12 @@ final class AppStateTests: XCTestCase {
     /// Ranked wars + news are heavy and slow-changing, so back-to-back polls must not
     /// re-fetch them within the 60s throttle — only the first poll hits the endpoint.
     func testFetchData_throttlesFactionV2Calls_withinInterval() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.rankedWarsResponse())
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
-        appState.fetchData()  // second poll, well within the 60s window
+        appState.userSnapshots.fetchData()  // second poll, well within the 60s window
         try await Task.sleep(for: .seconds(1))
 
         let rankedWarCalls = mockSession.requestedURLs.filter { $0.path.contains("rankedwars") }.count
@@ -848,7 +848,7 @@ final class AppStateTests: XCTestCase {
     /// poll computes a slightly different `endsAt` than the first. AppState must
     /// keep the original pinned `endsAt` so the menu bar countdown does not jump.
     func testFetchData_cooldownEnds_pinnedAcrossPollsWithinTolerance() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
 
         // Poll 1: serverTimestamp = T, booster = 3600 → endsAt = T + 3600
         let firstTs = 1_730_000_000
@@ -857,7 +857,7 @@ final class AppStateTests: XCTestCase {
                 timestamp: firstTs, drug: 0, booster: 3600, medical: 0
             )
         )
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
         let firstEndsAt = try XCTUnwrap(appState.player.cooldownEnds?.boosterEndsAt)
         XCTAssertEqual(firstEndsAt, firstTs + 3600)
@@ -870,7 +870,7 @@ final class AppStateTests: XCTestCase {
                 timestamp: firstTs + 30, drug: 0, booster: 3568, medical: 0
             )
         )
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         let secondEndsAt = try XCTUnwrap(appState.player.cooldownEnds?.boosterEndsAt)
@@ -882,7 +882,7 @@ final class AppStateTests: XCTestCase {
     /// taken), the pin must release and the new `endsAt` take over. Otherwise the
     /// menu bar would freeze on a stale value forever.
     func testFetchData_cooldownEnds_replacedAcrossPollsWhenCooldownReset() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
 
         let firstTs = 1_730_000_000
         try mockSession.setSuccessResponse(
@@ -890,7 +890,7 @@ final class AppStateTests: XCTestCase {
                 timestamp: firstTs, drug: 0, booster: 600, medical: 0
             )
         )
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(appState.player.cooldownEnds?.boosterEndsAt, firstTs + 600)
 
@@ -900,7 +900,7 @@ final class AppStateTests: XCTestCase {
                 timestamp: firstTs + 30, drug: 0, booster: 18000, medical: 0
             )
         )
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         XCTAssertEqual(appState.player.cooldownEnds?.boosterEndsAt, firstTs + 30 + 18000,
@@ -908,14 +908,14 @@ final class AppStateTests: XCTestCase {
     }
 
     func testFetchData_tornAPIRateLimit() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setTornAPIError(code: 5, message: "Too many requests")
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
 
         try await Task.sleep(for: .seconds(1))
 
-        XCTAssertEqual(appState.errorMsg, "Too many requests — backing off.")
+        XCTAssertEqual(appState.polling.errorMsg, "Too many requests — backing off.")
         XCTAssertEqual(mockSession.requestedURLs.count, 1,
                        "a rate-limited main response must not fan out optional requests")
         XCTAssertTrue(appState.requester.isPaused("forum.thread"),
@@ -925,15 +925,15 @@ final class AppStateTests: XCTestCase {
     /// With `X-Http-Status-Codes: true` Torn answers a rate limit as HTTP 429 plus the envelope.
     /// The whole path must end in a 60 s pause on the account, and the header must have gone out.
     func testHTTP429WithCode5PausesTheAccountForAMinute() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         appState.requester.testKeyInfo = TornKeyInfo.testFixture()
         try mockSession.setTornAPIError(code: 5, message: "Too many requests", statusCode: 429)
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         let paused = await eventually { appState.requester.isPaused("forum.thread") }
 
         XCTAssertTrue(paused)
-        XCTAssertEqual(appState.errorMsg, "Too many requests — backing off.")
+        XCTAssertEqual(appState.polling.errorMsg, "Too many requests — backing off.")
         guard case .paused(let until, let reason)? = appState.requester.denial("forum.thread") else {
             return XCTFail("forum.thread should be paused")
         }
@@ -942,7 +942,7 @@ final class AppStateTests: XCTestCase {
     }
 
     func testRequesterSendsTheStatusCodesHeaderOnV2Fetches() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setTornAPIErrorV2(code: 5, message: "Too many requests")
 
         _ = await appState.requester.fetch("market.item", parameter: 1) { _, _ in 1 }
@@ -952,14 +952,14 @@ final class AppStateTests: XCTestCase {
     }
 
     func testFetchData_permissionErrorRefreshesCapabilitiesWithoutInvalidatingKey() async throws {
-        appState.apiKey = "valid_but_limited_key"
+        appState.accountSession.updateAPIKey("valid_but_limited_key")
         try mockSession.setTornAPIError(code: 16, message: "Access level too low")
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
-        XCTAssertFalse(appState.keyHalted)
-        XCTAssertEqual(appState.errorMsg, "Access level too low")
+        XCTAssertFalse(appState.accountSession.isHalted)
+        XCTAssertEqual(appState.polling.errorMsg, "Access level too low")
         XCTAssertLessThanOrEqual(mockSession.requestedURLs.count, 3,
                                  "a persistent code 16 must not create a capability-refresh loop")
     }
@@ -967,27 +967,27 @@ final class AppStateTests: XCTestCase {
     // MARK: - Network Error Tests
 
     func testFetchData_networkError() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         mockSession.setNetworkError(MockNetworkError.connectionFailed)
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
 
         try await Task.sleep(for: .seconds(1))
 
-        XCTAssertEqual(appState.errorMsg, "Network request failed. Please try again.")
+        XCTAssertEqual(appState.polling.errorMsg, "Network request failed. Please try again.")
     }
 
     // MARK: - HTTP Error Tests
 
     func testFetchData_HTTP500() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         mockSession.setHTTPError(statusCode: 500)
 
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
 
         try await Task.sleep(for: .seconds(1))
 
-        XCTAssertEqual(appState.errorMsg, TornAPIError.httpStatusMessage(500))
+        XCTAssertEqual(appState.polling.errorMsg, TornAPIError.httpStatusMessage(500))
     }
 
     // MARK: - Notification Rules Tests
@@ -1000,14 +1000,14 @@ final class AppStateTests: XCTestCase {
             enabled: true,
             soundName: "default"
         )
-        appState.notificationRules = [rule]
-        appState.saveNotificationRules()
+        appState.notifications.notificationRules = [rule]
+        appState.notifications.saveNotificationRules()
 
         // Reload
-        appState.loadNotificationRules()
+        appState.notifications.loadNotificationRules()
 
-        XCTAssertEqual(appState.notificationRules.count, 1)
-        XCTAssertEqual(appState.notificationRules.first?.id, "test_rule")
+        XCTAssertEqual(appState.notifications.notificationRules.count, 1)
+        XCTAssertEqual(appState.notifications.notificationRules.first?.id, "test_rule")
     }
 
     // MARK: - Refresh Now Tests
@@ -1019,26 +1019,26 @@ final class AppStateTests: XCTestCase {
         try? mock.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
         let app = AppState(session: mock, connectivity: ControllableConnectivity(connected: true),
                            defaults: .createMockDefaults(), time: clock)
-        defer { app.stopPolling() }
-        app.apiKey = "debounce-\(UUID().uuidString)"
+        defer { app.polling.stopPolling() }
+        app.accountSession.updateAPIKey("debounce-\(UUID().uuidString)")
         // This test isolates the three-second manual debounce; first-session capability
         // ordering is covered by FirstPollOrderingTests.
         app.requester.testKeyInfo = TornKeyInfo.testFixture()
 
-        app.refreshNow()
-        app.refreshNow()
+        app.polling.refreshNow()
+        app.polling.refreshNow()
         let first = await eventually { mock.userPollCount >= 1 }
         XCTAssertTrue(first)
         await settle()
         XCTAssertEqual(mock.userPollCount, 1, "a held shortcut must not start another poll")
 
         clock.advance(2.999)
-        app.refreshNow()
+        app.polling.refreshNow()
         await settle()
         XCTAssertEqual(mock.userPollCount, 1, "the debounce remains closed before 3 seconds")
 
         clock.set(start.addingTimeInterval(3))
-        app.refreshNow()
+        app.polling.refreshNow()
         let second = await eventually { mock.userPollCount == 2 }
         XCTAssertTrue(second, "the boundary at 3 seconds accepts a new poll")
     }
@@ -1047,14 +1047,14 @@ final class AppStateTests: XCTestCase {
         let mock = MockNetworkSession()
         let app = AppState(session: mock, connectivity: ControllableConnectivity(connected: true),
                            defaults: .createMockDefaults(), time: MutableTimeSource())
-        defer { app.stopPolling() }
-        app.apiKey = "account-a-\(UUID().uuidString)"
-        app.refreshNow()
+        defer { app.polling.stopPolling() }
+        app.accountSession.updateAPIKey("account-a-\(UUID().uuidString)")
+        app.polling.refreshNow()
         let firstHandshake = await eventually { mock.requests(to: "/v2/key/info") == 1 }
         XCTAssertTrue(firstHandshake)
 
-        app.apiKey = "account-b-\(UUID().uuidString)"
-        app.refreshNow()
+        app.accountSession.updateAPIKey("account-b-\(UUID().uuidString)")
+        app.polling.refreshNow()
 
         let secondHandshake = await eventually { mock.requests(to: "/v2/key/info") == 2 }
         XCTAssertTrue(secondHandshake, "saving a different key must refresh immediately at the same clock instant")
@@ -1078,23 +1078,23 @@ final class AppStateTests: XCTestCase {
             time: clock,
             userSnapshotService: service
         )
-        app.apiKey = "transport-offline-\(UUID().uuidString)"
+        app.accountSession.updateAPIKey("transport-offline-\(UUID().uuidString)")
 
-        app.refreshNow()
+        app.polling.refreshNow()
         await fulfillment(of: [firstStarted], timeout: 1)
         service.fail(index: 0, error: URLError(.notConnectedToInternet))
 
-        for _ in 0..<50 where app.errorMsg != TornAPIError.offline.userMessage {
+        for _ in 0..<50 where app.polling.errorMsg != TornAPIError.offline.userMessage {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(app.errorMsg, TornAPIError.offline.userMessage)
+        XCTAssertEqual(app.polling.errorMsg, TornAPIError.offline.userMessage)
 
         connectivity.goOffline()
         connectivity.restore()
         // The reconnect poll must start despite the manual refresh moments ago.
         await fulfillment(of: [reconnectStarted], timeout: 1)
         service.complete(index: 1)
-        app.stopPolling()
+        app.polling.stopPolling()
     }
 
     func testLatestAutomaticOfflineFailureReopensSupersededManualDebounce() async throws {
@@ -1117,18 +1117,18 @@ final class AppStateTests: XCTestCase {
             time: clock,
             userSnapshotService: service
         )
-        app.apiKey = "superseded-offline-\(UUID().uuidString)"
+        app.accountSession.updateAPIKey("superseded-offline-\(UUID().uuidString)")
 
-        app.refreshNow()
+        app.polling.refreshNow()
         await fulfillment(of: [manualStarted], timeout: 1)
-        app.fetchData()
+        app.userSnapshots.fetchData()
         await fulfillment(of: [automaticStarted], timeout: 1)
         service.fail(index: 1, error: URLError(.notConnectedToInternet))
 
-        for _ in 0..<50 where app.errorMsg != TornAPIError.offline.userMessage {
+        for _ in 0..<50 where app.polling.errorMsg != TornAPIError.offline.userMessage {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertEqual(app.errorMsg, TornAPIError.offline.userMessage)
+        XCTAssertEqual(app.polling.errorMsg, TornAPIError.offline.userMessage)
 
         connectivity.goOffline()
         connectivity.restore()
@@ -1137,7 +1137,7 @@ final class AppStateTests: XCTestCase {
 
         service.complete(index: 0)
         service.complete(index: 2)
-        app.stopPolling()
+        app.polling.stopPolling()
     }
 
     func testRefreshNowDoesNotReplaceTheAutomaticPollingTimer() throws {
@@ -1146,15 +1146,15 @@ final class AppStateTests: XCTestCase {
             connectivity: ControllableConnectivity(connected: true),
             defaults: .createMockDefaults()
         )
-        app.apiKey = "timer-\(UUID().uuidString)"
-        app.startPolling()
-        let started = try XCTUnwrap(app.pollTimer.startedAt)
+        app.accountSession.updateAPIKey("timer-\(UUID().uuidString)")
+        app.polling.startPolling()
+        let started = try XCTUnwrap(app.polling.pollTimerState.startedAt)
 
-        app.refreshNow()
+        app.polling.refreshNow()
 
-        XCTAssertEqual(app.pollTimer.startedAt, started,
+        XCTAssertEqual(app.polling.pollTimerState.startedAt, started,
                       "manual refresh must not cancel and recreate the automatic timer")
-        app.stopPolling()
+        app.polling.stopPolling()
     }
 
     func testRefreshNowRestoresMissingAutomaticTimerAfterKeyIsSaved() {
@@ -1163,14 +1163,14 @@ final class AppStateTests: XCTestCase {
             connectivity: ControllableConnectivity(connected: true),
             defaults: .createMockDefaults()
         )
-        app.apiKey = "timer-restore-\(UUID().uuidString)"
-        XCTAssertFalse(app.pollTimer.isRunning)
+        app.accountSession.updateAPIKey("timer-restore-\(UUID().uuidString)")
+        XCTAssertFalse(app.polling.pollTimerState.isRunning)
 
-        app.refreshNow()
+        app.polling.refreshNow()
 
-        XCTAssertTrue(app.pollTimer.isRunning,
+        XCTAssertTrue(app.polling.pollTimerState.isRunning,
                         "saving a key after polling was stopped must resume automatic polling")
-        app.stopPolling()
+        app.polling.stopPolling()
     }
 
     func testCancelledPollCleanupCannotHideNewerPollSpinner() async throws {
@@ -1188,25 +1188,25 @@ final class AppStateTests: XCTestCase {
             defaults: .createMockDefaults(),
             userSnapshotService: service
         )
-        app.apiKey = "spinner-\(UUID().uuidString)"
+        app.accountSession.updateAPIKey("spinner-\(UUID().uuidString)")
 
-        app.fetchData()
+        app.userSnapshots.fetchData()
         await fulfillment(of: [firstStarted], timeout: 1)
-        app.fetchData()
+        app.userSnapshots.fetchData()
         await fulfillment(of: [secondStarted], timeout: 1)
 
         service.complete(index: 0)
 
         try await Task.sleep(for: .milliseconds(600))
-        XCTAssertTrue(app.isLoading,
+        XCTAssertTrue(app.polling.isLoading,
                       "the first poll's delayed cleanup must not hide the second poll's spinner")
 
         service.complete(index: 1)
-        for _ in 0..<100 where app.isLoading {
+        for _ in 0..<100 where app.polling.isLoading {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertFalse(app.isLoading, "the current poll must still clear loading on its error path")
-        app.stopPolling()
+        XCTAssertFalse(app.polling.isLoading, "the current poll must still clear loading on its error path")
+        app.polling.stopPolling()
     }
 
     // MARK: - Menu Bar Display Tests
@@ -1225,9 +1225,9 @@ final class AppStateTests: XCTestCase {
     }
 
     private func fetch(_ json: [String: Any]) async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: json)
-        appState.fetchData()
+        appState.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
     }
 
@@ -1334,16 +1334,16 @@ final class AppStateTests: XCTestCase {
                              connectivity: ControllableConnectivity(connected: true),
                              defaults: .createMockDefaults(),
                              time: clock)
-        state.apiKey = "sample-value"
+        state.accountSession.updateAPIKey("sample-value")
 
-        state.fetchData()
+        state.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         XCTAssertTrue(state.requester.isPaused("user.activity"), "activity should pause on code 14")
         XCTAssertTrue(state.requester.isPaused("faction.news"), "faction news should pause on code 14")
         XCTAssertFalse(state.requester.isPaused("faction.basic"),
                        "point-in-time faction/chain must keep running")
-        state.stopPolling()
+        state.polling.stopPolling()
     }
 
     /// The pause re-arms once its window elapses (driven by the injected clock).
@@ -1354,15 +1354,15 @@ final class AppStateTests: XCTestCase {
                              connectivity: ControllableConnectivity(connected: true),
                              defaults: .createMockDefaults(),
                              time: clock)
-        state.apiKey = "sample-value"
+        state.accountSession.updateAPIKey("sample-value")
 
-        state.fetchData()
+        state.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(state.requester.isPaused("user.activity"))
 
         clock.advance(3601)   // just past the 1 h pause window
         XCTAssertFalse(state.requester.isPaused("user.activity"), "pause should re-arm after the window")
-        state.stopPolling()
+        state.polling.stopPolling()
     }
 
     // MARK: - F-02: endpoint health across the poll fan-out
@@ -1375,9 +1375,9 @@ final class AppStateTests: XCTestCase {
             connectivity: ControllableConnectivity(connected: true),
             defaults: .createMockDefaults()
         )
-        state.apiKey = "valid_key"
+        state.accountSession.updateAPIKey("valid_key")
 
-        state.fetchData()
+        state.userSnapshots.fetchData()
         try await Task.sleep(for: .seconds(1))
 
         for id in ["user.fast", "faction.basic", "user.v2", "user.activity",
@@ -1389,10 +1389,10 @@ final class AppStateTests: XCTestCase {
 
     /// A successful stocks-metadata fetch records endpoint health (F-02 completion).
     func testFetchStocksMetadataRecordsHealth() async throws {
-        appState.apiKey = "valid_key"
+        appState.accountSession.updateAPIKey("valid_key")
         try mockSession.setSuccessResponse(json: TornAPIFixtures.stocksData)
 
-        await appState.fetchStocksMetadata()
+        await appState.referenceCatalog.fetchStocksMetadata()
 
         XCTAssertEqual(appState.requester.health.latest(for: "torn.stocks")?.outcome, .ok)
     }
@@ -1411,20 +1411,20 @@ final class AppStateTests: XCTestCase {
         let now = Int(Date().timeIntervalSince1970)
         let ready5 = OrganizedCrime2(id: 5, name: "Test OC", readyAt: now - 10)
 
-        XCTAssertTrue(state.shouldNotifyOCReady(ready5), "first ready id should fire")
-        XCTAssertFalse(state.shouldNotifyOCReady(ready5), "the same id should be suppressed")
+        XCTAssertTrue(state.userSnapshots.shouldNotifyOCReady(ready5), "first ready id should fire")
+        XCTAssertFalse(state.userSnapshots.shouldNotifyOCReady(ready5), "the same id should be suppressed")
 
         let planning = OrganizedCrime2(id: 7, name: "Planning", readyAt: now + 3600)
-        XCTAssertFalse(state.shouldNotifyOCReady(planning), "a not-ready OC never fires")
-        XCTAssertFalse(state.shouldNotifyOCReady(nil), "nil OC never fires")
+        XCTAssertFalse(state.userSnapshots.shouldNotifyOCReady(planning), "a not-ready OC never fires")
+        XCTAssertFalse(state.userSnapshots.shouldNotifyOCReady(nil), "nil OC never fires")
 
         // Relaunch on the same store: id 5 stays deduped; a new OC id re-arms.
         let relaunched = AppState(session: mock,
                                   connectivity: ControllableConnectivity(connected: true),
                                   defaults: defaults)
-        XCTAssertFalse(relaunched.shouldNotifyOCReady(ready5), "dedup persists across restart")
+        XCTAssertFalse(relaunched.userSnapshots.shouldNotifyOCReady(ready5), "dedup persists across restart")
         let ready6 = OrganizedCrime2(id: 6, name: "New OC", readyAt: now - 10)
-        XCTAssertTrue(relaunched.shouldNotifyOCReady(ready6), "a new OC id re-arms")
+        XCTAssertTrue(relaunched.userSnapshots.shouldNotifyOCReady(ready6), "a new OC id re-arms")
     }
 }
 
@@ -1784,7 +1784,7 @@ final class ChainSourceTests: XCTestCase {
 
     func testLiveChainIsNilUntilFactionDataArrives() {
         let app = makeAppState()
-        XCTAssertNil(app.liveChain, "no faction payload yet — nothing to report")
+        XCTAssertNil(app.faction.liveChain, "no faction payload yet — nothing to report")
     }
 
     func testLiveChainMirrorsFactionPayload() throws {
@@ -1795,7 +1795,7 @@ final class ChainSourceTests: XCTestCase {
                         chain: FactionChain(current: 25, max: 100, timeout: timeout, cooldown: 0))
         )
 
-        let chain = try XCTUnwrap(app.liveChain, "faction chain must surface as the live chain")
+        let chain = try XCTUnwrap(app.faction.liveChain, "faction chain must surface as the live chain")
         XCTAssertEqual(chain.current, 25)
         XCTAssertEqual(chain.maximum, 100)
         XCTAssertEqual(chain.timeout, timeout, "timeout is an absolute Unix timestamp on both models")
@@ -1810,9 +1810,9 @@ final class ChainSourceTests: XCTestCase {
             FactionData(chain: FactionChain(current: 25, max: 100, timeout: soon, cooldown: 0))
         )
 
-        XCTAssertTrue(app.chainExpiringShouldFire(app.liveChain),
+        XCTAssertTrue(app.notifications.chainExpiringShouldFire(app.faction.liveChain),
                       "a chain sourced from faction data must arm the alert")
-        XCTAssertFalse(app.chainExpiringShouldFire(app.liveChain),
+        XCTAssertFalse(app.notifications.chainExpiringShouldFire(app.faction.liveChain),
                        "the persistent edge latch must collapse repeats on later polls")
     }
 
@@ -1822,7 +1822,7 @@ final class ChainSourceTests: XCTestCase {
         app.faction.basic = (
             FactionData(chain: FactionChain(current: 25, max: 100, timeout: far, cooldown: 0))
         )
-        XCTAssertFalse(app.chainExpiringShouldFire(app.liveChain))
+        XCTAssertFalse(app.notifications.chainExpiringShouldFire(app.faction.liveChain))
     }
 
     func testInactiveChainNeverFires() {
@@ -1830,9 +1830,9 @@ final class ChainSourceTests: XCTestCase {
         app.faction.basic = (
             FactionData(chain: FactionChain(current: 0, max: 100, timeout: 0, cooldown: 0))
         )
-        let chain = app.liveChain
+        let chain = app.faction.liveChain
         XCTAssertEqual(chain?.isActive, false, "current == 0 is not an active chain")
-        XCTAssertFalse(app.chainExpiringShouldFire(chain))
+        XCTAssertFalse(app.notifications.chainExpiringShouldFire(chain))
     }
 
     func testNextActionTimelineTakesChainFromFactionData() {
@@ -1841,7 +1841,7 @@ final class ChainSourceTests: XCTestCase {
         app.faction.basic = (
             FactionData(chain: FactionChain(current: 25, max: 100, timeout: timeout, cooldown: 0))
         )
-        let snapshot = app.makeNextActionSnapshot()
+        let snapshot = app.liveNextAction.makeNextActionSnapshot()
         XCTAssertEqual(snapshot.chainTimeoutAt, timeout,
                        "the Next Action timeline must see the faction-sourced chain")
     }
@@ -1864,30 +1864,30 @@ final class TravelNotificationAccountScopeTests: XCTestCase {
     /// switched to account B — B is not travelling.
     func testChangingTheKeyCancelsScheduledTravelNotifications() {
         let (app, cancels) = makeApp()
-        app.apiKey = "account_a"
+        app.accountSession.updateAPIKey("account_a")
         let before = cancels()
 
-        app.apiKey = "account_b"
+        app.accountSession.updateAPIKey("account_b")
 
         XCTAssertGreaterThan(cancels(), before)
     }
 
     func testClearingTheKeyCancelsScheduledTravelNotifications() {
         let (app, cancels) = makeApp()
-        app.apiKey = "account_a"
+        app.accountSession.updateAPIKey("account_a")
         let before = cancels()
 
-        app.apiKey = ""
+        app.accountSession.updateAPIKey("")
 
         XCTAssertGreaterThan(cancels(), before)
     }
 
     func testPermanentKeyErrorCancelsScheduledTravelNotifications() {
         let (app, cancels) = makeApp()
-        app.apiKey = "account_a"
+        app.accountSession.updateAPIKey("account_a")
         let before = cancels()
 
-        app.handlePermanentKeyError(.permanentKey(code: 2, message: "Incorrect key"))
+        app.polling.handlePermanentKeyError(.permanentKey(code: 2, message: "Incorrect key"))
 
         XCTAssertGreaterThan(cancels(), before)
     }
@@ -1901,7 +1901,7 @@ final class PollingCadenceChangeTests: XCTestCase {
         let app = AppState(session: MockNetworkSession(),
                            connectivity: ControllableConnectivity(),
                            defaults: .createMockDefaults())
-        app.apiKey = "cadence-\(UUID().uuidString)"
+        app.accountSession.updateAPIKey("cadence-\(UUID().uuidString)")
         return app
     }
 
@@ -1909,37 +1909,37 @@ final class PollingCadenceChangeTests: XCTestCase {
     /// while a timer is running and the last poll is recent — so the old cadence stuck.
     func testChangingRefreshIntervalReinstallsTheRunningPollTimer() {
         let app = makeApp()
-        app.refreshInterval = 30
-        app.startPolling()
-        XCTAssertEqual(app.pollTimer.interval, 30)
+        app.polling.refreshInterval = 30
+        app.polling.startPolling()
+        XCTAssertEqual(app.polling.pollTimerState.interval, 30)
 
-        app.refreshInterval = 60
-        app.startPolling()
+        app.polling.refreshInterval = 60
+        app.polling.startPolling()
 
-        XCTAssertEqual(app.pollTimer.interval, 60)
-        app.stopPolling()
+        XCTAssertEqual(app.polling.pollTimerState.interval, 60)
+        app.polling.stopPolling()
     }
 
     func testChangingRefreshIntervalWhileStoppedDoesNotStartPolling() {
         let app = makeApp()
-        app.refreshInterval = 60
-        XCTAssertFalse(app.pollTimer.isRunning)
-        XCTAssertNil(app.pollTimer.interval)
+        app.polling.refreshInterval = 60
+        XCTAssertFalse(app.polling.pollTimerState.isRunning)
+        XCTAssertNil(app.polling.pollTimerState.interval)
     }
 
     func testChangingForumIntervalReinstallsTheRunningForumTimer() {
         let app = makeApp()
         app.forumWatch.config.pollingIntervalSeconds = 180
-        app.startForumPolling()
-        XCTAssertEqual(app.forumTimer.interval, 180)
+        app.polling.startForumPolling()
+        XCTAssertEqual(app.polling.forumTimerState.interval, 180)
         // A forum poll just landed — the state in which `startForumPolling` returns early.
-        app.lastForumFetchAt = Date()
+        app.polling.lastForumFetchAt = Date()
 
         app.forumWatch.config.pollingIntervalSeconds = 300
-        app.startForumPolling()
+        app.polling.startForumPolling()
 
-        XCTAssertEqual(app.forumTimer.interval, 300)
-        app.stopForumPolling()
+        XCTAssertEqual(app.polling.forumTimerState.interval, 300)
+        app.polling.stopForumPolling()
     }
 }
 
@@ -2015,22 +2015,22 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
     func testAlertPreferencesRoundTripAndPersistenceAcrossRelaunch() {
         let store = UserDefaults.createMockDefaults()
         let (firstLaunch, _, _) = makeApp(defaults: store)
-        firstLaunch.alertPreferences.masterEnabled = false
-        firstLaunch.alertPreferences.sound = .glass
-        firstLaunch.alertPreferences.drugReadyEnabled = false
-        firstLaunch.alertPreferences.boosterReadyEnabled = false
-        firstLaunch.alertPreferences.chainExpiringEnabled = false
+        firstLaunch.notifications.alertPreferences.masterEnabled = false
+        firstLaunch.notifications.alertPreferences.sound = .glass
+        firstLaunch.notifications.alertPreferences.drugReadyEnabled = false
+        firstLaunch.notifications.alertPreferences.boosterReadyEnabled = false
+        firstLaunch.notifications.alertPreferences.chainExpiringEnabled = false
 
         let (secondLaunch, _, _) = makeApp(defaults: store)
-        XCTAssertEqual(secondLaunch.alertPreferences, firstLaunch.alertPreferences)
-        XCTAssertFalse(secondLaunch.alertPreferences.masterEnabled)
-        XCTAssertEqual(secondLaunch.alertPreferences.sound, .glass)
-        XCTAssertFalse(secondLaunch.alertPreferences.drugReadyEnabled)
-        XCTAssertTrue(secondLaunch.alertPreferences.medicalReadyEnabled)
-        XCTAssertFalse(secondLaunch.alertPreferences.boosterReadyEnabled)
-        XCTAssertTrue(secondLaunch.alertPreferences.releasedEnabled)
-        XCTAssertTrue(secondLaunch.alertPreferences.landedEnabled)
-        XCTAssertFalse(secondLaunch.alertPreferences.chainExpiringEnabled)
+        XCTAssertEqual(secondLaunch.notifications.alertPreferences, firstLaunch.notifications.alertPreferences)
+        XCTAssertFalse(secondLaunch.notifications.alertPreferences.masterEnabled)
+        XCTAssertEqual(secondLaunch.notifications.alertPreferences.sound, .glass)
+        XCTAssertFalse(secondLaunch.notifications.alertPreferences.drugReadyEnabled)
+        XCTAssertTrue(secondLaunch.notifications.alertPreferences.medicalReadyEnabled)
+        XCTAssertFalse(secondLaunch.notifications.alertPreferences.boosterReadyEnabled)
+        XCTAssertTrue(secondLaunch.notifications.alertPreferences.releasedEnabled)
+        XCTAssertTrue(secondLaunch.notifications.alertPreferences.landedEnabled)
+        XCTAssertFalse(secondLaunch.notifications.alertPreferences.chainExpiringEnabled)
     }
 
     // MARK: - Per-alert toggles (OC, virus, bounty)
@@ -2061,9 +2061,9 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         ]
         for (off, offType) in cases {
             let (app, notifier, _) = makeApp()
-            app.alertPreferences[keyPath: off] = false
-            for (_, type) in cases { app.sendAlert(title: "t", body: "b", type: type) }
-            app.sendAlert(title: "t", body: "b", type: .drugReady)
+            app.notifications.alertPreferences[keyPath: off] = false
+            for (_, type) in cases { app.notifications.sendAlert(title: "t", body: "b", type: type) }
+            app.notifications.sendAlert(title: "t", body: "b", type: .drugReady)
             let sent = notifier.sent.map(\.type)
             XCTAssertFalse(sent.contains(offType), "\(offType) should be suppressed")
             XCTAssertEqual(sent.count, cases.count, "other alerts must still fire for \(offType)")
@@ -2079,30 +2079,30 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         let matured = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 0)
 
         // Seed active investment, then mature -> fires once with bank.php type.
-        app.checkNotifications(newData: emptySnapshot, money: active)
+        app.notifications.checkNotifications(newData: emptySnapshot, money: active, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertTrue(notifier.sent.isEmpty)
 
-        app.checkNotifications(newData: emptySnapshot, money: matured)
+        app.notifications.checkNotifications(newData: emptySnapshot, money: matured, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertEqual(notifier.sent.count, 1)
         XCTAssertEqual(notifier.sent.first?.type, .cityBankReady)
         XCTAssertEqual(notifier.sent.first?.title, "City Bank Ready!")
         XCTAssertEqual(notifier.sent.first?.body, "$2,000,000,000 investment matured. Click to open Bank.")
 
         // Repeated poll while matured does not duplicate.
-        app.checkNotifications(newData: emptySnapshot, money: matured)
+        app.notifications.checkNotifications(newData: emptySnapshot, money: matured, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertEqual(notifier.sent.count, 1)
 
         // Respects cityBankReadyEnabled = false on a fresh edge.
-        app.alertPreferences.cityBankReadyEnabled = false
-        app.checkNotifications(newData: emptySnapshot, money: active)
-        app.checkNotifications(newData: emptySnapshot, money: matured)
+        app.notifications.alertPreferences.cityBankReadyEnabled = false
+        app.notifications.checkNotifications(newData: emptySnapshot, money: active, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
+        app.notifications.checkNotifications(newData: emptySnapshot, money: matured, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertEqual(notifier.sent.count, 1)
 
         // Respects masterEnabled = false on a fresh edge.
-        app.alertPreferences.cityBankReadyEnabled = true
-        app.alertPreferences.masterEnabled = false
-        app.checkNotifications(newData: emptySnapshot, money: active)
-        app.checkNotifications(newData: emptySnapshot, money: matured)
+        app.notifications.alertPreferences.cityBankReadyEnabled = true
+        app.notifications.alertPreferences.masterEnabled = false
+        app.notifications.checkNotifications(newData: emptySnapshot, money: active, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
+        app.notifications.checkNotifications(newData: emptySnapshot, money: matured, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertEqual(notifier.sent.count, 1)
     }
 
@@ -2119,18 +2119,18 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             travel: Travel(destination: "Japan", timestamp: 1_700_000_600, departed: 1_700_000_000, timeLeft: 600),
             status: Status(description: "In hospital", details: nil, state: "Hospital", until: 1_700_000_100)
         )
-        app.checkNotifications(newData: initial)
+        app.notifications.checkNotifications(newData: initial, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         app.player.previousTravel = initial.travel
         XCTAssertTrue(notifier.sent.isEmpty)
 
         // Switch off master alerts; child toggles must stay intact.
-        app.alertPreferences.masterEnabled = false
-        XCTAssertTrue(app.alertPreferences.drugReadyEnabled)
-        XCTAssertTrue(app.alertPreferences.medicalReadyEnabled)
-        XCTAssertTrue(app.alertPreferences.boosterReadyEnabled)
-        XCTAssertTrue(app.alertPreferences.releasedEnabled)
-        XCTAssertTrue(app.alertPreferences.landedEnabled)
-        XCTAssertTrue(app.alertPreferences.chainExpiringEnabled)
+        app.notifications.alertPreferences.masterEnabled = false
+        XCTAssertTrue(app.notifications.alertPreferences.drugReadyEnabled)
+        XCTAssertTrue(app.notifications.alertPreferences.medicalReadyEnabled)
+        XCTAssertTrue(app.notifications.alertPreferences.boosterReadyEnabled)
+        XCTAssertTrue(app.notifications.alertPreferences.releasedEnabled)
+        XCTAssertTrue(app.notifications.alertPreferences.landedEnabled)
+        XCTAssertTrue(app.notifications.alertPreferences.chainExpiringEnabled)
 
         // Trigger bar, cooldowns, landing, release, and chain expiring while muted.
         let triggered = makeSnapshot(
@@ -2139,7 +2139,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             travel: Travel(destination: "Japan", timestamp: 0, departed: 0, timeLeft: 0),
             status: Status(description: "Okay", details: nil, state: "Okay", until: 0)
         )
-        app.checkNotifications(newData: triggered)
+        app.notifications.checkNotifications(newData: triggered, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
 
         app.faction.basic = FactionData(
             name: "Test",
@@ -2147,7 +2147,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             respect: 100,
             chain: FactionChain(current: 10, max: 100, timeout: 1_700_000_030, cooldown: 0)
         )
-        app.checkChainNotification()
+        app.notifications.checkChainNotification(chain: app.faction.liveChain, serverNow: app.player.serverNow)
 
         XCTAssertTrue(notifier.sent.isEmpty, "master toggle off must block bar, cooldown, release, landing, and chain alerts")
     }
@@ -2159,17 +2159,17 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         let (app, notifier, _) = makeApp(clock: clock)
 
         // Disable Medical, Booster, Released, and Chain; leave Drug and Landed enabled.
-        app.alertPreferences.medicalReadyEnabled = false
-        app.alertPreferences.boosterReadyEnabled = false
-        app.alertPreferences.releasedEnabled = false
-        app.alertPreferences.chainExpiringEnabled = false
+        app.notifications.alertPreferences.medicalReadyEnabled = false
+        app.notifications.alertPreferences.boosterReadyEnabled = false
+        app.notifications.alertPreferences.releasedEnabled = false
+        app.notifications.alertPreferences.chainExpiringEnabled = false
 
         let seed = makeSnapshot(
             cooldowns: Cooldowns(drug: 300, medical: 300, booster: 300),
             travel: Travel(destination: "UK", timestamp: 1_700_000_600, departed: 1_700_000_000, timeLeft: 600),
             status: Status(description: "In jail", details: nil, state: "Jail", until: 1_700_000_100)
         )
-        app.checkNotifications(newData: seed)
+        app.notifications.checkNotifications(newData: seed, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         app.player.previousTravel = seed.travel
 
         let triggered = makeSnapshot(
@@ -2177,7 +2177,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             travel: Travel(destination: "UK", timestamp: 0, departed: 0, timeLeft: 0),
             status: Status(description: "Okay", details: nil, state: "Okay", until: 0)
         )
-        app.checkNotifications(newData: triggered)
+        app.notifications.checkNotifications(newData: triggered, previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
 
         app.faction.basic = FactionData(
             name: "Test",
@@ -2185,7 +2185,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             respect: 100,
             chain: FactionChain(current: 10, max: 100, timeout: 1_700_000_030, cooldown: 0)
         )
-        app.checkChainNotification()
+        app.notifications.checkChainNotification(chain: app.faction.liveChain, serverNow: app.player.serverNow)
 
         XCTAssertEqual(notifier.sent.map(\.type), [.drugReady, .landed])
     }
@@ -2194,26 +2194,26 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
 
     func testLifeLowRuleFiresOnFallingThresholdAndRearmsAbove() {
         let (app, notifier, _) = makeApp()
-        app.updateNotificationRule(id: "life_low", enabled: true, threshold: 25)
+        app.notifications.updateNotificationRule(id: "life_low", enabled: true, threshold: 25)
 
         // Seed above threshold: no alert.
-        app.checkNotifications(newData: makeSnapshot(life: Bar(current: 80, maximum: 100)))
+        app.notifications.checkNotifications(newData: makeSnapshot(life: Bar(current: 80, maximum: 100)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertTrue(notifier.sent.isEmpty)
 
         // Drop to exact threshold (25%): fires once.
-        app.checkNotifications(newData: makeSnapshot(life: Bar(current: 25, maximum: 100)))
+        app.notifications.checkNotifications(newData: makeSnapshot(life: Bar(current: 25, maximum: 100)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertEqual(notifier.sent.map(\.type), [.life])
 
         // Stay low (10%): does not repeat.
-        app.checkNotifications(newData: makeSnapshot(life: Bar(current: 10, maximum: 100)))
+        app.notifications.checkNotifications(newData: makeSnapshot(life: Bar(current: 10, maximum: 100)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertEqual(notifier.sent.count, 1)
 
         // Recover above threshold (26%): re-arms silently.
-        app.checkNotifications(newData: makeSnapshot(life: Bar(current: 26, maximum: 100)))
+        app.notifications.checkNotifications(newData: makeSnapshot(life: Bar(current: 26, maximum: 100)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertEqual(notifier.sent.count, 1)
 
         // Drop below threshold again (20%): fires again.
-        app.checkNotifications(newData: makeSnapshot(life: Bar(current: 20, maximum: 100)))
+        app.notifications.checkNotifications(newData: makeSnapshot(life: Bar(current: 20, maximum: 100)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertEqual(notifier.sent.map(\.type), [.life, .life])
     }
 
@@ -2221,15 +2221,15 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         let store = UserDefaults.createMockDefaults()
         let (app, _, _) = makeApp(defaults: store)
 
-        app.updateNotificationRule(id: "energy_high", enabled: true, threshold: 0)
-        XCTAssertEqual(app.notificationRules.first { $0.id == "energy_high" }?.threshold, 1)
+        app.notifications.updateNotificationRule(id: "energy_high", enabled: true, threshold: 0)
+        XCTAssertEqual(app.notifications.notificationRules.first { $0.id == "energy_high" }?.threshold, 1)
 
-        app.updateNotificationRule(id: "energy_high", enabled: true, threshold: 150)
-        XCTAssertEqual(app.notificationRules.first { $0.id == "energy_high" }?.threshold, 100)
+        app.notifications.updateNotificationRule(id: "energy_high", enabled: true, threshold: 150)
+        XCTAssertEqual(app.notifications.notificationRules.first { $0.id == "energy_high" }?.threshold, 100)
 
-        app.updateNotificationRule(id: "energy_high", enabled: true, threshold: 75)
+        app.notifications.updateNotificationRule(id: "energy_high", enabled: true, threshold: 75)
         let (reloaded, _, _) = makeApp(defaults: store)
-        let rule = reloaded.notificationRules.first { $0.id == "energy_high" }
+        let rule = reloaded.notifications.notificationRules.first { $0.id == "energy_high" }
         XCTAssertEqual(rule?.enabled, true)
         XCTAssertEqual(rule?.threshold, 75)
     }
@@ -2238,13 +2238,13 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
 
     func testPerRuleSoundOverridesGlobalSoundAndDefaultFallsBackToIt() {
         let (app, notifier, _) = makeApp()
-        app.alertPreferences.sound = .glass
-        app.notificationRules = [
+        app.notifications.alertPreferences.sound = .glass
+        app.notifications.notificationRules = [
             NotificationRule(id: "energy_full", barType: .energy, threshold: 100, enabled: true, soundName: "Hero"),
             NotificationRule(id: "nerve_full", barType: .nerve, threshold: 100, enabled: true, soundName: "default")
         ]
-        app.checkNotifications(newData: makeSnapshot(energy: Bar(current: 50, maximum: 100), nerve: Bar(current: 50, maximum: 100)))
-        app.checkNotifications(newData: makeSnapshot(energy: Bar(current: 100, maximum: 100), nerve: Bar(current: 100, maximum: 100)))
+        app.notifications.checkNotifications(newData: makeSnapshot(energy: Bar(current: 50, maximum: 100), nerve: Bar(current: 50, maximum: 100)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
+        app.notifications.checkNotifications(newData: makeSnapshot(energy: Bar(current: 100, maximum: 100), nerve: Bar(current: 100, maximum: 100)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
 
         XCTAssertEqual(notifier.sent.first { $0.type == .energy }?.sound, .hero, "per-rule sound wins")
         XCTAssertEqual(notifier.sent.first { $0.type == .nerve }?.sound, .glass, "\"default\" uses the global sound")
@@ -2253,11 +2253,11 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
 
     func testSharedSoundPropagatesToNotifierWithoutDuplicatePlayCall() {
         let (app, notifier, _) = makeApp()
-        app.alertPreferences.sound = .glass
+        app.notifications.alertPreferences.sound = .glass
 
         // Seed energy below 100%, then fill to 100%.
-        app.checkNotifications(newData: makeSnapshot(energy: Bar(current: 50, maximum: 100)))
-        app.checkNotifications(newData: makeSnapshot(energy: Bar(current: 100, maximum: 100)))
+        app.notifications.checkNotifications(newData: makeSnapshot(energy: Bar(current: 50, maximum: 100)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
+        app.notifications.checkNotifications(newData: makeSnapshot(energy: Bar(current: 100, maximum: 100)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
 
         XCTAssertEqual(notifier.sent.count, 1)
         XCTAssertEqual(notifier.sent[0].type, .energy)
@@ -2265,9 +2265,9 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertTrue(notifier.sounds.isEmpty, "bar alert must not call notifier.play separately from notifier.send")
 
         // Selecting .none propagates .none cleanly.
-        app.alertPreferences.sound = .none
-        app.checkNotifications(newData: makeSnapshot(cooldowns: Cooldowns(drug: 300, medical: 300, booster: 300)))
-        app.checkNotifications(newData: makeSnapshot(cooldowns: Cooldowns(drug: 0, medical: 300, booster: 300)))
+        app.notifications.alertPreferences.sound = .none
+        app.notifications.checkNotifications(newData: makeSnapshot(cooldowns: Cooldowns(drug: 300, medical: 300, booster: 300)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
+        app.notifications.checkNotifications(newData: makeSnapshot(cooldowns: Cooldowns(drug: 0, medical: 300, booster: 300)), previousTravel: app.player.data?.travel, serverClock: app.player.serverClock)
         XCTAssertEqual(notifier.sent.last?.type, .drugReady)
         XCTAssertEqual(notifier.sent.last?.sound, NotificationSound.none)
     }
@@ -2329,7 +2329,7 @@ final class SteppedChainAlertTests: XCTestCase {
     }
 
     private func configureThresholds(on app: AppState, enabledSeconds: Set<Int>) {
-        app.alertPreferences.chainThresholds = ChainAlertSetting.defaults.map { setting in
+        app.notifications.alertPreferences.chainThresholds = ChainAlertSetting.defaults.map { setting in
             ChainAlertSetting(
                 id: setting.id,
                 secondsRemaining: setting.secondsRemaining,
@@ -2372,23 +2372,23 @@ final class SteppedChainAlertTests: XCTestCase {
     func testChainThresholdsAndSoundOverridePersistAcrossRelaunch() {
         let store = UserDefaults.createMockDefaults()
         let (firstLaunch, _, _) = makeApp(defaults: store)
-        firstLaunch.updateChainThreshold(id: "chain_120s", enabled: true)
-        firstLaunch.updateChainThreshold(id: "chain_60s", enabled: false)
-        firstLaunch.updateChainThreshold(id: "chain_30s", enabled: true)
-        firstLaunch.alertPreferences.chainSound = .hero
+        firstLaunch.notifications.updateChainThreshold(id: "chain_120s", enabled: true)
+        firstLaunch.notifications.updateChainThreshold(id: "chain_60s", enabled: false)
+        firstLaunch.notifications.updateChainThreshold(id: "chain_30s", enabled: true)
+        firstLaunch.notifications.alertPreferences.chainSound = .hero
 
         let (secondLaunch, _, _) = makeApp(defaults: store)
-        XCTAssertEqual(secondLaunch.alertPreferences.enabledChainThresholds.map(\.secondsRemaining), [120, 30])
-        XCTAssertEqual(secondLaunch.alertPreferences.chainSound, .hero)
-        XCTAssertEqual(secondLaunch.alertPreferences.effectiveChainSound, .hero)
+        XCTAssertEqual(secondLaunch.notifications.alertPreferences.enabledChainThresholds.map(\.secondsRemaining), [120, 30])
+        XCTAssertEqual(secondLaunch.notifications.alertPreferences.chainSound, .hero)
+        XCTAssertEqual(secondLaunch.notifications.alertPreferences.effectiveChainSound, .hero)
     }
 
     func testSteppedCountdownFrom130sTo20sFiresExactlyAt120sAnd30sWithSoundOverride() {
         let baseUnix = 1_700_000_000
         let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
         let (app, notifier, _) = makeApp(clock: clock)
-        app.alertPreferences.sound = .glass
-        app.alertPreferences.chainSound = .hero
+        app.notifications.alertPreferences.sound = .glass
+        app.notifications.alertPreferences.chainSound = .hero
         configureThresholds(on: app, enabledSeconds: [120, 30])
         setChain(on: app, timeout: baseUnix + 130)
 
@@ -2396,7 +2396,7 @@ final class SteppedChainAlertTests: XCTestCase {
         for step in 0...110 {
             if step > 0 { clock.advance(1) }
             let before = notifier.sent.count
-            app.tick()
+            app.liveNextAction.tick()
             if notifier.sent.count > before {
                 firedAtRemaining.append(130 - step)
             }
@@ -2406,19 +2406,19 @@ final class SteppedChainAlertTests: XCTestCase {
         XCTAssertEqual(notifier.sent.count, 2)
         XCTAssertEqual(notifier.sent.map(\.type), [.chainExpiring, .chainExpiring])
         XCTAssertEqual(notifier.sent.map(\.sound), [.hero, .hero])
-        app.liveTimer.stop()
+        app.liveNextAction.liveTimer.stop()
     }
 
     func testChainAlertFallsBackToGlobalSoundWhenNoOverrideIsSet() {
         let baseUnix = 1_700_000_000
         let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
         let (app, notifier, _) = makeApp(clock: clock)
-        app.alertPreferences.sound = .ping
-        app.alertPreferences.chainSound = nil
+        app.notifications.alertPreferences.sound = .ping
+        app.notifications.alertPreferences.chainSound = nil
         configureThresholds(on: app, enabledSeconds: [60])
         setChain(on: app, timeout: baseUnix + 60)
 
-        app.tick()
+        app.liveNextAction.tick()
 
         XCTAssertEqual(notifier.sent.count, 1)
         XCTAssertEqual(notifier.sent[0].sound, .ping)
@@ -2434,11 +2434,11 @@ final class SteppedChainAlertTests: XCTestCase {
 
         // On Torn's clock (localUnix + 90), remaining is 65s; on local wall clock it would look like 155s.
         setChain(on: app, timeout: localUnix + 90 + 65)
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertTrue(notifier.sent.isEmpty, "65s remaining on server clock must not alert yet")
 
         clock.advance(5) // server remaining == 60s
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(notifier.sent.count, 1, "must fire at 60s remaining on serverNow")
     }
 
@@ -2450,20 +2450,20 @@ final class SteppedChainAlertTests: XCTestCase {
         let (firstLaunch, firstNotifier, _) = makeApp(defaults: store, clock: clock)
         configureThresholds(on: firstLaunch, enabledSeconds: [120, 30])
         setChain(on: firstLaunch, timeout: baseUnix + 120)
-        firstLaunch.tick()
+        firstLaunch.liveNextAction.tick()
         XCTAssertEqual(firstNotifier.sent.count, 1, "120s threshold fires on first launch")
 
         // Relaunch 20 seconds later while still below 120s (100s remaining) and above 30s.
         clock.advance(20)
         let (secondLaunch, secondNotifier, _) = makeApp(defaults: store, clock: clock)
         setChain(on: secondLaunch, timeout: baseUnix + 120)
-        secondLaunch.checkChainNotification(fromPoll: true)
-        secondLaunch.tick()
+        secondLaunch.notifications.checkChainNotification(fromPoll: true, chain: secondLaunch.faction.liveChain, serverNow: secondLaunch.player.serverNow)
+        secondLaunch.liveNextAction.tick()
         XCTAssertTrue(secondNotifier.sent.isEmpty, "already-fired 120s threshold must not repeat after relaunch")
 
         // Counting down to 30s still fires the 30s threshold once.
         clock.advance(70) // remaining == 30s
-        secondLaunch.tick()
+        secondLaunch.liveNextAction.tick()
         XCTAssertEqual(secondNotifier.sent.count, 1, "unfired 30s threshold must still fire after relaunch")
     }
 
@@ -2476,21 +2476,21 @@ final class SteppedChainAlertTests: XCTestCase {
 
         // Drop through 120s and 30s.
         clock.advance(5)  // 120s
-        app.tick()
+        app.liveNextAction.tick()
         clock.advance(90) // 30s
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(notifier.sent.count, 2)
 
         // Teammate saves the chain back to 300s on the next faction poll.
         setChain(on: app, timeout: Int(clock.now.timeIntervalSince1970) + 300)
-        app.checkChainNotification(fromPoll: true)
+        app.notifications.checkChainNotification(fromPoll: true, chain: app.faction.liveChain, serverNow: app.player.serverNow)
         XCTAssertEqual(notifier.sent.count, 2, "re-arming above thresholds must stay silent")
 
         // Drop again through 120s and 30s.
         clock.advance(180) // 120s
-        app.tick()
+        app.liveNextAction.tick()
         clock.advance(90)  // 30s
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(notifier.sent.count, 4, "both thresholds must re-arm and fire on the next drop")
     }
 
@@ -2504,20 +2504,20 @@ final class SteppedChainAlertTests: XCTestCase {
         setChain(on: app, timeout: baseUnix + 130)
 
         // Initial poll seeds latches once.
-        app.checkChainNotification(fromPoll: true)
+        app.notifications.checkChainNotification(fromPoll: true, chain: app.faction.liveChain, serverNow: app.player.serverNow)
         countingDefaults.resetWriteCount()
 
         // 9 steady ticks above 120s (129s down to 121s): zero UserDefaults writes.
         for _ in 0..<9 {
             clock.advance(1)
-            app.tick()
+            app.liveNextAction.tick()
         }
         XCTAssertEqual(countingDefaults.writeCount, 0, "steady ticks above thresholds must perform zero UserDefaults writes")
         XCTAssertTrue(notifier.sent.isEmpty)
 
         // Crossing 120s writes the latch transition once and fires the alert.
         clock.advance(1) // 120s
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(countingDefaults.writeCount, 1, "crossing a threshold must persist the latch transition")
         XCTAssertEqual(notifier.sent.count, 1)
 
@@ -2525,17 +2525,17 @@ final class SteppedChainAlertTests: XCTestCase {
         countingDefaults.resetWriteCount()
         for _ in 0..<89 {
             clock.advance(1)
-            app.tick()
+            app.liveNextAction.tick()
         }
         XCTAssertEqual(countingDefaults.writeCount, 0, "steady ticks inside an already-latched window must perform zero UserDefaults writes")
         XCTAssertEqual(notifier.sent.count, 1)
 
         // Crossing 30s writes once and fires the second alert.
         clock.advance(1) // 30s
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(countingDefaults.writeCount, 1)
         XCTAssertEqual(notifier.sent.count, 2)
-        app.liveTimer.stop()
+        app.liveNextAction.liveTimer.stop()
     }
 
     func testSimultaneousThresholdCrossingsCoalesceIntoSingleAlertAndLatchAllCrossedThresholds() {
@@ -2546,7 +2546,7 @@ final class SteppedChainAlertTests: XCTestCase {
 
         // Chain appears at 70s remaining (e.g. launch or wake from sleep), crossing 180s, 120s, and 90s at once.
         setChain(on: app, timeout: baseUnix + 70)
-        app.checkChainNotification(fromPoll: true)
+        app.notifications.checkChainNotification(fromPoll: true, chain: app.faction.liveChain, serverNow: app.player.serverNow)
 
         XCTAssertEqual(notifier.sent.count, 1, "simultaneous threshold crossings must coalesce into one alert")
         XCTAssertEqual(notifier.sent[0].type, .chainExpiring)
@@ -2556,23 +2556,23 @@ final class SteppedChainAlertTests: XCTestCase {
         // Subsequent ticks above 60s must stay silent because 180s, 120s, and 90s are all latched.
         for _ in 0..<9 {
             clock.advance(1)
-            app.tick()
+            app.liveNextAction.tick()
         }
         XCTAssertEqual(notifier.sent.count, 1, "all crossed thresholds must stay latched on subsequent ticks")
 
         // Lower uncrossed thresholds (60s and 30s) still fire once each with the same stable banner identifier.
         clock.advance(1) // 60s
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(notifier.sent.count, 2)
         XCTAssertEqual(notifier.sent[1].identifier, "chainExpiring")
         XCTAssertEqual(notifier.sent[1].body, "Chain timeout in 60 seconds!")
 
         clock.advance(30) // 30s
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(notifier.sent.count, 3)
         XCTAssertEqual(notifier.sent[2].identifier, "chainExpiring")
         XCTAssertEqual(notifier.sent[2].body, "Chain timeout in 30 seconds!")
-        app.liveTimer.stop()
+        app.liveNextAction.liveTimer.stop()
     }
 
     func testSimultaneousCrossingOfAllFiveThresholdsSendsSingleAlertAndStaysSilent() {
@@ -2583,17 +2583,17 @@ final class SteppedChainAlertTests: XCTestCase {
 
         // Crossing all five thresholds at once (25s remaining).
         setChain(on: app, timeout: baseUnix + 25)
-        app.checkChainNotification(fromPoll: true)
+        app.notifications.checkChainNotification(fromPoll: true, chain: app.faction.liveChain, serverNow: app.player.serverNow)
 
         XCTAssertEqual(notifier.sent.count, 1)
         XCTAssertEqual(notifier.sent[0].identifier, "chainExpiring")
 
         for _ in 0..<5 {
             clock.advance(1)
-            app.tick()
+            app.liveNextAction.tick()
         }
         XCTAssertEqual(notifier.sent.count, 1, "all five latched thresholds must stay silent on subsequent ticks")
-        app.liveTimer.stop()
+        app.liveNextAction.liveTimer.stop()
     }
 
     func testChainSoundDefaultOverridesNonDefaultGlobalSoundWhileNilInheritsGlobalSound() {
@@ -2601,39 +2601,39 @@ final class SteppedChainAlertTests: XCTestCase {
         let baseUnix = 1_700_000_000
         let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseUnix)))
         let (app, notifier, _) = makeApp(defaults: store, clock: clock)
-        app.alertPreferences.sound = .glass
+        app.notifications.alertPreferences.sound = .glass
         configureThresholds(on: app, enabledSeconds: [60])
 
         // nil inherits the global sound (.glass).
-        app.alertPreferences.chainSound = nil
-        XCTAssertNil(app.alertPreferences.effectiveChainSound)
+        app.notifications.alertPreferences.chainSound = nil
+        XCTAssertNil(app.notifications.alertPreferences.effectiveChainSound)
         setChain(on: app, timeout: baseUnix + 60)
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(notifier.sent.count, 1)
         XCTAssertEqual(notifier.sent[0].sound, .glass)
         XCTAssertEqual(notifier.sent[0].identifier, "chainExpiring")
 
         // Re-arm above 60s, then explicitly choose .default (macOS system chime).
         setChain(on: app, timeout: baseUnix + 300)
-        app.checkChainNotification(fromPoll: true)
-        app.alertPreferences.chainSound = .default
-        XCTAssertEqual(app.alertPreferences.effectiveChainSound, .default)
+        app.notifications.checkChainNotification(fromPoll: true, chain: app.faction.liveChain, serverNow: app.player.serverNow)
+        app.notifications.alertPreferences.chainSound = .default
+        XCTAssertEqual(app.notifications.alertPreferences.effectiveChainSound, .default)
 
         clock.advance(240) // 60s remaining
-        app.tick()
+        app.liveNextAction.tick()
         XCTAssertEqual(notifier.sent.count, 2)
         XCTAssertEqual(notifier.sent[1].sound, .default, ".default chain sound must select system chime instead of inheriting global .glass")
 
         // Explicit .default persists across relaunch without collapsing to nil.
         let (relaunched, _, _) = makeApp(defaults: store, clock: clock)
-        XCTAssertEqual(relaunched.alertPreferences.chainSound, .default)
-        XCTAssertEqual(relaunched.alertPreferences.effectiveChainSound, .default)
+        XCTAssertEqual(relaunched.notifications.alertPreferences.chainSound, .default)
+        XCTAssertEqual(relaunched.notifications.alertPreferences.effectiveChainSound, .default)
 
         // Non-chain alerts continue to omit a fixed banner identifier so NotificationManager assigns a unique UUID.
-        app.sendAlert(title: "Drug Ready!", body: "Drug cooldown has ended", type: .drugReady)
+        app.notifications.sendAlert(title: "Drug Ready!", body: "Drug cooldown has ended", type: .drugReady)
         XCTAssertEqual(notifier.sent.count, 3)
         XCTAssertNil(notifier.sent[2].identifier)
-        app.liveTimer.stop()
+        app.liveNextAction.liveTimer.stop()
     }
 }
 
@@ -2683,20 +2683,20 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
     func testEducationCompleteToggleAndMasterMuteGateDelivery() {
         let (app, notifier, _) = makeApp()
 
-        app.alertPreferences.educationCompleteEnabled = false
-        app.sendAlert(title: "Education complete", body: "Done", type: .educationComplete)
+        app.notifications.alertPreferences.educationCompleteEnabled = false
+        app.notifications.sendAlert(title: "Education complete", body: "Done", type: .educationComplete)
         XCTAssertTrue(notifier.sent.isEmpty, "educationCompleteEnabled=false must suppress education alert")
 
-        app.sendAlert(title: "OC Ready", body: "Go", type: .ocReady)
+        app.notifications.sendAlert(title: "OC Ready", body: "Go", type: .ocReady)
         XCTAssertEqual(notifier.sent.map(\.type), [.ocReady], "other alerts must remain unaffected")
 
-        app.alertPreferences.educationCompleteEnabled = true
-        app.alertPreferences.masterEnabled = false
-        app.sendAlert(title: "Education complete", body: "Done", type: .educationComplete)
+        app.notifications.alertPreferences.educationCompleteEnabled = true
+        app.notifications.alertPreferences.masterEnabled = false
+        app.notifications.sendAlert(title: "Education complete", body: "Done", type: .educationComplete)
         XCTAssertEqual(notifier.sent.count, 1, "masterEnabled=false must suppress education alert")
 
-        app.alertPreferences.masterEnabled = true
-        app.sendAlert(title: "Education complete", body: "Done", type: .educationComplete)
+        app.notifications.alertPreferences.masterEnabled = true
+        app.notifications.sendAlert(title: "Education complete", body: "Done", type: .educationComplete)
         XCTAssertEqual(notifier.sent.map(\.type), [.ocReady, .educationComplete])
     }
 
@@ -2704,10 +2704,10 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
         let (app, notifier, _) = makeApp(clock: clock)
 
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 2], current: nil)))
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 2], current: nil)))
         XCTAssertTrue(notifier.sent.isEmpty, "launching with current == nil must not alert")
 
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 2], current: CurrentEducation(id: nil, until: 0))))
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 2], current: CurrentEducation(id: nil, until: 0))))
         XCTAssertTrue(notifier.sent.isEmpty, "zero until must not alert")
     }
 
@@ -2718,7 +2718,7 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
 
         // Course active in the future: silent.
         let finishAt = baseUnix + 600
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(
             complete: [1],
             current: CurrentEducation(id: 42, until: finishAt)
         )))
@@ -2726,7 +2726,7 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
 
         // Clock reaches finish time while Torn still reports `current`: fires once.
         clock.advance(600)
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(
             complete: [1],
             current: CurrentEducation(id: 42, until: finishAt)
         )))
@@ -2735,14 +2735,14 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
         XCTAssertEqual(notifier.sent.first?.title, "Education complete")
 
         // Repeated poll with same finished course: suppressed.
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(
             complete: [1],
             current: CurrentEducation(id: 42, until: finishAt)
         )))
         XCTAssertEqual(notifier.sent.count, 1)
 
         // Torn clears `current` to nil on the next poll: same epoch, still suppressed.
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 42], current: nil)))
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 42], current: nil)))
         XCTAssertEqual(notifier.sent.count, 1)
     }
 
@@ -2752,7 +2752,7 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
         let (app, notifier, _) = makeApp(clock: clock)
 
         // Course 42 is active.
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(
             complete: [1],
             current: CurrentEducation(id: 42, until: baseUnix + 300)
         )))
@@ -2760,24 +2760,24 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
 
         // Next poll sees current cleared directly to nil: fires once.
         clock.advance(360)
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 42], current: nil)))
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 42], current: nil)))
         XCTAssertEqual(notifier.sent.count, 1)
         XCTAssertEqual(notifier.sent.first?.type, .educationComplete)
 
         // Subsequent idle polls stay quiet.
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 42], current: nil)))
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(complete: [1, 42], current: nil)))
         XCTAssertEqual(notifier.sent.count, 1)
 
         // Enrolling in course 43 and completing it fires a fresh alert.
         let nextFinish = Int(clock.now.timeIntervalSince1970) + 600
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(
             complete: [1, 42],
             current: CurrentEducation(id: 43, until: nextFinish)
         )))
         XCTAssertEqual(notifier.sent.count, 1)
 
         clock.advance(600)
-        app.applyUserV2Payload(makeEducationPayload(EducationStatus(
+        app.userSnapshots.applyUserV2Payload(makeEducationPayload(EducationStatus(
             complete: [1, 42],
             current: CurrentEducation(id: 43, until: nextFinish)
         )))
@@ -2835,19 +2835,19 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
         let (app, notifier, _) = makeApp(clock: clock)
 
         // First launch with pre-existing unread counts produces zero banner storms.
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 4))
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 4))
         XCTAssertTrue(notifier.sent.isEmpty, "first launch must seed unread baselines silently")
         XCTAssertEqual(app.player.notificationCounts?.messages, 2)
         XCTAssertEqual(app.player.notificationCounts?.events, 4)
 
         // Same counts stay silent.
         clock.advance(30)
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 4))
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 4))
         XCTAssertTrue(notifier.sent.isEmpty)
 
         // Messages increase 2 -> 3 posts one coalesced message banner.
         clock.advance(30)
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 3, events: 4))
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 3, events: 4))
         XCTAssertEqual(notifier.sent.count, 1)
         XCTAssertEqual(notifier.sent[0].type, .newMessage)
         XCTAssertEqual(notifier.sent[0].identifier, NotificationType.newMessage.rawValue)
@@ -2856,7 +2856,7 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
 
         // Events increase 4 -> 7 posts one coalesced event banner showing the new count.
         clock.advance(30)
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 3, events: 7))
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 3, events: 7))
         XCTAssertEqual(notifier.sent.count, 2)
         XCTAssertEqual(notifier.sent[1].type, .newEvent)
         XCTAssertEqual(notifier.sent[1].identifier, NotificationType.newEvent.rawValue)
@@ -2870,47 +2870,47 @@ final class EducationAlertAndReadyChipTests: XCTestCase {
         let (app, notifier, _) = makeApp(defaults: store, clock: clock)
 
         // Seed at 0, rise 0 -> 1 -> 2.
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 0, events: 0))
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 1, events: 0))
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 0))
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 0, events: 0))
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 1, events: 0))
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 0))
         XCTAssertEqual(notifier.sent.count, 2)
         XCTAssertEqual(notifier.sent.map(\.identifier), ["newMessage", "newMessage"])
 
         // Drop 2 -> 0 re-arms, then rise 0 -> 1 fires again.
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 0, events: 0))
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 0, events: 0))
         XCTAssertEqual(notifier.sent.count, 2)
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 1, events: 0))
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 1, events: 0))
         XCTAssertEqual(notifier.sent.count, 3)
 
         // Return after the staleness window seeds silently without posting banners.
-        clock.advance(app.notificationCoordinator.stalenessWindow + 60)
+        clock.advance(app.notifications.coordinator.stalenessWindow + 60)
         let (relaunched, relaunchedNotifier, _) = makeApp(defaults: store, clock: clock)
-        relaunched.applyUserV2Payload(makeNotificationsPayload(messages: 5, events: 3))
+        relaunched.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 5, events: 3))
         XCTAssertTrue(relaunchedNotifier.sent.isEmpty, "returning after staleness window must seed silently")
     }
 
     func testDisablingInboxOrMasterTogglesSuppressesBannersWhilePreservingCounts() {
         let (app, notifier, _) = makeApp()
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 0, events: 0))
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 0, events: 0))
 
         // Disable New messages only: messages suppressed, events still fire.
-        app.alertPreferences.newMessagesEnabled = false
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 3))
+        app.notifications.alertPreferences.newMessagesEnabled = false
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 2, events: 3))
         XCTAssertEqual(notifier.sent.map(\.type), [.newEvent])
         XCTAssertEqual(app.player.notificationCounts?.messages, 2, "Waiting for you counts stay updated")
         XCTAssertEqual(app.player.unreadMessages, 2)
 
         // Disable New events only: events suppressed, messages fire on next increase.
-        app.alertPreferences.newMessagesEnabled = true
-        app.alertPreferences.newEventsEnabled = false
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 3, events: 5))
+        app.notifications.alertPreferences.newMessagesEnabled = true
+        app.notifications.alertPreferences.newEventsEnabled = false
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 3, events: 5))
         XCTAssertEqual(notifier.sent.map(\.type), [.newEvent, .newMessage])
         XCTAssertEqual(app.player.notificationCounts?.events, 5)
 
         // Master mute suppresses both while preserving counts.
-        app.alertPreferences.newEventsEnabled = true
-        app.alertPreferences.masterEnabled = false
-        app.applyUserV2Payload(makeNotificationsPayload(messages: 4, events: 6))
+        app.notifications.alertPreferences.newEventsEnabled = true
+        app.notifications.alertPreferences.masterEnabled = false
+        app.userSnapshots.applyUserV2Payload(makeNotificationsPayload(messages: 4, events: 6))
         XCTAssertEqual(notifier.sent.count, 2)
         XCTAssertEqual(app.player.notificationCounts?.messages, 4)
         XCTAssertEqual(app.player.notificationCounts?.events, 6)

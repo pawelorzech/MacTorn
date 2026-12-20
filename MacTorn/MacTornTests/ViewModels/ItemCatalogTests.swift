@@ -21,7 +21,7 @@ final class ItemCatalogTests: XCTestCase {
 
     private func parseCatalog(_ data: Data) -> [Int: String] {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
-        return AppState.parseItemCatalog(json: json, logger: logger).mapValues(\.name)
+        return ReferenceCatalogStore.parseItemCatalog(json: json, logger: logger).mapValues(\.name)
     }
 
     // MARK: - Parsing
@@ -61,14 +61,14 @@ final class ItemCatalogTests: XCTestCase {
         let mock = MockNetworkSession()
         try mock.setTornAPIErrorV2(code: 5, message: "Too many requests")
         let state = AppState(session: mock, defaults: .createMockDefaults())
-        state.apiKey = "rate-limited"
+        state.accountSession.updateAPIKey("rate-limited")
 
-        await state.fetchItemCatalog()
+        await state.referenceCatalog.fetchItemCatalog()
 
         XCTAssertTrue(state.requester.isPaused("forum.thread"),
                       "code 5 from reference data must pause unrelated endpoint families")
         XCTAssertEqual(state.requester.health.latest(for: "torn.items")?.errorClass, .rateLimit)
-        state.stopPolling()
+        state.polling.stopPolling()
     }
 
     func testNamesAreTrimmed() {
@@ -84,41 +84,41 @@ final class ItemCatalogTests: XCTestCase {
 
     func testNameComesFromTheCatalogOnceItIsThere() {
         let state = makeState()
-        state.itemCatalog = [206: "Xanax"]
-        XCTAssertEqual(state.itemName(for: 206), "Xanax")
-        XCTAssertEqual(state.itemName(for: 999), "Item #999", "an unknown id still gets a label")
+        state.referenceCatalog.itemCatalog = [206: "Xanax"]
+        XCTAssertEqual(state.referenceCatalog.itemName(for: 206), "Xanax")
+        XCTAssertEqual(state.referenceCatalog.itemName(for: 999), "Item #999", "an unknown id still gets a label")
     }
 
     // MARK: - Search
 
     func testSearchRanksPrefixMatchesAboveSubstringMatches() {
         let state = makeState()
-        state.itemCatalog = [1: "Beer", 2: "Ice Beer", 3: "Bee Costume"]
-        XCTAssertEqual(state.searchItems("bee").map(\.name), ["Bee Costume", "Beer", "Ice Beer"])
+        state.referenceCatalog.itemCatalog = [1: "Beer", 2: "Ice Beer", 3: "Bee Costume"]
+        XCTAssertEqual(state.referenceCatalog.searchItems("bee").map(\.name), ["Bee Costume", "Beer", "Ice Beer"])
     }
 
     func testSearchIsCaseInsensitive() {
         let state = makeState()
-        state.itemCatalog = [206: "Xanax"]
-        XCTAssertEqual(state.searchItems("XAN").map(\.id), [206])
-        XCTAssertEqual(state.searchItems("xan").map(\.id), [206])
+        state.referenceCatalog.itemCatalog = [206: "Xanax"]
+        XCTAssertEqual(state.referenceCatalog.searchItems("XAN").map(\.id), [206])
+        XCTAssertEqual(state.referenceCatalog.searchItems("xan").map(\.id), [206])
     }
 
     func testSearchIgnoresSurroundingWhitespaceAndEmptyQueries() {
         let state = makeState()
-        state.itemCatalog = [206: "Xanax"]
-        XCTAssertEqual(state.searchItems("  xanax  ").map(\.id), [206])
-        XCTAssertTrue(state.searchItems("").isEmpty)
-        XCTAssertTrue(state.searchItems("   ").isEmpty)
+        state.referenceCatalog.itemCatalog = [206: "Xanax"]
+        XCTAssertEqual(state.referenceCatalog.searchItems("  xanax  ").map(\.id), [206])
+        XCTAssertTrue(state.referenceCatalog.searchItems("").isEmpty)
+        XCTAssertTrue(state.referenceCatalog.searchItems("   ").isEmpty)
     }
 
     /// A two-letter query matches hundreds of the ~1,400 items. The popover cannot render
     /// hundreds of rows, so the limit is part of the contract, not an optimisation.
     func testSearchIsCappedSoThePopoverStaysRenderable() {
         let state = makeState()
-        state.itemCatalog = Dictionary(uniqueKeysWithValues: (1...200).map { ($0, "Item \($0) alpha") })
-        XCTAssertEqual(state.searchItems("alpha").count, 12)
-        XCTAssertEqual(state.searchItems("alpha", limit: 3).count, 3)
+        state.referenceCatalog.itemCatalog = Dictionary(uniqueKeysWithValues: (1...200).map { ($0, "Item \($0) alpha") })
+        XCTAssertEqual(state.referenceCatalog.searchItems("alpha").count, 12)
+        XCTAssertEqual(state.referenceCatalog.searchItems("alpha", limit: 3).count, 3)
     }
 
     func testSearchReturnsNothingWhenTheCatalogIsEmpty() {
@@ -127,15 +127,15 @@ final class ItemCatalogTests: XCTestCase {
 
     func testSearchHandlesZeroNegativeLimitAndRebuildsWhenCatalogUpdates() {
         let state = makeState()
-        state.itemCatalog = [1: "Alpha", 2: "Beta", 3: "Gamma Alpha"]
-        XCTAssertTrue(state.searchItems("a", limit: 0).isEmpty)
-        XCTAssertTrue(state.searchItems("a", limit: -3).isEmpty)
-        XCTAssertEqual(state.searchItems("al", limit: 1).map(\.name), ["Alpha"])
+        state.referenceCatalog.itemCatalog = [1: "Alpha", 2: "Beta", 3: "Gamma Alpha"]
+        XCTAssertTrue(state.referenceCatalog.searchItems("a", limit: 0).isEmpty)
+        XCTAssertTrue(state.referenceCatalog.searchItems("a", limit: -3).isEmpty)
+        XCTAssertEqual(state.referenceCatalog.searchItems("al", limit: 1).map(\.name), ["Alpha"])
 
-        state.itemCatalog = [4: "Aloe Vera", 1: "Alpha", 3: "Gamma Alpha", 5: "Café Crème"]
-        XCTAssertEqual(state.searchItems("al", limit: 2).map(\.name), ["Aloe Vera", "Alpha"])
-        XCTAssertEqual(state.searchItems("café", limit: 2).map(\.name), ["Café Crème"])
-        XCTAssertEqual(state.searchItems("crème", limit: 2).map(\.name), ["Café Crème"])
+        state.referenceCatalog.itemCatalog = [4: "Aloe Vera", 1: "Alpha", 3: "Gamma Alpha", 5: "Café Crème"]
+        XCTAssertEqual(state.referenceCatalog.searchItems("al", limit: 2).map(\.name), ["Aloe Vera", "Alpha"])
+        XCTAssertEqual(state.referenceCatalog.searchItems("café", limit: 2).map(\.name), ["Café Crème"])
+        XCTAssertEqual(state.referenceCatalog.searchItems("crème", limit: 2).map(\.name), ["Café Crème"])
     }
 
     func testShopCatalogCacheInvalidatesOnReloadAndFetch() async throws {
@@ -147,10 +147,10 @@ final class ItemCatalogTests: XCTestCase {
             ]]
         ]))
         let state = AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults)
-        state.apiKey = "test-key"
+        state.accountSession.updateAPIKey("test-key")
 
-        await state.fetchItemCatalog()
-        XCTAssertEqual(state.cachedShopItems().map(\.id), [10])
+        await state.referenceCatalog.fetchItemCatalog()
+        XCTAssertEqual(state.referenceCatalog.cachedShopItems().map(\.id), [10])
 
         // Re-fetching updated catalog replaces the in-memory shop cache.
         session.mockData = json([
@@ -159,17 +159,17 @@ final class ItemCatalogTests: XCTestCase {
                 "value": ["market_price": 200, "shops": [["country": "Mexico", "shop": "Flower", "buy_price": 80]]]
             ]]
         ])
-        await state.fetchItemCatalog()
-        XCTAssertEqual(state.cachedShopItems().map(\.id), [20])
+        await state.referenceCatalog.fetchItemCatalog()
+        XCTAssertEqual(state.referenceCatalog.cachedShopItems().map(\.id), [20])
     }
 
     // MARK: - Backfill
 
     func testBackfillReplacesPlaceholderNames() {
         let state = makeState()
-        XCTAssertTrue(state.addToWatchlist(itemId: 206, name: "Item #206"))
-        state.itemCatalog = [206: "Xanax"]
-        state.backfillWatchlistNames()
+        XCTAssertTrue(state.watchlist.addToWatchlist(itemId: 206, name: "Item #206"))
+        state.referenceCatalog.itemCatalog = [206: "Xanax"]
+        state.watchlist.backfillNames(from: state.referenceCatalog.itemCatalog)
         XCTAssertEqual(state.watchlist.items.first?.name, "Xanax")
     }
 
@@ -177,21 +177,21 @@ final class ItemCatalogTests: XCTestCase {
     /// it — that would silently undo a deliberate edit.
     func testBackfillLeavesUserChosenNamesAlone() {
         let state = makeState()
-        XCTAssertTrue(state.addToWatchlist(itemId: 206, name: "My Xanax Stash"))
-        state.itemCatalog = [206: "Xanax"]
-        state.backfillWatchlistNames()
+        XCTAssertTrue(state.watchlist.addToWatchlist(itemId: 206, name: "My Xanax Stash"))
+        state.referenceCatalog.itemCatalog = [206: "Xanax"]
+        state.watchlist.backfillNames(from: state.referenceCatalog.itemCatalog)
         XCTAssertEqual(state.watchlist.items.first?.name, "My Xanax Stash")
     }
 
     func testBackfillPreservesPriceStateAndThresholds() {
         let state = makeState()
-        XCTAssertTrue(state.addToWatchlist(itemId: 206, name: "Item #206"))
+        XCTAssertTrue(state.watchlist.addToWatchlist(itemId: 206, name: "Item #206"))
         state.watchlist.items[0].lowestPrice = 830_000
         state.watchlist.items[0].priceThreshold = 800_000
         state.watchlist.items[0].lastAlertedPrice = 795_000
 
-        state.itemCatalog = [206: "Xanax"]
-        state.backfillWatchlistNames()
+        state.referenceCatalog.itemCatalog = [206: "Xanax"]
+        state.watchlist.backfillNames(from: state.referenceCatalog.itemCatalog)
 
         let item = state.watchlist.items[0]
         XCTAssertEqual(item.name, "Xanax")
@@ -203,8 +203,8 @@ final class ItemCatalogTests: XCTestCase {
 
     func testBackfillWithoutACatalogChangesNothing() {
         let state = makeState()
-        XCTAssertTrue(state.addToWatchlist(itemId: 206, name: "Item #206"))
-        state.backfillWatchlistNames()
+        XCTAssertTrue(state.watchlist.addToWatchlist(itemId: 206, name: "Item #206"))
+        state.watchlist.backfillNames(from: state.referenceCatalog.itemCatalog)
         XCTAssertEqual(state.watchlist.items.first?.name, "Item #206")
     }
 
@@ -212,14 +212,14 @@ final class ItemCatalogTests: XCTestCase {
 
     func testAddingByIdUsesTheCatalogNameWhenItIsKnown() {
         let state = makeState()
-        state.itemCatalog = [206: "Xanax"]
-        XCTAssertEqual(state.addToWatchlist(input: "206"), .added(itemId: 206))
+        state.referenceCatalog.itemCatalog = [206: "Xanax"]
+        XCTAssertEqual(state.watchlist.addToWatchlist(input: "206"), .added(itemId: 206))
         XCTAssertEqual(state.watchlist.items.first?.name, "Xanax")
     }
 
     func testAddingByIdStillWorksWithoutACatalog() {
         let state = makeState()
-        XCTAssertEqual(state.addToWatchlist(input: "206"), .added(itemId: 206))
+        XCTAssertEqual(state.watchlist.addToWatchlist(input: "206"), .added(itemId: 206))
         XCTAssertEqual(state.watchlist.items.first?.name, "Item #206")
     }
 
@@ -250,32 +250,32 @@ final class ItemCatalogTests: XCTestCase {
             let state = AppState(session: MockNetworkSession(),
                                  connectivity: ControllableConnectivity(),
                                  defaults: defaults)
-            XCTAssertTrue(state.itemCatalog.isEmpty,
+            XCTAssertTrue(state.referenceCatalog.itemCatalog.isEmpty,
                           "AppState.init() must not synchronously decode itemCatalogCache on MainActor")
-            XCTAssertTrue(state.itemSearchIndex.isEmpty,
+            XCTAssertTrue(state.referenceCatalog.itemSearchIndex.isEmpty,
                           "AppState.init() must not eagerly build itemSearchIndex on MainActor")
-            XCTAssertNil(state.cachedShopCatalog,
+            XCTAssertNil(state.referenceCatalog.cachedShopCatalog,
                          "AppState.init() must not eagerly build cachedShopCatalog on MainActor")
-            XCTAssertTrue(state.isHydratingItemCatalogCache)
-            state.itemCatalogHydrationTask?.cancel()
+            XCTAssertTrue(state.referenceCatalog.isHydratingItemCatalogCache)
+            state.referenceCatalog.itemCatalogHydrationTask?.cancel()
         }
     }
 
     func testLazyIndexesRemainUnbuiltUntilQueriedAfterAssignmentHydrationAndFetch() async throws {
         // 1. Direct assignment marks search index dirty without sorting eagerly.
         let directState = makeState()
-        directState.itemCatalog = [1: "Beer", 2: "Ice Beer", 3: "Bee Costume"]
-        XCTAssertTrue(directState.itemSearchIndex.isEmpty)
-        XCTAssertTrue(directState.itemSearchIndexDirty)
-        XCTAssertNil(directState.cachedShopCatalog)
+        directState.referenceCatalog.itemCatalog = [1: "Beer", 2: "Ice Beer", 3: "Bee Costume"]
+        XCTAssertTrue(directState.referenceCatalog.itemSearchIndex.isEmpty)
+        XCTAssertTrue(directState.referenceCatalog.itemSearchIndexDirty)
+        XCTAssertNil(directState.referenceCatalog.cachedShopCatalog)
         // Empty and non-positive limit queries do not trigger an index rebuild.
-        XCTAssertTrue(directState.searchItems("").isEmpty)
-        XCTAssertTrue(directState.searchItems("bee", limit: 0).isEmpty)
-        XCTAssertTrue(directState.itemSearchIndex.isEmpty)
+        XCTAssertTrue(directState.referenceCatalog.searchItems("").isEmpty)
+        XCTAssertTrue(directState.referenceCatalog.searchItems("bee", limit: 0).isEmpty)
+        XCTAssertTrue(directState.referenceCatalog.itemSearchIndex.isEmpty)
         // First real query builds the index and preserves prefix-before-substring ordering.
-        XCTAssertEqual(directState.searchItems("bee").map(\.name), ["Bee Costume", "Beer", "Ice Beer"])
-        XCTAssertEqual(directState.itemSearchIndex.count, 3)
-        XCTAssertFalse(directState.itemSearchIndexDirty)
+        XCTAssertEqual(directState.referenceCatalog.searchItems("bee").map(\.name), ["Bee Costume", "Beer", "Ice Beer"])
+        XCTAssertEqual(directState.referenceCatalog.itemSearchIndex.count, 3)
+        XCTAssertFalse(directState.referenceCatalog.itemSearchIndexDirty)
 
         // 2. Background cache hydration prebuilds itemSearchIndex off-MainActor while keeping cachedShopCatalog lazy.
         let defaults = UserDefaults.createMockDefaults()
@@ -291,19 +291,19 @@ final class ItemCatalogTests: XCTestCase {
         let hydratedState = AppState(session: MockNetworkSession(),
                                      connectivity: ControllableConnectivity(),
                                      defaults: defaults)
-        await hydratedState.itemCatalogHydrationTask?.value
-        XCTAssertEqual(hydratedState.itemCatalog, [10: "Rose", 11: "Apple"])
-        XCTAssertEqual(hydratedState.itemSearchIndex.map(\.id), [11, 10])
-        XCTAssertFalse(hydratedState.itemSearchIndexDirty)
-        XCTAssertNil(hydratedState.cachedShopCatalog)
+        await hydratedState.referenceCatalog.itemCatalogHydrationTask?.value
+        XCTAssertEqual(hydratedState.referenceCatalog.itemCatalog, [10: "Rose", 11: "Apple"])
+        XCTAssertEqual(hydratedState.referenceCatalog.itemSearchIndex.map(\.id), [11, 10])
+        XCTAssertFalse(hydratedState.referenceCatalog.itemSearchIndexDirty)
+        XCTAssertNil(hydratedState.referenceCatalog.cachedShopCatalog)
 
-        XCTAssertEqual(hydratedState.searchItems("ro").map(\.id), [10])
-        XCTAssertEqual(hydratedState.itemSearchIndex.count, 2)
-        XCTAssertFalse(hydratedState.itemSearchIndexDirty)
-        XCTAssertNil(hydratedState.cachedShopCatalog, "search must not eagerly build shop catalog")
+        XCTAssertEqual(hydratedState.referenceCatalog.searchItems("ro").map(\.id), [10])
+        XCTAssertEqual(hydratedState.referenceCatalog.itemSearchIndex.count, 2)
+        XCTAssertFalse(hydratedState.referenceCatalog.itemSearchIndexDirty)
+        XCTAssertNil(hydratedState.referenceCatalog.cachedShopCatalog, "search must not eagerly build shop catalog")
 
-        XCTAssertEqual(hydratedState.cachedShopItems().map(\.id), [10])
-        XCTAssertEqual(hydratedState.cachedShopCatalog?.map(\.id), [10])
+        XCTAssertEqual(hydratedState.referenceCatalog.cachedShopItems().map(\.id), [10])
+        XCTAssertEqual(hydratedState.referenceCatalog.cachedShopCatalog?.map(\.id), [10])
 
         // 3. Legacy [Int: String] cache also hydrates off-MainActor with a prebuilt search index.
         let legacyDefaults = UserDefaults.createMockDefaults()
@@ -311,13 +311,13 @@ final class ItemCatalogTests: XCTestCase {
         let legacyState = AppState(session: MockNetworkSession(),
                                    connectivity: ControllableConnectivity(),
                                    defaults: legacyDefaults)
-        await legacyState.itemCatalogHydrationTask?.value
-        XCTAssertEqual(legacyState.itemCatalog, [206: "Xanax"])
-        XCTAssertFalse(legacyState.itemCatalogCacheExpanded)
-        XCTAssertEqual(legacyState.itemSearchIndex.map(\.id), [206])
-        XCTAssertFalse(legacyState.itemSearchIndexDirty)
-        XCTAssertNil(legacyState.cachedShopCatalog)
-        XCTAssertEqual(legacyState.searchItems("xan").map(\.id), [206])
+        await legacyState.referenceCatalog.itemCatalogHydrationTask?.value
+        XCTAssertEqual(legacyState.referenceCatalog.itemCatalog, [206: "Xanax"])
+        XCTAssertFalse(legacyState.referenceCatalog.itemCatalogCacheExpanded)
+        XCTAssertEqual(legacyState.referenceCatalog.itemSearchIndex.map(\.id), [206])
+        XCTAssertFalse(legacyState.referenceCatalog.itemSearchIndexDirty)
+        XCTAssertNil(legacyState.referenceCatalog.cachedShopCatalog)
+        XCTAssertEqual(legacyState.referenceCatalog.searchItems("xan").map(\.id), [206])
 
         // 4. Network fetch prebuilds itemSearchIndex off-MainActor while keeping cachedShopCatalog lazy.
         let fetchSession = MockNetworkSession(mockData: json([
@@ -329,13 +329,13 @@ final class ItemCatalogTests: XCTestCase {
         let fetchedState = AppState(session: fetchSession,
                                     connectivity: ControllableConnectivity(),
                                     defaults: UserDefaults.createMockDefaults())
-        fetchedState.apiKey = "test-key"
-        await fetchedState.fetchItemCatalog()
-        XCTAssertEqual(fetchedState.itemCatalog, [30: "Tulip"])
-        XCTAssertEqual(fetchedState.itemSearchIndex.map(\.id), [30])
-        XCTAssertFalse(fetchedState.itemSearchIndexDirty)
-        XCTAssertNil(fetchedState.cachedShopCatalog)
-        XCTAssertEqual(fetchedState.cachedShopItems().map(\.id), [30])
+        fetchedState.accountSession.updateAPIKey("test-key")
+        await fetchedState.referenceCatalog.fetchItemCatalog()
+        XCTAssertEqual(fetchedState.referenceCatalog.itemCatalog, [30: "Tulip"])
+        XCTAssertEqual(fetchedState.referenceCatalog.itemSearchIndex.map(\.id), [30])
+        XCTAssertFalse(fetchedState.referenceCatalog.itemSearchIndexDirty)
+        XCTAssertNil(fetchedState.referenceCatalog.cachedShopCatalog)
+        XCTAssertEqual(fetchedState.referenceCatalog.cachedShopItems().map(\.id), [30])
     }
 
     /// Benchmarks first-keystroke `searchItems(_:limit:)` after hydrating 5,000 cached items off
@@ -349,16 +349,16 @@ final class ItemCatalogTests: XCTestCase {
         let state = AppState(session: MockNetworkSession(),
                              connectivity: ControllableConnectivity(),
                              defaults: defaults)
-        await state.itemCatalogHydrationTask?.value
+        await state.referenceCatalog.itemCatalogHydrationTask?.value
 
-        XCTAssertEqual(state.itemCatalog.count, 5_000)
-        XCTAssertEqual(state.itemSearchIndex.count, 5_000)
-        XCTAssertFalse(state.itemSearchIndexDirty,
+        XCTAssertEqual(state.referenceCatalog.itemCatalog.count, 5_000)
+        XCTAssertEqual(state.referenceCatalog.itemSearchIndex.count, 5_000)
+        XCTAssertFalse(state.referenceCatalog.itemSearchIndexDirty,
                        "Hydration must prebuild itemSearchIndex off MainActor so first-keystroke search does not sort")
 
         measure {
-            XCTAssertFalse(state.itemSearchIndexDirty)
-            let results = state.searchItems("Item 499", limit: 6)
+            XCTAssertFalse(state.referenceCatalog.itemSearchIndexDirty)
+            let results = state.referenceCatalog.searchItems("Item 499", limit: 6)
             XCTAssertEqual(results.count, 6)
             XCTAssertEqual(results.first?.name, "Item 499")
         }
@@ -378,33 +378,33 @@ final class ItemCatalogTests: XCTestCase {
             ]]
         ]))
         let state = AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults)
-        state.apiKey = "test-key"
+        state.accountSession.updateAPIKey("test-key")
 
         let gate = SuspendedCatalogDecoderGate()
-        state.itemCatalogCacheDecoder = { data in
+        state.referenceCatalog.itemCatalogCacheDecoder = { data in
             await gate.decode(data)
         }
         defaults.set(try JSONEncoder().encode(oldCache), forKey: "itemCatalogCache")
         defaults.set(Date(timeIntervalSince1970: 1_000).timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
 
-        state.loadItemCatalogFromCache()
-        let hydrationTask = state.itemCatalogHydrationTask
+        state.referenceCatalog.loadItemCatalogFromCache()
+        let hydrationTask = state.referenceCatalog.itemCatalogHydrationTask
         await gate.waitUntilStarted()
 
         // Network fetch completes before background cache hydration finishes.
-        let fetched = await state.fetchItemCatalog()
+        let fetched = await state.referenceCatalog.fetchItemCatalog()
         XCTAssertTrue(fetched)
-        XCTAssertEqual(state.itemCatalog, [20: "Fresh Dahlia"])
+        XCTAssertEqual(state.referenceCatalog.itemCatalog, [20: "Fresh Dahlia"])
 
         // Resume the older cache hydration and ensure it cannot overwrite the newer catalog.
         await gate.resume()
         await hydrationTask?.value
 
-        XCTAssertEqual(state.itemCatalog, [20: "Fresh Dahlia"])
-        XCTAssertEqual(state.itemSearchIndex.map(\.id), [20])
-        XCTAssertFalse(state.itemSearchIndexDirty)
-        XCTAssertEqual(state.cachedShopItems().map(\.id), [20])
-        XCTAssertFalse(state.isHydratingItemCatalogCache)
+        XCTAssertEqual(state.referenceCatalog.itemCatalog, [20: "Fresh Dahlia"])
+        XCTAssertEqual(state.referenceCatalog.itemSearchIndex.map(\.id), [20])
+        XCTAssertFalse(state.referenceCatalog.itemSearchIndexDirty)
+        XCTAssertEqual(state.referenceCatalog.cachedShopItems().map(\.id), [20])
+        XCTAssertFalse(state.referenceCatalog.isHydratingItemCatalogCache)
     }
 
     func testFreshHydratingCacheSuppressesRedundantNetworkFetchAndCoalescesShops() async throws {
@@ -420,25 +420,25 @@ final class ItemCatalogTests: XCTestCase {
                              connectivity: ControllableConnectivity(),
                              defaults: defaults,
                              time: clock)
-        state.apiKey = "test-key"
+        state.accountSession.updateAPIKey("test-key")
 
         let gate = SuspendedCatalogDecoderGate()
-        state.itemCatalogCacheDecoder = { data in
+        state.referenceCatalog.itemCatalogCacheDecoder = { data in
             await gate.decode(data)
         }
         defaults.set(try JSONEncoder().encode(freshCache), forKey: "itemCatalogCache")
         defaults.set(clock.now.addingTimeInterval(-60).timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
 
-        state.loadItemCatalogFromCache()
+        state.referenceCatalog.loadItemCatalogFromCache()
         await gate.waitUntilStarted()
 
         // A poll tick before hydration completes must not trigger a redundant /v2/torn/items request.
-        state.triggerItemCatalogFetchIfNeeded()
+        state.referenceCatalog.triggerItemCatalogFetchIfNeeded()
         XCTAssertTrue(session.requestedURLs.isEmpty)
         XCTAssertFalse(state.requester.isInFlight("torn.items"))
 
         // shopCatalogRefreshingIfNeeded() awaits the in-flight hydration and reuses the fresh cache.
-        let shopTask = Task { await state.shopCatalogRefreshingIfNeeded() }
+        let shopTask = Task { await state.referenceCatalog.shopCatalogRefreshingIfNeeded() }
         await Task.yield()
         await gate.resume()
         let result = await shopTask.value
@@ -447,13 +447,13 @@ final class ItemCatalogTests: XCTestCase {
             return XCTFail("Expected .success from hydrated fresh cache, got \(result)")
         }
         XCTAssertEqual(shops.map(\.id), [42])
-        XCTAssertEqual(state.itemCatalog, [42: "Orchid"])
-        XCTAssertEqual(state.itemSearchIndex.map(\.id), [42])
-        XCTAssertFalse(state.itemSearchIndexDirty)
+        XCTAssertEqual(state.referenceCatalog.itemCatalog, [42: "Orchid"])
+        XCTAssertEqual(state.referenceCatalog.itemSearchIndex.map(\.id), [42])
+        XCTAssertFalse(state.referenceCatalog.itemSearchIndexDirty)
         XCTAssertTrue(session.requestedURLs.isEmpty)
 
         // Subsequent poll ticks also skip network fetch while cache remains fresh.
-        state.triggerItemCatalogFetchIfNeeded()
+        state.referenceCatalog.triggerItemCatalogFetchIfNeeded()
         XCTAssertTrue(session.requestedURLs.isEmpty)
     }
 }
@@ -480,7 +480,7 @@ private actor SuspendedCatalogDecoderGate {
                 resumeContinuation = continuation
             }
         }
-        return AppState.decodeItemCatalogCache(from: data)
+        return ReferenceCatalogStore.decodeItemCatalogCache(from: data)
     }
 
     func resume() {

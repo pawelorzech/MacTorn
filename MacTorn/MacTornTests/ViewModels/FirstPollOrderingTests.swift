@@ -31,12 +31,12 @@ final class FirstPollOrderingTests: XCTestCase {
     /// a duplicate and orphans whatever arrives later.
     func testStartPollingInstallsTheTimerSynchronously() {
         let app = makeApp()
-        app.apiKey = "ordering-\(UUID().uuidString)"
-        app.startPolling()
+        app.accountSession.updateAPIKey("ordering-\(UUID().uuidString)")
+        app.polling.startPolling()
 
-        XCTAssertTrue(app.pollTimer.isRunning,
+        XCTAssertTrue(app.polling.pollTimerState.isRunning,
                       "a caller that returns without a timer lets refreshNow create a second one")
-        app.stopPolling()
+        app.polling.stopPolling()
     }
 
     // MARK: - Nothing polls while the wait is on
@@ -44,15 +44,15 @@ final class FirstPollOrderingTests: XCTestCase {
     func testNothingPollsWhileKeyInfoIsPendingAndManualRefreshesAreTurnedAway() async {
         let session = FirstPollRoutingSession(holdKeyInfo: true)
         let app = makeApp(session)
-        defer { session.releaseKeyInfo(); app.stopPolling() }
-        app.apiKey = "ordering-\(UUID().uuidString)"
+        defer { session.releaseKeyInfo(); app.polling.stopPolling() }
+        app.accountSession.updateAPIKey("ordering-\(UUID().uuidString)")
 
-        app.startPolling()
+        app.polling.startPolling()
         let asked = await eventually { session.requestedPaths() == ["/v2/key/info"] }
         XCTAssertTrue(asked, "the capabilities load goes out first")
 
-        app.refreshNow()
-        app.refreshNow()
+        app.polling.refreshNow()
+        app.polling.refreshNow()
         await settle()
         XCTAssertEqual(session.requestedPaths(), ["/v2/key/info"],
                        "no poll and no second handshake may jump the capabilities load")
@@ -67,14 +67,14 @@ final class FirstPollOrderingTests: XCTestCase {
     func testAManualRefreshIsAcceptedOnceTheWaitIsOver() async {
         let session = FirstPollRoutingSession(holdKeyInfo: false)
         let app = makeApp(session)
-        defer { app.stopPolling() }
-        app.apiKey = "ordering-\(UUID().uuidString)"
-        app.startPolling()
+        defer { app.polling.stopPolling() }
+        app.accountSession.updateAPIKey("ordering-\(UUID().uuidString)")
+        app.polling.startPolling()
         let firstPoll = await eventually { app.player.data != nil }
         XCTAssertTrue(firstPoll)
         XCTAssertEqual(session.userPolls(), 1)
 
-        app.refreshNow()
+        app.polling.refreshNow()
 
         let refreshed = await eventually { session.userPolls() == 2 }
         XCTAssertTrue(refreshed, "the guard must lift, not latch")
@@ -83,10 +83,10 @@ final class FirstPollOrderingTests: XCTestCase {
     func testSaveAndConnectRefreshRequestsKeyInfoBeforeUserData() async {
         let session = FirstPollRoutingSession(holdKeyInfo: false)
         let app = makeApp(session)
-        defer { app.stopPolling() }
-        app.apiKey = "save-connect-\(UUID().uuidString)"
+        defer { app.polling.stopPolling() }
+        app.accountSession.updateAPIKey("save-connect-\(UUID().uuidString)")
 
-        app.refreshNow()
+        app.polling.refreshNow()
 
         let sent = await eventually { session.requestedPaths().count >= 2 }
         XCTAssertTrue(sent)
@@ -102,13 +102,13 @@ final class FirstPollOrderingTests: XCTestCase {
     /// ordering for the new key entirely.
     func testAnAccountChangeTearsDownThePreviousTimer() {
         let app = makeApp()
-        app.apiKey = "first-\(UUID().uuidString)"
-        app.startPolling()
-        XCTAssertTrue(app.pollTimer.isRunning)
+        app.accountSession.updateAPIKey("first-\(UUID().uuidString)")
+        app.polling.startPolling()
+        XCTAssertTrue(app.polling.pollTimerState.isRunning)
 
-        app.apiKey = "second-\(UUID().uuidString)"
+        app.accountSession.updateAPIKey("second-\(UUID().uuidString)")
 
-        XCTAssertFalse(app.pollTimer.isRunning,
+        XCTAssertFalse(app.polling.pollTimerState.isRunning,
                        "the old account's timer must not poll under the new account's key")
     }
 
@@ -119,16 +119,16 @@ final class FirstPollOrderingTests: XCTestCase {
     func testAnAccountChangeDuringTheWaitStillLetsTheNewKeyPoll() async throws {
         let session = FirstPollRoutingSession(holdKeyInfo: true)
         let app = makeApp(session)
-        defer { session.releaseKeyInfo(); app.stopPolling() }
+        defer { session.releaseKeyInfo(); app.polling.stopPolling() }
         let oldKey = "old-\(UUID().uuidString)"
         let newKey = "new-\(UUID().uuidString)"
-        app.apiKey = oldKey
-        app.startPolling()
+        app.accountSession.updateAPIKey(oldKey)
+        app.polling.startPolling()
         let waiting = await eventually { session.requestedPaths() == ["/v2/key/info"] }
         XCTAssertTrue(waiting)
 
-        app.apiKey = newKey
-        app.startPolling()
+        app.accountSession.updateAPIKey(newKey)
+        app.polling.startPolling()
         session.releaseKeyInfo()
 
         let polled = await eventually { session.userPolls() >= 1 }
@@ -142,11 +142,11 @@ final class FirstPollOrderingTests: XCTestCase {
     func testAKeyAlreadyKnownThisSessionDoesNotWait() async {
         let session = FirstPollRoutingSession(holdKeyInfo: false)
         let app = makeApp(session)
-        defer { app.stopPolling() }
-        app.apiKey = "ordering-\(UUID().uuidString)"
+        defer { app.polling.stopPolling() }
+        app.accountSession.updateAPIKey("ordering-\(UUID().uuidString)")
         app.requester.testKeyInfo = TornKeyInfo.testFixture()
 
-        app.startPolling()
+        app.polling.startPolling()
 
         let polled = await eventually { session.userPolls() >= 1 }
         XCTAssertTrue(polled)

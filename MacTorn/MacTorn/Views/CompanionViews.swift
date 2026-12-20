@@ -7,15 +7,16 @@ import SwiftUI
 // MARK: - Competition and calendar (Status)
 
 struct CompetitionPanel: View {
-    @Environment(AppState.self) private var app
+    @Environment(CompanionStore.self) private var companion
+    @Environment(LiveNextActionStore.self) private var liveNextAction
 
     var body: some View {
-        if app.companion.enabled.contains(.competition) {
-            let now = app.time.now
-            let (active, upcoming) = CalendarEntry.select(app.companion.calendarEntries, now: now)
+        if companion.enabled.contains(.competition) {
+            let now = liveNextAction.now
+            let (active, upcoming) = CalendarEntry.select(companion.calendarEntries, now: now)
             let hasCalendar = !active.isEmpty || !upcoming.isEmpty
 
-            if let competition = app.companion.competition {
+            if let competition = companion.competition {
                 BoardSection(title: competition.name, trailing: { ModuleFreshness(feature: .competition) }) {
                     ModuleIssues(feature: .competition)
                     competitionRows(competition)
@@ -28,7 +29,7 @@ struct CompetitionPanel: View {
             }
 
             if hasCalendar {
-                let standsAlone = app.companion.competition == nil
+                let standsAlone = companion.competition == nil
                 BoardSection(title: "Torn calendar", trailing: {
                     if standsAlone { ModuleFreshness(feature: .competition) }
                 }) {
@@ -65,8 +66,8 @@ struct CompetitionPanel: View {
             ValueRow(label: "Eggs found", value: "\(TornFormatter.formatNumber(eggs)) / \(TornFormatter.formatNumber(total))")
         }
         if competition.isElimination {
-            let teamNames = Dictionary(app.companion.teams.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-            ForEach(app.companion.teams) { team in
+            let teamNames = Dictionary(companion.teams.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            ForEach(companion.teams) { team in
                 BoardRow {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline) {
@@ -95,7 +96,7 @@ struct CompetitionPanel: View {
                 .foregroundStyle(Board.inkSecondary)
                 .padding(.top, 6)
         }
-        if app.companion.notAvailable["torn.elimination"] == 32 {
+        if companion.notAvailable["torn.elimination"] == 32 {
             Text("Elimination attacks are closed until the next attacking period.")
                 .font(.boardDetail)
                 .foregroundStyle(Board.inkSecondary)
@@ -109,7 +110,10 @@ struct CompetitionPanel: View {
 /// A lookup, not a list: Torn sells hundreds of items, so nothing is shown until the player
 /// says what they are after — an item name, a country, or both.
 struct ShopPricesPanel: View {
-    @Environment(AppState.self) private var app
+    @Environment(CompanionStore.self) private var companion
+    @Environment(ForeignStockStore.self) private var foreignStocks
+    @Environment(PlayerState.self) private var player
+    @Environment(MarketWatchService.self) private var watchlist
     @Environment(\.openMacTornSettings) private var openSettings
     @State private var country = ShopPricesPanel.anyCountry
     @State private var search = ""
@@ -118,7 +122,7 @@ struct ShopPricesPanel: View {
     private static let rowCap = 12
 
     private var countries: [String] {
-        [Self.anyCountry] + app.companion.shopCountries
+        [Self.anyCountry] + companion.shopCountries
     }
 
     private func shops(for item: ShopItem) -> [ShopItem.Shop] {
@@ -130,7 +134,7 @@ struct ShopPricesPanel: View {
     }
 
     var body: some View {
-        if app.companion.enabled.contains(.shops) {
+        if companion.enabled.contains(.shops) {
             BoardSection(title: "Shop prices", trailing: { ModuleFreshness(feature: .shops) }) {
                 ModuleIssues(feature: .shops)
 
@@ -149,15 +153,15 @@ struct ShopPricesPanel: View {
                 .padding(.top, 10)
                 .padding(.bottom, Board.Space.s)
 
-                if app.companion.shops.isEmpty {
+                if companion.shops.isEmpty {
                     BoardEmptyState(title: "No shop data yet",
                                     detail: "It loads the next time this module refreshes.")
                 } else if !hasFilter {
-                    BoardEmptyState(title: "\(TornFormatter.formatNumber(app.companion.shops.count)) items in Torn's shops",
+                    BoardEmptyState(title: "\(TornFormatter.formatNumber(companion.shops.count)) items in Torn's shops",
                                     detail: "Type a name or pick a country to see what is sold there and for how much.")
                 } else {
                     let selectedCountry = country == Self.anyCountry ? nil : country
-                    let currentMatches = app.companion.searchShops(
+                    let currentMatches = companion.searchShops(
                         query: search,
                         country: selectedCountry,
                         limit: Self.rowCap
@@ -169,7 +173,7 @@ struct ShopPricesPanel: View {
                     }
                 }
 
-                if !app.foreignStocks.isEnabled {
+                if !foreignStocks.isEnabled {
                     BoardNotice(
                         tone: .idle,
                         message: "Live foreign stock counts are off",
@@ -188,14 +192,14 @@ struct ShopPricesPanel: View {
     /// Flying to or standing in a country: open on that country's shops, since that is the
     /// question the trip raises.
     private func preselectDestination() {
-        guard country == Self.anyCountry, let travel = app.player.data?.travel,
+        guard country == Self.anyCountry, let travel = player.data?.travel,
               travel.isTraveling || travel.isAbroad, let destination = travel.destination,
-              app.companion.shopCountries.contains(destination) else { return }
+              companion.shopCountries.contains(destination) else { return }
         country = destination
     }
 
     private func results(_ matches: ShopSearchResult) -> some View {
-        let watchedPrices = app.watchlist.lowestPricesByItemID
+        let watchedPrices = watchlist.lowestPricesByItemID
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Text("Item")
@@ -281,16 +285,16 @@ struct ShopPricesPanel: View {
 // MARK: - Trades (Money)
 
 struct TradesPanel: View {
-    @Environment(AppState.self) private var app
+    @Environment(CompanionStore.self) private var companion
 
     var body: some View {
-        if app.companion.enabled.contains(.trades) {
+        if companion.enabled.contains(.trades) {
             BoardSection(title: "Open trades", trailing: { ModuleFreshness(feature: .trades) }) {
                 ModuleIssues(feature: .trades)
-                if app.companion.trades.isEmpty {
+                if companion.trades.isEmpty {
                     BoardEmptyState(title: "No open trades")
                 }
-                ForEach(app.companion.trades) { trade in
+                ForEach(companion.trades) { trade in
                     BoardRow {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .firstTextBaseline) {
@@ -311,7 +315,7 @@ struct TradesPanel: View {
                                     .foregroundStyle(Board.inkSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            if let details = app.companion.tradeDetails[trade.id] {
+                            if let details = companion.tradeDetails[trade.id] {
                                 if details.isEmpty {
                                     Text("No items offered.")
                                         .font(.boardDetail)
@@ -325,10 +329,10 @@ struct TradesPanel: View {
                             }
                             HStack(spacing: 6) {
                                 Button("Show offered items") {
-                                    Task { await app.companion.loadTrade(trade.id) }
+                                    Task { await companion.loadTrade(trade.id) }
                                 }
                                 .buttonStyle(.boardFill)
-                                .disabled(app.requester.isInFlight("user.trade"))
+                                .disabled(companion.isInFlight("user.trade"))
                                 Button("Review in Torn") { BrowserManager.shared.open(TornLink.trade(trade.id)) }
                                     .buttonStyle(.boardFill)
                             }
@@ -343,7 +347,7 @@ struct TradesPanel: View {
 // MARK: - Stock bonuses (Stocks)
 
 struct StockBonusPanel: View {
-    @Environment(AppState.self) private var app
+    @Environment(CompanionStore.self) private var companion
 
     private func money(_ value: Double) -> String {
         guard let amount = NumericSafety.integerAmount(value) else { return "Unavailable" }
@@ -351,14 +355,14 @@ struct StockBonusPanel: View {
     }
 
     var body: some View {
-        if app.companion.enabled.contains(.stocks) {
+        if companion.enabled.contains(.stocks) {
             BoardSection(title: "Stock bonuses", trailing: { ModuleFreshness(feature: .stocks) }) {
                 ModuleIssues(feature: .stocks)
-                if app.companion.stocks.isEmpty {
+                if companion.stocks.isEmpty {
                     BoardEmptyState(title: "No share blocks loaded")
                 }
-                ForEach(app.companion.stocks) { stock in
-                    let reference = app.companion.stockReferenceByID[stock.id]
+                ForEach(companion.stocks) { stock in
+                    let reference = companion.stockReferenceByID[stock.id]
                     BoardRow {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(alignment: .firstTextBaseline) {
@@ -383,7 +387,7 @@ struct StockBonusPanel: View {
                         }
                     }
                 }
-                if app.companion.stocks.contains(where: { $0.bonus.available }) {
+                if companion.stocks.contains(where: { $0.bonus.available }) {
                     Button("Collect in Torn") { BrowserManager.shared.open(TornLink.stocks) }
                         .buttonStyle(.board(.ready, fillsWidth: false))
                         .padding(.top, Board.Space.s)
@@ -414,25 +418,26 @@ struct StockBonusPanel: View {
 // MARK: - Open OC slots (Faction)
 
 struct RecruitingPanel: View {
-    @Environment(AppState.self) private var app
+    @Environment(CompanionStore.self) private var companion
+    @Environment(PlayerState.self) private var player
 
     var body: some View {
-        if app.companion.enabled.contains(.recruiting) {
+        if companion.enabled.contains(.recruiting) {
             BoardSection(title: "Open OC slots", trailing: { ModuleFreshness(feature: .recruiting) }) {
                 ModuleIssues(feature: .recruiting)
-                if app.player.organizedCrime != nil {
+                if player.organizedCrime != nil {
                     BoardEmptyState(title: "You're already in an OC",
                                     detail: "Recruiting checks resume when you leave it.")
-                } else if app.companion.eligibleSlots.isEmpty {
+                } else if companion.eligibleSlots.isEmpty {
                     BoardEmptyState(
-                        title: app.requester.isInFlight("user.recruiting") ? "Checking open slots"
-                            : app.companion.fetchedAt["user.recruiting"] == nil ? "No recruiting data yet"
-                            : "No open slot at \(app.companion.minimumCPR)% pass rate or better",
+                        title: companion.isInFlight("user.recruiting") ? "Checking open slots"
+                            : companion.fetchedAt["user.recruiting"] == nil ? "No recruiting data yet"
+                            : "No open slot at \(companion.minimumCPR)% pass rate or better",
                         detail: "The minimum pass rate is set in Settings › Modules."
                     )
                 } else {
-                    ForEach(app.companion.recruiting.filter { $0.status == "Recruiting" }) { crime in
-                        let slots = crime.slots.filter { $0.user == nil && $0.checkpointPassRate >= app.companion.minimumCPR }
+                    ForEach(companion.recruiting.filter { $0.status == "Recruiting" }) { crime in
+                        let slots = crime.slots.filter { $0.user == nil && $0.checkpointPassRate >= companion.minimumCPR }
                         ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
                             ValueRow(label: slot.positionInfo.label, value: "\(slot.checkpointPassRate)%", detail: crime.name)
                                 .accessibilityLabel("\(crime.name), \(slot.positionInfo.label), \(slot.checkpointPassRate) percent pass rate")
@@ -451,7 +456,7 @@ struct RecruitingPanel: View {
 
 /// Torn-wide war records, loaded on request: they are large and nobody needs them polled.
 struct WarfarePanel: View {
-    @Environment(AppState.self) private var app
+    @Environment(CompanionStore.self) private var companion
     @State private var category = WarfareCategory.ranked
     private var endpoint: String { "faction.\(category.rawValue)" }
 
@@ -465,20 +470,20 @@ struct WarfarePanel: View {
                 .controlSize(.small)
                 .accessibilityLabel("Category")
 
-                if app.requester.isInFlight(endpoint) {
+                if companion.isInFlight(endpoint) {
                     ProgressView().controlSize(.small).frame(width: 28)
                 }
-                Button("Load") { Task { await app.companion.loadWarfare(category) } }
+                Button("Load") { Task { await companion.loadWarfare(category) } }
                     .buttonStyle(.board)
-                    .disabled(app.requester.isInFlight(endpoint))
+                    .disabled(companion.isInFlight(endpoint))
             }
             .padding(.top, 10)
             .padding(.bottom, Board.Space.s)
 
-            if let error = app.companion.errors[endpoint] {
+            if let error = companion.errors[endpoint] {
                 BoardNotice(tone: .counting, message: error)
             }
-            if let rows = app.companion.warfare[category] {
+            if let rows = companion.warfare[category] {
                 if rows.isEmpty { BoardEmptyState(title: "No records") }
                 ForEach(rows) { row in
                     BoardRow(verticalPadding: 7) {
@@ -501,10 +506,10 @@ struct WarfarePanel: View {
                         }
                     }
                 }
-                if app.companion.nextWarPage[category] != nil {
-                    Button("Load older") { Task { await app.companion.loadWarfare(category, more: true) } }
+                if companion.nextWarPage[category] != nil {
+                    Button("Load older") { Task { await companion.loadWarfare(category, more: true) } }
                         .buttonStyle(.board)
-                        .disabled(app.requester.isInFlight(endpoint))
+                        .disabled(companion.isInFlight(endpoint))
                         .padding(.top, Board.Space.s)
                 }
             }

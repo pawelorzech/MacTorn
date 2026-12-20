@@ -286,6 +286,10 @@ final class CompanionStore: AccountResettable {
         feature.endpointIDs.contains(where: environment.requester.isInFlight)
     }
 
+    func isInFlight(_ endpointID: String) -> Bool {
+        environment.requester.isInFlight(endpointID)
+    }
+
     func retry(_ feature: Feature) {
         guard featureTasks[feature] == nil else { return }
         // A refresh within thirty seconds of the last read just waits for that read.

@@ -89,12 +89,12 @@ final class FactionChainExpiryTests: XCTestCase {
         guard case .success(let data, _) = payload else { return XCTFail("expected a decoded faction payload") }
         app.faction.basic = (data.resolvingChainExpiry(fetchedAt: Date(), clock: app.player.serverClock))
 
-        let chain = try XCTUnwrap(app.liveChain)
+        let chain = try XCTUnwrap(app.faction.liveChain)
         XCTAssertTrue(chain.isActive)
-        let remaining = chain.timeoutRemaining(at: app.serverNow)
+        let remaining = chain.timeoutRemaining(at: app.player.serverNow)
         XCTAssertGreaterThan(remaining, 140, "a 146 s chain must not read as expired")
         XCTAssertLessThanOrEqual(remaining, 146)
-        XCTAssertEqual(app.makeNextActionSnapshot().chainTimeoutAt, now + 146,
+        XCTAssertEqual(app.liveNextAction.makeNextActionSnapshot().chainTimeoutAt, now + 146,
                        "Next Action sees the absolute expiry, not 146 seconds after 1970")
     }
 
@@ -118,7 +118,7 @@ final class FactionChainExpiryTests: XCTestCase {
         app.faction.basic = (data.resolvingChainExpiry(fetchedAt: Date(), clock: app.player.serverClock))
 
         XCTAssertNil(app.player.lastUpdated, "User poll has not run yet, lastUpdated must be nil")
-        let chain = try XCTUnwrap(app.liveChain)
+        let chain = try XCTUnwrap(app.faction.liveChain)
         XCTAssertTrue(chain.isActive)
         XCTAssertEqual(chain.current, 5)
     }

@@ -3,7 +3,11 @@ import SwiftUI
 /// The whole panel: the module rail on the left, and beside it either a module under its
 /// header or Settings. The menu bar and the window a widget opens both show exactly this.
 struct ContentView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(AccountSessionStore.self) private var accountSession
+    @Environment(PlayerState.self) private var player
+    @Environment(PollingSessionCoordinator.self) private var polling
+    @Environment(NotificationSettingsStore.self) private var notifications
+    @Environment(AppFeedbackStore.self) private var feedback
     @Environment(AppNavigationState.self) private var navigation
     @State private var showSentryOptIn = false
 
@@ -11,11 +15,11 @@ struct ContentView: View {
     /// is the module content made inert; every later refresh keeps the UI live because
     /// the previous snapshot is still on screen.
     private var isBlockingInitialLoad: Bool {
-        appState.isLoading && appState.player.lastUpdated == nil
+        polling.isLoading && player.lastUpdated == nil
     }
 
     private var isShowingModalPrompt: Bool {
-        appState.showFeedbackPrompt || showSentryOptIn
+        feedback.showFeedbackPrompt || showSentryOptIn
     }
 
     private var currentTab: AppTab {
@@ -32,7 +36,7 @@ struct ContentView: View {
 
             // Feedback Prompt Overlay — the Sentry opt-in wins when both are due, so at
             // most one modal is on screen; feedback shows once the opt-in is dismissed.
-            if appState.showFeedbackPrompt && !showSentryOptIn {
+            if feedback.showFeedbackPrompt && !showSentryOptIn {
                 BoardScrim()
 
                 FeedbackPromptView()
@@ -55,14 +59,14 @@ struct ContentView: View {
         })
         .onExitCommand(perform: handleEscape)
         .onAppear {
-            appState.startPolling()
-            appState.startForumPolling()
-            appState.startStakeoutPolling()
+            polling.startPolling()
+            polling.startForumPolling()
+            polling.startStakeoutPolling()
             checkSentryOptInPrompt()
         }
         .task {
-            await appState.notifier.requestPermission()
-            appState.checkForAppUpdates()
+            await notifications.notifier.requestPermission()
+            feedback.checkForAppUpdates()
         }
     }
 
@@ -70,7 +74,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var panel: some View {
-        if appState.apiKey.isEmpty {
+        if accountSession.apiKey.isEmpty {
             // First run: there is nothing to navigate to yet, so no rail.
             SettingsView()
         } else {
@@ -118,7 +122,7 @@ struct ContentView: View {
 
             Spacer(minLength: Board.Space.s)
 
-            if let lastUpdated = appState.player.lastUpdated {
+            if let lastUpdated = player.lastUpdated {
                 Text(lastUpdated, formatter: Self.timeFormatter)
                     .font(.boardCaption)
                     .foregroundStyle(Board.inkSecondary)
@@ -126,13 +130,13 @@ struct ContentView: View {
                     .accessibilityLabel("Updated \(Self.timeFormatter.string(from: lastUpdated))")
             }
 
-            if appState.isLoading {
+            if polling.isLoading {
                 ProgressView()
                     .controlSize(.small)
                     .frame(width: 28, height: 28)
             } else {
                 IconButton(systemImage: "arrow.clockwise", label: "Refresh Torn data") {
-                    appState.refreshNow()
+                    polling.refreshNow()
                 }
             }
         }
@@ -144,7 +148,7 @@ struct ContentView: View {
 
     /// Status is "you", so it is headed by the player's name; every other module by its own.
     private var headerTitle: String {
-        if currentTab == .status, let name = appState.player.data?.name {
+        if currentTab == .status, let name = player.data?.name {
             return name
         }
         return currentTab.rawValue
@@ -204,15 +208,15 @@ struct ContentView: View {
             showSentryOptIn = false
             return
         }
-        if appState.showFeedbackPrompt {
-            appState.feedbackDismissed()
+        if feedback.showFeedbackPrompt {
+            feedback.feedbackDismissed()
             return
         }
-        _ = navigation.dismissSettings(hasConfiguredAccount: !appState.apiKey.isEmpty)
+        _ = navigation.dismissSettings(hasConfiguredAccount: !accountSession.apiKey.isEmpty)
     }
 
     private func checkSentryOptInPrompt() {
-        guard !appState.apiKey.isEmpty else { return }
+        guard !accountSession.apiKey.isEmpty else { return }
         if SentryManager.isPromptDue {
             showSentryOptIn = true
         }

@@ -66,6 +66,7 @@ final class AccountSessionStore: AccountResettable {
     @ObservationIgnored private let credentialStore: APIKeyStoring
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var tasks: [AccountTaskKind: Task<Void, Never>] = [:]
+    @ObservationIgnored var onAPIKeyChanged: ((String) -> Void)?
 
     init(defaults: UserDefaults, credentialStore: APIKeyStoring) {
         self.credentialStore = credentialStore
@@ -99,6 +100,7 @@ final class AccountSessionStore: AccountResettable {
         cancelAllTasks()
         apiKey = newValue
         isHalted = false
+        onAPIKeyChanged?(newValue)
         return true
     }
 

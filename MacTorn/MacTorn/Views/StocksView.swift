@@ -2,17 +2,21 @@ import SwiftUI
 
 /// "What are my shares worth": market value and cost basis first, then each holding.
 struct StocksView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(PlayerState.self) private var player
+    @Environment(DiagnosticsStore.self) private var diagnostics
+    @Environment(PollingSessionCoordinator.self) private var polling
+    @Environment(CompanionStore.self) private var companion
+    @Environment(ReferenceCatalogStore.self) private var referenceCatalog
 
     var body: some View {
         BoardPage {
             ModuleStateView(
-                state: appState.presentationState(for: .stocks, hasContent: !appState.player.stocksData.isEmpty),
-                onRetry: appState.refreshNow
+                state: diagnostics.presentationState(for: .stocks, hasContent: !player.stocksData.isEmpty),
+                onRetry: polling.refreshNow
             )
 
             // With the stocks module on, the bonus panel replaces the plain holdings list.
-            if !appState.companion.enabled.contains(.stocks) {
+            if !companion.enabled.contains(.stocks) {
                 holdings
             }
 
@@ -30,7 +34,7 @@ struct StocksView: View {
 
     @ViewBuilder
     private var holdings: some View {
-        if appState.player.stocksData.isEmpty {
+        if player.stocksData.isEmpty {
             BoardSection("Stocks") {
                 BoardEmptyState(
                     title: "No stocks found",
@@ -45,7 +49,7 @@ struct StocksView: View {
                 }
             }
 
-            let stocks = appState.player.stocksData
+            let stocks = player.stocksData
             BoardSection("Holdings", note: stocks.count == 1 ? "1 stock" : "\(stocks.count) stocks") {
                 ForEach(stocks) { stock in
                     holdingRow(stock)
@@ -55,8 +59,8 @@ struct StocksView: View {
     }
 
     private func holdingRow(_ stock: StockHolding) -> some View {
-        let metadata = appState.stocksMetadata[stock.stockId]
-        let value = TornFormatter.formatMoney(stock.marketValue(using: appState.stocksMetadata))
+        let metadata = referenceCatalog.stocksMetadata[stock.stockId]
+        let value = TornFormatter.formatMoney(stock.marketValue(using: referenceCatalog.stocksMetadata))
         let shares = "\(TornFormatter.formatNumber(stock.totalShares)) \(stock.totalShares == 1 ? "share" : "shares")"
         return BoardRow {
             HStack(alignment: .firstTextBaseline, spacing: Board.Space.m) {
@@ -93,11 +97,11 @@ struct StocksView: View {
     }
 
     private var totalMarketValue: Int? {
-        NumericSafety.optionalTotal(appState.player.stocksData.map { $0.marketValue(using: appState.stocksMetadata) })
+        NumericSafety.optionalTotal(player.stocksData.map { $0.marketValue(using: referenceCatalog.stocksMetadata) })
     }
 
     private var totalCostBasis: Int? {
-        NumericSafety.optionalTotal(appState.player.stocksData.map(\.totalCostBasis))
+        NumericSafety.optionalTotal(player.stocksData.map(\.totalCostBasis))
     }
 
 }

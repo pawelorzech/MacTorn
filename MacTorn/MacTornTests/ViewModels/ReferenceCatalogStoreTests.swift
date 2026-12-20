@@ -111,7 +111,7 @@ final class ReferenceCatalogStoreTests: XCTestCase {
         )
 
         // Seed persistent dedup state and session-scoped store state.
-        XCTAssertTrue(app.notificationCoordinator.shouldFireOnEdge("chain.danger", active: true))
+        XCTAssertTrue(app.notifications.coordinator.shouldFireOnEdge("chain.danger", active: true))
         app.companion.trades = [
             TradeV2(id: 1, user: .init(id: 1, name: nil), trader: .init(id: 2, name: nil), description: "Test",
                     completedAt: nil, expiresAt: 500, modifiedAt: 100)
@@ -129,14 +129,14 @@ final class ReferenceCatalogStoreTests: XCTestCase {
         XCTAssertFalse(app.polling.isLoading)
         XCTAssertTrue(app.liveNextAction.cachedFutureNextEvents.isEmpty)
         XCTAssertFalse(
-            app.notificationCoordinator.shouldFireOnEdge("chain.danger", active: true),
+            app.notifications.coordinator.shouldFireOnEdge("chain.danger", active: true),
             "resetAccountScopedState must preserve persisted NotificationCoordinator latches"
         )
 
         // Switching to a genuinely different API key resets NotificationCoordinator too.
-        app.apiKey = "account-B"
+        app.accountSession.updateAPIKey("account-B")
         XCTAssertTrue(
-            app.notificationCoordinator.shouldFireOnEdge("chain.danger", active: true),
+            app.notifications.coordinator.shouldFireOnEdge("chain.danger", active: true),
             "changing the API key must reset NotificationCoordinator latches"
         )
     }

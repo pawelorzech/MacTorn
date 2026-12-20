@@ -11,7 +11,21 @@ private struct AppRootModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(appState)
+            .environment(appState.accountSession)
+            .environment(appState.player)
+            .environment(appState.polling)
+            .environment(appState.faction)
+            .environment(appState.notifications)
+            .environment(appState.liveNextAction)
+            .environment(appState.companion)
+            .environment(appState.foreignStocks)
+            .environment(appState.referenceCatalog)
+            .environment(appState.diagnostics)
+            .environment(appState.watchlist)
+            .environment(appState.forumWatch)
+            .environment(appState.stakeouts)
+            .environment(appState.quickLinks)
+            .environment(appState.feedback)
             .environment(navigation)
             .environment(\.reduceTransparency,
                           TransparencyPolicy.effective(system: systemAccessibility.reduceTransparency,

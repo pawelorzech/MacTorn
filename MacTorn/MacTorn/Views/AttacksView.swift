@@ -2,7 +2,10 @@ import SwiftUI
 
 /// Live target stakeouts, recent fights with one-click watch, and battle stats.
 struct AttacksView: View {
-    @Environment(AppState.self) private var appState
+    @Environment(PlayerState.self) private var player
+    @Environment(StakeoutService.self) private var stakeouts
+    @Environment(DiagnosticsStore.self) private var diagnostics
+    @Environment(PollingSessionCoordinator.self) private var polling
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddTarget = true
     @State private var targetInput = ""
@@ -12,13 +15,13 @@ struct AttacksView: View {
     var body: some View {
         BoardPage {
             ModuleStateView(
-                state: appState.presentationState(
+                state: diagnostics.presentationState(
                     for: .attacks,
-                    hasContent: appState.player.battleStats != nil
-                        || appState.player.recentAttacks != nil
-                        || !appState.stakeouts.targets.isEmpty
+                    hasContent: player.battleStats != nil
+                        || player.recentAttacks != nil
+                        || !stakeouts.targets.isEmpty
                 ),
-                onRetry: appState.refreshNow
+                onRetry: polling.refreshNow
             )
 
             stakeoutsSection
@@ -52,9 +55,9 @@ struct AttacksView: View {
                 stakeoutCadenceMenu
 
                 IconButton(systemImage: "arrow.clockwise", label: "Refresh stakeouts") {
-                    appState.refreshStakeouts()
+                    stakeouts.refreshStakeouts()
                 }
-                .disabled(appState.stakeouts.targets.isEmpty)
+                .disabled(stakeouts.targets.isEmpty)
 
                 IconButton(
                     systemImage: showAddTarget ? "minus" : "plus",
@@ -70,7 +73,7 @@ struct AttacksView: View {
                 addTargetPanel
             }
 
-            if appState.stakeouts.targets.isEmpty {
+            if stakeouts.targets.isEmpty {
                 BoardEmptyState(
                     title: "No targets staked out",
                     detail: "Paste a player ID or profile URL above, or click the eye icon on a recent opponent."
@@ -82,19 +85,19 @@ struct AttacksView: View {
     }
 
     private var stakeoutCadenceMenu: some View {
-        let config = appState.stakeouts.config
+        let config = stakeouts.config
         let label = config.isPaused ? "Paused" : "\(Self.intervalLabel(config.pollingIntervalSeconds)) poll"
 
         return Menu {
             Button(config.isPaused ? "Resume polling" : "Pause polling") {
-                appState.stakeouts.setPaused(!config.isPaused)
+                stakeouts.setPaused(!config.isPaused)
             }
             Divider()
             ForEach(StakeoutConfig.pollingIntervals, id: \.self) { seconds in
                 Button {
-                    appState.stakeouts.setPollingInterval(seconds)
-                    if appState.stakeouts.config.isPaused {
-                        appState.stakeouts.setPaused(false)
+                    stakeouts.setPollingInterval(seconds)
+                    if stakeouts.config.isPaused {
+                        stakeouts.setPaused(false)
                     }
                 } label: {
                     let text = "\(Self.intervalLabel(seconds)) poll"
@@ -154,28 +157,28 @@ struct AttacksView: View {
 
     @ViewBuilder
     private var stakeoutRows: some View {
-        let needsLiveCountdown = appState.stakeouts.targets.contains {
-            $0.hasActiveCountdown(at: appState.serverNow)
+        let needsLiveCountdown = stakeouts.targets.contains {
+            $0.hasActiveCountdown(at: player.serverNow)
         }
         if needsLiveCountdown {
             TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                let serverNow = appState.player.serverClock.serverNow(context.date)
+                let serverNow = player.serverClock.serverNow(context.date)
                 stakeoutRowsList(at: serverNow)
             }
         } else {
-            stakeoutRowsList(at: appState.serverNow)
+            stakeoutRowsList(at: player.serverNow)
         }
     }
 
     private func stakeoutRowsList(at now: Date) -> some View {
-        ForEach(appState.stakeouts.targets) { target in
+        ForEach(stakeouts.targets) { target in
             StakeoutRow(
                 target: target,
                 now: now,
                 onAttack: { openTorn(TornLink.attack(target.id)) },
                 onProfile: { openTorn(TornLink.profile(target.id)) },
                 onToggleTrigger: { trigger in
-                    appState.stakeouts.toggleAlert(trigger, for: target.id)
+                    stakeouts.toggleAlert(trigger, for: target.id)
                 },
                 onRemove: { removeWithUndo(target) }
             )
@@ -183,7 +186,7 @@ struct AttacksView: View {
     }
 
     private func addTarget() {
-        switch appState.addStakeout(input: targetInput) {
+        switch stakeouts.addStakeout(input: targetInput) {
         case .added:
             targetInput = ""
             targetInputError = nil
@@ -197,7 +200,7 @@ struct AttacksView: View {
     }
 
     private func stakeOutOpponent(id: Int, name: String) {
-        switch appState.addStakeout(playerID: id, name: name) {
+        switch stakeouts.addStakeout(playerID: id, name: name) {
         case .added:
             targetInputError = nil
         case .limitReached(let max):
@@ -209,18 +212,18 @@ struct AttacksView: View {
     }
 
     private func removeWithUndo(_ target: StakeoutTarget) {
-        guard let index = appState.stakeouts.targets.firstIndex(where: { $0.id == target.id }) else {
+        guard let index = stakeouts.targets.firstIndex(where: { $0.id == target.id }) else {
             return
         }
-        let removedTarget = appState.stakeouts.targets[index]
+        let removedTarget = stakeouts.targets[index]
         undo.schedule(RemovedStakeoutTarget(target: removedTarget, index: index), reduceMotion: reduceMotion) {
-            appState.stakeouts.remove(playerID: target.id)
+            stakeouts.remove(playerID: target.id)
         }
     }
 
     private func undoRemoval() {
         undo.undo(reduceMotion: reduceMotion) { removed in
-            appState.stakeouts.restore(removed.target, at: removed.index)
+            stakeouts.restore(removed.target, at: removed.index)
         }
     }
 
@@ -229,15 +232,15 @@ struct AttacksView: View {
     @ViewBuilder
     private var recentAttacksSection: some View {
         BoardSection("Recent attacks") {
-            if let attacks = appState.player.recentAttacks, !attacks.isEmpty,
-               let userId = appState.player.data?.playerId {
+            if let attacks = player.recentAttacks, !attacks.isEmpty,
+               let userId = player.data?.playerId {
                 ForEach(attacks.prefix(5)) { attack in
                     let opponentId = attack.opponentId(forUserId: userId)
-                    let isWatched = opponentId.map { appState.stakeouts.isWatching($0) } ?? false
+                    let isWatched = opponentId.map { stakeouts.isWatching($0) } ?? false
                     AttackRow(
                         attack: attack,
                         userId: userId,
-                        now: appState.serverNow,
+                        now: player.serverNow,
                         isStakedOut: isWatched,
                         onStakeOut: opponentId.map { id in
                             { stakeOutOpponent(id: id, name: attack.opponentName(forUserId: userId)) }
@@ -258,7 +261,7 @@ struct AttacksView: View {
     @ViewBuilder
     private var battleStatsSection: some View {
         BoardSection("Battle stats") {
-            if let stats = appState.player.battleStats {
+            if let stats = player.battleStats {
                 let total = stats.total.map(formatStat) ?? "Unavailable"
                 BoardRow(verticalPadding: Board.Space.m) {
                     HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
@@ -281,7 +284,7 @@ struct AttacksView: View {
                 statRow("Defense", stats.defense)
                 statRow("Speed", stats.speed)
                 statRow("Dexterity", stats.dexterity)
-            } else if appState.isLoading {
+            } else if polling.isLoading {
                 BoardEmptyState(title: "Loading stats")
             } else {
                 // Battle stats need a key with the right access; a finished

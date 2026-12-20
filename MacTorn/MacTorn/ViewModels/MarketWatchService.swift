@@ -1,5 +1,22 @@
 import Foundation
 import Observation
+import os.log
+
+/// Price alerts latched during one watchlist refresh run, announced together when it ends.
+@MainActor
+final class PriceAlertBatch {
+    var alerts: [MarketPriceAlert] = []
+}
+
+/// Why an Item ID typed into the watchlist panel was rejected.
+enum WatchlistAddOutcome: Equatable {
+    case added(itemId: Int)
+    /// Empty, non-numeric, zero or negative.
+    case notANumber
+    /// Numeric and positive, but outside the range Torn item ids occupy.
+    case outOfRange(maximum: Int)
+    case alreadyWatched
+}
 
 struct MarketPriceSnapshot: Equatable {
     let lowestPrice: Int
@@ -47,11 +64,13 @@ struct MarketPriceAlert: Equatable {
     let price: Int
 }
 
-/// Owns watchlist state, persistence and market-response decoding. Request budgets,
-/// account identity, bounded fan-out and notification delivery remain AppState policy.
+/// Owns watchlist state, persistence, market-response decoding, and price refresh orchestration.
 @MainActor
 @Observable
 final class MarketWatchService {
+    private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "Watchlist")
+    typealias AddOutcome = WatchlistAddOutcome
+
     var items: [WatchlistItem] = [] {
         didSet {
             let updatedPrices = Dictionary(
@@ -73,9 +92,43 @@ final class MarketWatchService {
     @ObservationIgnored var onItemsChanged: () -> Void = {}
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var accountSession: AccountSessionStore?
+    @ObservationIgnored private var requester: TornRequester?
+    @ObservationIgnored private var connectivity: NetworkConnectivity?
+    @ObservationIgnored private var notifications: NotificationSettingsStore?
+    @ObservationIgnored private var referenceCatalog: ReferenceCatalogStore?
+    @ObservationIgnored private var time: TimeSource = SystemTimeSource()
+    @ObservationIgnored private var serverClockProvider: @MainActor () -> ServerClock = { .synchronized }
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
+    }
+
+    func configure(
+        accountSession: AccountSessionStore,
+        requester: TornRequester,
+        connectivity: NetworkConnectivity,
+        notifications: NotificationSettingsStore,
+        referenceCatalog: ReferenceCatalogStore,
+        time: TimeSource,
+        serverClockProvider: @escaping @MainActor () -> ServerClock
+    ) {
+        self.accountSession = accountSession
+        self.requester = requester
+        self.connectivity = connectivity
+        self.notifications = notifications
+        self.referenceCatalog = referenceCatalog
+        self.time = time
+        self.serverClockProvider = serverClockProvider
+    }
+
+    private var canTalkToTorn: Bool {
+        guard let accountSession, let connectivity else { return false }
+        return !accountSession.apiKey.isEmpty && !accountSession.isHalted && connectivity.isConnected
+    }
+
+    var hasPriceThresholds: Bool {
+        items.contains { $0.priceThreshold != nil }
     }
 
     @ObservationIgnored private var stored = PersistedList<WatchlistItem>(key: "watchlist")
@@ -196,6 +249,144 @@ final class MarketWatchService {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[index].error = error
         if let checkedAt { items[index].lastFetchedAt = checkedAt }
+    }
+
+    // MARK: - Orchestration
+
+    /// Adds an item and prices it straight away. `false` when it was rejected (already
+    /// watched, or an invalid id), so the add panel can stay open and say so.
+    @discardableResult
+    func addToWatchlist(itemId: Int, name: String) -> Bool {
+        guard add(itemID: itemId, name: name) else {
+            Self.logger.warning("addToWatchlist rejected invalid or duplicate item \(itemId)")
+            return false
+        }
+        Task { await fetchPrices(for: items.filter { $0.id == itemId }) }
+        return true
+    }
+
+    /// Adds an item typed by id. The name is the catalogue's, or a placeholder the
+    /// catalogue backfills later.
+    func addToWatchlist(input: String) -> WatchlistAddOutcome {
+        guard let itemId = PositiveIntegerInput.value(from: input) else { return .notANumber }
+        guard itemId < Self.maximumItemID else {
+            return .outOfRange(maximum: Self.maximumItemID)
+        }
+        guard !items.contains(where: { $0.id == itemId }) else {
+            return .alreadyWatched
+        }
+        let resolvedName = referenceCatalog?.itemName(for: itemId)
+            ?? ReferenceCatalogStore.placeholderItemName(for: itemId)
+        guard addToWatchlist(itemId: itemId, name: resolvedName) else { return .notANumber }
+        return .added(itemId: itemId)
+    }
+
+    func refreshWatchlistPrices() {
+        accountSession?.startTask(.watchlist) {
+            await self.fetchPrices(for: self.items)
+        }
+    }
+
+    func refreshPriceAlerts() {
+        guard let accountSession, !accountSession.isHalted, hasPriceThresholds else { return }
+        accountSession.startTask(.priceAlerts) {
+            await self.fetchPrices(for: self.items.filter { $0.priceThreshold != nil })
+        }
+    }
+
+    /// Prices every item Torn can have re-cached since its last read
+    /// (`WatchlistItem.isRefreshDue`), four at a time. Alerts are announced and the list
+    /// saved once, at the end of the run — deliberately even when a newer refresh
+    /// superseded this one, because `apply` has already spent each alert's epoch. Only an
+    /// account change voids them.
+    private func fetchPrices(for targetItems: [WatchlistItem]) async {
+        guard canTalkToTorn, let accountSession else { return }
+        let identity = accountSession.identity
+        let now = time.now
+        let due = targetItems.filter { $0.isRefreshDue(at: now) }.map(\.id)
+        let batch = PriceAlertBatch()
+        await ConcurrencyLimiter.run(due, limit: ConcurrencyLimiter.defaultLimit) { [weak self] itemID in
+            await self?.fetchPrice(itemID: itemID, into: batch)
+        }
+        guard accountSession.isCurrent(identity) else { return }
+        // Prices that were not re-read still answer to their thresholds: one set a minute
+        // ago must not wait an hour for Torn's next snapshot to be noticed.
+        batch.alerts += targetItems.compactMap { latchAlert(for: $0.id) }
+        postPriceAlerts(batch.alerts)
+        save()
+    }
+
+    private func fetchPrice(itemID: Int, into batch: PriceAlertBatch) async {
+        guard let requester else { return }
+        switch await requester.fetch("market.item", parameter: itemID, decode: Self.decodePrice) {
+        case .loaded(let snapshot?):
+            if let alert = apply(snapshot.localized(using: serverClockProvider()), to: itemID, at: time.now) {
+                batch.alerts.append(alert)
+            }
+        case .loaded(nil):
+            setError("No listings", for: itemID, checkedAt: time.now)
+        case .failed(let failure):
+            setError(failure.userMessage, for: itemID)
+        case .skipped(let denial?):
+            setError(denial.userExplanation, for: itemID)
+        case .skipped(nil), .nothingToServe, .superseded:
+            break
+        }
+    }
+
+    /// One banner for a single alert, a summary for several.
+    func postPriceAlerts(_ alerts: [MarketPriceAlert]) {
+        guard let first = alerts.first else { return }
+        if alerts.count == 1 {
+            notifications?.sendAlert(
+                title: "Price Alert: \(first.name)",
+                body: "Lowest price dropped to \(TornFormatter.formatMoney(first.price))",
+                type: .priceAlert
+            )
+            return
+        }
+        let preview = alerts.prefix(3).map(\.name).joined(separator: ", ")
+        let extra = alerts.count > 3 ? " +\(alerts.count - 3) more" : ""
+        notifications?.sendAlert(
+            title: "\(alerts.count) price alerts",
+            body: "\(preview)\(extra)",
+            type: .priceAlert
+        )
+    }
+
+    /// Sets or clears an item's alert threshold. A new threshold re-arms the alert.
+    func setWatchlistThreshold(_ threshold: Int?, for itemId: Int) {
+        guard let index = items.firstIndex(where: { $0.id == itemId }) else { return }
+        items[index].priceThreshold = threshold
+        items[index].lastAlertedPrice = nil
+        save()
+    }
+
+    /// Puts back a cleared threshold exactly as it was, for the Undo banner.
+    @discardableResult
+    func restoreWatchlistThreshold(itemId: Int, threshold: Int?, lastAlertedPrice: Int?) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == itemId }) else { return false }
+        items[index].priceThreshold = threshold
+        items[index].lastAlertedPrice = lastAlertedPrice
+        save()
+        return true
+    }
+
+    /// Replaces the `Item #id` placeholders on the watchlist once real names are known.
+    func backfillNames(from catalog: [Int: String]) {
+        guard !catalog.isEmpty else { return }
+        var changed = false
+        for index in items.indices {
+            let item = items[index]
+            guard item.name == ReferenceCatalogStore.placeholderItemName(for: item.id),
+                  let real = catalog[item.id] else { continue }
+            items[index] = item.renamed(to: real)
+            changed = true
+        }
+        if changed {
+            save()
+            Self.logger.info("Backfilled watchlist item names from the catalog")
+        }
     }
 
     /// The lowest item-market listings, or `.some(nil)` when nobody is selling. `nil` is a
