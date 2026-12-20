@@ -28,7 +28,7 @@ final class SettingsCoordinatorTests: XCTestCase {
         let coordinator = SettingsCoordinator(
             appState: appState,
             preferences: preferences,
-            availableBrowsersProvider: { availableBrowsers }
+            availableBrowsersLoader: { availableBrowsers }
         )
         return (appState, preferences, coordinator, session, notifier)
     }
@@ -74,10 +74,10 @@ final class SettingsCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(appState.apiKey, "valid_key")
         XCTAssertNil(appState.accountSession.persistenceError)
-        XCTAssertNotNil(appState.firstFetchTask)
+        XCTAssertNotNil(appState.polling.firstFetchTask)
 
         appState.stopPolling()
-        appState.firstFetchTask?.cancel()
+        appState.polling.firstFetchTask?.cancel()
     }
 
     func testSaveAndConnectSuppressesRefreshWhenPersistenceFails() {
@@ -89,11 +89,11 @@ final class SettingsCoordinatorTests: XCTestCase {
         coordinator.saveAndConnect()
 
         XCTAssertNotNil(appState.accountSession.persistenceError)
-        XCTAssertNil(appState.firstFetchTask)
+        XCTAssertNil(appState.polling.firstFetchTask)
         XCTAssertTrue(session.seenRequests.isEmpty)
     }
 
-    func testRefreshAvailableBrowsersFallsBackToSystemWhenUninstalled() {
+    func testRefreshAvailableBrowsersFallsBackToSystemWhenUninstalled() async {
         var installed: [PreferredBrowser] = [.system, .safari, .firefox]
         let defaults = UserDefaults.createMockDefaults()
         let preferences = PreferencesStore(defaults: defaults)
@@ -103,23 +103,62 @@ final class SettingsCoordinatorTests: XCTestCase {
         let coordinator = SettingsCoordinator(
             appState: appState,
             preferences: preferences,
-            availableBrowsersProvider: { installed }
+            availableBrowsersLoader: { installed }
         )
 
+        // Seeded without synchronous IPC.
+        XCTAssertEqual(coordinator.availableBrowsers, [.system, .firefox])
+
         // Still installed: preference is preserved.
-        coordinator.refreshAvailableBrowsers()
+        await coordinator.refreshAvailableBrowsers()
         XCTAssertEqual(coordinator.availableBrowsers, [.system, .safari, .firefox])
         XCTAssertEqual(preferences.preferredBrowser, .firefox)
 
         // Uninstalled: falls back to .system and persists the fallback.
         installed = [.system, .safari]
-        coordinator.refreshAvailableBrowsers()
+        await coordinator.refreshAvailableBrowsers()
         XCTAssertEqual(coordinator.availableBrowsers, [.system, .safari])
         XCTAssertEqual(preferences.preferredBrowser, .system)
         XCTAssertEqual(
             defaults.string(forKey: StoredPreference.preferredBrowser),
             PreferredBrowser.system.rawValue
         )
+    }
+
+    func testLoadGeneralSystemStateIfNeededRefreshesOnce() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let preferences = PreferencesStore(defaults: defaults)
+        preferences.preferredBrowser = .firefox
+
+        var scanCount = 0
+        let launchAtLogin = LaunchAtLoginManager(
+            statusReader: { .enabled },
+            register: {},
+            unregister: {}
+        )
+        let appState = AppState(defaults: defaults, preferences: preferences, time: MutableTimeSource())
+        let coordinator = SettingsCoordinator(
+            appState: appState,
+            preferences: preferences,
+            launchAtLogin: launchAtLogin,
+            availableBrowsersLoader: {
+                scanCount += 1
+                return [.system, .safari]
+            }
+        )
+
+        XCTAssertEqual(scanCount, 0)
+        XCTAssertFalse(coordinator.launchAtLogin.isEnabled)
+
+        await coordinator.loadGeneralSystemStateIfNeeded()
+        XCTAssertEqual(scanCount, 1)
+        XCTAssertTrue(coordinator.launchAtLogin.isEnabled)
+        XCTAssertEqual(coordinator.availableBrowsers, [.system, .safari])
+        XCTAssertEqual(preferences.preferredBrowser, .system)
+
+        // Subsequent calls are no-ops once loaded.
+        await coordinator.loadGeneralSystemStateIfNeeded()
+        XCTAssertEqual(scanCount, 1)
     }
 
     func testRefreshIntervalUpdatesAppStateAndStartsPolling() {

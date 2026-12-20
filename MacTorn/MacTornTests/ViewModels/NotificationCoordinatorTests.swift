@@ -254,6 +254,24 @@ final class NotificationCoordinatorTests: XCTestCase {
                       "new course epoch fires again")
     }
 
+    func testRacingFinishedAndIdleKeysDeduplicateAcrossReload() {
+        let first = NotificationCoordinator(defaults: defaults)
+        XCTAssertTrue(first.shouldFireOnce(AlertKey.raceFinished, epoch: "77:1700000900"))
+        XCTAssertFalse(first.shouldFireOnce(AlertKey.raceFinished, epoch: "77:1700000900"))
+
+        XCTAssertFalse(first.shouldFireOnEdge(AlertKey.racingIdle, active: true, seedOnFirstSight: true),
+                       "idle on first sight must seed silently")
+        XCTAssertFalse(first.shouldFireOnEdge(AlertKey.racingIdle, active: false, seedOnFirstSight: true))
+        XCTAssertTrue(first.shouldFireOnEdge(AlertKey.racingIdle, active: true, seedOnFirstSight: true),
+                      "active -> idle edge fires once")
+        XCTAssertFalse(first.shouldFireOnEdge(AlertKey.racingIdle, active: true, seedOnFirstSight: true))
+
+        let reloaded = NotificationCoordinator(defaults: defaults)
+        XCTAssertFalse(reloaded.shouldFireOnce(AlertKey.raceFinished, epoch: "77:1700000900"))
+        XCTAssertTrue(reloaded.shouldFireOnce(AlertKey.raceFinished, epoch: "78:1700003600"))
+        XCTAssertFalse(reloaded.shouldFireOnEdge(AlertKey.racingIdle, active: true, seedOnFirstSight: true))
+    }
+
     // MARK: - Store bounds (#47 / #53)
     //
     // Both stores are keyed by strings that embed unbounded identities — `bounty.<id>`,
@@ -464,6 +482,206 @@ final class NotificationCoordinatorTests: XCTestCase {
         coord.reset()
         XCTAssertEqual(coord.countIncrease(for: AlertKey.unreadMessages, current: 2, seedOnFirstSight: false), 2,
                        "non-seeding mode returns positive count after reset")
+    }
+
+    // MARK: - Dirty-flag gating & write-count regression tests
+
+    func testUnchangedLatchAndCountChecksSkipWritesWhileRefreshingInMemoryRecency() {
+        let clock = MutableTimeSource()
+        let recording = UserDefaults.createRecordingDefaults()
+        let coord = NotificationCoordinator(defaults: recording, time: clock)
+
+        // Initial seeding writes once per unbatched key.
+        XCTAssertFalse(coord.shouldFireOnEdge("status.released", active: false, seedOnFirstSight: true))
+        XCTAssertNil(coord.countIncrease(for: AlertKey.unreadMessages, current: 2))
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 2)
+
+        recording.resetWriteCounts()
+
+        // Repeated idle checks well inside the heartbeat window perform zero writes.
+        for _ in 0..<10 {
+            clock.advance(30)
+            XCTAssertFalse(coord.shouldFireOnEdge("status.released", active: false, seedOnFirstSight: true))
+            XCTAssertNil(coord.countIncrease(for: AlertKey.unreadMessages, current: 2))
+        }
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 0,
+                       "unchanged latches inside the heartbeat window must not write to UserDefaults")
+
+        // Real transitions still persist synchronously.
+        XCTAssertTrue(coord.shouldFireOnEdge("status.released", active: true, seedOnFirstSight: true))
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 1)
+
+        XCTAssertEqual(coord.countIncrease(for: AlertKey.unreadMessages, current: 4), 2)
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 2)
+    }
+
+    func testLatchHeartbeatPersistsRefreshedTimestampSoRestartStaysFresh() {
+        let clock = MutableTimeSource()
+        let recording = UserDefaults.createRecordingDefaults()
+        let coord = NotificationCoordinator(defaults: recording, time: clock)
+
+        // Seed at t = 0.
+        XCTAssertFalse(coord.shouldFireOnEdge("status.released", active: false, seedOnFirstSight: true))
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 1)
+        recording.resetWriteCounts()
+
+        // Poll every 30s up to just before the heartbeat threshold (900s for 1h window).
+        let heartbeat = coord.heartbeatWindow(for: "status.released")
+        XCTAssertLessThanOrEqual(heartbeat, coord.stalenessWindow(for: "status.released") * 0.25)
+
+        clock.advance(heartbeat - 1)
+        XCTAssertFalse(coord.shouldFireOnEdge("status.released", active: false, seedOnFirstSight: true))
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 0,
+                       "just before heartbeat threshold must still skip writes")
+
+        // Reaching the heartbeat threshold persists the refreshed timestamp.
+        clock.advance(1)
+        XCTAssertFalse(coord.shouldFireOnEdge("status.released", active: false, seedOnFirstSight: true))
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 1,
+                       "reaching heartbeat threshold must persist refreshed timestamp")
+
+        // Immediately after heartbeat write, another unchanged poll skips writes again.
+        clock.advance(30)
+        XCTAssertFalse(coord.shouldFireOnEdge("status.released", active: false, seedOnFirstSight: true))
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 1)
+
+        // Advance past the original t=0 staleness window, but still inside the window
+        // relative to the heartbeat persisted at t=900, then simulate an app restart.
+        clock.advance(coord.stalenessWindow(for: "status.released") - 60)
+        let relaunched = NotificationCoordinator(defaults: recording, time: clock)
+        XCTAssertTrue(relaunched.shouldFireOnEdge("status.released", active: true, seedOnFirstSight: true),
+                      "heartbeat write must keep the persisted latch fresh across an app restart")
+    }
+
+    func testLegacyTimestampMigrationWritesOnceThenSkipsUnchangedChecks() {
+        let clock = MutableTimeSource()
+        let recording = UserDefaults.createRecordingDefaults()
+        recording.set(["legacy.latch\u{1F}0"], forKey: NotificationCoordinator.latchesStoreID)
+        recording.resetWriteCounts()
+
+        let coord = NotificationCoordinator(defaults: recording, time: clock)
+        // First check sees missing persisted timestamp -> must write to migrate it.
+        XCTAssertFalse(coord.shouldFireOnEdge("legacy.latch", active: false, seedOnFirstSight: true))
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 1,
+                       "pre-timestamp row must persist a valid timestamp on first check")
+
+        // Subsequent unchanged check within heartbeat must skip writes.
+        clock.advance(30)
+        XCTAssertFalse(coord.shouldFireOnEdge("legacy.latch", active: false, seedOnFirstSight: true))
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 1)
+    }
+
+    func testUnchangedEpochChecksSkipWritesWhileChangesRemovalsAndEvictionsPersist() {
+        let recording = UserDefaults.createRecordingDefaults()
+        let coord = NotificationCoordinator(defaults: recording)
+
+        // Initial seeding of each epoch primitive writes once.
+        XCTAssertTrue(coord.shouldFireOnce("bounty.1", epoch: "1"))
+        XCTAssertEqual(coord.newlyAvailable(forKey: AlertKey.companionRecruiting, values: ["1:P1"]), [])
+        XCTAssertFalse(coord.hasSnapshotChanged(forKey: AlertKey.companionTrades, snapshot: "digest-a"))
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID), 3)
+        recording.resetWriteCounts()
+
+        // Repeated unchanged checks perform zero writes.
+        for _ in 0..<10 {
+            XCTAssertFalse(coord.shouldFireOnce("bounty.1", epoch: "1"))
+            XCTAssertEqual(coord.newlyAvailable(forKey: AlertKey.companionRecruiting, values: ["1:P1"]), [])
+            XCTAssertFalse(coord.hasSnapshotChanged(forKey: AlertKey.companionTrades, snapshot: "digest-a"))
+        }
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID), 0,
+                       "unchanged epoch checks must not write to UserDefaults")
+
+        // Value changes persist synchronously.
+        XCTAssertTrue(coord.shouldFireOnce("bounty.1", epoch: "2"))
+        XCTAssertEqual(coord.newlyAvailable(forKey: AlertKey.companionRecruiting, values: ["1:P1", "1:P2"]), ["1:P2"])
+        XCTAssertTrue(coord.hasSnapshotChanged(forKey: AlertKey.companionTrades, snapshot: "digest-b"))
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID), 3)
+
+        // Removing an existing key writes once; removing an absent key writes zero times.
+        recording.resetWriteCounts()
+        coord.forgetEpoch(forKey: AlertKey.companionTrades)
+        coord.forgetEpoch(forKey: AlertKey.companionTrades)
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID), 1)
+
+        // Eviction writes synchronously when store exceeds capacity.
+        recording.resetWriteCounts()
+        for i in 0..<(NotificationCoordinator.maxTrackedKeys + 5) {
+            coord.shouldFireOnce("evict.\(i)", epoch: "\(i)")
+        }
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID),
+                       NotificationCoordinator.maxTrackedKeys + 5)
+    }
+
+    func testApplyUserV2PayloadBatchesMultipleBountiesAndSkipsIdleWrites() {
+        let clock = MutableTimeSource()
+        let recording = UserDefaults.createRecordingDefaults()
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: recording,
+            time: clock,
+            notifier: notifier
+        )
+
+        let nowUnix = Int(clock.now.timeIntervalSince1970)
+        let bounties = (1...5).map { idx in
+            Bounty(
+                targetId: 999,
+                targetName: "Me",
+                targetLevel: 50,
+                listerId: idx,
+                listerName: "Lister\(idx)",
+                reward: idx * 100_000,
+                reason: "Test",
+                quantity: 1,
+                isAnonymous: false,
+                validUntil: nowUnix + 3600
+            )
+        }
+        let readyOC = OrganizedCrime2(id: 77, name: "Vault", status: "Planning", readyAt: nowUnix - 10)
+        let finishedEducation = EducationStatus(
+            complete: [1],
+            current: CurrentEducation(id: 42, until: nowUnix - 5)
+        )
+        let payload = UserV2Payload(
+            organizedCrime: .replace(readyOC),
+            refills: .unchanged,
+            education: .replace(finishedEducation),
+            bounties: .replace(bounties),
+            bountiesTimestamp: nowUnix,
+            bountiesDelay: 0,
+            notifications: .replace(TornNotifications(messages: 2, events: 3)),
+            malformedSelections: []
+        )
+
+        recording.resetWriteCounts()
+        app.applyUserV2Payload(payload)
+
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID), 1,
+                       "OC ready + education complete + 5 new bounties must flush epochs at most once")
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 1,
+                       "inbox counts must flush latches at most once")
+
+        // Subsequent idle poll with newer timestamp but identical alerts writes zero times.
+        recording.resetWriteCounts()
+        clock.advance(30)
+        let idlePayload = UserV2Payload(
+            organizedCrime: .replace(readyOC),
+            refills: .unchanged,
+            education: .replace(finishedEducation),
+            bounties: .replace(bounties),
+            bountiesTimestamp: nowUnix + 30,
+            bountiesDelay: 0,
+            notifications: .replace(TornNotifications(messages: 2, events: 3)),
+            malformedSelections: []
+        )
+        app.applyUserV2Payload(idlePayload)
+
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID), 0,
+                       "idle user v2 poll must perform zero epoch writes")
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 0,
+                       "idle user v2 poll inside heartbeat window must perform zero latch writes")
     }
 }
 

@@ -78,12 +78,43 @@ final class ControllableConnectivity: NetworkConnectivity {
 
 // MARK: - UserDefaults Test Helpers
 
+/// Thread-safe `UserDefaults` test double that counts `set(_:forKey:)` writes per key.
+final class RecordingUserDefaults: UserDefaults {
+    private let lock = NSLock()
+    private var writesByKey: [String: Int] = [:]
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        lock.withLock {
+            writesByKey[defaultName, default: 0] += 1
+        }
+        super.set(value, forKey: defaultName)
+    }
+
+    func writeCount(forKey key: String) -> Int {
+        lock.withLock { writesByKey[key, default: 0] }
+    }
+
+    var totalWriteCount: Int {
+        lock.withLock { writesByKey.values.reduce(0, +) }
+    }
+
+    func resetWriteCounts() {
+        lock.withLock { writesByKey.removeAll() }
+    }
+}
+
 extension UserDefaults {
     /// Create a mock UserDefaults for testing
     static func createMockDefaults() -> UserDefaults {
         let suiteName = "com.mactorn.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         return defaults
+    }
+
+    /// Create a mock UserDefaults that counts writes per key.
+    static func createRecordingDefaults() -> RecordingUserDefaults {
+        let suiteName = "com.mactorn.tests.\(UUID().uuidString)"
+        return RecordingUserDefaults(suiteName: suiteName)!
     }
 }
 

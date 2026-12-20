@@ -7,7 +7,7 @@ import SwiftUI
 /// stock bonus freshness window expiring, or local midnight rolling day buckets). Individual
 /// row leaves own their own ticking cadence matching their displayed precision.
 enum NextUpSchedule {
-    static let coarseThresholdSeconds = 86_400
+    static let coarseThresholdSeconds = CountdownSchedule.coarseThresholdSeconds
     static let stockBonusFreshnessSeconds: TimeInterval = 600
 
     enum RowCadence: Equatable, Sendable {
@@ -104,25 +104,12 @@ enum NextUpSchedule {
         now: Date,
         maxEntries: Int = 25
     ) -> [Date] {
-        let nowUnix = serverClock.serverUnix(now)
-        let remaining = fireAt - nowUnix
-        guard remaining >= coarseThresholdSeconds, maxEntries > 0 else { return [] }
-
-        let currentHours = remaining / 3600
-        let minHours = max(24, currentHours - maxEntries + 1)
-        var dates: [Date] = []
-        dates.reserveCapacity(currentHours - minHours + 1)
-
-        var hours = currentHours
-        while hours >= minHours {
-            let transitionUnix = fireAt - (hours * 3600 - 1)
-            let date = serverClock.localDate(forServerTimestamp: transitionUnix)
-            if date > now {
-                dates.append(date)
-            }
-            hours -= 1
-        }
-        return dates
+        CountdownSchedule.coarseTransitionDates(
+            targetTimestamp: fireAt,
+            serverClock: serverClock,
+            now: now,
+            maxEntries: maxEntries
+        )
     }
 
     /// Full explicit schedule for a multi-day (`>= 86_400s`) upcoming row leaf.
@@ -294,7 +281,19 @@ struct NextUpSection: View {
             actions.append(ReadyAction(id: "education", title: "Education", spoken: "Start education course",
                                        url: TornLink.education))
         }
+        if !hiddenCategories.contains(.racing),
+           events.contains(where: { $0.category == .racing && $0.isReady })
+           || isRacingReady(player: player, now: now) {
+            actions.append(ReadyAction(id: "racing", title: "Racing", spoken: "Open Torn Racing",
+                                       url: TornLink.racing))
+        }
         return actions
+    }
+
+    @MainActor
+    private static func isRacingReady(player: PlayerState, now: Date) -> Bool {
+        guard let racing = player.racing else { return false }
+        return racing.isIdle(at: player.serverClock.serverNow(now))
     }
 
     @MainActor
@@ -438,19 +437,33 @@ private struct NextUpRow: View {
         }
     }
 
+    @ViewBuilder
     private func rowContent(remaining: Int) -> some View {
         let value = remaining < NextUpSchedule.coarseThresholdSeconds
             ? TornFormatter.clock(remaining)
             : TornFormatter.coarseDuration(remaining)
-        return CountdownRow(
+        let row = CountdownRow(
             tone: tone(for: remaining),
             title: event.title,
             detail: detail,
             value: value,
             progress: progress(for: remaining)
         )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(event.title), in \(TornFormatter.spokenDuration(remaining))")
+        if event.category == .racing {
+            Button {
+                BrowserManager.shared.open(TornLink.racing)
+            } label: {
+                row.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(event.title), in \(TornFormatter.spokenDuration(remaining))")
+            .accessibilityHint("Opens Torn Racing in your browser")
+        } else {
+            row
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(event.title), in \(TornFormatter.spokenDuration(remaining))")
+        }
     }
 
     private func tone(for remaining: Int) -> Board.Tone {

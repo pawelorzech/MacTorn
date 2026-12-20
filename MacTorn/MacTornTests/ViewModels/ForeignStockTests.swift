@@ -1460,6 +1460,490 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(notifier.sent.isEmpty)
     }
 
+    // MARK: - Inline Watch Editor Validation, Presets, Mute State & Undo Restore
+
+    func testBoundedIntegerInputValidatesWatchQuantityRange() {
+        let range = ForeignStockLimits.minWatchQuantity...ForeignStockLimits.maxQuantity
+
+        XCTAssertEqual(BoundedIntegerInput.value(from: "1", in: range), 1)
+        XCTAssertNil(BoundedIntegerInput.errorMessage(for: "1", in: range))
+
+        XCTAssertEqual(BoundedIntegerInput.value(from: "250", in: range), 250)
+        XCTAssertNil(BoundedIntegerInput.errorMessage(for: "250", in: range))
+
+        XCTAssertEqual(BoundedIntegerInput.value(from: "  250  ", in: range), 250)
+        XCTAssertNil(BoundedIntegerInput.errorMessage(for: "  250  ", in: range))
+
+        XCTAssertEqual(BoundedIntegerInput.value(from: "1000000", in: range), ForeignStockLimits.maxQuantity)
+        XCTAssertNil(BoundedIntegerInput.errorMessage(for: "1000000", in: range))
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "", in: range))
+        XCTAssertEqual(BoundedIntegerInput.errorMessage(for: "", in: range), "Enter a quantity.")
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "   ", in: range))
+        XCTAssertEqual(BoundedIntegerInput.errorMessage(for: "   ", in: range), "Enter a quantity.")
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "0", in: range))
+        XCTAssertEqual(BoundedIntegerInput.errorMessage(for: "0", in: range), "Quantity must be at least 1.")
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "-5", in: range))
+        XCTAssertEqual(BoundedIntegerInput.errorMessage(for: "-5", in: range), "Quantity must be at least 1.")
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "-99999999999999999999999999", in: range))
+        XCTAssertEqual(
+            BoundedIntegerInput.errorMessage(for: "-99999999999999999999999999", in: range),
+            "Quantity must be at least 1."
+        )
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "1000001", in: range))
+        XCTAssertNotNil(BoundedIntegerInput.errorMessage(for: "1000001", in: range))
+
+        XCTAssertNil(BoundedIntegerInput.value(from: "99999999999999999999999999", in: range))
+        XCTAssertNotNil(BoundedIntegerInput.errorMessage(for: "99999999999999999999999999", in: range))
+
+        for invalid in ["abc", "12.5", "+250", "1,000"] {
+            XCTAssertNil(BoundedIntegerInput.value(from: invalid, in: range), "expected \(invalid) to be rejected")
+            XCTAssertEqual(BoundedIntegerInput.errorMessage(for: invalid, in: range), "Enter a whole number.")
+        }
+    }
+
+    func testWatchQuantityPresetsDeduplicateAndSortWithTravelCapacity() {
+        let standard = ForeignStockLimits.watchQuantityPresets(travelCapacity: 10)
+        XCTAssertEqual(standard.map(\.quantity), [1, 10, 50, 100])
+        XCTAssertEqual(standard[1].title, "Cap (10)")
+
+        let singleCapacity = ForeignStockLimits.watchQuantityPresets(travelCapacity: 1)
+        XCTAssertEqual(singleCapacity.map(\.quantity), [1, 50, 100])
+
+        let clampedCapacity = ForeignStockLimits.watchQuantityPresets(travelCapacity: 99)
+        XCTAssertEqual(clampedCapacity.map(\.quantity), [1, ForeignStockLimits.maxCapacity, 50, 100])
+        XCTAssertEqual(clampedCapacity[1].title, "Cap (\(ForeignStockLimits.maxCapacity))")
+    }
+
+    func testForeignStockAlertDeliveryStateReflectsPreferencesAndReenablingResumesPolling() {
+        let app = AppState(
+            session: ForeignStockMockSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        app.apiKey = "valid_key"
+        app.startPolling()
+        app.foreignStocks.setEnabled(true)
+        app.foreignStocks.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 250)
+
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .active)
+        XCTAssertFalse(app.foreignStockAlertDeliveryState.isMuted)
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.foreignStockRestockEnabled = false
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .restockAlertsDisabled)
+        XCTAssertTrue(app.foreignStockAlertDeliveryState.isMuted)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.masterEnabled = false
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .masterNotificationsDisabled)
+        XCTAssertTrue(app.foreignStockAlertDeliveryState.isMuted)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        // Re-enabling master reveals the still-disabled restock toggle until it is also enabled.
+        app.alertPreferences.masterEnabled = true
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .restockAlertsDisabled)
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        app.alertPreferences.foreignStockRestockEnabled = true
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .active)
+        XCTAssertFalse(app.foreignStockAlertDeliveryState.isMuted)
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+    }
+
+    func testRestoreWatchRuleReinsertsAtOriginalIndexPersistsAndReseedsLatchAndPolling() async {
+        let session = ForeignStockMockSession()
+        let notifier = RecordingNotifier()
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier
+        )
+        app.apiKey = "valid_key"
+        app.startPolling()
+        app.foreignStocks.setEnabled(true)
+
+        // Load a snapshot where Xanax is already above 250.
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 300, camelQty: 10, timestamp: 1_700_000_000)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+
+        let first = app.foreignStocks.addWatchRule(
+            country: .mexico, itemId: 258, itemName: "Jaguar Plushie", minimumQuantity: 10, enabled: false
+        )
+        let middle = app.foreignStocks.addWatchRule(
+            country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 250, enabled: true
+        )
+        let last = app.foreignStocks.addWatchRule(
+            country: .uae, itemId: 384, itemName: "Camel Plushie", minimumQuantity: 50, enabled: false
+        )
+        XCTAssertEqual(app.foreignStocks.watchRules.map(\.id), [first.id, middle.id, last.id])
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        // Removing the only active rule stops background polling.
+        app.foreignStocks.removeWatchRule(id: middle.id)
+        XCTAssertEqual(app.foreignStocks.watchRules.map(\.id), [first.id, last.id])
+        XCTAssertFalse(app.foreignStockTimer.isRunning)
+
+        // Undoing restores the exact rule at index 1, persists it, re-seeds the latch, and resumes polling.
+        XCTAssertTrue(app.foreignStocks.restoreWatchRule(middle, at: 1))
+        XCTAssertEqual(app.foreignStocks.watchRules, [first, middle, last])
+        XCTAssertEqual(app.foreignStocks.watchRule(id: middle.id), middle)
+        XCTAssertTrue(app.foreignStocks.watchedRuleIDs.contains(middle.id))
+        XCTAssertTrue(app.foreignStockTimer.isRunning)
+
+        // Duplicate restore is ignored cleanly.
+        XCTAssertFalse(app.foreignStocks.restoreWatchRule(middle, at: 1))
+        XCTAssertEqual(app.foreignStocks.watchRules.count, 3)
+
+        // Persistence round-trip preserves order, threshold, and enabled state.
+        let reloaded = ForeignStockStore(session: session, defaults: defaults, time: clock)
+        XCTAssertEqual(reloaded.watchRules, [first, middle, last])
+
+        // Rising-edge latch was re-seeded on restore: staying at 300 stays silent, dropping and restocking fires.
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertTrue(notifier.sent.isEmpty, "restored rule already above threshold should not fire immediately")
+
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 100, camelQty: 10, timestamp: 1_700_000_120)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            body: Self.makeYATAPayload(xanaxQty: 260, camelQty: 10, timestamp: 1_700_000_240)
+        )
+        await app.foreignStocks.refreshIfDue(isConnected: true)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.first?.type, .foreignStockRestock)
+    }
+
+    func testWatchRuleLookupIndexesStaySyncedAcrossCRUDAndReload() {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: defaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertTrue(store.watchRulesByID.isEmpty)
+        XCTAssertTrue(store.watchedRuleIDs.isEmpty)
+        XCTAssertNil(store.watchRule(id: "South Africa:206"))
+
+        // Add two rules.
+        let xanax = store.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 50)
+        let camel = store.addWatchRule(country: .uae, itemId: 384, itemName: "Camel Plushie", minimumQuantity: 25)
+        XCTAssertEqual(store.watchedRuleIDs, [xanax.id, camel.id])
+        XCTAssertEqual(store.watchRulesByID[xanax.id], xanax)
+        XCTAssertEqual(store.watchRulesByID[camel.id], camel)
+        XCTAssertEqual(store.watchRule(id: xanax.id), xanax)
+        let xanaxEntry = ForeignStockEntry(
+            itemId: 206,
+            name: "Xanax",
+            country: .southAfrica,
+            quantity: 100,
+            buyPrice: 740_000,
+            updatedAt: 1_700_000_000
+        )
+        XCTAssertEqual(store.watchRule(for: xanaxEntry), xanax)
+
+        // Upsert via addWatchRule updates index in place without duplicating IDs.
+        let upserted = store.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 120)
+        XCTAssertEqual(store.watchRules.count, 2)
+        XCTAssertEqual(store.watchedRuleIDs, [xanax.id, camel.id])
+        XCTAssertEqual(store.watchRule(id: xanax.id), upserted)
+        XCTAssertEqual(store.watchRulesByID[xanax.id]?.minimumQuantity, 120)
+
+        // Update fields keeps both indexes synchronized.
+        store.updateWatchRule(id: camel.id, minimumQuantity: 75, enabled: false, itemName: "Camel Plushie Deluxe")
+        XCTAssertEqual(store.watchRule(id: camel.id)?.minimumQuantity, 75)
+        XCTAssertEqual(store.watchRule(id: camel.id)?.enabled, false)
+        XCTAssertEqual(store.watchRule(id: camel.id)?.itemName, "Camel Plushie Deluxe")
+        XCTAssertEqual(store.watchRulesByID[camel.id], store.watchRule(id: camel.id))
+        XCTAssertEqual(store.watchedRuleIDs, [xanax.id, camel.id])
+
+        // Reloading from UserDefaults populates cached indexes immediately.
+        let reloaded = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: defaults,
+            time: MutableTimeSource()
+        )
+        XCTAssertEqual(reloaded.watchedRuleIDs, [xanax.id, camel.id])
+        XCTAssertEqual(reloaded.watchRule(id: xanax.id)?.minimumQuantity, 120)
+        XCTAssertEqual(reloaded.watchRule(id: camel.id)?.enabled, false)
+        XCTAssertEqual(reloaded.watchRule(id: camel.id)?.itemName, "Camel Plushie Deluxe")
+
+        // Removing rules removes them from both indexes.
+        reloaded.removeWatchRule(id: xanax.id)
+        XCTAssertNil(reloaded.watchRule(id: xanax.id))
+        XCTAssertNil(reloaded.watchRulesByID[xanax.id])
+        XCTAssertEqual(reloaded.watchedRuleIDs, [camel.id])
+
+        reloaded.removeWatchRule(id: camel.id)
+        XCTAssertTrue(reloaded.watchRulesByID.isEmpty)
+        XCTAssertTrue(reloaded.watchedRuleIDs.isEmpty)
+        XCTAssertNil(reloaded.watchRule(id: camel.id))
+    }
+
+    func testCoordinatorComputesOrphanedWatchRulesForPresentAndNilSnapshotsWithoutTimerRecompute() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let store = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: .createMockDefaults(),
+            time: clock
+        )
+        let lookups = ItemCatalogLookups(prices: [206: 830_000], types: [206: "Drug"])
+        let presentRule = store.addWatchRule(country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 50)
+        let orphanRule = store.addWatchRule(country: .japan, itemId: 9999, itemName: "Retired Souvenir", minimumQuantity: 10)
+
+        let recorder = OrphanComputationRecorder()
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero) { input in
+            await recorder.record(
+                hadSnapshot: input.snapshot != nil,
+                hadPreclassified: input.preclassifiedEntries != nil,
+                hadCachedSnapshotEntryIDs: input.snapshotEntryIDs != nil,
+                search: input.query.search
+            )
+            return await ForeignStockRowCoordinator.defaultWorker(input)
+        }
+
+        func makeTokens(snapshotVersion: UInt, watchedOnly: Bool) -> ForeignStockRowCoordinator.VersionTokens {
+            ForeignStockRowCoordinator.VersionTokens(
+                snapshotVersion: snapshotVersion,
+                catalogLookupsVersion: 1,
+                watchlistPricesVersion: 1,
+                watchRulesVersion: watchedOnly ? store.watchRulesVersion : 0
+            )
+        }
+
+        // 1. Nil snapshot + watchedOnly: orphanedWatchRules still computes off-actor.
+        let watchedQuery = ForeignStockFilterQuery(watchedOnly: true, watchedRuleIDs: store.watchedRuleIDs)
+        coordinator.schedule(
+            snapshot: nil,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            watchRules: store.watchRules,
+            query: watchedQuery,
+            versionTokens: makeTokens(snapshotVersion: 0, watchedOnly: true),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertEqual(coordinator.orphanedWatchRules, [orphanRule, presentRule])
+
+        // Timer ticks with unchanged tokens must not recompute while snapshot is nil.
+        for _ in 0..<3 {
+            clock.advance(1)
+            coordinator.schedule(
+                snapshot: nil,
+                catalogLookups: lookups,
+                watchlistPrices: [:],
+                watchRules: store.watchRules,
+                query: watchedQuery,
+                versionTokens: makeTokens(snapshotVersion: 0, watchedOnly: true),
+                debounced: false
+            )
+        }
+        await coordinator.computeTask?.value
+        let countAfterNilTicks = await recorder.events.count
+        XCTAssertEqual(countAfterNilTicks, 1)
+
+        // Disabling watchedOnly while snapshot is nil clears orphanedWatchRules.
+        coordinator.schedule(
+            snapshot: nil,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            watchRules: [],
+            query: ForeignStockFilterQuery(watchedOnly: false),
+            versionTokens: makeTokens(snapshotVersion: 0, watchedOnly: false),
+            debounced: false
+        )
+        XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
+
+        // 2. Present snapshot + watchedOnly: separates present rows from orphaned rules and caches snapshotEntryIDs.
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: clock.now)
+        )
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            watchRules: store.watchRules,
+            query: watchedQuery,
+            versionTokens: makeTokens(snapshotVersion: 1, watchedOnly: true),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertEqual(coordinator.rows.map(\.id), [presentRule.id])
+        XCTAssertEqual(coordinator.orphanedWatchRules, [orphanRule])
+
+        // Search and watch-rule edits on the same snapshot reuse cached classified entries and snapshotEntryIDs.
+        store.updateWatchRule(id: orphanRule.id, minimumQuantity: 25)
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            watchRules: store.watchRules,
+            query: ForeignStockFilterQuery(search: "retired", watchedOnly: true, watchedRuleIDs: store.watchedRuleIDs),
+            versionTokens: makeTokens(snapshotVersion: 1, watchedOnly: true),
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertEqual(coordinator.orphanedWatchRules.count, 1)
+        XCTAssertEqual(coordinator.orphanedWatchRules.first?.minimumQuantity, 25)
+
+        // Repeated timer ticks with unchanged tokens do not recompute.
+        for _ in 0..<3 {
+            clock.advance(1)
+            coordinator.schedule(
+                snapshot: snapshot,
+                catalogLookups: lookups,
+                watchlistPrices: [:],
+                watchRules: store.watchRules,
+                query: ForeignStockFilterQuery(search: "retired", watchedOnly: true, watchedRuleIDs: store.watchedRuleIDs),
+                versionTokens: makeTokens(snapshotVersion: 1, watchedOnly: true),
+                debounced: false
+            )
+        }
+        await coordinator.computeTask?.value
+
+        let events = await recorder.events
+        XCTAssertEqual(events.count, 3)
+        XCTAssertEqual(events.map(\.hadSnapshot), [false, true, true])
+        XCTAssertEqual(events.map(\.hadPreclassified), [false, false, true])
+        XCTAssertEqual(events.map(\.hadCachedSnapshotEntryIDs), [false, false, true])
+    }
+
+    func testTwoThousandEntryWatchRuleLookupAndOrphanedReadBenchmark() async {
+        let count = ForeignStockLimits.maxEntries
+        let destinations = TornDestination.allCases
+        var entries: [ForeignStockEntry] = []
+        entries.reserveCapacity(count)
+        var catalogPrices: [Int: Int] = [:]
+        var catalogTypes: [Int: String] = [:]
+        catalogPrices.reserveCapacity(count)
+        catalogTypes.reserveCapacity(count)
+
+        for i in 1...count {
+            let country = destinations[i % destinations.count]
+            entries.append(ForeignStockEntry(
+                itemId: i,
+                name: "Foreign Item \(i)",
+                country: country,
+                quantity: (i * 13) % 500,
+                buyPrice: 1_000 + (i % 50) * 500,
+                updatedAt: 1_700_000_000 + (i % 1_000)
+            ))
+            catalogPrices[i] = 5_000 + (i % 100) * 1_000
+            catalogTypes[i] = "Plushie"
+        }
+
+        let store = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        // Seed 100 watched rules (80 present, 20 orphaned).
+        for i in 1...80 {
+            let entry = entries[i * 10]
+            store.addWatchRule(country: entry.country, itemId: entry.itemId, itemName: entry.name)
+        }
+        for i in 1...20 {
+            store.addWatchRule(country: .japan, itemId: count + i, itemName: "Orphan Item \(i)")
+        }
+        XCTAssertEqual(store.watchedRuleIDs, Set(store.watchRules.map(\.id)))
+
+        let snapshot = ForeignStockSnapshot(
+            provider: .yata,
+            fetchedAt: Date(timeIntervalSince1970: 1_700_000_500),
+            entries: entries,
+            countryUpdatedAt: [:]
+        )
+        let lookups = ItemCatalogLookups(prices: catalogPrices, types: catalogTypes)
+        let query = ForeignStockFilterQuery(watchedOnly: true, watchedRuleIDs: store.watchedRuleIDs)
+
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero)
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: lookups,
+            watchlistPrices: [:],
+            watchRules: store.watchRules,
+            query: query,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertEqual(coordinator.orphanedWatchRules.count, 20)
+
+        let clock = ContinuousClock()
+
+        // 1. Precomputed coordinator.orphanedWatchRules read vs synchronous 2,000-entry rebuild.
+        let syncOrphanStart = clock.now
+        let syncOrphans = ForeignStockCatalog.orphanedWatchRules(
+            from: store.watchRules,
+            snapshot: snapshot,
+            catalogTypes: catalogTypes,
+            query: query
+        )
+        let syncOrphanDuration = clock.now - syncOrphanStart
+
+        let precomputedOrphanStart = clock.now
+        let precomputedOrphans = coordinator.orphanedWatchRules
+        let precomputedOrphanDuration = clock.now - precomputedOrphanStart
+
+        XCTAssertEqual(precomputedOrphans, syncOrphans)
+        XCTAssertLessThan(
+            precomputedOrphanDuration,
+            syncOrphanDuration,
+            "Reading precomputed orphanedWatchRules (\(precomputedOrphanDuration)) must be faster than synchronous 2,000-entry orphaned scan (\(syncOrphanDuration))"
+        )
+
+        // 2. Indexed O(1) watchRule(id:) lookup vs O(W) linear scan across 2,000 entries.
+        let rulesSnapshot = store.watchRules
+        let linearStart = clock.now
+        var linearHits = 0
+        for entry in entries {
+            let entryID = entry.id
+            if rulesSnapshot.first(where: { $0.id == entryID }) != nil {
+                linearHits += 1
+            }
+        }
+        let linearDuration = clock.now - linearStart
+
+        let indexedStart = clock.now
+        var indexedHits = 0
+        for entry in entries {
+            if store.watchRule(for: entry) != nil {
+                indexedHits += 1
+            }
+        }
+        let indexedDuration = clock.now - indexedStart
+
+        XCTAssertEqual(indexedHits, linearHits)
+        XCTAssertEqual(indexedHits, 80)
+        XCTAssertLessThan(
+            indexedDuration,
+            linearDuration,
+            "Indexed watchRule(for:) lookups (\(indexedDuration)) must be faster than linear scans (\(linearDuration))"
+        )
+    }
+
     private static func makeYATAPayload(xanaxQty: Int, camelQty: Int, timestamp: Int) -> Data {
         Data("""
         {
@@ -1493,6 +1977,31 @@ private actor ComputationRecorder {
 
     func record(hadPreclassified: Bool, search: String) {
         events.append(Event(hadPreclassified: hadPreclassified, search: search))
+    }
+}
+
+private actor OrphanComputationRecorder {
+    struct Event: Sendable {
+        let hadSnapshot: Bool
+        let hadPreclassified: Bool
+        let hadCachedSnapshotEntryIDs: Bool
+        let search: String
+    }
+
+    private(set) var events: [Event] = []
+
+    func record(
+        hadSnapshot: Bool,
+        hadPreclassified: Bool,
+        hadCachedSnapshotEntryIDs: Bool,
+        search: String
+    ) {
+        events.append(Event(
+            hadSnapshot: hadSnapshot,
+            hadPreclassified: hadPreclassified,
+            hadCachedSnapshotEntryIDs: hadCachedSnapshotEntryIDs,
+            search: search
+        ))
     }
 }
 

@@ -32,7 +32,7 @@ struct Travel: Codable, Equatable {
     ///
     /// `timestamp` is an absolute **server** timestamp and `time_left` is measured from the instant the
     /// *server* generated the response, so both `fetchTime` and `now` must be on Torn's clock
-    /// (`AppState.serverFetchTime` / `AppState.serverNow`). The `Date()` default is for pure-model
+    /// (`player.serverClock.serverNow(player.lastFetchTime)` / `AppState.serverNow`). The `Date()` default is for pure-model
     /// callers that have no skew to correct.
     func remainingSeconds(from fetchTime: Date, now: Date = Date()) -> Int {
         if let timestamp = timestamp, timestamp > 0 {

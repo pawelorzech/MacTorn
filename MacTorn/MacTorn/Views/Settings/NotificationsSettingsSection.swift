@@ -57,6 +57,12 @@ struct NotificationsSettingsSection: View {
                 SwitchRow(title: "Virus ready", isOn: $appState.alertPreferences.virusReadyEnabled)
                 SwitchRow(title: "City Bank ready", isOn: $appState.alertPreferences.cityBankReadyEnabled)
                 SwitchRow(title: "Education complete", isOn: $appState.alertPreferences.educationCompleteEnabled)
+                SwitchRow(title: "Race finished", isOn: $appState.alertPreferences.raceFinishedEnabled)
+                SwitchRow(
+                    title: "Racing idle",
+                    detail: "When you are not in an active race.",
+                    isOn: $appState.alertPreferences.racingIdleEnabled
+                )
                 SwitchRow(title: "Bounty on you", isOn: $appState.alertPreferences.bountyOnMeEnabled)
                 SwitchRow(
                     title: "Foreign stock restocks",

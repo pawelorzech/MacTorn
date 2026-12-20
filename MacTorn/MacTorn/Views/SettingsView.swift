@@ -156,7 +156,6 @@ private struct SettingsShellView: View {
         .background(Board.surface)
         .onAppear {
             coordinator.syncInputKey()
-            coordinator.refreshAvailableBrowsers()
             // First run: put the cursor in the key field so setup needs no pointer.
             // Deferred one runloop turn, because focus set during onAppear is otherwise dropped.
             if isFirstRun && navigation.settingsSection == .account {

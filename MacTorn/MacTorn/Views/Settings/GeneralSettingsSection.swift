@@ -83,5 +83,8 @@ struct GeneralSettingsSection: View {
             .accessibilityHint("Forces solid backgrounds regardless of the system "
                                + "Reduce transparency setting")
         }
+        .task {
+            await coordinator.loadGeneralSystemStateIfNeeded()
+        }
     }
 }

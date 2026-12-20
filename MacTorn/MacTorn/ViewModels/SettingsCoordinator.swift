@@ -9,7 +9,8 @@ import Observation
 final class SettingsCoordinator {
     @ObservationIgnored let appState: AppState
     @ObservationIgnored let preferences: PreferencesStore
-    @ObservationIgnored private let availableBrowsersProvider: () -> [PreferredBrowser]
+    @ObservationIgnored private let availableBrowsersLoader: () async -> [PreferredBrowser]
+    @ObservationIgnored private var hasLoadedGeneralSystemState = false
 
     let launchAtLogin: LaunchAtLoginManager
 
@@ -31,14 +32,18 @@ final class SettingsCoordinator {
         appState: AppState,
         preferences: PreferencesStore,
         launchAtLogin: LaunchAtLoginManager? = nil,
-        availableBrowsersProvider: @escaping () -> [PreferredBrowser] = PreferredBrowser.availableBrowsers
+        availableBrowsersLoader: @escaping () async -> [PreferredBrowser] = {
+            await PreferredBrowser.loadAvailableBrowsers()
+        }
     ) {
         self.appState = appState
         self.preferences = preferences
         self.launchAtLogin = launchAtLogin ?? LaunchAtLoginManager()
-        self.availableBrowsersProvider = availableBrowsersProvider
+        self.availableBrowsersLoader = availableBrowsersLoader
         self.inputKey = appState.apiKey
-        self.availableBrowsers = availableBrowsersProvider()
+        self.availableBrowsers = PreferredBrowser.initialBrowsers(
+            storedValue: preferences.preferredBrowser.rawValue
+        )
     }
 
     // MARK: - Account & API Key
@@ -125,14 +130,32 @@ final class SettingsCoordinator {
         }
     }
 
-    // MARK: - Browsers
+    // MARK: - Browsers & General System State
 
-    func refreshAvailableBrowsers() {
-        let browsers = availableBrowsersProvider()
+    func loadGeneralSystemStateIfNeeded() async {
+        guard !hasLoadedGeneralSystemState else { return }
+        async let loginRefresh: Void = launchAtLogin.refreshStatus()
+        async let scannedBrowsers = availableBrowsersLoader()
+        _ = await loginRefresh
+        let browsers = await scannedBrowsers
+        guard !Task.isCancelled else { return }
+        applyAvailableBrowsers(browsers)
+        hasLoadedGeneralSystemState = true
+    }
+
+    func refreshAvailableBrowsers() async {
+        let browsers = await availableBrowsersLoader()
+        guard !Task.isCancelled else { return }
+        applyAvailableBrowsers(browsers)
+    }
+
+    private func applyAvailableBrowsers(_ browsers: [PreferredBrowser]) {
         availableBrowsers = browsers
-        if !browsers.contains(preferences.preferredBrowser) {
-            preferences.preferredBrowser = .system
-        }
+        let resolved = PreferredBrowser.resolvedStoredPreference(
+            preferences.preferredBrowser.rawValue,
+            availableBrowsers: browsers
+        )
+        preferences.preferredBrowser = PreferredBrowser(storedValue: resolved)
     }
 
     // MARK: - Notifications

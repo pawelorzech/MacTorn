@@ -1,5 +1,13 @@
 import Foundation
 
+struct ForeignStockWatchQuantityPreset: Identifiable, Equatable, Sendable {
+    let quantity: Int
+    let title: String
+    let accessibilityLabel: String
+
+    var id: Int { quantity }
+}
+
 /// Validation bounds for third-party foreign stock payloads and travel capacity inputs.
 enum ForeignStockLimits {
     static let maxEntries = 2_000
@@ -18,6 +26,21 @@ enum ForeignStockLimits {
 
     static func clampedWatchQuantity(_ value: Int) -> Int {
         min(maxQuantity, max(minWatchQuantity, value))
+    }
+
+    static func watchQuantityPresets(travelCapacity: Int) -> [ForeignStockWatchQuantityPreset] {
+        let capacity = clampedCapacity(travelCapacity)
+        let values = Array(Set([minWatchQuantity, capacity, 50, 100])).sorted()
+        return values.map { value in
+            let isCapacity = value == capacity && value != minWatchQuantity
+            return ForeignStockWatchQuantityPreset(
+                quantity: value,
+                title: isCapacity ? "Cap (\(value))" : TornFormatter.formatNumber(value),
+                accessibilityLabel: isCapacity
+                    ? "travel capacity, \(value) items"
+                    : "\(value) \(value == 1 ? "item" : "items")"
+            )
+        }
     }
 
     static func validatedQuantity(_ raw: Int) -> Int {
@@ -464,14 +487,15 @@ enum ForeignStockCatalog {
         from watchRules: [ForeignStockWatchRule],
         snapshot: ForeignStockSnapshot?,
         catalogTypes: [Int: String] = [:],
-        query: ForeignStockFilterQuery
+        query: ForeignStockFilterQuery,
+        snapshotEntryIDs: Set<String>? = nil
     ) -> [ForeignStockWatchRule] {
         guard query.watchedOnly, !watchRules.isEmpty else { return [] }
-        let snapshotEntryIDs = Set(snapshot?.entries.map(\.id) ?? [])
+        let presentEntryIDs = snapshotEntryIDs ?? Set(snapshot?.entries.map(\.id) ?? [])
         let trimmedSearch = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return watchRules.filter { rule in
-            guard !snapshotEntryIDs.contains(rule.id) else { return false }
+            guard !presentEntryIDs.contains(rule.id) else { return false }
             if let country = query.country, rule.country != country { return false }
             if query.itemType != .all {
                 let itemType = ForeignStockItemType.classify(

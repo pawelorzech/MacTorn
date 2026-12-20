@@ -142,6 +142,44 @@ final class UserSnapshotService: UserSnapshotServicing, @unchecked Sendable {
         return .some(VirusProgramming(itemID: itemID, name: name, until: until))
     }
 
+    /// Decodes `/v2/user/races`. Returns `RacingStatus(activeRace: nil)` when the player has
+    /// no active race (`in_progress` or `open`), and `nil` on a missing/malformed contract so
+    /// the previous value is preserved rather than falsely marking the player idle.
+    static func decodeRacingStatus(_ data: Data, _ json: [String: Any]) -> RacingStatus? {
+        guard let races = json["races"] as? [[String: Any]] else { return nil }
+        var bestInProgress: ActiveRace?
+        var firstOpen: ActiveRace?
+
+        for race in races {
+            guard let id = race["id"] as? Int,
+                  let rawStatus = race["status"] as? String else {
+                return nil
+            }
+            let status = rawStatus.lowercased()
+            let title = race["title"] as? String
+            let schedule = race["schedule"] as? [String: Any]
+            let endRaw = schedule?["end"] as? Int
+            let finishesAt = (endRaw ?? 0) > 0 ? endRaw : nil
+
+            if status == "in_progress" {
+                let candidate = ActiveRace(id: id, title: title, finishesAt: finishesAt)
+                if let current = bestInProgress {
+                    let currentEnd = current.finishesAt ?? Int.max
+                    let candidateEnd = candidate.finishesAt ?? Int.max
+                    if candidateEnd < currentEnd {
+                        bestInProgress = candidate
+                    }
+                } else {
+                    bestInProgress = candidate
+                }
+            } else if status == "open", firstOpen == nil {
+                firstOpen = ActiveRace(id: id, title: title, finishesAt: finishesAt)
+            }
+        }
+
+        return RacingStatus(activeRace: bestInProgress ?? firstOpen)
+    }
+
     static func parseAttacks(_ json: [String: Any]) -> [AttackResult]? {
         guard let attacks = json["attacks"] as? [String: [String: Any]] else { return nil }
         return attacks.values.compactMap { attack in
