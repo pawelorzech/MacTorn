@@ -66,6 +66,7 @@ struct StakeoutTarget: Codable, Identifiable, Equatable, Sendable {
     var isAwayFromTorn: Bool { isTraveling || isAbroad }
     var isConfined: Bool { isInHospital || isInJail }
     var isOnline: Bool { lastActionStatus == "Online" }
+    var hasAnyAlertEnabled: Bool { alertOnOkay || alertOnLanded || alertOnOnline }
 
     /// Whether this target currently has a future Hospital or Jail release timestamp.
     func hasActiveCountdown(at now: Date) -> Bool {
@@ -80,7 +81,7 @@ struct StakeoutTarget: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// Concise status line for the row: state + live countdown or online indicator.
-    func statusText(at now: Date) -> String {
+    func statusText(at now: Date, isPaused: Bool = false) -> String {
         if isOkay {
             if let online = lastActionStatus, !online.isEmpty {
                 return "Okay · \(online)"
@@ -89,11 +90,17 @@ struct StakeoutTarget: Codable, Identifiable, Equatable, Sendable {
         }
         if isInHospital {
             let remaining = releaseTimeRemaining(at: now)
-            return remaining > 0 ? "Hospital · \(TornFormatter.clock(remaining))" : "Hospital"
+            if remaining > 0 {
+                return "Hospital · \(TornFormatter.clock(remaining))"
+            }
+            return isPaused ? "Hospital · Stale" : "Hospital · Refreshing"
         }
         if isInJail {
             let remaining = releaseTimeRemaining(at: now)
-            return remaining > 0 ? "Jail · \(TornFormatter.clock(remaining))" : "Jail"
+            if remaining > 0 {
+                return "Jail · \(TornFormatter.clock(remaining))"
+            }
+            return isPaused ? "Jail · Stale" : "Jail · Refreshing"
         }
         if isAwayFromTorn {
             if let desc = statusDescription, !desc.isEmpty {
