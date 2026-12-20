@@ -1,0 +1,315 @@
+import Foundation
+import Observation
+
+/// Owns the adaptive menu-bar live timer (`liveTimer`), Next Action preferences
+/// (`menuBarNextEventEnabled`, `hiddenNextActionCategories`), and cached future
+/// Next Action deadlines used by per-second ticks.
+@MainActor
+@Observable
+final class LiveNextActionStore: AccountResettable {
+    private static var hiddenNextActionKey: String { "hiddenNextActionCategories" }
+
+    static let fastLiveTimerInterval: TimeInterval = LiveTimerCadence.oneSecond.interval
+    static let fastLiveTimerTolerance: TimeInterval = LiveTimerCadence.oneSecond.tolerance
+    static let coarseLiveTimerInterval: TimeInterval = LiveTimerCadence.coarse.interval
+    static let coarseLiveTimerTolerance: TimeInterval = LiveTimerCadence.coarse.tolerance
+
+    var menuBarNextEventEnabled: Bool {
+        get { preferences.menuBarNextEvent }
+        set { preferences.menuBarNextEvent = newValue }
+    }
+
+    var hiddenNextActionCategories: Set<NextActionCategory> = [] {
+        didSet {
+            guard hiddenNextActionCategories != oldValue else { return }
+            hiddenNextActionCategoriesVersion &+= 1
+            saveHiddenNextActionCategories()
+            if menuBarNextEventEnabled || liveTimer.isRunning {
+                manageLiveTimer()
+            }
+        }
+    }
+
+    @ObservationIgnored var hiddenNextActionCategoriesVersion: UInt = 0
+    @ObservationIgnored var cachedFutureNextEvents: [CachedNextEventDeadline] = []
+    @ObservationIgnored var nextActionScheduleCacheKey: NextActionScheduleCacheKey?
+    @ObservationIgnored var nextActionScheduleBuildCount: Int = 0
+    @ObservationIgnored let liveTimer = RepeatingTimer()
+
+    @ObservationIgnored private let preferences: PreferencesStore
+    @ObservationIgnored private var defaults: UserDefaults { preferences.defaults }
+    @ObservationIgnored private let time: TimeSource
+    @ObservationIgnored private let faction: FactionStore
+    @ObservationIgnored private let notifications: NotificationSettingsStore
+    @ObservationIgnored var playerProvider: @MainActor () -> PlayerState
+    @ObservationIgnored var stockBonusReadyProvider: @MainActor (Date) -> Bool
+    @ObservationIgnored var onHiddenCategoriesChanged: (() -> Void)?
+
+    init(
+        preferences: PreferencesStore,
+        time: TimeSource,
+        faction: FactionStore,
+        notifications: NotificationSettingsStore,
+        playerProvider: @escaping @MainActor () -> PlayerState,
+        stockBonusReadyProvider: @escaping @MainActor (Date) -> Bool = { _ in false }
+    ) {
+        self.preferences = preferences
+        self.time = time
+        self.faction = faction
+        self.notifications = notifications
+        self.playerProvider = playerProvider
+        self.stockBonusReadyProvider = stockBonusReadyProvider
+        loadHiddenNextActionCategories()
+    }
+
+    func resetForAccountChange() {
+        liveTimer.stop()
+        cachedFutureNextEvents.removeAll()
+        nextActionScheduleCacheKey = nil
+    }
+
+    private var liveChain: Chain? {
+        guard let chain = faction.basic?.chain else { return nil }
+        return Chain(
+            current: chain.current,
+            maximum: chain.max,
+            timeout: chain.timeout,
+            cooldown: chain.cooldown
+        )
+    }
+
+    func manageLiveTimer() {
+        let desiredCadence = performTick()
+        applyLiveTimerCadence(desiredCadence, startIfStopped: true)
+    }
+
+    func tick() {
+        let desiredCadence = performTick()
+        applyLiveTimerCadence(desiredCadence, startIfStopped: false)
+    }
+
+    private func applyLiveTimerCadence(_ desired: LiveTimerCadence?, startIfStopped: Bool) {
+        guard let desired else {
+            if liveTimer.isRunning {
+                liveTimer.stop()
+            }
+            return
+        }
+        if !liveTimer.isRunning {
+            guard startIfStopped else { return }
+            liveTimer.start(every: desired.interval, tolerance: desired.tolerance) { [weak self] in
+                self?.tick()
+            }
+        } else if liveTimer.interval != desired.interval {
+            liveTimer.start(every: desired.interval, tolerance: desired.tolerance) { [weak self] in
+                self?.tick()
+            }
+        }
+    }
+
+    private func performTick() -> LiveTimerCadence? {
+        let player = playerProvider()
+        let localNow = time.now
+        let now = player.serverClock.serverNow(localNow)
+        let nowUnix = player.serverClock.serverUnix(localNow)
+        let fetchTime = player.serverClock.serverNow(player.lastFetchTime)
+
+        let display: MenuBarDisplay
+        let displayCadence: LiveTimerCadence?
+
+        if let data = player.data {
+            if let travel = data.travel, travel.isTraveling {
+                let secs = travel.remainingSeconds(from: fetchTime, now: now)
+                if secs != player.travelSecondsRemaining {
+                    player.travelSecondsRemaining = secs
+                }
+                display = .traveling(destination: travel.destination, seconds: secs)
+                displayCadence = secs > 0 ? .oneSecond : nil
+            } else {
+                if player.travelSecondsRemaining != 0 {
+                    player.travelSecondsRemaining = 0
+                }
+
+                if let status = data.status, status.isInHospital {
+                    let secs = status.timeRemaining(at: now)
+                    if let travel = data.travel, travel.isAbroad {
+                        display = .hospitalAbroad(destination: travel.destination, seconds: secs)
+                    } else {
+                        display = .hospitalAtHome(seconds: secs)
+                    }
+                    displayCadence = secs > 0 ? .oneSecond : nil
+                } else if let status = data.status, status.isInJail {
+                    let secs = status.timeRemaining(at: now)
+                    display = .jail(seconds: secs)
+                    displayCadence = secs > 0 ? .oneSecond : nil
+                } else if let ends = player.cooldownEnds,
+                          let soonest = ends.soonestActive(at: now) {
+                    display = .cooldown(kind: soonest.kind, seconds: soonest.seconds)
+                    displayCadence = .oneSecond
+                } else if let event = upcomingMenuBarEvent(at: nowUnix, localNow: localNow) {
+                    let quantized = MenuBarDisplay.quantizedNextEventSeconds(event.eta)
+                    display = .nextEvent(category: event.category, seconds: quantized)
+                    displayCadence = event.eta >= MenuBarDisplay.coarseNextEventThreshold
+                        ? .coarse
+                        : .oneSecond
+                } else {
+                    display = .fallbackIcon
+                    displayCadence = nil
+                }
+            }
+        } else {
+            if player.travelSecondsRemaining != 0 {
+                player.travelSecondsRemaining = 0
+            }
+            display = .fallbackIcon
+            displayCadence = nil
+        }
+
+        if display != player.menuBarDisplay {
+            player.menuBarDisplay = display
+        }
+
+        let chain = liveChain
+        let chainIsActive = chain?.isActive == true
+        let chainRemaining = chainIsActive ? (chain?.timeoutRemaining(at: now) ?? 0) : 0
+        let chainAlertsActive = notifications.alertPreferences.masterEnabled
+            && notifications.alertPreferences.chainExpiringEnabled
+            && !notifications.cachedEnabledChainThresholds.isEmpty
+
+        if chainAlertsActive, chainIsActive || notifications.hasLatchedChainDanger {
+            notifications.checkChainNotification(
+                fromPoll: false,
+                remaining: chainRemaining,
+                isActive: chainIsActive
+            )
+        }
+
+        let hasActiveChainWatch = chainAlertsActive && chainIsActive && chainRemaining > 0
+        if hasActiveChainWatch {
+            return .oneSecond
+        }
+        return displayCadence
+    }
+
+    private func upcomingMenuBarEvent(at serverNowUnix: Int, localNow: Date) -> (category: NextActionCategory, eta: Int)? {
+        guard menuBarNextEventEnabled else { return nil }
+        ensureFutureNextEventsCache(localNow: localNow)
+        for deadline in cachedFutureNextEvents {
+            let eta = deadline.fireAt - serverNowUnix
+            if eta > 0 {
+                return (deadline.category, eta)
+            }
+        }
+        return nil
+    }
+
+    private func ensureFutureNextEventsCache(localNow: Date) {
+        let player = playerProvider()
+        let key = NextActionScheduleCacheKey(
+            playerID: ObjectIdentifier(player),
+            playerInputsVersion: player.nextActionInputsVersion,
+            factionInputsVersion: faction.chainInputsVersion,
+            hiddenCategoriesVersion: hiddenNextActionCategoriesVersion
+        )
+        guard nextActionScheduleCacheKey != key else { return }
+
+        let events = NextActionEngine().events(
+            from: makeNextActionSnapshot(now: localNow),
+            hidden: hiddenNextActionCategories
+        )
+        cachedFutureNextEvents = events.compactMap { event in
+            event.eta > 0 ? CachedNextEventDeadline(category: event.category, fireAt: event.fireAt) : nil
+        }
+        nextActionScheduleCacheKey = key
+        nextActionScheduleBuildCount += 1
+    }
+
+    func loadHiddenNextActionCategories() {
+        guard let raw = defaults.stringArray(forKey: Self.hiddenNextActionKey) else { return }
+        hiddenNextActionCategories = Set(raw.compactMap(NextActionCategory.init(rawValue:)))
+    }
+
+    func saveHiddenNextActionCategories() {
+        defaults.set(hiddenNextActionCategories.map(\.rawValue), forKey: Self.hiddenNextActionKey)
+        onHiddenCategoriesChanged?()
+    }
+
+    func makeNextActionSnapshot(now: Date? = nil) -> NextActionSnapshot {
+        let player = playerProvider()
+        let now = now ?? time.now
+        let nowUnix = player.serverClock.serverUnix(now)
+        var snapshot = NextActionSnapshot(now: nowUnix)
+
+        if let bars = player.data?.bars {
+            snapshot.energyFullAt = barFullAt(bars.energy, player: player)
+            snapshot.nerveFullAt = barFullAt(bars.nerve, player: player)
+            snapshot.happyFullAt = barFullAt(bars.happy, player: player)
+            snapshot.lifeFullAt = barFullAt(bars.life, player: player)
+        }
+        if let cd = player.cooldownEnds {
+            snapshot.drugReadyAt = cd.drugEndsAt > 0 ? cd.drugEndsAt : nil
+            snapshot.medicalReadyAt = cd.medicalEndsAt > 0 ? cd.medicalEndsAt : nil
+            snapshot.boosterReadyAt = cd.boosterEndsAt > 0 ? cd.boosterEndsAt : nil
+        }
+        if let travel = player.data?.travel, travel.isTraveling {
+            if let timestamp = travel.timestamp, timestamp > 0 {
+                snapshot.travelArrivalAt = timestamp
+            } else if let timeLeft = travel.timeLeft, timeLeft > 0 {
+                snapshot.travelArrivalAt =
+                    player.serverClock.serverTimestamp(fetchedAt: player.lastFetchTime, plus: timeLeft)
+            }
+        }
+        if let status = player.data?.status {
+            if status.isInHospital { snapshot.hospitalReleaseAt = status.until }
+            if status.isInJail { snapshot.jailReleaseAt = status.until }
+        }
+        if let until = player.education?.current?.until, until > 0 {
+            snapshot.educationEndsAt = until
+        }
+        if let ready = player.organizedCrime?.readyAt, ready > 0 {
+            snapshot.ocReadyAt = ready
+        }
+        if let chain = liveChain, chain.isActive, let timeout = chain.timeout, timeout > 0 {
+            snapshot.chainTimeoutAt = timeout
+        }
+        if stockBonusReadyProvider(time.now) {
+            snapshot.stockBonusReady = true
+        }
+        if let refills = player.refills, !refills.unclaimed.isEmpty {
+            snapshot.refillsAvailable = true
+        }
+        if let virus = player.virus, virus.until > 0 {
+            snapshot.virusFinishesAt = virus.until
+        }
+        if let money = player.moneyData, money.cityBankAmount > 0, let timeLeft = money.cityBankTimeLeft {
+            if timeLeft == 0 {
+                snapshot.cityBankReady = true
+            } else if let maturesAt = cityBankMaturesAt() {
+                if maturesAt > nowUnix {
+                    snapshot.cityBankMaturesAt = maturesAt
+                } else {
+                    snapshot.cityBankReady = true
+                }
+            }
+        }
+        return snapshot
+    }
+
+    func cityBankMaturesAt() -> Int? {
+        let player = playerProvider()
+        guard let money = player.moneyData,
+              money.cityBankAmount > 0,
+              let timeLeft = money.cityBankTimeLeft,
+              timeLeft > 0 else { return nil }
+        return player.serverClock.serverTimestamp(fetchedAt: player.lastFetchTime, plus: timeLeft)
+    }
+
+    private func barFullAt(_ bar: Bar, player: PlayerState) -> Int? {
+        guard bar.current < bar.maximum, let full = bar.fulltime, full > 0 else { return nil }
+        return player.serverClock.serverTimestamp(fetchedAt: player.lastFetchTime, plus: full)
+    }
+
+    func nextEvents(now: Date? = nil) -> [NextEvent] {
+        NextActionEngine().events(from: makeNextActionSnapshot(now: now), hidden: hiddenNextActionCategories)
+    }
+}

@@ -57,7 +57,7 @@ final class InMemoryAPIKeyStore: APIKeyStoring, @unchecked Sendable {
 /// behind `AppState`, but every account-scoped service shares this generation contract.
 @MainActor
 @Observable
-final class AccountSessionStore {
+final class AccountSessionStore: AccountResettable {
     private(set) var apiKey: String
     private(set) var generation: UInt = 0
     var isHalted = false
@@ -112,6 +112,10 @@ final class AccountSessionStore {
     ) {
         tasks[kind]?.cancel()
         tasks[kind] = Task { await operation() }
+    }
+
+    func resetForAccountChange() {
+        cancelAllTasks()
     }
 
     func cancelAllTasks() {

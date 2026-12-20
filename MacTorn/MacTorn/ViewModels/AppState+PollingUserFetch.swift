@@ -4,288 +4,58 @@ extension AppState {
     // MARK: - Polling
 
     func startPolling() {
-        guard !keyHalted else {
-            logger.warning("startPolling skipped: polling halted on a permanent key error")
-            return
-        }
-        if pollTimer.isRunning,
-           time.now.timeIntervalSince(player.lastFetchTime) < Double(refreshInterval) / 2 {
-            return
-        }
-        installPollingTimer()
-        let needsCapabilities = requester.keyInfo == nil && !apiKey.isEmpty && connectivity.isConnected
-        startFirstFetch()
-        if !needsCapabilities { triggerReferenceDataFetchIfNeeded() }
+        polling.startPolling()
     }
 
-    /// Issues the first poll of a session, ordered behind the key-capabilities load.
-    ///
-    /// The first poll is the one selection narrowing exists for: sent with capabilities
-    /// unknown it asks for everything, and a key that cannot read one selection answers
-    /// with code 16 for the whole request. So `/key/info` lands first.
-    ///
-    /// The ordering is held by `awaitingFirstKeyInfo` rather than by withholding the
-    /// timer: `refreshNow` installs a timer whenever it finds none, so a manual refresh
-    /// during the wait would orphan a second one, and a cancelled first fetch would leave
-    /// no timer at all.
     @discardableResult
     func startFirstFetch() -> Bool {
-        guard requester.keyInfo == nil, !apiKey.isEmpty, connectivity.isConnected else {
-            return fetchData()
-        }
-        guard !awaitingFirstKeyInfo else { return false }
-
-        // Charge `/key/info` on the caller's turn, so debounce and budget readers see the
-        // accepted refresh before its transport runs.
-        var reservedKeyInfo: TornPreparedRequest?
-        if keyInfoTask == nil {
-            guard let request = requester.prepare("key.info") else { return false }
-            reservedKeyInfo = request
-        }
-
-        awaitingFirstKeyInfo = true
-        pollSequence &+= 1
-        let identity = accountSession.identity
-        firstFetchGeneration &+= 1
-        let generation = firstFetchGeneration
-        firstFetchTask?.cancel()
-        firstFetchTask = Task { [weak self] in
-            await self?.loadKeyInfoIfNeeded(prepared: reservedKeyInfo, expectedIdentity: identity)
-            guard let self else { return }
-            // A superseded attempt must not clear the window a newer one just opened.
-            guard self.firstFetchGeneration == generation else { return }
-            // Cleared before the cancellation check: a cancelled first fetch must still
-            // unblock the timer, or polling stops for the session.
-            self.awaitingFirstKeyInfo = false
-            guard !Task.isCancelled,
-                  self.accountSession.isCurrent(identity),
-                  !self.keyHalted else { return }
-            self.fetchData(reusingPollSequence: true)
-        }
-        return true
+        polling.startFirstFetch()
     }
 
     func installPollingTimer() {
-        pollTimer.start(every: Double(refreshInterval)) { [weak self] in
-                guard let self else { return }
-                // A tick during the first key-capabilities load would send exactly the
-                // un-narrowed request that load exists to prevent.
-                guard !self.awaitingFirstKeyInfo else { return }
-                if self.requester.keyInfo == nil {
-                    self.startFirstFetch()
-                    return
-                }
-                self.refreshKeyInfoIfNeeded()
-                self.fetchData()
-                self.triggerReferenceDataFetchIfNeeded()
-            }
-        // Every path that starts polling comes through here, so the price-alert and
-        // foreign-stock timers are started alongside in one place.
-        syncPriceAlertPolling()
-        syncForeignStockPolling()
-        syncStakeoutPolling()
+        polling.installPollingTimer()
     }
 
-    private func triggerReferenceDataFetchIfNeeded() {
+    func triggerReferenceDataFetchIfNeeded() {
         triggerStocksMetadataFetchIfNeeded()
         triggerItemCatalogFetchIfNeeded()
     }
 
     func stopPolling() {
-        pollTimer.stop()
-        stopPriceAlertPolling()
-        stopForeignStockPolling(cancelInFlight: true)
-        stopStakeoutPolling()
-        updateCheckTask?.cancel()
+        polling.stopPolling()
     }
 
     func refreshNow() {
-        guard !keyHalted else {
-            logger.warning("refreshNow skipped: polling halted on a permanent key error")
-            return
-        }
-
-        let identity = accountSession.identity
-        if lastManualRefreshGeneration == identity.generation,
-           let lastManualRefreshAt {
-            let elapsed = time.now.timeIntervalSince(lastManualRefreshAt)
-            if elapsed >= 0, elapsed < Self.manualRefreshMinInterval {
-                return
-            }
-        }
-
-        // The pending first fetch satisfies this refresh when it lands.
-        guard !awaitingFirstKeyInfo else { return }
-
-        // Save & Connect and connectivity restoration arrive here right after account
-        // state cleared the capabilities, so they take the same ordered handshake.
-        if requester.keyInfo == nil, !apiKey.isEmpty, connectivity.isConnected {
-            if !pollTimer.isRunning { installPollingTimer() }
-            guard startFirstFetch() else { return }
-            lastManualRefreshAt = time.now
-            lastManualRefreshGeneration = identity.generation
-            return
-        }
-
-        // Only accepted requests consume the debounce, so an offline attempt cannot delay
-        // the refresh triggered when connectivity returns.
-        guard fetchData() else { return }
-        lastManualRefreshAt = time.now
-        lastManualRefreshGeneration = identity.generation
-        if !pollTimer.isRunning {
-            installPollingTimer()
-        }
+        polling.refreshNow()
     }
 
     // MARK: - Account-wide errors
 
-    /// Errors that say something about the key or the network rather than one endpoint.
-    /// The requester sends every such error here, whichever endpoint met it.
     func handleAccountError(_ error: TornAPIError, for endpointID: String) {
-        switch error.classification {
-        case .permanentKey:
-            handlePermanentKeyError(error)
-        case .insufficientPermissions:
-            errorMsg = error.userMessage
-            guard requester.gate.beginPermissionRetry(for: endpointID) else {
-                requester.gate.pause(endpointID, for: 3_600, reason: .insufficientPermissions)
-                logger.warning("Code 16 persisted after capability refresh for \(endpointID)")
-                return
-            }
-            requester.forgetKeyInfo()
-            logger.warning("Refreshing capabilities after code 16 from \(endpointID)")
-            // `/key/info` itself cannot be narrowed; never refresh it in a loop.
-            if endpointID != "key.info" { startFirstFetch() }
-        default:
-            handleRecoverableKeyError(error)
-        }
+        polling.handleAccountError(error, for: endpointID)
     }
 
     func handlePermanentKeyError(_ error: TornAPIError) {
-        resetAccountScopedState()
-        keyHalted = true
-        keyValidation = .failure(error.userMessage)
-        errorMsg = error.userMessage
-        stopPolling()
-        // Forum Watch and Stakeouts run on their own timers and would keep spending the rejected key.
-        stopForumPolling()
-        stopStakeoutPolling()
-        logger.error("Polling halted on permanent key error (code \(error.tornCode ?? -1))")
+        polling.handlePermanentKeyError(error)
     }
 
-    /// Federal jail, a key-change cooldown, a temporarily disabled key, an IP block: the
-    /// key starts working again by itself, so polling stands down for the error's
-    /// `pauseDuration` and resumes without the user touching anything.
     func handleRecoverableKeyError(_ error: TornAPIError) {
-        let pause = error.pauseDuration ?? 600
-        // These refuse the whole account; an IP block is a wall continued requests thicken.
-        requester.gate.noteAccountWideFailure(error)
-        errorMsg = error.userMessage
-        stopPolling()
-        logger.warning(
-            "Polling paused \(Int(pause))s on recoverable key error (code \(error.tornCode ?? -1))"
-        )
-        keyResumeTask?.cancel()
-        keyResumeTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(pause))
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                guard let self, !self.keyHalted, !self.apiKey.isEmpty else { return }
-                self.logger.info("Resuming polling after recoverable key error cool-off")
-                self.startPolling()
-            }
-        }
+        polling.handleRecoverableKeyError(error)
     }
 
     // MARK: - Key capabilities
 
-    /// Re-reads `/key/info` when the cached answer is missing or older than an hour —
-    /// the gate refuses requests on the strength of it, so a stale one keeps a working
-    /// endpoint switched off. Runs on every timer tick, so the fresh case returns before
-    /// allocating a task.
     func refreshKeyInfoIfNeeded() {
-        guard keyInfoTask == nil, !keyInfoIsFresh else { return }
-        Task { [weak self] in await self?.loadKeyInfoIfNeeded() }
+        polling.refreshKeyInfoIfNeeded()
     }
 
-    private var keyInfoIsFresh: Bool {
-        guard requester.keyInfo != nil, let loadedAt = requester.keyInfoLoadedAt else { return false }
-        return time.now.timeIntervalSince(loadedAt) < Self.keyInfoMaxAge
-    }
-
-    /// Awaitable, so the first fetch can wait for it. A caller arriving while a load is in
-    /// flight joins it instead of returning past it.
     func loadKeyInfoIfNeeded(prepared: TornPreparedRequest? = nil,
                              expectedIdentity: AccountIdentity? = nil) async {
-        guard canTalkToTorn else { return }
-        if let expectedIdentity, !accountSession.isCurrent(expectedIdentity) { return }
-        if let existing = keyInfoTask {
-            await existing.value
-            return
-        }
-        guard !keyInfoIsFresh, let request = prepared ?? requester.prepare("key.info") else { return }
-
-        let task = Task { [weak self] in
-            guard let self,
-                  let info = await self.requester.sendDecodable(request, as: TornKeyInfo.Response.self).value?.info
-            else { return }
-            self.requester.adopt(info, at: self.time.now)
-            self.logger.info("Key capabilities loaded: access level \(info.access.level)")
-        }
-        keyInfoTask = task
-        await task.value
-        if keyInfoTask == task { keyInfoTask = nil }
+        await polling.loadKeyInfoIfNeeded(prepared: prepared, expectedIdentity: expectedIdentity)
     }
 
-    /// Settings' "Test Connection". Validates whatever key is typed, saved or not; only a
-    /// result for the saved key updates the capabilities the gate uses.
     func validateKey(_ keyOverride: String? = nil) async {
-        keyValidationGeneration &+= 1
-        let validationGeneration = keyValidationGeneration
-        let trimmed = (keyOverride ?? apiKey).trimmingCharacters(in: .whitespacesAndNewlines)
-        let identity = accountSession.identity
-        guard !trimmed.isEmpty else {
-            keyValidation = .failure("Enter your Torn API key first.")
-            return
-        }
-        guard connectivity.isConnected else {
-            keyValidation = .failure(TornAPIError.offline.userMessage)
-            return
-        }
-        guard requester.url("key.info", key: trimmed) != nil else {
-            keyValidation = .failure("Could not build the key-info request.")
-            return
-        }
-        keyValidation = .validating
-        guard let request = requester.prepare("key.info", key: trimmed) else {
-            keyValidation = .failure(requester.denial("key.info")?.userExplanation
-                ?? "Request limit reached. Please try again shortly.")
-            return
-        }
-        logger.info("Validating key via key-info: \(tornRedactedURL(request.url))")
-
-        let result = await requester.sendDecodable(request, as: TornKeyInfo.Response.self)
-        guard keyValidationGeneration == validationGeneration,
-              accountSession.isCurrent(identity) else { return }
-        switch result {
-        case .loaded(let response):
-            let info = response.info
-            if trimmed == apiKey.trimmingCharacters(in: .whitespacesAndNewlines) {
-                requester.adopt(info, at: time.now)
-            }
-            keyValidation = .success(KeyValidator.validate(info))
-            logger.info("Key validated: access level \(info.access.level)")
-        case .failed(.api(let error)):
-            keyValidation = .failure(error.userMessage)
-        case .failed(.http(let status)):
-            keyValidation = .failure("Torn returned HTTP \(status). Please try again.")
-        case .failed(.transport(let error?)):
-            keyValidation = .failure(error.userMessage)
-        case .superseded:
-            keyValidation = .idle
-        case .failed, .nothingToServe, .skipped:
-            keyValidation = .failure("Couldn't read Torn's response. Please try again.")
-        }
+        await polling.validateKey(keyOverride)
     }
 
     // MARK: - User snapshot
@@ -300,7 +70,7 @@ extension AppState {
             return false
         }
 
-        companion.start(app: self)
+        companion.start()
         guard !apiKey.isEmpty else {
             errorMsg = "API Key required"
             logger.warning("Fetch aborted: API Key required")
