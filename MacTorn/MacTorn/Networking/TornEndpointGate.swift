@@ -16,6 +16,10 @@ enum TornEndpointDenial: Equatable, Sendable {
     case factionAPIAccessDisabled
     /// The endpoint only returns faction data and `/key/info` says the owner has no faction.
     case notInFaction
+    /// Torn's dedicated company-API permission is disabled for this key.
+    case companyAPIAccessDisabled
+    /// The endpoint only returns company data and `/key/info` says the owner is not in a company.
+    case notInCompany
     /// The endpoint's row-based category has used up its client-side daily row budget.
     case rowBudgetExhausted(TornBudgetCategory)
     /// The rolling per-minute request cap would be breached.
@@ -34,6 +38,8 @@ enum TornEndpointDenial: Equatable, Sendable {
             return "keyAccessLevelTooLow(\(required.rawValue))"
         case .factionAPIAccessDisabled: return "factionAPIAccessDisabled"
         case .notInFaction: return "notInFaction"
+        case .companyAPIAccessDisabled: return "companyAPIAccessDisabled"
+        case .notInCompany: return "notInCompany"
         case let .rowBudgetExhausted(category): return "rowBudgetExhausted(\(category.rawValue))"
         case .perMinuteCapReached: return "perMinuteCapReached"
         case .unknownEndpoint: return "unknownEndpoint"
@@ -65,6 +71,10 @@ enum TornEndpointDenial: Equatable, Sendable {
             return "Faction API access is disabled for this key"
         case .notInFaction:
             return "You are not in a faction"
+        case .companyAPIAccessDisabled:
+            return "Company API access is disabled for this key"
+        case .notInCompany:
+            return "You are not in a company"
         case .rowBudgetExhausted:
             return "This feed used up its daily allowance"
         case .perMinuteCapReached:
@@ -120,6 +130,12 @@ final class TornEndpointGate {
             }
             if endpoint.requiresFactionAPIAccess, !keyInfo.access.faction {
                 return .factionAPIAccessDisabled
+            }
+            if endpoint.requiresCompany, keyInfo.user.companyId == nil {
+                return .notInCompany
+            }
+            if endpoint.requiresCompanyAPIAccess, !keyInfo.access.company {
+                return .companyAPIAccessDisabled
             }
             if endpoint.selections.isEmpty,
                keyInfo.access.level < endpoint.minimumAccessLevel.rawValue {

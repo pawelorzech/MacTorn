@@ -20,8 +20,8 @@ forum updates without keeping the game open.
 
 - **Always-visible state:** the menu bar shows travel, hospital, jail, or the next
   cooldown as a live countdown.
-- **Nine focused modules:** Status, Travel, Attacks, Money, Properties, Stocks,
-  Faction, Watchlist, and Forums, each one click away on an icon rail in a compact
+- **Ten focused modules:** Status, Travel, Attacks, Money, Properties, Stocks,
+  Company, Faction, Watchlist, and Forums, each one click away on an icon rail in a compact
   360 pt panel.
 - **Built around the countdown:** Status lists what is ready now and everything that is
   counting down, soonest first, in one timeline; colour means state and nothing else.
@@ -56,6 +56,8 @@ forum updates without keeping the game open.
 - **Money:** cash, vault, Cayman, points, tokens, tracked total, and common money actions.
 - **Properties:** market value, cost, happy, ownership/rental state, and rental expiry.
 - **Stocks:** scrollable holdings with names, acronyms, market value, and cost basis.
+- **Company:** current job/company summary, 18:00 TCT daily reset countdown, job points,
+  work stats, and opt-in director alerts for employee inactivity, addiction penalties, and low stock.
 - **Faction:** faction and chain state, the player's Organized Crime 2.0 status,
   active ranked war progress, recent faction news, and armory shortcuts.
 
@@ -177,7 +179,7 @@ app's **Commands** menu:
 | --- | --- |
 | `⌘R` | Refresh |
 | `⌘,` | Settings |
-| `⌘1` … `⌘9` | Status, Travel, Attacks, Money, Properties, Stocks, Faction, Watchlist, Forums |
+| `⌘1` … `⌘9`, `⌘0` | Status, Travel, Attacks, Money, Properties, Stocks, Company, Faction, Watchlist, Forums |
 | `Esc` | Leave Settings / return to the current module |
 
 Automated accessibility and compact-window regressions run in CI. Manual validation
@@ -198,6 +200,9 @@ Notifications are separately opt-in, per module:
   Elimination team standings, remaining players and attacks during the last completed minute,
   plus the Torn calendar: running and upcoming events. Team data is requested only during Elimination.
 - **Money:** active trades, change alerts and on-demand offered-item details.
+- **Company:** job points, work stats, and (for company directors whose API key grants
+  Company access) employee inactivity and addiction alerts, stock health, and pre-reset
+  notifications before the 18:00 TCT daily tick.
 - **Travel:** a catalog shop-price lookup by item name or country (compared with catalog or
   last-known watchlist prices), plus an optional **Live foreign stocks** feed in
   **Settings › Modules** (off by default) that fetches public stock counts from community
@@ -272,6 +277,11 @@ in an `Authorization` header instead of the URL.
 | Your calendar start time | v2 | — | point-in-time | Opt-in; at least 21600s between background reads | — | core | no | Your personal start time for non-fixed events; optional. |
 | Active trades | v2 | — | point-in-time | Opt-in; at least 120s between background reads | — | core | no | Ongoing exchanges and change alerts. |
 | Trade details | v2 | — | point-in-time | Opt-in; at least 30s between background reads | — | core | no | Items offered by each participant in a trade; loaded on demand. |
+| Job points | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Current job points across your company and city jobs. |
+| Work stats | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Manual labor, intelligence, and endurance for your job. |
+| Company profile | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Company rating, capacity, and daily income for directors. |
+| Company employees | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Employee inactivity, addiction penalties, and effectiveness before daily reset. |
+| Company stock | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Company supply inventory and daily sales for low-stock alerts. |
 | Ranked wars | v2 | — | row-based | On demand | 20 | faction | no | Conflict history, loaded on demand with bounded pages. |
 | Raids | v2 | — | row-based | On demand | 20 | faction | no | Conflict history, loaded on demand with bounded pages. |
 | Territory wars | v2 | — | row-based | On demand | 20 | faction | no | Conflict history, loaded on demand with bounded pages. |

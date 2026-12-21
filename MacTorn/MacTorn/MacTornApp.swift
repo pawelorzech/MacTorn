@@ -104,20 +104,14 @@ struct MacTornCommands: Commands {
             Button(MacTornCommand.settings.title) {
                 navigation.showSettings()
             }
-            .keyboardShortcut(
-                KeyEquivalent(MacTornCommand.settings.keyEquivalent),
-                modifiers: .command
-            )
+            .optionalCommandShortcut(MacTornCommand.settings.keyEquivalent)
         }
 
         CommandMenu("Commands") {
             Button(MacTornCommand.refresh.title) {
                 appState.refreshNow()
             }
-            .keyboardShortcut(
-                KeyEquivalent(MacTornCommand.refresh.keyEquivalent),
-                modifiers: .command
-            )
+            .optionalCommandShortcut(MacTornCommand.refresh.keyEquivalent)
             .disabled(appState.apiKey.isEmpty)
 
             Divider()
@@ -126,7 +120,7 @@ struct MacTornCommands: Commands {
                 Button(command.title) {
                     if let tab = command.tab { navigation.select(tab) }
                 }
-                .keyboardShortcut(KeyEquivalent(command.keyEquivalent), modifiers: .command)
+                .optionalCommandShortcut(command.keyEquivalent)
                 .disabled(appState.apiKey.isEmpty)
             }
         }

@@ -180,6 +180,8 @@ struct ContentView: View {
             PropertiesView()
         case .stocks:
             StocksView()
+        case .company:
+            CompanyView()
         case .attacks:
             AttacksView()
         case .faction:

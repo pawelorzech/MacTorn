@@ -23,6 +23,7 @@
 		2F82CF4F52A68C9114D72F17 /* DisplayText.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCD0F18721EDFD4FD024279E /* DisplayText.swift */; };
 		30288D22A744FB8CBE2281EB /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC53E698E239C8BD388704C1 /* Preferences.swift */; };
 		35A0ADCA5AB81D79ABAFE01A /* UserSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = F02F5883AA34A63A9EB333B0 /* UserSnapshot.swift */; };
+		C0A100010000000000000001 /* CompanyModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100020000000000000001 /* CompanyModels.swift */; };
 		3748548E3926E0BC4D14D054 /* MenuBarDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60FF0E1DBB72B88C9FE868C3 /* MenuBarDisplay.swift */; };
 		38D56C06B9C374DC92F872CD /* Notifying.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67660DBB0FF884CB822A0B15 /* Notifying.swift */; };
 		4105620C57CC1C7F080D013F /* SentryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AF028A1DCFBF9509F0B9E37 /* SentryManager.swift */; };
@@ -57,6 +58,7 @@
 		AAA00016 /* MoneyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10017 /* MoneyView.swift */; };
 		AAA00017 /* AttacksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10018 /* AttacksView.swift */; };
 		AAA00018 /* FactionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10019 /* FactionView.swift */; };
+		C0A100010000000000000002 /* CompanyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100020000000000000002 /* CompanyView.swift */; };
 		AAA00019 /* WatchlistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10020 /* WatchlistView.swift */; };
 		AAA00020 /* PropertiesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10021 /* PropertiesView.swift */; };
 		AAA00021 /* NetworkSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10022 /* NetworkSession.swift */; };
@@ -170,6 +172,7 @@
 		BBB00029 /* NextActionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10029 /* NextActionTests.swift */; };
 		BBB00030 /* UITestHarnessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10030 /* UITestHarnessTests.swift */; };
 		BBB00031 /* KeyValidationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10031 /* KeyValidationTests.swift */; };
+		C0A100010000000000000003 /* CompanyFeatureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100020000000000000003 /* CompanyFeatureTests.swift */; };
 		BBB00032 /* AccountSessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10032 /* AccountSessionStoreTests.swift */; };
 		BBB00033 /* UserSnapshotServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10033 /* UserSnapshotServiceTests.swift */; };
 		BBB00034 /* MarketWatchServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10034 /* MarketWatchServiceTests.swift */; };
@@ -296,6 +299,7 @@
 		AAA10017 /* MoneyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoneyView.swift; sourceTree = "<group>"; };
 		AAA10018 /* AttacksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttacksView.swift; sourceTree = "<group>"; };
 		AAA10019 /* FactionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FactionView.swift; sourceTree = "<group>"; };
+		C0A100020000000000000002 /* CompanyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyView.swift; sourceTree = "<group>"; };
 		AAA10020 /* WatchlistView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchlistView.swift; sourceTree = "<group>"; };
 		AAA10021 /* PropertiesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PropertiesView.swift; sourceTree = "<group>"; };
 		AAA10022 /* NetworkSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkSession.swift; sourceTree = "<group>"; };
@@ -413,6 +417,7 @@
 		BBB10029 /* NextActionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextActionTests.swift; sourceTree = "<group>"; };
 		BBB10030 /* UITestHarnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestHarnessTests.swift; sourceTree = "<group>"; };
 		BBB10031 /* KeyValidationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyValidationTests.swift; sourceTree = "<group>"; };
+		C0A100020000000000000003 /* CompanyFeatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyFeatureTests.swift; sourceTree = "<group>"; };
 		BBB10032 /* AccountSessionStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSessionStoreTests.swift; sourceTree = "<group>"; };
 		BBB10033 /* UserSnapshotServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserSnapshotServiceTests.swift; sourceTree = "<group>"; };
 		BBB10034 /* MarketWatchServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketWatchServiceTests.swift; sourceTree = "<group>"; };
@@ -431,6 +436,7 @@
 		DC53E698E239C8BD388704C1 /* Preferences.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
 		EDB968F781AE00DEB726BC51 /* Assets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Assets.swift; sourceTree = "<group>"; };
 		F02F5883AA34A63A9EB333B0 /* UserSnapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UserSnapshot.swift; sourceTree = "<group>"; };
+		C0A100020000000000000001 /* CompanyModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyModels.swift; sourceTree = "<group>"; };
 		F37EBED0CA05A318E80070E3 /* UserV2.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UserV2.swift; sourceTree = "<group>"; };
 		F532C521C0EDD5772B67773D /* AppState+Watchlist.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AppState+Watchlist.swift"; sourceTree = "<group>"; };
 		F71B7A54C801E9B473317B0A /* SentryOptInPromptView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SentryOptInPromptView.swift; sourceTree = "<group>"; };
@@ -558,6 +564,7 @@
 				0B26B9A530C0C2FBE1A8BECF /* TornConstants.swift */,
 				6B617259087CA076C0EB4A2F /* Travel.swift */,
 				F02F5883AA34A63A9EB333B0 /* UserSnapshot.swift */,
+				C0A100020000000000000001 /* CompanyModels.swift */,
 				F37EBED0CA05A318E80070E3 /* UserV2.swift */,
 				FD208526C28ECAFA90FEE05E /* WatchlistItem.swift */,
 			);
@@ -617,6 +624,7 @@
 				AAA10017 /* MoneyView.swift */,
 				AAA10018 /* AttacksView.swift */,
 				AAA10019 /* FactionView.swift */,
+				C0A100020000000000000002 /* CompanyView.swift */,
 				AAA10020 /* WatchlistView.swift */,
 				AAA10029 /* ForumWatchView.swift */,
 				AAA10021 /* PropertiesView.swift */,
@@ -796,6 +804,7 @@
 				BBB10023 /* UserV2ModelsTests.swift */,
 				BBB10024 /* TornEndpointTests.swift */,
 				BBB10031 /* KeyValidationTests.swift */,
+				C0A100020000000000000003 /* CompanyFeatureTests.swift */,
 				BBB10025 /* TornAPIErrorTests.swift */,
 				BBB10037 /* UpdateManagerTests.swift */,
 				77B0CDF6EC8EAC214AE6EB2C /* RetryBackoffTests.swift */,
@@ -1086,6 +1095,7 @@
 				AAA00016 /* MoneyView.swift in Sources */,
 				AAA00017 /* AttacksView.swift in Sources */,
 				AAA00018 /* FactionView.swift in Sources */,
+				C0A100010000000000000002 /* CompanyView.swift in Sources */,
 				AAA00019 /* WatchlistView.swift in Sources */,
 				AAA00020 /* PropertiesView.swift in Sources */,
 				AAA00052 /* StocksView.swift in Sources */,
@@ -1125,6 +1135,7 @@
 				06B327C288325DD558EBC0D7 /* TornConstants.swift in Sources */,
 				204146F97184B5CA1A32E486 /* Travel.swift in Sources */,
 				35A0ADCA5AB81D79ABAFE01A /* UserSnapshot.swift in Sources */,
+				C0A100010000000000000001 /* CompanyModels.swift in Sources */,
 				5E051CF8718191B285772557 /* UserV2.swift in Sources */,
 				6E73A09EA78C101A0E3513C2 /* WatchlistItem.swift in Sources */,
 				43D86313A086EEAD6F2F898E /* TornAPIClient.swift in Sources */,
@@ -1214,6 +1225,7 @@
 				BBB00021 /* AppStateStocksMetadataTests.swift in Sources */,
 				BBB00024 /* TornEndpointTests.swift in Sources */,
 				BBB00031 /* KeyValidationTests.swift in Sources */,
+				C0A100010000000000000003 /* CompanyFeatureTests.swift in Sources */,
 				BBB00025 /* TornAPIErrorTests.swift in Sources */,
 				BBB00026 /* NotificationCoordinatorTests.swift in Sources */,
 				BBB00027 /* PollingCoordinatorTests.swift in Sources */,

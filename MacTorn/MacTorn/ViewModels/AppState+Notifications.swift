@@ -67,6 +67,24 @@ extension AppState {
         notifications.checkRefillReminder(refills, at: serverNow)
     }
 
+    /// Evaluates configured pre-reset company notification rules (employee addiction,
+    /// director inactive employees, and director low stock) against the latest company state.
+    func checkCompanyPreResetAlerts() {
+        let playerId = player.data?.playerId ?? requester.keyInfo?.user.id
+        let selfEmployee = playerId.flatMap { id in
+            companion.companyEmployees.first { $0.id == id }
+        }
+        let hasCompanyAccess = requester.keyInfo?.access.company == true
+            && requester.keyInfo?.user.companyId != nil
+        notifications.checkCompanyPreResetAlerts(
+            selfAddictionPenalty: selfEmployee?.addictionPenalty,
+            employees: companion.companyEmployees,
+            stock: companion.companyStock,
+            hasCompanyAccess: hasCompanyAccess,
+            at: serverNow
+        )
+    }
+
     func updateChainThreshold(id: String, enabled: Bool) {
         notifications.updateChainThreshold(id: id, enabled: enabled)
     }

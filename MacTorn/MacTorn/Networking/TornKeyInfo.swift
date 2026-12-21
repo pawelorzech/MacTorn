@@ -29,6 +29,26 @@ struct TornKeyInfo: Decodable, Equatable, Sendable {
         /// Raw Torn access-type label, shown verbatim to the user.
         let type: String
         let faction: Bool
+        let company: Bool
+
+        init(level: Int, type: String, faction: Bool, company: Bool = false) {
+            self.level = level
+            self.type = type
+            self.faction = faction
+            self.company = company
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case level, type, faction, company
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            level = try container.decode(Int.self, forKey: .level)
+            type = try container.decode(String.self, forKey: .type)
+            faction = try container.decode(Bool.self, forKey: .faction)
+            company = try container.decodeIfPresent(Bool.self, forKey: .company) ?? false
+        }
     }
 
     struct User: Decodable, Equatable, Sendable {
@@ -36,10 +56,18 @@ struct TornKeyInfo: Decodable, Equatable, Sendable {
         /// treated as PII — never logged, committed, or put in a diagnostics report.
         let id: Int
         let factionId: Int?
+        let companyId: Int?
+
+        init(id: Int, factionId: Int? = nil, companyId: Int? = nil) {
+            self.id = id
+            self.factionId = factionId
+            self.companyId = companyId
+        }
 
         enum CodingKeys: String, CodingKey {
             case id
             case factionId = "faction_id"
+            case companyId = "company_id"
         }
     }
 
@@ -106,7 +134,27 @@ struct KeyValidationResult: Equatable, Sendable {
     /// PII — display only; never logged or reported.
     let playerID: Int
     let inFaction: Bool
+    let inCompany: Bool
+    let hasCompanyAccess: Bool
     let availability: [EndpointAvailability]
+
+    init(
+        accessType: String,
+        accessLevel: Int,
+        playerID: Int,
+        inFaction: Bool,
+        inCompany: Bool = false,
+        hasCompanyAccess: Bool = false,
+        availability: [EndpointAvailability]
+    ) {
+        self.accessType = accessType
+        self.accessLevel = accessLevel
+        self.playerID = playerID
+        self.inFaction = inFaction
+        self.inCompany = inCompany
+        self.hasCompanyAccess = hasCompanyAccess
+        self.availability = availability
+    }
 }
 
 /// UI state for the onboarding "Test Connection" flow. `failure` carries an
@@ -145,11 +193,14 @@ enum KeyValidator {
             || info.access.level >= endpoint.minimumAccessLevel.rawValue
         let hasDedicatedFactionAccess = !endpoint.requiresFactionAPIAccess || info.access.faction
         let hasFaction = !endpoint.requiresFaction || info.user.factionId != nil
+        let hasDedicatedCompanyAccess = !endpoint.requiresCompanyAPIAccess || info.access.company
+        let hasCompany = !endpoint.requiresCompany || info.user.companyId != nil
         return EndpointAvailability(endpointID: endpoint.id,
                                     name: endpoint.name,
                                     critical: endpoint.critical,
                                     available: missing.isEmpty && hasRequiredLevel
-                                        && hasDedicatedFactionAccess && hasFaction,
+                                        && hasDedicatedFactionAccess && hasFaction
+                                        && hasDedicatedCompanyAccess && hasCompany,
                                     missingSelections: missing)
     }
 
@@ -160,6 +211,8 @@ enum KeyValidator {
             accessLevel: info.access.level,
             playerID: info.user.id,
             inFaction: info.user.factionId != nil,
+            inCompany: info.user.companyId != nil,
+            hasCompanyAccess: info.access.company,
             availability: endpoints.map { availability(of: $0, given: info) }
         )
     }

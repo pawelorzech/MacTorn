@@ -6,11 +6,11 @@ enum AppGroup: String, CaseIterable {
     case account = "Account"
     case watch = "Watch"
 
-    /// Display order within the group, and — flattened — the order of the ⌘1…⌘9 shortcuts.
+    /// Display order within the group, and — flattened — the order of the ⌘1…⌘9 / ⌘0 shortcuts.
     var tabs: [AppTab] {
         switch self {
         case .now: return [.status, .travel, .attacks]
-        case .account: return [.money, .properties, .stocks, .faction]
+        case .account: return [.money, .properties, .stocks, .company, .faction]
         case .watch: return [.watchlist, .forums]
         }
     }
@@ -26,6 +26,7 @@ enum AppTab: String, CaseIterable {
     case money = "Money"
     case properties = "Properties"
     case stocks = "Stocks"
+    case company = "Company"
     case attacks = "Attacks"
     case faction = "Faction"
     case watchlist = "Watchlist"
@@ -48,6 +49,7 @@ enum AppTab: String, CaseIterable {
         case .money: return "dollarsign.circle"
         case .properties: return "house"
         case .stocks: return "chart.line.uptrend.xyaxis"
+        case .company: return "briefcase"
         case .attacks: return "scope"
         case .faction: return "person.2"
         case .watchlist: return "tag"
@@ -83,13 +85,20 @@ enum MacTornCommand: Hashable, Identifiable {
         }
     }
 
-    var keyEquivalent: Character {
+    var keyEquivalent: Character? {
         switch self {
         case .refresh: return "r"
         case .settings: return ","
         case .go(let tab):
-            let position = AppTab.inNavigationOrder.firstIndex(of: tab)! + 1
-            return Character(String(position))
+            guard let index = AppTab.inNavigationOrder.firstIndex(of: tab) else { return nil }
+            let position = index + 1
+            if (1...9).contains(position) {
+                return Character(String(position))
+            }
+            if position == 10 {
+                return "0"
+            }
+            return nil
         }
     }
 

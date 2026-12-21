@@ -112,13 +112,20 @@ final class SettingsCoordinator {
         await persistAndConnect(candidate)
     }
 
-    /// True when the key itself withholds features. Endpoints that need a faction are skipped
-    /// for a player without one: no key can unlock those, so they must not gate Connect.
+    /// True when the key itself withholds features. Endpoints that need a faction or company
+    /// (or director company API permission) are skipped when the player does not have them:
+    /// no key can unlock those for an unemployed or non-director player, so they must not gate Connect.
     private static func hasKeyScopeLimits(_ result: KeyValidationResult) -> Bool {
         result.availability.contains { entry in
             guard !entry.available else { return false }
-            if !result.inFaction,
-               TornEndpointRegistry.endpoint(id: entry.endpointID)?.requiresFaction == true {
+            let endpoint = TornEndpointRegistry.endpoint(id: entry.endpointID)
+            if !result.inFaction, endpoint?.requiresFaction == true {
+                return false
+            }
+            if !result.inCompany, endpoint?.requiresCompany == true {
+                return false
+            }
+            if !result.hasCompanyAccess, endpoint?.requiresCompanyAPIAccess == true {
                 return false
             }
             return true

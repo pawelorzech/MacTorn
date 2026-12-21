@@ -35,6 +35,9 @@ enum NotificationType: String {
     case npcLoot
     case lootRangers
     case refillReminder
+    case companyAddiction
+    case companyInactiveEmployees
+    case companyLowStock
 
     var url: URL {
         switch self {
@@ -84,6 +87,8 @@ enum NotificationType: String {
             return TornLink.hospital
         case .refillReminder:
             return TornLink.points
+        case .companyAddiction, .companyInactiveEmployees, .companyLowStock:
+            return TornLink.company
         }
     }
 }

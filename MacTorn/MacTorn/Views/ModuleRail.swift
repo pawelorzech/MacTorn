@@ -103,8 +103,19 @@ struct ModuleRail: View {
             case .go(let tab): navigation.select(tab)
             }
         }
-        .keyboardShortcut(KeyEquivalent(command.keyEquivalent), modifiers: .command)
+        .optionalCommandShortcut(command.keyEquivalent)
         .disabled(command != .settings && appState.apiKey.isEmpty)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func optionalCommandShortcut(_ key: Character?) -> some View {
+        if let key {
+            self.keyboardShortcut(KeyEquivalent(key), modifiers: .command)
+        } else {
+            self
+        }
     }
 }
 

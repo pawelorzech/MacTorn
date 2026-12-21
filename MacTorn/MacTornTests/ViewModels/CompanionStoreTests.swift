@@ -544,9 +544,11 @@ final class CompanionStoreTests: XCTestCase {
             "/v2/torn/calendar",
             "/v2/user/calendar",
             "/v2/user/trades",
-            "/v2/torn/items"
+            "/v2/torn/items",
+            "/v2/user/jobpoints",
+            "/v2/user/workstats"
         ])
-        XCTAssertEqual(paths.count, 9)
+        XCTAssertEqual(paths.count, 11)
         XCTAssertFalse(app.companion.isRefreshing)
         XCTAssertTrue(app.companion.featureTasks.isEmpty)
         app.companion.reset()
@@ -681,7 +683,7 @@ final class CompanionStoreTests: XCTestCase {
 
         let requestCount = await session.requestedPaths.count
         let sequentialBaseline = Double(requestCount) * perRequestDelaySeconds
-        XCTAssertEqual(requestCount, 8)
+        XCTAssertEqual(requestCount, 10)
         XCTAssertLessThan(elapsed, sequentialBaseline * 0.5,
                           "concurrent refresh (\(elapsed)s) must be >50% faster than sequential baseline (\(sequentialBaseline)s)")
         app.companion.reset()
