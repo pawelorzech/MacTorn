@@ -148,7 +148,8 @@ or corrupted artifact; it does not replace Apple notarization.
 - Request URLs, logs, notifications, and copied diagnostics are sanitized to avoid
   exposing keys or Torn PII.
 - Crash reporting is **off by default**. If enabled, reports go to a self-hosted
-  GlitchTip run by the developer at `errors.orzech.me` (not Sentry.io), and performance tracing,
+  GlitchTip run by the developer on his own server in Germany (EU), `errors.orzech.me` (not Sentry.io). It stores no IP
+  address and deletes reports after 30 days. Performance tracing,
   session replay, default PII, network breadcrumbs, and failed-request capture remain
   disabled; URLs are redacted before an event can be sent.
 - Update checks contact GitHub Releases, but do not include Torn account data.

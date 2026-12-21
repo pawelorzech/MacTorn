@@ -57,8 +57,8 @@ These properties are verified by the test suite and CI, and are covered in detai
   strings are sanitised (control chars stripped, length capped) before they appear in
   notifications; API error envelopes (v1 and v2) are surfaced, not swallowed.
 - **Opt-in crash reporting.** Crash reporting is **off by default** and only enabled if you
-  explicitly opt in; reports go to a self-hosted GlitchTip run by the developer at
-  `errors.orzech.me` (not to Sentry.io). It is a separate, optional mechanism from anything above.
+  explicitly opt in; reports go to a self-hosted GlitchTip run by the developer on his own server in Germany (EU),
+  `errors.orzech.me` (not to Sentry.io). The server stores no IP address and deletes reports after 30 days. It is a separate, optional mechanism from anything above.
 
 ## Scope
 
