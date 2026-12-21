@@ -260,7 +260,7 @@ final class MacTornUITests: XCTestCase {
         XCTAssertTrue(keyField.waitForExistence(timeout: 10))
         XCTAssertEqual(keyField.label, "Torn API Key")
         XCTAssertEqual(win.buttons["uitest.saveKey"].label, "Save & Connect")
-        XCTAssertEqual(win.buttons["uitest.testConnection"].label, "Test Connection")
+        XCTAssertEqual(win.buttons["uitest.testConnection"].label, "Re-test Key")
 
         let settingsSections: [(id: String, title: String)] = [
             ("account", "Account"),
@@ -618,25 +618,68 @@ final class MacTornUITests: XCTestCase {
                       "A valid key should report its access level after Test Connection")
     }
 
-    /// During onboarding, Test Connection validates the typed key WITHOUT saving it, so the
-    /// result stays visible on the Settings screen instead of flipping to the tab UI.
-    func testOnboardingTestConnectionKeepsSettingsVisible() throws {
+    /// During onboarding, a single primary Connect button validates a full-access key inline
+    /// and opens the Status dashboard immediately with no separate Test Connection button.
+    func testOnboardingConnectValidatesAndOpensDashboard() throws {
         let app = launch(fixture: "full", apiKey: nil)
         let win = window(app)
 
         let keyField = win.secureTextFields["uitest.apiKeyField"]
         XCTAssertTrue(keyField.waitForExistence(timeout: 10), "Key field should be shown at onboarding")
+        XCTAssertEqual(win.buttons["uitest.saveKey"].label, "Connect")
+        XCTAssertFalse(win.buttons["uitest.testConnection"].exists,
+                       "First-run onboarding should show a single primary Connect button")
+
         keyField.click()
         keyField.typeText("sample-typed-value")
+        win.buttons["uitest.saveKey"].click()
 
-        win.buttons["uitest.testConnection"].click()
+        XCTAssertTrue(win.buttons["uitest.tab.Status"].waitForExistence(timeout: 15),
+                      "A valid full-access key should connect and open the Status dashboard")
+    }
+
+    /// During onboarding, an invalid key fails inline without saving or leaving Settings.
+    func testOnboardingInvalidKeyRejectsWithoutSaving() throws {
+        let app = launch(fixture: "invalidKey", apiKey: nil)
+        let win = window(app)
+
+        let keyField = win.secureTextFields["uitest.apiKeyField"]
+        XCTAssertTrue(keyField.waitForExistence(timeout: 10), "Key field should be shown at onboarding")
+        keyField.click()
+        keyField.typeText("sample-bad-value")
+        win.buttons["uitest.saveKey"].click()
+
+        XCTAssertTrue(win.descendants(matching: .any)["uitest.keyValidationFailure"].waitForExistence(timeout: 15),
+                      "Invalid key should show an inline error notice")
+        XCTAssertTrue(keyField.exists,
+                      "Invalid key must not leave the onboarding screen")
+        XCTAssertFalse(win.buttons["uitest.tab.Status"].exists,
+                       "Invalid key must not open the signed-in dashboard")
+    }
+
+    /// During onboarding, a valid key with missing scopes lists unavailable modules inline
+    /// and offers an explicit Connect Anyway confirmation before entering the dashboard.
+    func testOnboardingLimitedKeyShowsUnavailableModulesAndConfirms() throws {
+        let app = launch(fixture: "limitedKey", apiKey: nil)
+        let win = window(app)
+
+        let keyField = win.secureTextFields["uitest.apiKeyField"]
+        XCTAssertTrue(keyField.waitForExistence(timeout: 10), "Key field should be shown at onboarding")
+        keyField.click()
+        keyField.typeText("sample-limited-value")
+        win.buttons["uitest.saveKey"].click()
 
         XCTAssertTrue(win.descendants(matching: .any)["uitest.keyValidationSuccess"].waitForExistence(timeout: 15),
-                      "Result should appear after Test Connection")
-        XCTAssertTrue(keyField.exists,
-                      "Test Connection must not save the key / leave the onboarding screen")
+                      "Limited key should display unavailable modules inline")
+        let confirmButton = win.buttons["uitest.confirmLimitedKey"]
+        XCTAssertTrue(confirmButton.waitForExistence(timeout: 10),
+                      "Limited key should present an inline Connect Anyway confirmation")
         XCTAssertFalse(win.buttons["uitest.tab.Status"].exists,
-                       "The signed-in tab UI must not appear from a mere Test Connection")
+                       "Limited key must wait for explicit confirmation before leaving onboarding")
+
+        confirmButton.click()
+        XCTAssertTrue(win.buttons["uitest.tab.Status"].waitForExistence(timeout: 15),
+                      "Confirming a limited key should open the Status dashboard")
     }
 
     private func assertContained(_ element: XCUIElement,

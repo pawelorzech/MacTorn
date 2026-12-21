@@ -62,35 +62,171 @@ final class SettingsCoordinatorTests: XCTestCase {
         XCTAssertEqual(appState.keyValidation, .idle)
     }
 
-    func testSaveAndConnectTrimsPersistsAndStartsRefresh() async {
-        let (appState, _, coordinator, session, _) = makeHarness()
-        try? session.setSuccessResponse(json: [
-            "name": "TestPlayer",
-            "player_id": 12345
-        ])
+    private func fullAccessKeyInfoJSON() -> [String: Any] {
+        var granted: [String: [String]] = [:]
+        for category in TornKeyInfo.Category.allCases {
+            granted[category.rawValue] = []
+        }
+        for endpoint in TornEndpointRegistry.all {
+            let category = endpoint.keyCategory.rawValue
+            var names = granted[category] ?? []
+            for selection in endpoint.selections where !names.contains(selection) {
+                names.append(selection)
+            }
+            granted[category] = names
+        }
+        granted["key"] = ["info"]
+        return [
+            "info": [
+                "access": ["level": 4, "type": "Full Access", "faction": true, "company": false,
+                           "log": ["custom_permissions": false, "available": []]],
+                "user": ["id": 12345, "faction_id": 6789, "company_id": NSNull()],
+                "selections": granted,
+            ],
+        ]
+    }
+
+    private func limitedAccessKeyInfoJSON() -> [String: Any] {
+        [
+            "info": [
+                "access": ["level": 2, "type": "Minimal Access", "faction": false, "company": false,
+                           "log": ["custom_permissions": false, "available": []]],
+                "user": ["id": 12345, "faction_id": 6789, "company_id": NSNull()],
+                "selections": [
+                    "user": ["basic", "bars", "cooldowns", "travel", "profile"],
+                    "faction": [],
+                    "market": [],
+                    "property": [],
+                    "torn": [],
+                    "racing": [],
+                    "forum": [],
+                    "key": ["info"],
+                    "company": [],
+                ],
+            ],
+        ]
+    }
+
+    func testSaveAndConnectTrimsPersistsAndStartsRefresh() async throws {
+        let (appState, _, coordinator, session, notifier) = makeHarness()
+        try session.setSuccessResponse(json: fullAccessKeyInfoJSON())
 
         coordinator.inputKey = "  valid_key  \n"
         await coordinator.saveAndConnect()
+        await appState.backgroundServicesTask?.value
 
         XCTAssertEqual(appState.apiKey, "valid_key")
         XCTAssertNil(appState.accountSession.persistenceError)
         XCTAssertNotNil(appState.polling.firstFetchTask)
+        XCTAssertTrue(appState.pollTimer.isRunning)
+        XCTAssertEqual(notifier.permissionRequestCount, 1)
+        XCTAssertTrue(appState.isDeferringSentryPromptForOnboarding)
+        XCTAssertNil(coordinator.pendingLimitedKey)
 
         appState.stopPolling()
+        appState.stopForumPolling()
+        appState.stopStakeoutPolling()
         appState.polling.firstFetchTask?.cancel()
     }
 
-    func testSaveAndConnectSuppressesRefreshWhenPersistenceFails() async {
-        let (appState, _, coordinator, session, _) = makeHarness(
+    func testSaveAndConnectSuppressesRefreshWhenPersistenceFails() async throws {
+        let (appState, _, coordinator, session, notifier) = makeHarness(
             credentialStore: FailingAPIKeyStore()
         )
+        try session.setSuccessResponse(json: fullAccessKeyInfoJSON())
 
-        coordinator.inputKey = "  KEY_THAT_FAILS_KEYCHAIN  "
+        coordinator.inputKey = "  valid_key  "
         await coordinator.saveAndConnect()
 
+        XCTAssertEqual(session.requests(to: "/v2/key/info"), 1)
         XCTAssertNotNil(appState.accountSession.persistenceError)
+        XCTAssertEqual(appState.apiKey, "")
         XCTAssertNil(appState.polling.firstFetchTask)
-        XCTAssertTrue(session.seenRequests.isEmpty)
+        XCTAssertEqual(session.userPollCount, 0)
+        XCTAssertEqual(notifier.permissionRequestCount, 0)
+    }
+
+    func testSaveAndConnectRejectsInvalidKeyWithoutSavingOrStartingServices() async throws {
+        let (appState, _, coordinator, session, notifier) = makeHarness()
+        try session.setTornAPIError(code: 2, message: "Incorrect key")
+
+        coordinator.inputKey = "  invalid_key  "
+        await coordinator.saveAndConnect()
+
+        XCTAssertEqual(appState.apiKey, "")
+        XCTAssertNil(coordinator.pendingLimitedKey)
+        XCTAssertFalse(appState.pollTimer.isRunning)
+        XCTAssertNil(appState.polling.firstFetchTask)
+        XCTAssertEqual(notifier.permissionRequestCount, 0)
+        guard case .failure = appState.keyValidation else {
+            return XCTFail("Expected inline validation failure, got \(appState.keyValidation)")
+        }
+    }
+
+    func testSaveAndConnectOnHaltedStoredKeyRecoversWithoutValidating() async {
+        let (appState, _, coordinator, _, _) = makeHarness(apiKey: "stored_key")
+        appState.accountSession.isHalted = true
+
+        coordinator.inputKey = "stored_key"
+        await coordinator.saveAndConnect()
+
+        XCTAssertFalse(appState.accountSession.isHalted)
+        XCTAssertNil(coordinator.pendingLimitedKey)
+
+        appState.stopPolling()
+        appState.stopForumPolling()
+        appState.stopStakeoutPolling()
+        appState.polling.firstFetchTask?.cancel()
+    }
+
+    func testSaveAndConnectPausesForLimitedKeyAndConnectsAfterConfirmation() async throws {
+        let (appState, _, coordinator, session, notifier) = makeHarness()
+        try session.setSuccessResponse(json: limitedAccessKeyInfoJSON())
+
+        coordinator.inputKey = "  limited_key  "
+        await coordinator.saveAndConnect()
+
+        // Limited key validates inline and pauses before persisting.
+        XCTAssertEqual(appState.apiKey, "")
+        XCTAssertEqual(coordinator.pendingLimitedKey, "limited_key")
+        XCTAssertTrue(coordinator.isAwaitingLimitedKeyConfirmation)
+        XCTAssertFalse(appState.pollTimer.isRunning)
+        XCTAssertEqual(notifier.permissionRequestCount, 0)
+        guard case .success(let result) = appState.keyValidation else {
+            return XCTFail("Expected validation success with limited scopes, got \(appState.keyValidation)")
+        }
+        XCTAssertTrue(result.availability.contains { !$0.available })
+
+        // Explicit confirmation persists, starts background services, and refreshes.
+        await coordinator.confirmLimitedKeyAndConnect()
+        await appState.backgroundServicesTask?.value
+
+        XCTAssertEqual(appState.apiKey, "limited_key")
+        XCTAssertNil(coordinator.pendingLimitedKey)
+        XCTAssertFalse(coordinator.isAwaitingLimitedKeyConfirmation)
+        XCTAssertTrue(appState.pollTimer.isRunning)
+        XCTAssertNotNil(appState.polling.firstFetchTask)
+        XCTAssertEqual(notifier.permissionRequestCount, 1)
+        XCTAssertTrue(appState.isDeferringSentryPromptForOnboarding)
+
+        appState.stopPolling()
+        appState.stopForumPolling()
+        appState.stopStakeoutPolling()
+        appState.polling.firstFetchTask?.cancel()
+    }
+
+    func testEditingInputKeyClearsPendingLimitedKeyConfirmation() async throws {
+        let (appState, _, coordinator, session, _) = makeHarness()
+        try session.setSuccessResponse(json: limitedAccessKeyInfoJSON())
+
+        coordinator.inputKey = "limited_key"
+        await coordinator.saveAndConnect()
+        XCTAssertTrue(coordinator.isAwaitingLimitedKeyConfirmation)
+
+        coordinator.inputKey = "other_key"
+        XCTAssertNil(coordinator.pendingLimitedKey)
+        XCTAssertFalse(coordinator.isAwaitingLimitedKeyConfirmation)
+        XCTAssertEqual(appState.keyValidation, .idle)
     }
 
     func testRefreshAvailableBrowsersFallsBackToSystemWhenUninstalled() async {

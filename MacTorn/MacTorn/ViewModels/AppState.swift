@@ -19,6 +19,9 @@ class AppState {
     let diagnostics: DiagnosticsStore
     /// Torn data for the signed-in account. Replaced wholesale on an account change.
     var player = PlayerState()
+    /// Suppresses the Sentry opt-in modal during first-run onboarding until the player has
+    /// viewed live dashboard data and closed the panel.
+    var isDeferringSentryPromptForOnboarding = false
 
     // MARK: - Persisted Account & Polling Facade
     var apiKey: String {
@@ -611,6 +614,7 @@ class AppState {
     func startBackgroundServices() {
         guard !accountSession.isHydratingCredentials else { return }
         guard !apiKey.isEmpty else {
+            isDeferringSentryPromptForOnboarding = true
             clearWidgets()
             return
         }
