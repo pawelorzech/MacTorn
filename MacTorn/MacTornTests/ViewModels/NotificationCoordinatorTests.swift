@@ -1166,4 +1166,223 @@ final class NotificationRestartTests: XCTestCase {
         XCTAssertFalse(app.shouldFireCityBankReady(matured),
                        "unknown timer while matured must not re-arm and double-fire")
     }
+
+    // MARK: - Daily refill reminders (TCT)
+
+    private func utcDate(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int = 0,
+        second: Int = 0
+    ) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let components = DateComponents(
+            timeZone: TimeZone(secondsFromGMT: 0),
+            year: year,
+            month: month,
+            day: day,
+            hour: hour,
+            minute: minute,
+            second: second
+        )
+        return calendar.date(from: components)!
+    }
+
+    private func makeRefillsPayload(_ refills: Refills) -> UserV2Payload {
+        UserV2Payload(
+            organizedCrime: .unchanged,
+            refills: .replace(refills),
+            education: .unchanged,
+            bounties: .unchanged,
+            bountiesTimestamp: nil,
+            bountiesDelay: nil,
+            notifications: .unchanged,
+            malformedSelections: []
+        )
+    }
+
+    func testRefillReminderRespectsTCTCutoffAndDeduplicatesAcrossRestartAndRollover() {
+        XCTAssertEqual(NotificationType.refillReminder.url, TornLink.points)
+        XCTAssertEqual(AlertKey.refillReminder, "refills.dailyReminder")
+
+        let clock = MutableTimeSource(utcDate(year: 2026, month: 12, day: 21, hour: 21, minute: 59, second: 59))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: installStore,
+            time: clock,
+            notifier: notifier
+        )
+        app.alertPreferences.refillReminderEnabled = true
+        app.alertPreferences.refillEnergyEnabled = true
+        app.alertPreferences.refillNerveEnabled = true
+        app.alertPreferences.refillTokenEnabled = false
+        app.alertPreferences.refillReminderHourTCT = 22
+
+        let unclaimed = Refills(energy: false, nerve: false, token: false)
+
+        // One second before cutoff: must not fire and must not consume today's epoch.
+        app.applyUserV2Payload(makeRefillsPayload(unclaimed))
+        XCTAssertTrue(notifier.sent.isEmpty, "must stay silent before TCT cutoff hour")
+
+        // Reaching 22:00:00 TCT with the exact same Refills value fires once.
+        clock.advance(1)
+        app.applyUserV2Payload(makeRefillsPayload(unclaimed))
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.first?.type, .refillReminder)
+        XCTAssertEqual(notifier.sent.first?.identifier, NotificationType.refillReminder.rawValue)
+        XCTAssertEqual(notifier.sent.first?.title, "Daily refills unclaimed")
+        XCTAssertEqual(
+            notifier.sent.first?.body,
+            "Energy and Nerve refills reset at 00:00 TCT. Click to open Points Building."
+        )
+
+        // Repeated poll later the same evening stays silent.
+        clock.advance(30 * 60)
+        app.applyUserV2Payload(makeRefillsPayload(unclaimed))
+        XCTAssertEqual(notifier.sent.count, 1, "same TCT day must be suppressed")
+
+        // Restarting the app on the same TCT day stays silent.
+        let restartedNotifier = RecordingNotifier()
+        let restarted = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: installStore,
+            time: clock,
+            notifier: restartedNotifier
+        )
+        restarted.applyUserV2Payload(makeRefillsPayload(unclaimed))
+        XCTAssertTrue(restartedNotifier.sent.isEmpty, "persisted daily epoch must survive restart")
+
+        // 00:00 TCT rollover to the next day: silent before 22:00 TCT, then re-arms at 22:00 TCT.
+        clock.set(utcDate(year: 2026, month: 12, day: 22, hour: 0, minute: 5))
+        restarted.applyUserV2Payload(makeRefillsPayload(unclaimed))
+        XCTAssertTrue(restartedNotifier.sent.isEmpty, "after midnight rollover, wait until cutoff hour")
+
+        clock.set(utcDate(year: 2026, month: 12, day: 22, hour: 22, minute: 0))
+        restarted.applyUserV2Payload(makeRefillsPayload(unclaimed))
+        XCTAssertEqual(restartedNotifier.sent.count, 1, "new TCT day at cutoff fires again")
+        XCTAssertEqual(restartedNotifier.sent.first?.type, .refillReminder)
+    }
+
+    func testRefillReminderFiltersPerRefillTypeAndSkipsEpochWhenNoChipsSelected() {
+        let clock = MutableTimeSource(utcDate(year: 2026, month: 12, day: 21, hour: 22, minute: 15))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: installStore,
+            time: clock,
+            notifier: notifier
+        )
+        app.alertPreferences.refillReminderEnabled = true
+        app.alertPreferences.refillEnergyEnabled = false
+        app.alertPreferences.refillNerveEnabled = false
+        app.alertPreferences.refillTokenEnabled = false
+
+        // Zero chips selected: silent and does not consume today's epoch.
+        app.checkRefillReminder(Refills(energy: false, nerve: false, token: false))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Enabling only Token when Token is already claimed stays silent and leaves epoch unconsumed.
+        app.alertPreferences.refillTokenEnabled = true
+        app.checkRefillReminder(Refills(energy: false, nerve: false, token: true))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Enabling Energy when Energy is unclaimed fires with singular wording.
+        app.alertPreferences.refillEnergyEnabled = true
+        app.checkRefillReminder(Refills(energy: false, nerve: false, token: true))
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.first?.title, "Daily refill unclaimed")
+        XCTAssertEqual(
+            notifier.sent.first?.body,
+            "Energy refill resets at 00:00 TCT. Click to open Points Building."
+        )
+
+        // Banner helper formats three unclaimed refills cleanly.
+        let threeBanner = NotificationSettingsStore.refillReminderBanner(unclaimed: ["Energy", "Nerve", "Token"])
+        XCTAssertEqual(threeBanner.title, "Daily refills unclaimed")
+        XCTAssertEqual(
+            threeBanner.body,
+            "Energy, Nerve, and Token refills reset at 00:00 TCT. Click to open Points Building."
+        )
+    }
+
+    func testRefillReminderDisabledDoesNotConsumeDailyEpochOrWriteDefaults() {
+        let clock = MutableTimeSource(utcDate(year: 2026, month: 12, day: 21, hour: 22, minute: 0))
+        let recording = UserDefaults.createRecordingDefaults()
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: recording,
+            time: clock,
+            notifier: notifier
+        )
+        let unclaimed = Refills(energy: false, nerve: false, token: false)
+
+        // Disabled by default: silent and zero epoch writes.
+        recording.resetWriteCounts()
+        app.checkRefillReminder(unclaimed)
+        XCTAssertTrue(notifier.sent.isEmpty)
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID), 0)
+
+        // Master disabled with refill reminder enabled: still silent and zero epoch writes.
+        app.alertPreferences.refillReminderEnabled = true
+        app.alertPreferences.masterEnabled = false
+        recording.resetWriteCounts()
+        app.checkRefillReminder(unclaimed)
+        XCTAssertTrue(notifier.sent.isEmpty)
+        XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.epochsStoreID), 0)
+
+        // Re-enabling later that same evening still fires once.
+        clock.advance(15 * 60)
+        app.alertPreferences.masterEnabled = true
+        app.checkRefillReminder(unclaimed)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.first?.type, .refillReminder)
+    }
+
+    func testAlertPreferencesTolerantlyDecodesLegacyDataAndClampsRefillReminderHour() throws {
+        let legacy = Data(#"{"masterEnabled":true,"drugReadyEnabled":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacy)
+        XCTAssertFalse(decoded.refillReminderEnabled)
+        XCTAssertTrue(decoded.refillEnergyEnabled)
+        XCTAssertTrue(decoded.refillNerveEnabled)
+        XCTAssertFalse(decoded.refillTokenEnabled)
+        XCTAssertEqual(decoded.refillReminderHourTCT, 22)
+        XCTAssertTrue(decoded.hasSelectedRefillReminders)
+
+        let tooEarly = Data(#"{"refillReminderEnabled":true,"refillReminderHourTCT":4}"#.utf8)
+        let decodedEarly = try JSONDecoder().decode(AlertPreferences.self, from: tooEarly)
+        XCTAssertTrue(decodedEarly.refillReminderEnabled)
+        XCTAssertEqual(decodedEarly.refillReminderHourTCT, 16, "out-of-range low hour clamps to 16")
+
+        let tooLate = Data(#"{"refillReminderEnabled":true,"refillReminderHourTCT":29}"#.utf8)
+        let decodedLate = try JSONDecoder().decode(AlertPreferences.self, from: tooLate)
+        XCTAssertEqual(decodedLate.refillReminderHourTCT, 23, "out-of-range high hour clamps to 23")
+
+        // In-memory out-of-range values also clamp when evaluating the cutoff hour.
+        let clock = MutableTimeSource(utcDate(year: 2026, month: 12, day: 21, hour: 15, minute: 30))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: installStore,
+            time: clock,
+            notifier: notifier
+        )
+        app.alertPreferences.refillReminderEnabled = true
+        app.alertPreferences.refillReminderHourTCT = 10
+        app.checkRefillReminder(Refills(energy: false, nerve: true, token: true))
+        XCTAssertTrue(notifier.sent.isEmpty, "clamped minimum cutoff is 16:00 TCT, not 10:00 TCT")
+
+        clock.set(utcDate(year: 2026, month: 12, day: 21, hour: 16, minute: 0))
+        app.checkRefillReminder(Refills(energy: false, nerve: true, token: true))
+        XCTAssertEqual(notifier.sent.count, 1, "fires once 16:00 TCT is reached")
+    }
 }

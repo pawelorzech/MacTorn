@@ -468,6 +468,7 @@ enum AlertKey {
     static let companionTrades = "companion.trades"
     static let unreadMessages = "inbox.unreadMessages"
     static let unreadEvents = "inbox.unreadEvents"
+    static let refillReminder = "refills.dailyReminder"
 
     static func chainExpiring(seconds: Int) -> String { "\(chainExpiring).\(seconds)" }
     static func cooldownReady(_ kind: CooldownKind) -> String { cooldownPrefix + kind.displayName }

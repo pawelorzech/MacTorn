@@ -71,4 +71,8 @@ final class TornLinkTests: XCTestCase {
         XCTAssertEqual(NotificationType.raceFinished.url, TornLink.racing)
         XCTAssertEqual(NotificationType.racingIdle.url, TornLink.racing)
     }
+
+    func testRefillReminderNotificationLink_matchesPointsBuilding() {
+        XCTAssertEqual(NotificationType.refillReminder.url, TornLink.points)
+    }
 }
