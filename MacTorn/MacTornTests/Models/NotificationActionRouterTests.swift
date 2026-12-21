@@ -150,6 +150,26 @@ final class NotificationActionRouterTests: XCTestCase {
         )
         XCTAssertEqual(stakeoutPanel, .openPanel(URL(string: "mactorn://watchlist")!))
 
+        let npcLootPanel = NotificationActionRouter.route(
+            actionIdentifier: NotificationActionIdentifier.openPanel,
+            categoryIdentifier: NotificationType.npcLoot.rawValue,
+            requestIdentifier: "npcLoot.4.4",
+            title: "Duke Loot IV soon",
+            body: "Reaches Loot Level IV in 5m",
+            userInfo: [:]
+        )
+        XCTAssertEqual(npcLootPanel, .openPanel(URL(string: "mactorn://attacks")!))
+
+        let lootRangersPanel = NotificationActionRouter.route(
+            actionIdentifier: NotificationActionIdentifier.openPanel,
+            categoryIdentifier: NotificationType.lootRangers.rawValue,
+            requestIdentifier: "lootRangers",
+            title: "Loot Rangers soon",
+            body: "Attack in 5m",
+            userInfo: [:]
+        )
+        XCTAssertEqual(lootRangersPanel, .openPanel(URL(string: "mactorn://attacks")!))
+
         let explicitOverride = NotificationActionRouter.route(
             actionIdentifier: NotificationActionIdentifier.openPanel,
             categoryIdentifier: NotificationType.drugReady.rawValue,

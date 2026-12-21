@@ -43,6 +43,8 @@ final class PollingSessionCoordinator: AccountResettable {
     @ObservationIgnored let priceAlertTimer = RepeatingTimer()
     /// Runs only while polling does, live foreign stocks are enabled, and at least one watch rule is enabled.
     @ObservationIgnored let foreignStockTimer = RepeatingTimer()
+    /// Runs only while polling does and at least one NPC loot or Loot Rangers alert is enabled.
+    @ObservationIgnored let npcLootTimer = RepeatingTimer()
     /// Runs only while authenticated, unpaused, and at least one player is staked out.
     @ObservationIgnored let stakeoutTimer = RepeatingTimer()
     /// Runs only while the Ranked War enemy roster is expanded with an opt-in poll cadence.
@@ -77,6 +79,8 @@ final class PollingSessionCoordinator: AccountResettable {
     @ObservationIgnored var onRefreshStakeouts: (() -> Void)?
     @ObservationIgnored var onSyncForeignStockPolling: (() -> Void)?
     @ObservationIgnored var onStopForeignStockPolling: ((Bool) -> Void)?
+    @ObservationIgnored var onSyncNPCLootPolling: (() -> Void)?
+    @ObservationIgnored var onStopNPCLootPolling: ((Bool) -> Void)?
     @ObservationIgnored var lastFetchTimeProvider: () -> Date
 
     init(
@@ -136,6 +140,7 @@ final class PollingSessionCoordinator: AccountResettable {
         pollTimer.stop()
         stopPriceAlertPolling()
         stopForeignStockPollingForCoordinator()
+        stopNPCLootPollingForCoordinator()
         stopStakeoutPolling()
         enemyRosterTimer.stop()
         keyResumeTask?.cancel()
@@ -209,6 +214,7 @@ final class PollingSessionCoordinator: AccountResettable {
         }
         syncPriceAlertPolling()
         onSyncForeignStockPolling?()
+        onSyncNPCLootPolling?()
         syncStakeoutPolling()
     }
 
@@ -216,6 +222,7 @@ final class PollingSessionCoordinator: AccountResettable {
         pollTimer.stop()
         stopPriceAlertPolling()
         stopForeignStockPollingForCoordinator()
+        stopNPCLootPollingForCoordinator()
         stopStakeoutPolling()
         enemyRosterTimer.stop()
         updateCheckTask?.cancel()
@@ -226,6 +233,14 @@ final class PollingSessionCoordinator: AccountResettable {
             onStopForeignStockPolling(true)
         } else {
             foreignStockTimer.stop()
+        }
+    }
+
+    private func stopNPCLootPollingForCoordinator() {
+        if let onStopNPCLootPolling {
+            onStopNPCLootPolling(true)
+        } else {
+            npcLootTimer.stop()
         }
     }
 

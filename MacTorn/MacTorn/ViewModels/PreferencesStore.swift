@@ -78,6 +78,13 @@ final class PreferencesStore {
         }
     }
 
+    var npcLootTimersEnabled: Bool {
+        didSet {
+            guard npcLootTimersEnabled != oldValue else { return }
+            defaults.set(npcLootTimersEnabled, forKey: StoredPreference.npcLootTimersEnabled)
+        }
+    }
+
     var travelItemCapacity: Int {
         didSet {
             let clamped = ForeignStockLimits.clampedCapacity(travelItemCapacity)
@@ -107,6 +114,7 @@ final class PreferencesStore {
             .flatMap(TornDestination.FlightMethod.init(rawValue:)) ?? .standard
         self.sentryEnabled = defaults.bool(forKey: SentryManager.enabledKey)
         self.liveForeignStocksEnabled = defaults.bool(forKey: StoredPreference.liveForeignStocksEnabled)
+        self.npcLootTimersEnabled = defaults.bool(forKey: StoredPreference.npcLootTimersEnabled)
 
         if let storedCapacity = defaults.object(forKey: StoredPreference.travelItemCapacity) as? Int {
             self.travelItemCapacity = ForeignStockLimits.clampedCapacity(storedCapacity)

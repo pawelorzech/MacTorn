@@ -58,7 +58,7 @@ extension NotificationType {
         switch self {
         case .stakeout:
             return .stakeout
-        case .chainExpiring, .bountyOnMe, .released, .life:
+        case .chainExpiring, .bountyOnMe, .released, .life, .npcLoot, .lootRangers:
             return .combat
         case .drugReady, .medicalReady, .boosterReady,
              .energy, .nerve, .happy,
@@ -81,7 +81,7 @@ extension NotificationType {
         switch self {
         case .stakeout, .priceAlert:
             return .watchlist
-        case .bountyOnMe:
+        case .bountyOnMe, .npcLoot, .lootRangers:
             return .attacks
         case .chainExpiring, .ocReady, .ocOpportunity:
             return .faction
