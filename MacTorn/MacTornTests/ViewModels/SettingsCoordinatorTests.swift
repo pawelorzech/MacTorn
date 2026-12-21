@@ -229,30 +229,60 @@ final class SettingsCoordinatorTests: XCTestCase {
         XCTAssertEqual(appState.keyValidation, .idle)
     }
 
-    func testRefreshAvailableBrowsersFallsBackToSystemWhenUninstalled() async {
-        var installed: [PreferredBrowser] = [.system, .safari, .firefox]
+    func testLoadGeneralSystemStateIfNeededPreservesInstalledBrowser() async {
         let defaults = UserDefaults.createMockDefaults()
         let preferences = PreferencesStore(defaults: defaults)
         preferences.preferredBrowser = .firefox
 
+        let launchAtLogin = LaunchAtLoginManager(
+            statusReader: { .notRegistered },
+            register: {},
+            unregister: {}
+        )
         let appState = AppState(defaults: defaults, preferences: preferences, time: MutableTimeSource())
         let coordinator = SettingsCoordinator(
             appState: appState,
             preferences: preferences,
-            availableBrowsersLoader: { installed }
+            launchAtLogin: launchAtLogin,
+            availableBrowsersLoader: { [.system, .safari, .firefox] }
         )
 
         // Seeded without synchronous IPC.
         XCTAssertEqual(coordinator.availableBrowsers, [.system, .firefox])
 
-        // Still installed: preference is preserved.
-        await coordinator.refreshAvailableBrowsers()
+        // Still installed: preference is preserved in memory and UserDefaults.
+        await coordinator.loadGeneralSystemStateIfNeeded()
         XCTAssertEqual(coordinator.availableBrowsers, [.system, .safari, .firefox])
         XCTAssertEqual(preferences.preferredBrowser, .firefox)
+        XCTAssertEqual(
+            defaults.string(forKey: StoredPreference.preferredBrowser),
+            PreferredBrowser.firefox.rawValue
+        )
+    }
 
-        // Uninstalled: falls back to .system and persists the fallback.
-        installed = [.system, .safari]
-        await coordinator.refreshAvailableBrowsers()
+    func testLoadGeneralSystemStateIfNeededFallsBackToSystemWhenUninstalled() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let preferences = PreferencesStore(defaults: defaults)
+        preferences.preferredBrowser = .firefox
+
+        let launchAtLogin = LaunchAtLoginManager(
+            statusReader: { .notRegistered },
+            register: {},
+            unregister: {}
+        )
+        let appState = AppState(defaults: defaults, preferences: preferences, time: MutableTimeSource())
+        let coordinator = SettingsCoordinator(
+            appState: appState,
+            preferences: preferences,
+            launchAtLogin: launchAtLogin,
+            availableBrowsersLoader: { [.system, .safari] }
+        )
+
+        // Seeded without synchronous IPC.
+        XCTAssertEqual(coordinator.availableBrowsers, [.system, .firefox])
+
+        // Uninstalled: falls back to .system and persists the fallback in UserDefaults.
+        await coordinator.loadGeneralSystemStateIfNeeded()
         XCTAssertEqual(coordinator.availableBrowsers, [.system, .safari])
         XCTAssertEqual(preferences.preferredBrowser, .system)
         XCTAssertEqual(
