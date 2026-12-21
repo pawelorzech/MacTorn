@@ -114,11 +114,6 @@ extension AppState {
                 )
             }
 
-            self.liveNextAction.beginLiveTimerBatch()
-            defer {
-                self.liveNextAction.endLiveTimerBatch(flush: self.accountSession.isCurrent(identity))
-            }
-
             switch result {
             case .loaded(let payload):
                 self.publishSnapshot(payload, receivedAt: receivedAt)
@@ -150,6 +145,9 @@ extension AppState {
                 return
             }
 
+            // The snapshot above already refreshed the live timer. The secondary reads below share
+            // one rebuild once they have all landed.
+            self.liveNextAction.beginLiveTimerBatch()
             async let faction: Void = self.fetchFactionData()
             async let userV2: Void = self.fetchUserV2Data()
             async let factionV2: Void = self.fetchFactionV2Data()
@@ -157,6 +155,7 @@ extension AppState {
             async let virusRead: Void = self.fetchVirusIfNeeded()
             async let racingRead: Void = self.fetchRacingIfNeeded()
             _ = await (faction, userV2, factionV2, activity, virusRead, racingRead)
+            self.liveNextAction.endLiveTimerBatch(flush: self.accountSession.isCurrent(identity))
 
             guard !Task.isCancelled, self.accountSession.isCurrent(identity) else { return }
             if case .loaded = result { self.triggerReferenceDataFetchIfNeeded() }
