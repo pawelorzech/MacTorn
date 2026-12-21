@@ -4,6 +4,7 @@ import SwiftUI
 struct NotificationsSettingsSection: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
+    @Environment(\.openMacTornSettings) private var openSettings
     @Bindable var coordinator: SettingsCoordinator
 
     var body: some View {
@@ -122,19 +123,7 @@ struct NotificationsSettingsSection: View {
                 }
 
                 ForEach(CompanionStore.Feature.allCases.filter(\.canAlert), id: \.self) { feature in
-                    let isModuleEnabled = appState.companion.enabled.contains(feature)
-                    SwitchRow(
-                        title: feature.title,
-                        detail: isModuleEnabled
-                            ? "Notify on changes."
-                            : "Enable this module in Polling & Modules to receive alerts.",
-                        isOn: Binding(
-                            get: { appState.companion.alerts.contains(feature) },
-                            set: { appState.companion.setAlerts(feature, $0) }
-                        )
-                    )
-                    .disabled(!isModuleEnabled)
-                    .opacity(isModuleEnabled ? 1 : 0.55)
+                    companionAlertRow(for: feature)
                 }
             }
             .disabled(!appState.alertPreferences.masterEnabled)
@@ -378,6 +367,54 @@ struct NotificationsSettingsSection: View {
                 .strokeBorder(Board.hairline, lineWidth: 1)
         }
         .padding(.bottom, Board.Space.xs)
+    }
+
+    @ViewBuilder
+    private func companionAlertRow(for feature: CompanionStore.Feature) -> some View {
+        let isModuleEnabled = appState.companion.enabled.contains(feature)
+        let alertBinding = Binding(
+            get: { appState.companion.alerts.contains(feature) },
+            set: { appState.companion.setAlerts(feature, $0) }
+        )
+
+        if isModuleEnabled {
+            SwitchRow(
+                title: feature.title,
+                detail: "Notify on changes.",
+                isOn: alertBinding
+            )
+        } else {
+            BoardRow {
+                HStack(spacing: Board.Space.s) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(feature.title)
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+                        Text("Enable this module in Polling & Modules to receive alerts.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .opacity(0.55)
+
+                    Spacer(minLength: Board.Space.s)
+
+                    Button("Modules") {
+                        openSettings(.modules)
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Open Polling & Modules to enable \(feature.title)")
+
+                    Toggle("", isOn: alertBinding)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                        .accessibilityLabel("\(feature.title) alert")
+                        .disabled(true)
+                        .opacity(0.55)
+                }
+            }
+        }
     }
 
     private func alertGroupHeading(_ title: String) -> some View {

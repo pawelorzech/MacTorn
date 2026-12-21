@@ -4,6 +4,7 @@ import SwiftUI
 /// and vault it is made of.
 struct MoneyView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.openMacTornSettings) private var openSettings
 
     var body: some View {
         BoardPage {
@@ -25,7 +26,11 @@ struct MoneyView: View {
                 BoardEmptyState(
                     title: "No money data",
                     detail: "Your API key may not have access. Check its permissions in Settings."
-                )
+                ) {
+                    Button("Account Settings") { openSettings(.account) }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Open Account Settings")
+                }
             }
 
             // Renders nothing unless the trades module is on.
