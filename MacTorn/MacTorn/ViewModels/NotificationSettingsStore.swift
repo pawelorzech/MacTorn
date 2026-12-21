@@ -239,6 +239,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .stakeout: guard alertPreferences.stakeoutEnabled else { return }
         case .newMessage: guard alertPreferences.newMessagesEnabled else { return }
         case .newEvent: guard alertPreferences.newEventsEnabled else { return }
+        case .refillReminder: guard alertPreferences.refillReminderEnabled else { return }
         default: break
         }
         notifier.send(
@@ -397,6 +398,81 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             ? "You have 1 unread event in Torn. Click to open Events."
             : "You have \(total) unread events in Torn. Click to open Events."
         return (title, body)
+    }
+
+    // MARK: - Daily refills (v2 /user?selections=refills)
+
+    private static let utcCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    /// Evaluates unclaimed daily refills against the user's TCT cutoff hour and selected refill
+    /// types, firing at most once per UTC/TCT calendar day. Returns early before touching the
+    /// coordinator whenever alerts are disabled, no selected refills are unclaimed, or `serverNow`
+    /// is still before the cutoff hour so enabling reminders later that evening still fires.
+    func checkRefillReminder(_ refills: Refills, at serverNow: Date) {
+        guard alertPreferences.masterEnabled, alertPreferences.refillReminderEnabled else { return }
+
+        var unclaimed: [String] = []
+        if alertPreferences.refillEnergyEnabled && !refills.energy {
+            unclaimed.append("Energy")
+        }
+        if alertPreferences.refillNerveEnabled && !refills.nerve {
+            unclaimed.append("Nerve")
+        }
+        if alertPreferences.refillTokenEnabled && !refills.token {
+            unclaimed.append("Token")
+        }
+        guard !unclaimed.isEmpty else { return }
+
+        let components = Self.utcCalendar.dateComponents([.year, .month, .day, .hour], from: serverNow)
+        guard let year = components.year,
+              let month = components.month,
+              let day = components.day,
+              let hour = components.hour else {
+            return
+        }
+        guard hour >= alertPreferences.clampedRefillReminderHourTCT else { return }
+
+        let monthPart = month < 10 ? "0\(month)" : "\(month)"
+        let dayPart = day < 10 ? "0\(day)" : "\(day)"
+        let utcDateKey = "\(year)-\(monthPart)-\(dayPart)"
+
+        guard coordinator.shouldFireOnce(AlertKey.refillReminder, epoch: utcDateKey) else { return }
+
+        let banner = Self.refillReminderBanner(unclaimed: unclaimed)
+        sendAlert(
+            title: banner.title,
+            body: banner.body,
+            type: .refillReminder,
+            identifier: NotificationType.refillReminder.rawValue
+        )
+    }
+
+    static func refillReminderBanner(unclaimed: [String]) -> (title: String, body: String) {
+        switch unclaimed.count {
+        case 0:
+            return ("Daily refills unclaimed", "Daily refills reset at 00:00 TCT. Click to open Points Building.")
+        case 1:
+            return (
+                "Daily refill unclaimed",
+                "\(unclaimed[0]) refill resets at 00:00 TCT. Click to open Points Building."
+            )
+        case 2:
+            return (
+                "Daily refills unclaimed",
+                "\(unclaimed[0]) and \(unclaimed[1]) refills reset at 00:00 TCT. Click to open Points Building."
+            )
+        default:
+            let head = unclaimed.dropLast().joined(separator: ", ")
+            let last = unclaimed[unclaimed.count - 1]
+            return (
+                "Daily refills unclaimed",
+                "\(head), and \(last) refills reset at 00:00 TCT. Click to open Points Building."
+            )
+        }
     }
 
     func shouldFireCooldownReady(_ kind: CooldownKind, seconds: Int) -> Bool {

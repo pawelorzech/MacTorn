@@ -377,8 +377,11 @@ extension AppState {
                     player.organizedCrimeUnavailableReason = message
                 }
             }
-            if case .replace(let value) = payload.refills, player.refills != value {
-                player.refills = value
+            if case .replace(let value) = payload.refills {
+                if player.refills != value {
+                    player.refills = value
+                }
+                checkRefillReminder(value)
             }
             if case .replace(let value) = payload.education {
                 let previousCourse = player.education?.current
