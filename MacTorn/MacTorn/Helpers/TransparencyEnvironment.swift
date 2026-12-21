@@ -11,11 +11,35 @@ enum TransparencyPolicy {
     }
 }
 
-struct OpenMacTornSettingsAction: @unchecked Sendable {
+struct OpenMacTornSettingsAction: Equatable, @unchecked Sendable {
+    private enum Identity: Equatable, Sendable {
+        case noop
+        case navigation(ObjectIdentifier)
+        case custom(UUID)
+    }
+
+    private let identity: Identity
     private let action: (SettingsSection?) -> Void
 
-    init(_ action: @escaping (SettingsSection?) -> Void = { _ in }) {
+    init() {
+        self.identity = .noop
+        self.action = { _ in }
+    }
+
+    init(_ action: @escaping (SettingsSection?) -> Void) {
+        self.identity = .custom(UUID())
         self.action = action
+    }
+
+    init(navigation: AppNavigationState) {
+        self.identity = .navigation(ObjectIdentifier(navigation))
+        self.action = { section in
+            navigation.showSettings(section)
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.identity == rhs.identity
     }
 
     func callAsFunction(_ section: SettingsSection? = nil) {

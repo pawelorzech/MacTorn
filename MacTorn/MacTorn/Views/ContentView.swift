@@ -7,11 +7,34 @@ struct ContentView: View {
     @Environment(AppNavigationState.self) private var navigation
     @State private var showSentryOptIn = false
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     /// The very first fetch, before any data has ever arrived. Only during this window
     /// is the module content made inert; every later refresh keeps the UI live because
     /// the previous snapshot is still on screen.
     private var isBlockingInitialLoad: Bool {
-        appState.isLoading && appState.player.lastUpdated == nil
+        Self.isBlockingInitialLoad(for: appState)
+    }
+
+    /// Evaluates the latched `hasLoadedSnapshot` flag before `isLoading` so steady-state
+    /// background polls never register an observation dependency on `isLoading` or
+    /// `player.lastUpdated` at the root.
+    @MainActor
+    static func isBlockingInitialLoad(for appState: AppState) -> Bool {
+        !appState.player.hasLoadedSnapshot && appState.isLoading
     }
 
     private var isShowingModalPrompt: Bool {
@@ -23,6 +46,7 @@ struct ContentView: View {
     }
 
     var body: some View {
+        let _ = recordBodyEvaluation()
         ZStack {
             panel
                 // A prompt overlay is modal: hide what's underneath from VoiceOver and keep
@@ -50,9 +74,6 @@ struct ContentView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Board.surface)
         .tint(Board.accent)
-        .environment(\.openMacTornSettings, OpenMacTornSettingsAction { section in
-            navigation.showSettings(section)
-        })
         .onExitCommand(perform: handleEscape)
         .onAppear {
             if !appState.accountSession.isHydratingCredentials {
@@ -94,7 +115,7 @@ struct ContentView: View {
                             _ = navigation.dismissSettings(hasConfiguredAccount: true)
                         }
                     } else {
-                        header
+                        ContentHeaderView(currentTab: currentTab)
 
                         if isBlockingInitialLoad {
                             loadingState
@@ -109,56 +130,6 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
-    }
-
-    // MARK: - Header
-
-    /// What you are looking at, how fresh it is, and the one way to make it fresher.
-    private var header: some View {
-        HStack(alignment: .top, spacing: Board.Space.s) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(headerTitle)
-                    .font(.boardTitle)
-                    .foregroundStyle(Board.ink)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                if currentTab == .status {
-                    PlayerStateLine()
-                }
-            }
-
-            Spacer(minLength: Board.Space.s)
-
-            if let lastUpdated = appState.player.lastUpdated {
-                Text(lastUpdated, formatter: Self.timeFormatter)
-                    .font(.boardCaption)
-                    .foregroundStyle(Board.inkSecondary)
-                    .padding(.top, 6)
-                    .accessibilityLabel("Updated \(Self.timeFormatter.string(from: lastUpdated))")
-            }
-
-            if appState.isLoading {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(width: 28, height: 28)
-            } else {
-                IconButton(systemImage: "arrow.clockwise", label: "Refresh Torn data") {
-                    appState.refreshNow()
-                }
-            }
-        }
-        .padding(.leading, Board.gutter)
-        .padding(.trailing, Board.Space.m)
-        .padding(.top, Board.Space.m)
-        .padding(.bottom, Board.Space.m)
-    }
-
-    /// Status is "you", so it is headed by the player's name; every other module by its own.
-    private var headerTitle: String {
-        if currentTab == .status, let name = appState.player.data?.name {
-            return name
-        }
-        return currentTab.rawValue
     }
 
     private var credentialHydrationState: some View {
@@ -244,6 +215,61 @@ struct ContentView: View {
         ) {
             showSentryOptIn = true
         }
+    }
+}
+
+/// What you are looking at, how fresh it is, and the one way to make it fresher.
+/// Kept as a dedicated child view so poll-lifecycle reads (`isLoading`, `player.lastUpdated`,
+/// and `player.data?.name`) only invalidate the header rather than the entire `ContentView` tree.
+private struct ContentHeaderView: View {
+    @Environment(AppState.self) private var appState
+    let currentTab: AppTab
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Board.Space.s) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(headerTitle)
+                    .font(.boardTitle)
+                    .foregroundStyle(Board.ink)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if currentTab == .status {
+                    PlayerStateLine()
+                }
+            }
+
+            Spacer(minLength: Board.Space.s)
+
+            if let lastUpdated = appState.player.lastUpdated {
+                Text(lastUpdated, formatter: Self.timeFormatter)
+                    .font(.boardCaption)
+                    .foregroundStyle(Board.inkSecondary)
+                    .padding(.top, 6)
+                    .accessibilityLabel("Updated \(Self.timeFormatter.string(from: lastUpdated))")
+            }
+
+            if appState.isLoading {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 28, height: 28)
+            } else {
+                IconButton(systemImage: "arrow.clockwise", label: "Refresh Torn data") {
+                    appState.refreshNow()
+                }
+            }
+        }
+        .padding(.leading, Board.gutter)
+        .padding(.trailing, Board.Space.m)
+        .padding(.top, Board.Space.m)
+        .padding(.bottom, Board.Space.m)
+    }
+
+    /// Status is "you", so it is headed by the player's name; every other module by its own.
+    private var headerTitle: String {
+        if currentTab == .status, let name = appState.player.data?.name {
+            return name
+        }
+        return currentTab.rawValue
     }
 
     private static let timeFormatter: DateFormatter = {
