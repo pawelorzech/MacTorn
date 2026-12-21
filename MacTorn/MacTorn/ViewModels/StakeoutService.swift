@@ -4,11 +4,38 @@ import Observation
 /// Parsed subset of another player's `/v2/user/{id}/profile` (or v1 fallback) response.
 struct StakeoutSnapshot: Equatable, Sendable {
     let name: String?
-    let statusState: String?
-    let statusDescription: String?
-    let statusDetails: String?
-    let statusUntil: Int?
-    let lastActionStatus: String?
+    let status: TornPlayerStatus
+
+    init(name: String?, status: TornPlayerStatus) {
+        self.name = name
+        self.status = status
+    }
+
+    init(
+        name: String?,
+        statusState: String? = nil,
+        statusDescription: String? = nil,
+        statusDetails: String? = nil,
+        statusUntil: Int? = nil,
+        lastActionStatus: String? = nil
+    ) {
+        self.init(
+            name: name,
+            status: TornPlayerStatus(
+                state: statusState,
+                description: statusDescription,
+                details: statusDetails,
+                until: statusUntil,
+                lastActionStatus: lastActionStatus
+            )
+        )
+    }
+
+    var statusState: String? { status.state }
+    var statusDescription: String? { status.description }
+    var statusDetails: String? { status.details }
+    var statusUntil: Int? { status.until }
+    var lastActionStatus: String? { status.lastActionStatus }
 }
 
 /// Previous status captured right before applying a fresh snapshot, used to phrase
@@ -201,7 +228,7 @@ final class StakeoutService {
         guard targets.count < StakeoutConfig.maxTargets else {
             return .limitReached(StakeoutConfig.maxTargets)
         }
-        let displayName = Self.boundedText(name) ?? "Loading..."
+        let displayName = TornPlayerStatus.boundedText(name) ?? "Loading..."
         targets.append(StakeoutTarget(id: playerID, name: displayName))
         allowPersistenceAfterUserEdit()
         saveTargets()
@@ -259,19 +286,11 @@ final class StakeoutService {
         let isFirstCheck = previous.lastChecked == nil
         let durableFieldsChanged =
             previous.name != resolvedName ||
-            previous.statusState != snapshot.statusState ||
-            previous.statusDescription != snapshot.statusDescription ||
-            previous.statusDetails != snapshot.statusDetails ||
-            previous.statusUntil != snapshot.statusUntil ||
-            previous.lastActionStatus != snapshot.lastActionStatus ||
+            previous.status != snapshot.status ||
             previous.error != nil
 
         targets[index].name = resolvedName
-        targets[index].statusState = snapshot.statusState
-        targets[index].statusDescription = snapshot.statusDescription
-        targets[index].statusDetails = snapshot.statusDetails
-        targets[index].statusUntil = snapshot.statusUntil
-        targets[index].lastActionStatus = snapshot.lastActionStatus
+        targets[index].status = snapshot.status
         targets[index].lastChecked = now
         targets[index].error = nil
 
@@ -309,52 +328,19 @@ final class StakeoutService {
 
     // MARK: - Response decoding
 
-    nonisolated static func boundedText(_ raw: Any?, maxLength: Int = WatchlistItem.maximumNameLength) -> String? {
-        guard let text = raw as? String else { return nil }
-        let cleaned = String(
-            text.strippedHTMLAndDecodedEntities
-                .sanitizedForDisplay(limit: maxLength)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .prefix(maxLength)
-        )
-        return cleaned.isEmpty ? nil : cleaned
-    }
-
     /// Decodes Torn v2 `/v2/user/{id}/profile` (`{"profile": { ... }}`) as well as
     /// top-level v1-style user profile responses.
     nonisolated static func decodeProfile(_ data: Data, _ json: [String: Any]) -> StakeoutSnapshot? {
         let root = (json["profile"] as? [String: Any]) ?? json
-        let name = boundedText(root["name"])
-        let status = root["status"] as? [String: Any]
-        let statusState = boundedText(status?["state"], maxLength: 32)
-        let statusDescription = boundedText(status?["description"], maxLength: 120)
-        let statusDetails = boundedText(status?["details"], maxLength: 160)
-
-        let statusUntil: Int?
-        if let rawUntil = status?["until"] as? Int {
-            statusUntil = rawUntil > 0 ? rawUntil : nil
-        } else if let text = status?["until"] as? String, let parsed = Int(text) {
-            statusUntil = parsed > 0 ? parsed : nil
-        } else {
-            statusUntil = nil
-        }
-
-        let lastAction = root["last_action"] as? [String: Any]
-        let lastActionStatus = boundedText(lastAction?["status"], maxLength: 32)
+        let name = TornPlayerStatus.boundedText(root["name"])
+        let status = TornPlayerStatus.decode(from: root)
 
         // Require at least a status state or player name so an empty `{}` response is
         // treated as malformed instead of overwriting a target's status with blanks.
-        guard statusState != nil || name != nil else {
+        guard status.state != nil || name != nil else {
             return nil
         }
 
-        return StakeoutSnapshot(
-            name: name,
-            statusState: statusState,
-            statusDescription: statusDescription,
-            statusDetails: statusDetails,
-            statusUntil: statusUntil,
-            lastActionStatus: lastActionStatus
-        )
+        return StakeoutSnapshot(name: name, status: status)
     }
 }
