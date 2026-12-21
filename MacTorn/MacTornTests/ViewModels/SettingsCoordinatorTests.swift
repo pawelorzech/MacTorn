@@ -163,6 +163,22 @@ final class SettingsCoordinatorTests: XCTestCase {
         }
     }
 
+    func testSaveAndConnectOnHaltedStoredKeyRecoversWithoutValidating() async {
+        let (appState, _, coordinator, _, _) = makeHarness(apiKey: "stored_key")
+        appState.accountSession.isHalted = true
+
+        coordinator.inputKey = "stored_key"
+        await coordinator.saveAndConnect()
+
+        XCTAssertFalse(appState.accountSession.isHalted)
+        XCTAssertNil(coordinator.pendingLimitedKey)
+
+        appState.stopPolling()
+        appState.stopForumPolling()
+        appState.stopStakeoutPolling()
+        appState.polling.firstFetchTask?.cancel()
+    }
+
     func testSaveAndConnectPausesForLimitedKeyAndConnectsAfterConfirmation() async throws {
         let (appState, _, coordinator, session, notifier) = makeHarness()
         try session.setSuccessResponse(json: limitedAccessKeyInfoJSON())

@@ -96,17 +96,33 @@ final class SettingsCoordinator {
         pendingLimitedKey = nil
         defer { isConnecting = false }
 
-        await appState.validateKey(candidate)
-        guard !Task.isCancelled, trimmedInputKey == candidate else { return }
+        // The key that is already stored needs no pre-check. Re-saving it is also how a halted
+        // account recovers, and a halted account refuses the validation request.
+        if candidate != appState.apiKey {
+            await appState.validateKey(candidate)
+            guard !Task.isCancelled, trimmedInputKey == candidate else { return }
 
-        guard case .success(let result) = appState.keyValidation else { return }
-        let hasBlockedEndpoints = result.availability.contains { !$0.available }
-        if hasBlockedEndpoints {
-            pendingLimitedKey = candidate
-            return
+            guard case .success(let result) = appState.keyValidation else { return }
+            if Self.hasKeyScopeLimits(result) {
+                pendingLimitedKey = candidate
+                return
+            }
         }
 
         await persistAndConnect(candidate)
+    }
+
+    /// True when the key itself withholds features. Endpoints that need a faction are skipped
+    /// for a player without one: no key can unlock those, so they must not gate Connect.
+    private static func hasKeyScopeLimits(_ result: KeyValidationResult) -> Bool {
+        result.availability.contains { entry in
+            guard !entry.available else { return false }
+            if !result.inFaction,
+               TornEndpointRegistry.endpoint(id: entry.endpointID)?.requiresFaction == true {
+                return false
+            }
+            return true
+        }
     }
 
     func confirmLimitedKeyAndConnect() async {
@@ -122,9 +138,9 @@ final class SettingsCoordinator {
 
     private func persistAndConnect(_ candidate: String) async {
         let wasFirstRun = appState.apiKey.isEmpty
-        let saved = await appState.updateAPIKey(candidate)
+        // `updateAPIKey` returns false for an unchanged key; that still deserves a refresh.
+        _ = await appState.updateAPIKey(candidate)
         guard !Task.isCancelled,
-              saved,
               appState.accountSession.persistenceError == nil else { return }
         if wasFirstRun {
             appState.isDeferringSentryPromptForOnboarding = true
