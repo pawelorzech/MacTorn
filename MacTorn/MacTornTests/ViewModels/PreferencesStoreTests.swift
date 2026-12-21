@@ -160,6 +160,13 @@ final class PreferencesStoreTests: XCTestCase {
         SentryManager.markPromptShown(in: defaults)
         XCTAssertEqual(defaults.string(forKey: SentryManager.promptShownKey), BuildInfo.appVersion)
     }
+
+    func testTransparencyPolicyEffectiveCombinations() {
+        XCTAssertFalse(TransparencyPolicy.effective(system: false, userOverride: false))
+        XCTAssertTrue(TransparencyPolicy.effective(system: true, userOverride: false))
+        XCTAssertTrue(TransparencyPolicy.effective(system: false, userOverride: true))
+        XCTAssertTrue(TransparencyPolicy.effective(system: true, userOverride: true))
+    }
 }
 
 private final class WriteCountingUserDefaults: UserDefaults {
