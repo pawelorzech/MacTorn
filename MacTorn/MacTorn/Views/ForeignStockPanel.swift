@@ -15,6 +15,7 @@ struct ForeignStockPanel: View {
     @State private var inStockOnly = false
     @State private var watchedOnly = false
     @State private var selectedSort: ForeignStockSort = .profitPerHour
+    @State private var showFilters = false
     @State private var expandedWatchRuleID: String?
     @State private var coordinator = ForeignStockRowCoordinator()
     @State private var undo = UndoController<RemovedForeignStockWatchRule>()
@@ -205,86 +206,123 @@ struct ForeignStockPanel: View {
 
     // MARK: - Controls
 
+    private var activeSecondaryFilterCount: Int {
+        var count = 0
+        if selectedCountry != nil { count += 1 }
+        if selectedItemType != .all { count += 1 }
+        if inStockOnly { count += 1 }
+        if watchedOnly { count += 1 }
+        return count
+    }
+
+    private var filterToggleLabel: String {
+        activeSecondaryFilterCount > 0 ? "Filters (\(activeSecondaryFilterCount))" : "Filters"
+    }
+
     private var controls: some View {
         VStack(alignment: .leading, spacing: Board.Space.s) {
-            HStack(spacing: Board.Space.s) {
-                Stepper(
-                    value: capacityBinding,
-                    in: ForeignStockLimits.minCapacity...ForeignStockLimits.maxCapacity
-                ) {
-                    Text("Capacity: \(app.foreignStocks.travelCapacity)")
-                        .font(.boardCaption.weight(.medium))
-                        .foregroundStyle(Board.ink)
-                        .lineLimit(1)
-                }
-                .controlSize(.small)
-                .accessibilityLabel("Travel item capacity")
-                .accessibilityValue("\(app.foreignStocks.travelCapacity) items")
+            HStack(spacing: 6) {
+                TextField("Filter item or country", text: $search)
+                    .textFieldStyle(.board)
+                    .accessibilityLabel("Filter foreign stock items")
 
-                Spacer(minLength: 4)
-
-                Picker("Flight method", selection: $flightMethod) {
-                    ForEach(TornDestination.FlightMethod.allCases, id: \.self) { method in
-                        Text(method.rawValue).tag(method)
+                Button {
+                    withAnimation(reduceMotion ? nil : .default) {
+                        showFilters.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .medium))
+                            .accessibilityHidden(true)
+                        Text(filterToggleLabel)
+                        Image(systemName: showFilters ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .accessibilityHidden(true)
                     }
                 }
-                .labelsHidden()
-                .controlSize(.small)
+                .buttonStyle(.board)
                 .fixedSize()
-                .accessibilityLabel("Flight method for profit per hour")
+                .accessibilityLabel(
+                    activeSecondaryFilterCount > 0
+                        ? "Filters, \(activeSecondaryFilterCount) active"
+                        : "Filters"
+                )
+                .accessibilityValue(showFilters ? "Expanded" : "Collapsed")
+                .accessibilityHint(
+                    showFilters
+                        ? "Hides secondary foreign stock filters"
+                        : "Shows capacity, country, type, stock, and sort filters"
+                )
             }
 
-            TextField("Filter item or country", text: $search)
-                .textFieldStyle(.board)
-                .accessibilityLabel("Filter foreign stock items")
+            if showFilters {
+                VStack(alignment: .leading, spacing: Board.Space.s) {
+                    HStack(spacing: Board.Space.s) {
+                        Stepper(
+                            value: capacityBinding,
+                            in: ForeignStockLimits.minCapacity...ForeignStockLimits.maxCapacity
+                        ) {
+                            Text("Capacity: \(app.foreignStocks.travelCapacity)")
+                                .font(.boardCaption.weight(.medium))
+                                .foregroundStyle(Board.ink)
+                                .lineLimit(1)
+                        }
+                        .controlSize(.small)
+                        .accessibilityLabel("Travel item capacity")
+                        .accessibilityValue("\(app.foreignStocks.travelCapacity) items")
 
-            HStack(spacing: 6) {
-                Picker("Country", selection: $selectedCountry) {
-                    Text("All countries").tag(TornDestination?.none)
-                    ForEach(TornDestination.allCases) { destination in
-                        Text(destination.rawValue).tag(Optional(destination))
+                        Spacer(minLength: 4)
+
+                        Picker("Sort by", selection: $selectedSort) {
+                            ForEach(ForeignStockSort.allCases) { sort in
+                                Text(sort.rawValue).tag(sort)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .fixedSize()
+                        .accessibilityLabel("Sort foreign stocks")
+                    }
+
+                    HStack(spacing: 6) {
+                        Picker("Country", selection: $selectedCountry) {
+                            Text("All countries").tag(TornDestination?.none)
+                            ForEach(TornDestination.allCases) { destination in
+                                Text(destination.rawValue).tag(Optional(destination))
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("Country filter")
+
+                        Picker("Type", selection: $selectedItemType) {
+                            ForEach(ForeignStockItemType.allCases) { itemType in
+                                Text(itemType.rawValue).tag(itemType)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("Item type filter")
+                    }
+
+                    HStack(spacing: 6) {
+                        Toggle("In stock only", isOn: $inStockOnly)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
+
+                        Toggle("Watched only", isOn: $watchedOnly)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
                     }
                 }
-                .labelsHidden()
-                .controlSize(.small)
-                .accessibilityLabel("Country filter")
-
-                Picker("Type", selection: $selectedItemType) {
-                    ForEach(ForeignStockItemType.allCases) { itemType in
-                        Text(itemType.rawValue).tag(itemType)
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-                .accessibilityLabel("Item type filter")
-            }
-
-            HStack(spacing: 6) {
-                Toggle("In stock only", isOn: $inStockOnly)
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.ink)
-                    .lineLimit(1)
-
-                Toggle("Watched only", isOn: $watchedOnly)
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.ink)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Picker("Sort by", selection: $selectedSort) {
-                    ForEach(ForeignStockSort.allCases) { sort in
-                        Text(sort.rawValue).tag(sort)
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityLabel("Sort foreign stocks")
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.top, 10)
