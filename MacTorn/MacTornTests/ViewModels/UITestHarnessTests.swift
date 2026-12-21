@@ -1,3 +1,6 @@
+import AppKit
+import Observation
+import SwiftUI
 import XCTest
 import Sentry
 @testable import MacTorn
@@ -412,6 +415,164 @@ final class FixtureKeyInfoTests: XCTestCase {
     /// in a faction or the whole Faction module goes dark in UI tests.
     func testFixtureKeyOwnerIsInAFaction() throws {
         XCTAssertNotNil(try decodedFixture().user.factionId)
+    }
+}
+
+// MARK: - Root poll isolation and stable settings action
+
+@MainActor
+final class ContentViewPollIsolationTests: XCTestCase {
+    private final class ObservationFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var flag = false
+
+        func set() {
+            lock.withLock { flag = true }
+        }
+
+        var value: Bool {
+            lock.withLock { flag }
+        }
+    }
+
+    func testOpenMacTornSettingsActionEqualityAndNavigationForwarding() {
+        let navA = AppNavigationState()
+        let navB = AppNavigationState()
+
+        let actionA1 = OpenMacTornSettingsAction(navigation: navA)
+        let actionA2 = OpenMacTornSettingsAction(navigation: navA)
+        let actionB = OpenMacTornSettingsAction(navigation: navB)
+        let noop1 = OpenMacTornSettingsAction()
+        let noop2 = OpenMacTornSettingsAction()
+
+        XCTAssertEqual(actionA1, actionA2, "Actions backed by the same AppNavigationState must compare equal")
+        XCTAssertNotEqual(actionA1, actionB, "Actions backed by different AppNavigationState instances must differ")
+        XCTAssertEqual(noop1, noop2, "Default no-op actions must compare equal")
+        XCTAssertNotEqual(actionA1, noop1)
+
+        actionA1(.modules)
+        XCTAssertTrue(navA.isShowingSettings)
+        XCTAssertEqual(navA.settingsSection, .modules)
+        XCTAssertFalse(navB.isShowingSettings)
+
+        navA.select(.status)
+        actionA2()
+        XCTAssertTrue(navA.isShowingSettings)
+        XCTAssertEqual(navA.settingsSection, .modules)
+    }
+
+    func testInitialLoadLatchTransitionsAndResetsOnAccountChange() {
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: .createMockDefaults()
+        )
+        defer { app.stopPolling() }
+        app.apiKey = "account_a"
+
+        // Before first fetch
+        XCTAssertFalse(app.player.hasLoadedSnapshot)
+        XCTAssertFalse(ContentView.isBlockingInitialLoad(for: app))
+
+        // During initial fetch before any snapshot arrives
+        app.isLoading = true
+        XCTAssertTrue(ContentView.isBlockingInitialLoad(for: app))
+
+        // First snapshot arrives: latch flips true and blocking load ends immediately even while isLoading is still true
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        app.player.lastUpdated = t1
+        XCTAssertTrue(app.player.hasLoadedSnapshot)
+        XCTAssertFalse(ContentView.isBlockingInitialLoad(for: app))
+
+        // Subsequent poll never reverts to blocking initial load
+        app.isLoading = false
+        app.isLoading = true
+        app.player.lastUpdated = t1.addingTimeInterval(30)
+        XCTAssertTrue(app.player.hasLoadedSnapshot)
+        XCTAssertFalse(ContentView.isBlockingInitialLoad(for: app))
+
+        // Switching accounts replaces PlayerState and resets the latch cleanly
+        app.apiKey = "account_b"
+        XCTAssertFalse(app.player.hasLoadedSnapshot)
+        app.isLoading = true
+        XCTAssertTrue(ContentView.isBlockingInitialLoad(for: app))
+    }
+
+    func testSteadyStatePollDoesNotTriggerRootObservationTracking() {
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: .createMockDefaults()
+        )
+        defer { app.stopPolling() }
+        app.apiKey = "account_a"
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        app.player.lastUpdated = t1
+
+        // 1. Direct observation check on the root initial-load predicate.
+        let predicateInvalidated = ObservationFlag()
+        withObservationTracking {
+            _ = ContentView.isBlockingInitialLoad(for: app)
+        } onChange: {
+            predicateInvalidated.set()
+        }
+
+        app.isLoading = true
+        app.player.lastUpdated = t1.addingTimeInterval(30)
+        app.isLoading = false
+
+        XCTAssertFalse(
+            predicateInvalidated.value,
+            "Steady-state isLoading and lastUpdated mutations must not invalidate root initial-load observation"
+        )
+
+        // 2. Hosted ContentView.body check: fails if isLoading or player.lastUpdated reads return to ContentView.body.
+        let navigation = AppNavigationState()
+        var bodyEvaluations = 0
+        let root = ContentView(onBodyEvaluation: {
+            bodyEvaluations += 1
+        })
+        .macTornRoot(app, navigation: navigation)
+
+        let host = NSHostingView(rootView: root)
+        let frame = NSRect(x: 0, y: 0, width: Board.panelWidth, height: Board.panelHeight)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        window.orderBack(nil)
+        defer { window.close() }
+
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        app.stopPolling()
+
+        let baselineEvaluations = bodyEvaluations
+        XCTAssertGreaterThanOrEqual(baselineEvaluations, 1, "ContentView.body must evaluate during initial layout")
+
+        // Simulate a complete steady-state background poll cycle.
+        app.isLoading = true
+        app.player.lastUpdated = t1.addingTimeInterval(60)
+        app.isLoading = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(
+            bodyEvaluations,
+            baselineEvaluations,
+            "Steady-state poll toggling isLoading and player.lastUpdated must not re-evaluate ContentView.body"
+        )
+
+        // Sanity check: mutating a property that ContentView.body genuinely observes still triggers a rebuild.
+        navigation.select(.travel)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+
+        XCTAssertGreaterThan(
+            bodyEvaluations,
+            baselineEvaluations,
+            "Observed navigation change must still trigger ContentView.body re-evaluation"
+        )
     }
 }
 #endif
