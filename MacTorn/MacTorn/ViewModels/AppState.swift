@@ -12,6 +12,7 @@ class AppState {
     let preferences: PreferencesStore
     let companion: CompanionStore
     let foreignStocks: ForeignStockStore
+    let npcLoot: NPCLootStore
     let referenceCatalog: ReferenceCatalogStore
     let notifications: NotificationSettingsStore
     let liveNextAction: LiveNextActionStore
@@ -87,6 +88,7 @@ class AppState {
     var forumTimer: RepeatingTimer { polling.forumTimer }
     var priceAlertTimer: RepeatingTimer { polling.priceAlertTimer }
     var foreignStockTimer: RepeatingTimer { polling.foreignStockTimer }
+    var npcLootTimer: RepeatingTimer { polling.npcLootTimer }
     var stakeoutTimer: RepeatingTimer { polling.stakeoutTimer }
     var enemyRosterTimer: RepeatingTimer { polling.enemyRosterTimer }
     var lastForumFetchAt: Date? {
@@ -338,6 +340,7 @@ class AppState {
             time: time,
             loadPersistedState: hydratePersistedStateSynchronously
         )
+        self.npcLoot = NPCLootStore(session: session, time: time)
         self.referenceCatalog = referenceCatalogStore
         self.notifications = notificationStore
         self.liveNextAction = liveNextActionStore
@@ -382,6 +385,12 @@ class AppState {
                   now.timeIntervalSince(checked) < 600 else { return false }
             return self.companion.stocks.contains { $0.bonus.available }
         }
+        liveNextActionStore.npcLootVersionProvider = { [weak self] in
+            self?.npcLoot.snapshotVersion ?? 0
+        }
+        liveNextActionStore.npcLootNextActionProvider = { [weak self] nowUnix in
+            self?.npcLoot.snapshot?.soonestNextAction(at: nowUnix)
+        }
         liveNextActionStore.onHiddenCategoriesChanged = { [weak self] in
             self?.publishWidgets()
         }
@@ -402,6 +411,14 @@ class AppState {
         }
         notificationStore.onForeignStockAlertPreferencesChanged = { [weak self] in
             self?.syncForeignStockPolling()
+        }
+        notificationStore.onNPCLootAlertPreferencesChanged = { [weak self] in
+            guard let self else { return }
+            self.syncScheduledNPCLootNotifications()
+            self.syncNPCLootPolling()
+            if self.isNPCLootBackgroundPollingEligible, self.npcLoot.snapshot == nil {
+                self.refreshNPCLootInBackground()
+            }
         }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
@@ -432,6 +449,12 @@ class AppState {
         }
         pollingStore.onStopForeignStockPolling = { [weak self] cancelInFlight in
             self?.stopForeignStockPolling(cancelInFlight: cancelInFlight)
+        }
+        pollingStore.onSyncNPCLootPolling = { [weak self] in
+            self?.syncNPCLootPolling()
+        }
+        pollingStore.onStopNPCLootPolling = { [weak self] cancelInFlight in
+            self?.stopNPCLootPolling(cancelInFlight: cancelInFlight)
         }
 
         if hydratePersistedStateSynchronously {
@@ -465,6 +488,12 @@ class AppState {
         }
         foreignStocks.onSnapshotUpdated = { [weak self] snapshot in
             self?.evaluateForeignStockRestockAlerts(for: snapshot)
+        }
+        npcLoot.onSnapshotUpdated = { [weak self] _ in
+            guard let self else { return }
+            self.syncScheduledNPCLootNotifications()
+            self.scheduleLiveTimerUpdate()
+            self.publishWidgets()
         }
         forumWatch.onConfigChanged = { [weak self] in
             guard let self, self.forumTimer.isRunning,

@@ -93,6 +93,14 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.foreignStockRestockEnabled != oldValue.foreignStockRestockEnabled {
                 onForeignStockAlertPreferencesChanged?()
             }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.sound != oldValue.sound
+                || alertPreferences.npcLootLevel4Enabled != oldValue.npcLootLevel4Enabled
+                || alertPreferences.npcLootLevel5Enabled != oldValue.npcLootLevel5Enabled
+                || alertPreferences.lootRangersEnabled != oldValue.lootRangersEnabled
+                || alertPreferences.npcLootLeadMinutes != oldValue.npcLootLeadMinutes {
+                onNPCLootAlertPreferencesChanged?()
+            }
         }
     }
 
@@ -125,6 +133,9 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onTravelNotificationSettingsChanged: (() -> Void)?
     @ObservationIgnored var onChainAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onForeignStockAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored private var scheduledNPCLootIdentifiers: Set<String> = []
+    @ObservationIgnored private var scheduledNPCLootAlertKeys: [String: String] = [:]
 
     init(
         defaults: UserDefaults,
@@ -204,6 +215,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// runs on a transient permanent-key error; real API key switches call `resetDeduplicationForAPIKeyChange()`.
     func resetForAccountChange() {
         cancelLandingAlerts()
+        cancelNPCLootAlerts(forgettingEpochs: false)
         chainThresholdDangerState.removeAll()
     }
 
@@ -237,6 +249,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
         case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }
         case .stakeout: guard alertPreferences.stakeoutEnabled else { return }
+        case .npcLoot: guard alertPreferences.npcLootLevel4Enabled || alertPreferences.npcLootLevel5Enabled else { return }
+        case .lootRangers: guard alertPreferences.lootRangersEnabled else { return }
         case .newMessage: guard alertPreferences.newMessagesEnabled else { return }
         case .newEvent: guard alertPreferences.newEventsEnabled else { return }
         default: break
@@ -641,6 +655,128 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
     func cancelLandingAlerts() {
         notifier.cancelPending(identifiers: TravelNotificationSetting.defaults.map(\.notificationIdentifier))
+    }
+
+    // MARK: - NPC Loot Advance Scheduling
+
+    static func npcLootNotificationIdentifier(npcID: Int, level: NPCLootLevel) -> String {
+        "npcLoot.\(npcID).\(level.rawValue)"
+    }
+
+    static let lootRangersNotificationIdentifier = "lootRangers"
+
+    func cancelNPCLootAlerts(forgettingEpochs: Bool = false) {
+        if !scheduledNPCLootIdentifiers.isEmpty {
+            notifier.cancelPending(identifiers: Array(scheduledNPCLootIdentifiers))
+        }
+        if forgettingEpochs, !scheduledNPCLootAlertKeys.isEmpty {
+            coordinator.batched {
+                for key in scheduledNPCLootAlertKeys.values {
+                    coordinator.forgetEpoch(forKey: key)
+                }
+            }
+        }
+        scheduledNPCLootIdentifiers.removeAll()
+        scheduledNPCLootAlertKeys.removeAll()
+    }
+
+    /// Reconciles scheduled advance local notifications for NPC Loot Levels IV/V and Loot Rangers
+    /// against the latest community feed snapshot and user alert preferences.
+    func syncScheduledNPCLootNotifications(snapshot: NPCLootSnapshot?, serverClock: ServerClock) {
+        guard alertPreferences.masterEnabled, alertPreferences.hasAnyNPCLootAlertEnabled else {
+            cancelNPCLootAlerts(forgettingEpochs: true)
+            return
+        }
+        guard let snapshot else { return }
+
+        let leadMinutes = alertPreferences.effectiveNPCLootLeadMinutes
+        let leadSeconds = TimeInterval(leadMinutes * 60)
+        let now = time.now
+        let sound = alertPreferences.sound
+
+        var enabledLevels: [NPCLootLevel] = []
+        if alertPreferences.npcLootLevel4Enabled { enabledLevels.append(.level4) }
+        if alertPreferences.npcLootLevel5Enabled { enabledLevels.append(.level5) }
+
+        var desiredIdentifiers: Set<String> = []
+        var desiredAlertKeys: [String: String] = [:]
+
+        coordinator.batched {
+            for npc in snapshot.npcs {
+                for level in enabledLevels {
+                    let targetUnix = npc.levelTimestamp(level)
+                    guard targetUnix > 0 else { continue }
+                    let fireDate = serverClock.localDate(forServerTimestamp: targetUnix)
+                        .addingTimeInterval(-leadSeconds)
+                    guard fireDate > now else { continue }
+
+                    let identifier = Self.npcLootNotificationIdentifier(npcID: npc.id, level: level)
+                    let alertKey = AlertKey.npcLoot(npcID: npc.id, level: level.rawValue)
+                    let epoch = "\(targetUnix):\(leadMinutes):\(sound.rawValue)"
+                    desiredIdentifiers.insert(identifier)
+                    desiredAlertKeys[identifier] = alertKey
+
+                    if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                        notifier.schedule(
+                            title: "\(npc.name) · \(level.displayName) in \(leadMinutes)m",
+                            body: "\(npc.name) reaches \(level.displayName) in \(leadMinutes) minutes. Click to open attack page.",
+                            type: .npcLoot,
+                            at: fireDate,
+                            identifier: identifier,
+                            url: TornLink.attack(npc.id),
+                            sound: sound
+                        )
+                    }
+                }
+            }
+
+            if alertPreferences.lootRangersEnabled,
+               let schedule = snapshot.lootRangers,
+               schedule.attackAt > 0,
+               !schedule.order.isEmpty {
+                let fireDate = serverClock.localDate(forServerTimestamp: schedule.attackAt)
+                    .addingTimeInterval(-leadSeconds)
+                if fireDate > now {
+                    let identifier = Self.lootRangersNotificationIdentifier
+                    let alertKey = AlertKey.lootRangers
+                    let ordered = snapshot.orderedLootRangersNPCs()
+                    let firstTargetID = ordered.first?.id ?? schedule.order.first
+                    let orderKey = schedule.order.map(String.init).joined(separator: ",")
+                    let epoch = "\(schedule.attackAt):\(orderKey):\(leadMinutes):\(sound.rawValue)"
+                    desiredIdentifiers.insert(identifier)
+                    desiredAlertKeys[identifier] = alertKey
+
+                    if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                        let preview = ordered.prefix(3).map(\.name).joined(separator: " → ")
+                        let body = preview.isEmpty
+                            ? "Scheduled Loot Rangers attack starts in \(leadMinutes) minutes. Click to open attack page."
+                            : "Order: \(preview). Starts in \(leadMinutes) minutes."
+                        notifier.schedule(
+                            title: "Loot Rangers Attack in \(leadMinutes)m",
+                            body: body,
+                            type: .lootRangers,
+                            at: fireDate,
+                            identifier: identifier,
+                            url: firstTargetID.map(TornLink.attack),
+                            sound: sound
+                        )
+                    }
+                }
+            }
+
+            let staleIdentifiers = scheduledNPCLootIdentifiers.subtracting(desiredIdentifiers)
+            if !staleIdentifiers.isEmpty {
+                notifier.cancelPending(identifiers: Array(staleIdentifiers))
+                for staleID in staleIdentifiers {
+                    if let key = scheduledNPCLootAlertKeys[staleID] {
+                        coordinator.forgetEpoch(forKey: key)
+                    }
+                }
+            }
+        }
+
+        scheduledNPCLootIdentifiers = desiredIdentifiers
+        scheduledNPCLootAlertKeys = desiredAlertKeys
     }
 
     func scheduleTravelNotifications(for travel: Travel, serverClock: ServerClock) {

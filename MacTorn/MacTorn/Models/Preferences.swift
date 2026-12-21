@@ -239,6 +239,20 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var newMessagesEnabled: Bool = true
     var newEventsEnabled: Bool = true
     var menuBarUnreadBadgeEnabled: Bool = true
+    var npcLootLevel4Enabled: Bool = false
+    var npcLootLevel5Enabled: Bool = false
+    var lootRangersEnabled: Bool = false
+    var npcLootLeadMinutes: Int = NPCLootLimits.defaultLeadMinutes
+
+    /// Whether any NPC loot or Loot Rangers advance alert is enabled.
+    var hasAnyNPCLootAlertEnabled: Bool {
+        npcLootLevel4Enabled || npcLootLevel5Enabled || lootRangersEnabled
+    }
+
+    /// Validated lead time in minutes (3, 6, or 10).
+    var effectiveNPCLootLeadMinutes: Int {
+        NPCLootLimits.validatedLeadMinutes(npcLootLeadMinutes)
+    }
 
     /// Enabled chain thresholds sorted descending (e.g. 180, 120, 60, 30) so higher
     /// stepped warnings are evaluated in chronological countdown order.
@@ -286,6 +300,12 @@ extension AlertPreferences {
         newMessagesEnabled = try container.decodeIfPresent(Bool.self, forKey: .newMessagesEnabled) ?? true
         newEventsEnabled = try container.decodeIfPresent(Bool.self, forKey: .newEventsEnabled) ?? true
         menuBarUnreadBadgeEnabled = try container.decodeIfPresent(Bool.self, forKey: .menuBarUnreadBadgeEnabled) ?? true
+        npcLootLevel4Enabled = try container.decodeIfPresent(Bool.self, forKey: .npcLootLevel4Enabled) ?? false
+        npcLootLevel5Enabled = try container.decodeIfPresent(Bool.self, forKey: .npcLootLevel5Enabled) ?? false
+        lootRangersEnabled = try container.decodeIfPresent(Bool.self, forKey: .lootRangersEnabled) ?? false
+        let rawLeadMinutes = try container.decodeIfPresent(Int.self, forKey: .npcLootLeadMinutes)
+            ?? NPCLootLimits.defaultLeadMinutes
+        npcLootLeadMinutes = NPCLootLimits.validatedLeadMinutes(rawLeadMinutes)
     }
 }
 

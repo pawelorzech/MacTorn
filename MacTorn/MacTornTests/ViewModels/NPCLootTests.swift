@@ -1,0 +1,441 @@
+import XCTest
+@testable import MacTorn
+
+private final class NPCLootMockSession: NetworkSession, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recordedRequests: [URLRequest] = []
+    private var handlers: [String: (URLRequest) async throws -> (Data, URLResponse)] = [:]
+
+    func setResponse(for host: String, statusCode: Int = 200, body: Data) {
+        lock.withLock {
+            handlers[host] = { request in
+                let response = HTTPURLResponse(
+                    url: request.url ?? URL(string: "https://\(host)")!,
+                    statusCode: statusCode,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+                return (body, response)
+            }
+        }
+    }
+
+    func setError(for host: String, error: Error) {
+        lock.withLock {
+            handlers[host] = { _ in throw error }
+        }
+    }
+
+    var requests: [URLRequest] {
+        lock.withLock { recordedRequests }
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let handler = lock.withLock { () -> ((URLRequest) async throws -> (Data, URLResponse))? in
+            recordedRequests.append(request)
+            let host = request.url?.host ?? ""
+            return handlers[host]
+        }
+        guard let handler else {
+            throw MockNetworkError.connectionFailed
+        }
+        return try await handler(request)
+    }
+}
+
+@MainActor
+final class NPCLootTests: XCTestCase {
+
+    private static let baseNow = 1_700_050_000
+
+    private static var sampleLootRangersPayload: Data {
+        Data("""
+        {
+          "npcs": {
+            "4": {
+              "name": "Duke",
+              "hosp_out": \(baseNow - 13_000),
+              "next": true,
+              "clear": 0
+            },
+            "15": {
+              "name": "Leslie",
+              "hosp_out": \(baseNow - 11_760),
+              "next": true,
+              "clear": 0
+            },
+            "19": {
+              "name": "Jimmy",
+              "hosp_out": \(baseNow + 2_400),
+              "next": true,
+              "clear": 0
+            }
+          },
+          "time": {
+            "current": \(baseNow),
+            "clear": \(baseNow + 1_100),
+            "reason": ""
+          },
+          "order": [4, 15, 19]
+        }
+        """.utf8)
+    }
+
+    private static var sampleYATAPayload: Data {
+        Data("""
+        {
+          "hosp_out": {
+            "4": \(baseNow - 13_000),
+            "15": \(baseNow - 5_000),
+            "99": \(baseNow + 1_800)
+          },
+          "next_update": \(baseNow + 300),
+          "timestamp": \(baseNow)
+        }
+        """.utf8)
+    }
+
+    // MARK: - Feed Parsing & Bounds
+
+    func testParsesLootRangersPayloadWithOrderAndSchedule() throws {
+        let fetchedAt = Date(timeIntervalSince1970: TimeInterval(Self.baseNow))
+        let snapshot = try XCTUnwrap(
+            NPCLootFeedParser.parse(data: Self.sampleLootRangersPayload, provider: .lootRangers, fetchedAt: fetchedAt)
+        )
+
+        XCTAssertEqual(snapshot.provider, .lootRangers)
+        XCTAssertEqual(snapshot.feedTimestamp, Self.baseNow)
+        XCTAssertEqual(snapshot.npcs.count, 3)
+
+        let duke = try XCTUnwrap(snapshot.npc(id: 4))
+        XCTAssertEqual(duke.name, "Duke")
+        XCTAssertEqual(duke.hospOut, Self.baseNow - 13_000)
+        XCTAssertTrue(duke.inNextAttack)
+
+        let schedule = try XCTUnwrap(snapshot.lootRangers)
+        XCTAssertEqual(schedule.attackAt, Self.baseNow + 1_100)
+        XCTAssertEqual(schedule.order, [4, 15, 19])
+        XCTAssertTrue(schedule.isUpcoming(at: Self.baseNow))
+        XCTAssertEqual(snapshot.orderedLootRangersNPCs().map(\.name), ["Duke", "Leslie", "Jimmy"])
+    }
+
+    func testParsesYATAPayloadWithKnownAndFallbackNames() throws {
+        let fetchedAt = Date(timeIntervalSince1970: TimeInterval(Self.baseNow))
+        let snapshot = try XCTUnwrap(
+            NPCLootFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: fetchedAt)
+        )
+
+        XCTAssertEqual(snapshot.provider, .yata)
+        XCTAssertNil(snapshot.lootRangers)
+        XCTAssertEqual(snapshot.npcs.count, 3)
+        XCTAssertEqual(snapshot.npc(id: 4)?.name, "Duke")
+        XCTAssertEqual(snapshot.npc(id: 15)?.name, "Leslie")
+        XCTAssertEqual(snapshot.npc(id: 99)?.name, "NPC #99")
+    }
+
+    func testParserRejectsMalformedAndBoundsHostilePayloads() throws {
+        let fetchedAt = Date(timeIntervalSince1970: TimeInterval(Self.baseNow))
+        XCTAssertNil(NPCLootFeedParser.parse(data: Data("not json".utf8), provider: .lootRangers, fetchedAt: fetchedAt))
+        XCTAssertNil(NPCLootFeedParser.parse(data: Data("{}".utf8), provider: .lootRangers, fetchedAt: fetchedAt))
+        XCTAssertNil(NPCLootFeedParser.parse(data: Data("{}".utf8), provider: .yata, fetchedAt: fetchedAt))
+
+        var npcEntries: [String] = []
+        for id in 1...(NPCLootLimits.maxNPCs + 20) {
+            let longName = String(repeating: "A", count: 120)
+            npcEntries.append("\"\(id)\": {\"name\": \"\(longName)\", \"hosp_out\": \(Self.baseNow), \"next\": true}")
+        }
+        npcEntries.append("\"-5\": {\"name\": \"Invalid\", \"hosp_out\": \(Self.baseNow)}")
+        npcEntries.append("\"999999999\": {\"name\": \"OverflowID\", \"hosp_out\": \(Self.baseNow)}")
+        npcEntries.append("\"400\": {\"name\": \"BadTime\", \"hosp_out\": 999999999999}")
+
+        let hostileJSON = Data("{\"npcs\": {\(npcEntries.joined(separator: ","))}}".utf8)
+        let snapshot = try XCTUnwrap(
+            NPCLootFeedParser.parse(data: hostileJSON, provider: .lootRangers, fetchedAt: fetchedAt)
+        )
+        XCTAssertEqual(snapshot.npcs.count, NPCLootLimits.maxNPCs)
+        XCTAssertTrue(snapshot.npcs.allSatisfy { $0.name.count <= NPCLootLimits.maxNameLength })
+        XCTAssertNil(snapshot.npc(id: -5))
+        XCTAssertNil(snapshot.npc(id: 999_999_999))
+    }
+
+    // MARK: - Loot Level Progression & Sorting
+
+    func testLootLevelOffsetsAndTransitionsMatchTornSchedule() {
+        let hospOut = 1_700_000_000
+        let npc = NPCLootEntry(id: 4, name: "Duke", hospOut: hospOut, inNextAttack: true, clear: 0)
+
+        XCTAssertEqual(npc.levelTimestamp(.level1), hospOut)
+        XCTAssertEqual(npc.levelTimestamp(.level2), hospOut + 1_800)   // +30m
+        XCTAssertEqual(npc.levelTimestamp(.level3), hospOut + 5_400)   // +90m
+        XCTAssertEqual(npc.levelTimestamp(.level4), hospOut + 12_600)  // +210m
+        XCTAssertEqual(npc.levelTimestamp(.level5), hospOut + 27_000)  // +450m
+
+        XCTAssertEqual(npc.currentLevel(at: hospOut - 1), .hospital)
+        XCTAssertTrue(npc.isInHospital(at: hospOut - 1))
+        XCTAssertEqual(npc.currentLevel(at: hospOut), .level1)
+        XCTAssertEqual(npc.currentLevel(at: hospOut + 1_800), .level2)
+        XCTAssertEqual(npc.currentLevel(at: hospOut + 5_400), .level3)
+        XCTAssertEqual(npc.currentLevel(at: hospOut + 12_600), .level4)
+        XCTAssertTrue(npc.isLootReady(at: hospOut + 12_600))
+        XCTAssertEqual(npc.currentLevel(at: hospOut + 27_000), .level5)
+        XCTAssertNil(npc.nextMilestone(at: hospOut + 27_000))
+
+        let nextFromIII = npc.nextMilestone(at: hospOut + 6_000)
+        XCTAssertEqual(nextFromIII?.level, .level4)
+        XCTAssertEqual(nextFromIII?.timestamp, hospOut + 12_600)
+    }
+
+    func testSortedNPCsPlacesReadyFirstThenCountingThenHospital() {
+        let now = Self.baseNow
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: Date(timeIntervalSince1970: TimeInterval(now)),
+            feedTimestamp: now,
+            npcs: [
+                NPCLootEntry(id: 19, name: "Jimmy", hospOut: now + 600, inNextAttack: false, clear: 0),      // hospital
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: now - 5_000, inNextAttack: false, clear: 0),   // level II
+                NPCLootEntry(id: 4, name: "Duke", hospOut: now - 13_000, inNextAttack: false, clear: 0),     // level IV
+                NPCLootEntry(id: 10, name: "Scrooge", hospOut: now - 28_000, inNextAttack: false, clear: 0), // level V
+            ],
+            lootRangers: nil
+        )
+
+        XCTAssertEqual(snapshot.sortedNPCs(at: now).map(\.name), ["Scrooge", "Duke", "Leslie", "Jimmy"])
+    }
+
+    // MARK: - Service Fallback & Privacy Guardrail
+
+    func testServiceFallsBackToYATAAndNeverTransmitsCredentials() async {
+        let session = NPCLootMockSession()
+        session.setResponse(for: "api.lzpt.io", statusCode: 503, body: Data())
+        session.setResponse(for: "yata.yt", statusCode: 200, body: Self.sampleYATAPayload)
+
+        let service = NPCLootService(session: session)
+        let outcome = await service.fetchLatest(now: Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+
+        guard case .loaded(let snapshot, let notice) = outcome else {
+            return XCTFail("Expected YATA fallback snapshot, got \(outcome)")
+        }
+        XCTAssertEqual(snapshot.provider, .yata)
+        XCTAssertNotNil(notice)
+        XCTAssertEqual(session.requests.count, 2)
+
+        for request in session.requests {
+            let urlString = request.url?.absoluteString ?? ""
+            XCTAssertFalse(urlString.contains("key="), "Third-party loot request must never include a Torn API key")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertEqual(request.httpMethod, "GET")
+        }
+    }
+
+    func testServiceReturnsFailureWhenAllProvidersFail() async {
+        let session = NPCLootMockSession()
+        session.setError(for: "api.lzpt.io", error: MockNetworkError.connectionFailed)
+        session.setResponse(for: "yata.yt", statusCode: 500, body: Data())
+
+        let service = NPCLootService(session: session)
+        let outcome = await service.fetchLatest(now: Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+
+        guard case .failed(let message) = outcome else {
+            return XCTFail("Expected failure when all providers fail")
+        }
+        XCTAssertFalse(message.isEmpty)
+    }
+
+    // MARK: - Store Cooldown & Snapshot Preservation
+
+    func testStoreRespectsCooldownAndPreservesLastValidSnapshotOnFailure() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        let session = NPCLootMockSession()
+        session.setResponse(for: "api.lzpt.io", statusCode: 200, body: Self.sampleLootRangersPayload)
+
+        let store = NPCLootStore(session: session, time: clock)
+        await store.refreshIfDue(isConnected: true)
+
+        XCTAssertNotNil(store.snapshot)
+        XCTAssertEqual(store.snapshot?.provider, .lootRangers)
+        XCTAssertEqual(session.requests.count, 1)
+        XCTAssertFalse(store.canRefreshNow)
+
+        // Within 60s cooldown: second refresh is ignored.
+        clock.advance(30)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(session.requests.count, 1)
+
+        // After 60s cooldown, provider failure preserves existing snapshot with a notice.
+        clock.advance(31)
+        session.setError(for: "api.lzpt.io", error: MockNetworkError.connectionFailed)
+        session.setError(for: "yata.yt", error: MockNetworkError.connectionFailed)
+        await store.refreshIfDue(isConnected: true)
+
+        XCTAssertNotNil(store.snapshot, "Last valid snapshot must remain visible on transient fetch failure")
+        XCTAssertTrue(store.statusNotice?.contains("Showing the last valid timers") == true)
+    }
+
+    // MARK: - Next Up Integration
+
+    func testNextActionIncludesSoonestNPCLootAndHonorsHiddenCategories() {
+        let now = Self.baseNow
+        var snap = NextActionSnapshot(now: now)
+        snap.npcLootAt = now + 900
+        snap.npcLootTitle = "Leslie · Loot IV"
+        snap.energyFullAt = now + 1_800
+
+        let events = NextActionEngine().events(from: snap)
+        XCTAssertEqual(events.map(\.category), [.npcLoot, .energy])
+        XCTAssertEqual(events.first?.title, "Leslie · Loot IV")
+        XCTAssertEqual(events.first?.eta, 900)
+        XCTAssertEqual(NextActionCategory.npcLoot.label, "NPC loot")
+        XCTAssertEqual(NextActionCategory.npcLoot.systemImage, "target")
+
+        let hiddenEvents = NextActionEngine().events(from: snap, hidden: [.npcLoot])
+        XCTAssertEqual(hiddenEvents.map(\.category), [.energy])
+    }
+
+    func testAppStateNextEventsUpdatesWhenNPCLootSnapshotChanges() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        let appState = AppState(session: NPCLootMockSession(), defaults: .createMockDefaults(), time: clock)
+
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: clock.now,
+            feedTimestamp: Self.baseNow,
+            npcs: [
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_700, inNextAttack: true, clear: 0),
+            ],
+            lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 600, order: [15], reason: nil)
+        )
+        appState.npcLoot.adoptSnapshotForTesting(snapshot)
+
+        let events = appState.nextEvents(now: clock.now)
+        XCTAssertEqual(events.first?.category, .npcLoot)
+        XCTAssertEqual(events.first?.title, "Loot Rangers attack")
+        XCTAssertEqual(events.first?.eta, 600)
+    }
+
+    // MARK: - Advance Notifications, Deep-Link URLs & Deduplication
+
+    func testScheduledContentEmbedsPerNPCAttackURL() {
+        let attackURL = TornLink.attack(4)
+        let content = NotificationManager.scheduledContent(
+            title: "Duke · Loot Level IV in 6m",
+            body: "Duke reaches Loot Level IV in 6 minutes.",
+            type: .npcLoot,
+            url: attackURL,
+            sound: .default
+        )
+
+        XCTAssertEqual(content.userInfo["notificationType"] as? String, NotificationType.npcLoot.rawValue)
+        XCTAssertEqual(content.userInfo["customURL"] as? String, attackURL.absoluteString)
+        XCTAssertEqual(NotificationType.npcLoot.url, TornLink.hospital)
+        XCTAssertEqual(NotificationType.lootRangers.url, TornLink.hospital)
+    }
+
+    func testAdvanceNPCLootAlertsScheduleDeduplicateAndCancelCleanly() {
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        let notifier = RecordingNotifier()
+        let appState = AppState(
+            session: NPCLootMockSession(),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier,
+            hydratePersistedStateSynchronously: true
+        )
+
+        appState.alertPreferences.masterEnabled = true
+        appState.alertPreferences.npcLootLevel4Enabled = true
+        appState.alertPreferences.npcLootLevel5Enabled = true
+        appState.alertPreferences.lootRangersEnabled = true
+        appState.alertPreferences.npcLootLeadMinutes = 6
+
+        // Leslie reaches Level IV in 14m (+840s) and Level V in 254m; Loot Rangers attack in 18m (+1080s).
+        let leslieHospOut = Self.baseNow - 11_760
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: clock.now,
+            feedTimestamp: Self.baseNow,
+            npcs: [
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: leslieHospOut, inNextAttack: true, clear: 0),
+            ],
+            lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 1_080, order: [15], reason: nil)
+        )
+
+        appState.npcLoot.adoptSnapshotForTesting(snapshot)
+
+        XCTAssertEqual(notifier.scheduledEntries.count, 3)
+        let level4Entry = notifier.scheduledEntries.first { $0.identifier == "npcLoot.15.4" }
+        XCTAssertEqual(level4Entry?.type, .npcLoot)
+        XCTAssertEqual(level4Entry?.url, TornLink.attack(15))
+        XCTAssertEqual(
+            level4Entry?.date.timeIntervalSince1970,
+            TimeInterval(leslieHospOut + 12_600 - 360)
+        )
+
+        let rangersEntry = notifier.scheduledEntries.first { $0.identifier == "lootRangers" }
+        XCTAssertEqual(rangersEntry?.type, .lootRangers)
+        XCTAssertEqual(rangersEntry?.url, TornLink.attack(15))
+        XCTAssertEqual(
+            rangersEntry?.date.timeIntervalSince1970,
+            TimeInterval(Self.baseNow + 1_080 - 360)
+        )
+
+        // Repeated snapshot sync must deduplicate via NotificationCoordinator.
+        appState.syncScheduledNPCLootNotifications()
+        XCTAssertEqual(notifier.scheduledEntries.count, 3)
+
+        // Changing lead time to 10m re-schedules with updated fire times.
+        appState.alertPreferences.npcLootLeadMinutes = 10
+        XCTAssertEqual(notifier.scheduledEntries.count, 6)
+
+        // Simulated restart with same UserDefaults must not duplicate already-scheduled epochs.
+        let relaunchedNotifier = RecordingNotifier()
+        let relaunched = AppState(
+            session: NPCLootMockSession(),
+            defaults: defaults,
+            time: clock,
+            notifier: relaunchedNotifier,
+            hydratePersistedStateSynchronously: true
+        )
+        relaunched.npcLoot.adoptSnapshotForTesting(snapshot)
+        XCTAssertTrue(relaunchedNotifier.scheduledEntries.isEmpty)
+
+        // Disabling NPC loot alerts cancels pending identifiers.
+        appState.alertPreferences.npcLootLevel4Enabled = false
+        appState.alertPreferences.npcLootLevel5Enabled = false
+        appState.alertPreferences.lootRangersEnabled = false
+        XCTAssertTrue(notifier.cancelled.flatMap { $0 }.contains("npcLoot.15.4"))
+        XCTAssertTrue(notifier.cancelled.flatMap { $0 }.contains("lootRangers"))
+    }
+
+    func testAlertPreferencesTolerantDecodingAndLeadTimeValidation() throws {
+        let legacyJSON = Data("{\"masterEnabled\": true}".utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacyJSON)
+        XCTAssertFalse(decoded.npcLootLevel4Enabled)
+        XCTAssertFalse(decoded.npcLootLevel5Enabled)
+        XCTAssertFalse(decoded.lootRangersEnabled)
+        XCTAssertEqual(decoded.npcLootLeadMinutes, 6)
+        XCTAssertFalse(decoded.hasAnyNPCLootAlertEnabled)
+
+        let invalidLeadJSON = Data("{\"npcLootLevel4Enabled\": true, \"npcLootLeadMinutes\": 99}".utf8)
+        let normalized = try JSONDecoder().decode(AlertPreferences.self, from: invalidLeadJSON)
+        XCTAssertTrue(normalized.npcLootLevel4Enabled)
+        XCTAssertEqual(normalized.npcLootLeadMinutes, 6)
+        XCTAssertEqual(normalized.effectiveNPCLootLeadMinutes, 6)
+        XCTAssertTrue(normalized.hasAnyNPCLootAlertEnabled)
+    }
+
+    func testNotificationCoordinatorNPCLootAlertKeysAreDistinct() {
+        let coord = NotificationCoordinator(defaults: .createMockDefaults())
+        let l4Key = AlertKey.npcLoot(npcID: 4, level: 4)
+        let l5Key = AlertKey.npcLoot(npcID: 4, level: 5)
+        let rangersKey = AlertKey.lootRangers
+
+        XCTAssertNotEqual(l4Key, l5Key)
+        XCTAssertNotEqual(l4Key, rangersKey)
+        XCTAssertTrue(coord.shouldFireOnce(l4Key, epoch: "1700012600:6:default"))
+        XCTAssertFalse(coord.shouldFireOnce(l4Key, epoch: "1700012600:6:default"))
+        XCTAssertTrue(coord.shouldFireOnce(l5Key, epoch: "1700027000:6:default"))
+        XCTAssertTrue(coord.shouldFireOnce(rangersKey, epoch: "1700051100:4,15:6:default"))
+    }
+}

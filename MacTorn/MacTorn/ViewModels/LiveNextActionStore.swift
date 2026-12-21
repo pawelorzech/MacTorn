@@ -45,6 +45,8 @@ final class LiveNextActionStore: AccountResettable {
     @ObservationIgnored private let notifications: NotificationSettingsStore
     @ObservationIgnored var playerProvider: @MainActor () -> PlayerState
     @ObservationIgnored var stockBonusReadyProvider: @MainActor (Date) -> Bool
+    @ObservationIgnored var npcLootVersionProvider: @MainActor () -> UInt
+    @ObservationIgnored var npcLootNextActionProvider: @MainActor (Int) -> NPCLootNextAction?
     @ObservationIgnored var onHiddenCategoriesChanged: (() -> Void)?
 
     init(
@@ -53,7 +55,9 @@ final class LiveNextActionStore: AccountResettable {
         faction: FactionStore,
         notifications: NotificationSettingsStore,
         playerProvider: @escaping @MainActor () -> PlayerState,
-        stockBonusReadyProvider: @escaping @MainActor (Date) -> Bool = { _ in false }
+        stockBonusReadyProvider: @escaping @MainActor (Date) -> Bool = { _ in false },
+        npcLootVersionProvider: @escaping @MainActor () -> UInt = { 0 },
+        npcLootNextActionProvider: @escaping @MainActor (Int) -> NPCLootNextAction? = { _ in nil }
     ) {
         self.preferences = preferences
         self.time = time
@@ -61,6 +65,8 @@ final class LiveNextActionStore: AccountResettable {
         self.notifications = notifications
         self.playerProvider = playerProvider
         self.stockBonusReadyProvider = stockBonusReadyProvider
+        self.npcLootVersionProvider = npcLootVersionProvider
+        self.npcLootNextActionProvider = npcLootNextActionProvider
         loadHiddenNextActionCategories()
     }
 
@@ -227,7 +233,8 @@ final class LiveNextActionStore: AccountResettable {
             playerID: ObjectIdentifier(player),
             playerInputsVersion: player.nextActionInputsVersion,
             factionInputsVersion: faction.chainInputsVersion,
-            hiddenCategoriesVersion: hiddenNextActionCategoriesVersion
+            hiddenCategoriesVersion: hiddenNextActionCategoriesVersion,
+            npcLootVersion: npcLootVersionProvider()
         )
         guard nextActionScheduleCacheKey != key else { return }
 
@@ -318,6 +325,10 @@ final class LiveNextActionStore: AccountResettable {
             } else {
                 snapshot.racingReady = true
             }
+        }
+        if let lootAction = npcLootNextActionProvider(nowUnix), lootAction.fireAt > nowUnix {
+            snapshot.npcLootAt = lootAction.fireAt
+            snapshot.npcLootTitle = lootAction.title
         }
         return snapshot
     }
