@@ -8,7 +8,7 @@ import Foundation
 enum NextActionCategory: String, CaseIterable, Codable, Sendable {
     case energy, nerve, happy, life
     case drug, medical, booster
-    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing
+    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing, npcLoot
 
     var label: String {
         switch self {
@@ -30,6 +30,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .virus: return "Virus ready"
         case .cityBank: return "City Bank matures"
         case .racing: return "Race finishes"
+        case .npcLoot: return "NPC loot"
         }
     }
 
@@ -53,6 +54,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .virus: return "externaldrive.badge.checkmark"
         case .cityBank: return "building.columns.fill"
         case .racing: return "flag.checkered"
+        case .npcLoot: return "target"
         }
     }
 
@@ -99,6 +101,8 @@ struct NextActionSnapshot: Equatable {
     var cityBankReady = false
     var raceFinishesAt: Int?
     var racingReady = false
+    var npcLootAt: Int?
+    var npcLootTitle: String?
     var stockBonusReady = false
     var refillsAvailable: Bool
 
@@ -135,6 +139,14 @@ struct NextActionEngine {
         addFuture(.virus, s.virusFinishesAt)
         addFuture(.cityBank, s.cityBankMaturesAt)
         addFuture(.racing, s.raceFinishesAt)
+        if let at = s.npcLootAt, at > s.now, !hidden.contains(.npcLoot) {
+            out.append(NextEvent(
+                category: .npcLoot,
+                title: s.npcLootTitle ?? NextActionCategory.npcLoot.label,
+                fireAt: at,
+                eta: at - s.now
+            ))
+        }
 
         if s.refillsAvailable && !hidden.contains(.refills) {
             out.append(NextEvent(category: .refills, title: NextActionCategory.refills.label, fireAt: s.now, eta: 0))

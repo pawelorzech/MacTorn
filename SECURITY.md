@@ -59,6 +59,12 @@ These properties are verified by the test suite and CI, and are covered in detai
 - **Opt-in crash reporting.** Crash reporting is **off by default** and only enabled if you
   explicitly opt in; reports go to a self-hosted GlitchTip run by the developer on his own server in Germany (EU),
   `errors.orzech.me` (not to Sentry.io). The server stores no IP address and deletes reports after 30 days. It is a separate, optional mechanism from anything above.
+- **Opt-in community feeds.** Community feeds are **off by default** in **Settings › Modules**
+  and make zero network requests until enabled. When enabled, **Live foreign stocks**
+  contacts `yata.yt` and `prombot.co.uk`, and **NPC loot timers** contacts `api.lzpt.io`
+  (Loot Rangers) with fallback to `yata.yt` over HTTPS. Both send plain `GET` requests
+  carrying only `Accept` and `User-Agent: MacTorn` — no Torn API key, player ID, or account
+  data is transmitted (providers still see your IP address).
 
 ## Scope
 

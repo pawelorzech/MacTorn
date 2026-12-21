@@ -72,6 +72,10 @@
 		AAA0006E /* ForeignStockStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006E /* ForeignStockStore.swift */; };
 		AAA0006F /* ForeignStockPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006F /* ForeignStockPanel.swift */; };
 		AAA00070 /* ForeignStockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10070 /* ForeignStockTests.swift */; };
+		AAA000C1 /* NPCLoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C1 /* NPCLoot.swift */; };
+		AAA000C2 /* NPCLootService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C2 /* NPCLootService.swift */; };
+		AAA000C3 /* NPCLootStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C3 /* NPCLootStore.swift */; };
+		AAA000C4 /* NPCLootTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C4 /* NPCLootTests.swift */; };
 		AAA00071 /* StakeoutTarget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10071 /* StakeoutTarget.swift */; };
 		AAA00072 /* StakeoutService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10072 /* StakeoutService.swift */; };
 		AAA00073 /* AppState+Stakeouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10073 /* AppState+Stakeouts.swift */; };
@@ -307,6 +311,10 @@
 		AAA1006E /* ForeignStockStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockStore.swift"; sourceTree = "<group>"; };
 		AAA1006F /* ForeignStockPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockPanel.swift"; sourceTree = "<group>"; };
 		AAA10070 /* ForeignStockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockTests.swift"; sourceTree = "<group>"; };
+		AAA100C1 /* NPCLoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NPCLoot.swift"; sourceTree = "<group>"; };
+		AAA100C2 /* NPCLootService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NPCLootService.swift"; sourceTree = "<group>"; };
+		AAA100C3 /* NPCLootStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NPCLootStore.swift"; sourceTree = "<group>"; };
+		AAA100C4 /* NPCLootTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NPCLootTests.swift"; sourceTree = "<group>"; };
 		AAA10071 /* StakeoutTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StakeoutTarget.swift"; sourceTree = "<group>"; };
 		AAA10072 /* StakeoutService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StakeoutService.swift"; sourceTree = "<group>"; };
 		AAA10073 /* AppState+Stakeouts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+Stakeouts.swift"; sourceTree = "<group>"; };
@@ -536,6 +544,7 @@
 		AAA30003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C1 /* NPCLoot.swift */,
 				AAA10087 /* StockPriceAlert.swift */,
 				AAA10084 /* TornPlayerStatus.swift */,
 				AAA10071 /* StakeoutTarget.swift */,
@@ -566,6 +575,7 @@
 				AAA1007C /* ReferenceCatalogStore.swift */,
 				AAA1007D /* NotificationSettingsStore.swift */,
 				AAA1007E /* LiveNextActionStore.swift */,
+				AAA100C3 /* NPCLootStore.swift */,
 				AAA1006E /* ForeignStockStore.swift */,
 				AAA10063 /* CompanionStore.swift */,
 				AAA10005 /* AppState.swift */,
@@ -686,6 +696,7 @@
 		AAA30008 /* Networking */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C2 /* NPCLootService.swift */,
 				AAA1006D /* ForeignStockService.swift */,
 				AAA10062 /* CompanionEndpoints.swift */,
 				AAA10053 /* TornEndpointGate.swift */,
@@ -805,6 +816,7 @@
 				AAA10075 /* AppStateStakeoutsTests.swift */,
 				AAA10078 /* ConcurrencyLimiterTests.swift */,
 				AAA10079 /* ReferenceCatalogStoreTests.swift */,
+				AAA100C4 /* NPCLootTests.swift */,
 				AAA10070 /* ForeignStockTests.swift */,
 				AAA10065 /* CompanionStoreTests.swift */,
 				AAA1005B /* FirstPollOrderingTests.swift */,
@@ -1041,6 +1053,9 @@
 				AAA0006E /* ForeignStockStore.swift in Sources */,
 				AAA0006D /* ForeignStockService.swift in Sources */,
 				AAA0006C /* ForeignStock.swift in Sources */,
+				AAA000C3 /* NPCLootStore.swift in Sources */,
+				AAA000C2 /* NPCLootService.swift in Sources */,
+				AAA000C1 /* NPCLoot.swift in Sources */,
 				AAA00064 /* CompanionViews.swift in Sources */,
 				AAA00063 /* CompanionStore.swift in Sources */,
 				AAA00062 /* CompanionEndpoints.swift in Sources */,
@@ -1162,6 +1177,7 @@
 				AAA00074 /* StakeoutTargetTests.swift in Sources */,
 				AAA00078 /* ConcurrencyLimiterTests.swift in Sources */,
 				AAA00079 /* ReferenceCatalogStoreTests.swift in Sources */,
+				AAA000C4 /* NPCLootTests.swift in Sources */,
 				AAA00070 /* ForeignStockTests.swift in Sources */,
 				AAA00065 /* CompanionStoreTests.swift in Sources */,
 				AAA00060 /* HostileNumericTests.swift in Sources */,
