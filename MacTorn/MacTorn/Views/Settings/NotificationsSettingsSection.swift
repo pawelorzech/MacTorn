@@ -3,6 +3,7 @@ import SwiftUI
 
 struct NotificationsSettingsSection: View {
     @Environment(AppState.self) private var appState
+    @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @Bindable var coordinator: SettingsCoordinator
 
     var body: some View {
@@ -89,36 +90,24 @@ struct NotificationsSettingsSection: View {
                 }
 
                 alertGroupHeading("Watchers & modules")
-                SwitchRow(
-                    title: "Alert on new threads in a forum category",
-                    isOn: $coordinator.forumCategoryMonitoring
-                )
-
-                if appState.forumWatch.config.factionForumAutoMonitor {
-                    BoardRow {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: Board.Space.s) {
-                                Text("Category ID")
-                                    .font(.boardBody)
-                                    .foregroundStyle(Board.ink)
-                                Spacer(minLength: Board.Space.s)
-                                TextField("e.g. 4", text: $coordinator.forumCategoryIDText)
-                                    .textFieldStyle(.board)
-                                    .accessibilityLabel("Forum category ID")
-                                    .frame(width: 80)
-                            }
-                            // Without a category id the watch fetches nothing and reports nothing,
-                            // so the switch reads as armed while being permanently inert. Say so.
-                            if appState.forumWatch.config.factionForumCategoryId == nil {
-                                BoardNotice(
-                                    tone: .counting,
-                                    message: "Enter a category ID, nothing is being watched yet."
-                                )
-                            }
-                            Text("Find the ID in the forum URL: torn.com/forums.php#/p=forums&f=4 is category 4. The first check only learns which threads are already there, so alerts start from the next one.")
+                BoardRow {
+                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Forum category watch")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                            Text("Configure category monitoring and paste Torn forum URLs in the Forums tab.")
                                 .font(.boardDetail)
                                 .foregroundStyle(Board.inkSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let navigation {
+                            Spacer(minLength: Board.Space.s)
+                            Button("Forums") {
+                                navigation.select(.forums)
+                            }
+                            .buttonStyle(.boardInline)
+                            .accessibilityLabel("Open Forums tab to configure category watch")
                         }
                     }
                 }

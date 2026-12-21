@@ -236,7 +236,7 @@ struct EnemyFactionMember: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// Concise status line for the row: state + live countdown or online indicator.
-    func statusText(at now: Date) -> String {
+    func statusText(at now: Date, isRefreshing: Bool = false) -> String {
         if isOkay {
             if let online = lastActionStatus, !online.isEmpty {
                 return "Okay · \(online)"
@@ -245,11 +245,17 @@ struct EnemyFactionMember: Codable, Equatable, Identifiable, Sendable {
         }
         if isInHospital {
             let remaining = releaseTimeRemaining(at: now)
-            return remaining > 0 ? "Hospital · \(TornFormatter.clock(remaining))" : "Hospital"
+            if remaining > 0 {
+                return "Hospital · \(TornFormatter.clock(remaining))"
+            }
+            return isRefreshing ? "Hospital · Refreshing" : "Hospital · Stale"
         }
         if isInJail {
             let remaining = releaseTimeRemaining(at: now)
-            return remaining > 0 ? "Jail · \(TornFormatter.clock(remaining))" : "Jail"
+            if remaining > 0 {
+                return "Jail · \(TornFormatter.clock(remaining))"
+            }
+            return isRefreshing ? "Jail · Refreshing" : "Jail · Stale"
         }
         if isAwayFromTorn {
             if let desc = statusDescription, !desc.isEmpty {
@@ -301,6 +307,38 @@ enum EnemyRosterFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Single-pass counts for all `EnemyRosterFilter` buckets without allocating temporary arrays.
+struct EnemyRosterFilterCounts: Equatable, Sendable {
+    let all: Int
+    let okay: Int
+    let hospital: Int
+    let online: Int
+
+    init(members: [EnemyFactionMember]) {
+        var okayCount = 0
+        var hospitalCount = 0
+        var onlineCount = 0
+        for member in members {
+            if member.isOkay { okayCount += 1 }
+            if member.isInHospital { hospitalCount += 1 }
+            if member.isOnline { onlineCount += 1 }
+        }
+        self.all = members.count
+        self.okay = okayCount
+        self.hospital = hospitalCount
+        self.online = onlineCount
+    }
+
+    func count(for filter: EnemyRosterFilter) -> Int {
+        switch filter {
+        case .all: return all
+        case .okay: return okay
+        case .hospital: return hospital
+        case .online: return online
+        }
+    }
+}
+
 /// Sort order for the Ranked War enemy roster.
 enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
     case attackableFirst
@@ -315,6 +353,36 @@ enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
         case .hospitalTimer: return "Hospital timer"
         case .level: return "Level"
         }
+    }
+
+    /// Sorted, deduplicated local `Date` boundaries (`> now`) at which any confined member's
+    /// `statusUntil` expires and could change relative roster order under `sort`.
+    ///
+    /// Returns an empty array for `.level` (which never depends on `now`) or when no confined
+    /// member has a future `statusUntil`.
+    static func expiryDates(
+        for members: [EnemyFactionMember],
+        sort: EnemyRosterSort,
+        serverClock: ServerClock,
+        now: Date
+    ) -> [Date] {
+        guard sort != .level else { return [] }
+        let nowUnix = serverClock.serverUnix(now)
+        var uniqueTimestamps = Set<Int>()
+        for member in members {
+            guard member.isConfined,
+                  let until = member.statusUntil,
+                  let remaining = NumericSafety.remaining(until: until, now: nowUnix),
+                  remaining > 0 else {
+                continue
+            }
+            uniqueTimestamps.insert(until)
+        }
+        guard !uniqueTimestamps.isEmpty else { return [] }
+        return uniqueTimestamps
+            .sorted()
+            .map { serverClock.localDate(forServerTimestamp: $0) }
+            .filter { $0 > now }
     }
 
     /// Filters and sorts `members` deterministically at `now` (Torn server time).

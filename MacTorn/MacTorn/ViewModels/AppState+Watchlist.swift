@@ -20,8 +20,8 @@ extension AppState {
     /// Adds an item and prices it straight away. `false` when it was rejected (already
     /// watched, or an invalid id), so the add panel can stay open and say so.
     @discardableResult
-    func addToWatchlist(itemId: Int, name: String) -> Bool {
-        guard watchlist.add(itemID: itemId, name: name) else {
+    func addToWatchlist(itemId: Int, name: String, priceThreshold: Int? = nil) -> Bool {
+        guard watchlist.add(itemID: itemId, name: name, priceThreshold: priceThreshold) else {
             logger.warning("addToWatchlist rejected invalid or duplicate item \(itemId)")
             return false
         }
@@ -31,7 +31,7 @@ extension AppState {
 
     /// Adds an item typed by id. The name is the catalogue's, or a placeholder the
     /// catalogue backfills later.
-    func addToWatchlist(input: String) -> WatchlistAddOutcome {
+    func addToWatchlist(input: String, priceThreshold: Int? = nil) -> WatchlistAddOutcome {
         guard let itemId = PositiveIntegerInput.value(from: input) else { return .notANumber }
         guard itemId < MarketWatchService.maximumItemID else {
             return .outOfRange(maximum: MarketWatchService.maximumItemID)
@@ -39,7 +39,9 @@ extension AppState {
         guard !watchlist.items.contains(where: { $0.id == itemId }) else {
             return .alreadyWatched
         }
-        guard addToWatchlist(itemId: itemId, name: itemName(for: itemId)) else { return .notANumber }
+        guard addToWatchlist(itemId: itemId, name: itemName(for: itemId), priceThreshold: priceThreshold) else {
+            return .notANumber
+        }
         return .added(itemId: itemId)
     }
 

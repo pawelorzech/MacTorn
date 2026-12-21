@@ -37,11 +37,16 @@ final class StakeoutService {
 
     var targets: [StakeoutTarget] = [] {
         didSet {
+            let updatedIDs = Set(targets.map(\.id))
+            if updatedIDs != watchedPlayerIDs {
+                watchedPlayerIDs = updatedIDs
+            }
             if !isApplyingHydration {
                 targetsHydrationGeneration &+= 1
             }
         }
     }
+    private(set) var watchedPlayerIDs: Set<Int> = []
     var config = StakeoutConfig() {
         didSet {
             if !isApplyingHydration {
@@ -151,7 +156,7 @@ final class StakeoutService {
     }
 
     func isWatching(_ playerID: Int) -> Bool {
-        targets.contains { $0.id == playerID }
+        watchedPlayerIDs.contains(playerID)
     }
 
     /// Parses a positive numeric player ID, a Torn profile URL (`XID=<id>`),
@@ -190,7 +195,7 @@ final class StakeoutService {
     @discardableResult
     func add(playerID: Int, name: String? = nil) -> AddResult {
         guard playerID > 0 else { return .invalidInput }
-        if targets.contains(where: { $0.id == playerID }) {
+        if watchedPlayerIDs.contains(playerID) {
             return .duplicate(playerID)
         }
         guard targets.count < StakeoutConfig.maxTargets else {
