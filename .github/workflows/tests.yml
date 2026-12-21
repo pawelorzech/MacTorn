@@ -259,6 +259,9 @@ jobs:
       - name: Validate app icon assets
         run: bash scripts/validate-app-icon.sh
 
+      - name: Check view guardrails
+        run: bash scripts/check-view-guardrails.sh
+
       - name: Analyze
         run: |
           set -o pipefail

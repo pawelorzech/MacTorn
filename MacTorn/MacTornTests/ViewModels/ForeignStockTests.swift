@@ -1557,6 +1557,30 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(app.foreignStockTimer.isRunning)
     }
 
+    func testEnableMutedRestockAlertsUnmutesMasterThenRestock() {
+        let app = AppState(
+            session: ForeignStockMockSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        app.alertPreferences.masterEnabled = false
+        app.alertPreferences.foreignStockRestockEnabled = false
+
+        app.enableMutedRestockAlerts(for: app.foreignStockAlertDeliveryState)
+        XCTAssertTrue(app.alertPreferences.masterEnabled)
+        XCTAssertFalse(app.alertPreferences.foreignStockRestockEnabled)
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .restockAlertsDisabled)
+
+        app.enableMutedRestockAlerts(for: app.foreignStockAlertDeliveryState)
+        XCTAssertTrue(app.alertPreferences.foreignStockRestockEnabled)
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .active)
+
+        // Calling on .active is a no-op.
+        app.enableMutedRestockAlerts(for: .active)
+        XCTAssertEqual(app.foreignStockAlertDeliveryState, .active)
+    }
+
     func testRestoreWatchRuleReinsertsAtOriginalIndexPersistsAndReseedsLatchAndPolling() async {
         let session = ForeignStockMockSession()
         let notifier = RecordingNotifier()

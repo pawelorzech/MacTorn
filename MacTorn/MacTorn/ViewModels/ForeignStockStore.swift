@@ -278,6 +278,21 @@ final class ForeignStockStore {
         await startAndAwaitFetch(origin: origin)
     }
 
+    /// Runs the foreground panel refresh loop while live foreign stocks remain enabled.
+    /// Intended to be driven by a view `.task(id: store.isEnabled)` so cancellation tracks
+    /// the panel's lifecycle automatically.
+    func runPanelRefreshLoop(isConnected: () -> Bool) async {
+        guard isEnabled else { return }
+        while !Task.isCancelled && isEnabled {
+            await refreshIfDue(isConnected: isConnected())
+            do {
+                try await Task.sleep(for: .seconds(Self.minimumRefreshCooldown))
+            } catch {
+                break
+            }
+        }
+    }
+
     /// Triggered by the user's manual refresh button; respects the minimum cooldown.
     func refreshManually(isConnected: Bool) {
         guard isEnabled, !isLoading else { return }

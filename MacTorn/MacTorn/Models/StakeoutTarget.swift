@@ -12,7 +12,7 @@ enum StakeoutTrigger: String, CaseIterable, Sendable {
 /// Persisted locally so the list and per-target alert preferences survive restarts.
 /// Live status transitions are deduplicated through `NotificationCoordinator` rather
 /// than in-memory snapshots so relaunching never produces an alert storm.
-struct StakeoutTarget: Codable, Identifiable, Equatable, Sendable {
+struct StakeoutTarget: Codable, Identifiable, Equatable, Sendable, PlayerStatusRepresentable {
     let id: Int
     var name: String
     var statusState: String?
@@ -57,61 +57,15 @@ struct StakeoutTarget: Codable, Identifiable, Equatable, Sendable {
     }
 
     var displayName: String { "\(name) [\(id)]" }
-
-    var isOkay: Bool { statusState == "Okay" }
-    var isInHospital: Bool { statusState == "Hospital" }
-    var isInJail: Bool { statusState == "Jail" }
-    var isTraveling: Bool { statusState == "Traveling" }
-    var isAbroad: Bool { statusState == "Abroad" }
-    var isAwayFromTorn: Bool { isTraveling || isAbroad }
-    var isConfined: Bool { isInHospital || isInJail }
-    var isOnline: Bool { lastActionStatus == "Online" }
     var hasAnyAlertEnabled: Bool { alertOnOkay || alertOnLanded || alertOnOnline }
-
-    /// Whether this target currently has a future Hospital or Jail release timestamp.
-    func hasActiveCountdown(at now: Date) -> Bool {
-        isConfined && releaseTimeRemaining(at: now) > 0
-    }
-
-    /// Seconds until Hospital or Jail release. `statusUntil` is an absolute **server**
-    /// timestamp, so `now` must be Torn's now (`AppState.serverNow`).
-    func releaseTimeRemaining(at now: Date) -> Int {
-        guard isConfined else { return 0 }
-        return NumericSafety.secondsRemaining(until: statusUntil, at: now)
-    }
 
     /// Concise status line for the row: state + live countdown or online indicator.
     func statusText(at now: Date, isPaused: Bool = false) -> String {
-        if isOkay {
-            if let online = lastActionStatus, !online.isEmpty {
-                return "Okay · \(online)"
-            }
-            return "Okay"
-        }
-        if isInHospital {
-            let remaining = releaseTimeRemaining(at: now)
-            if remaining > 0 {
-                return "Hospital · \(TornFormatter.clock(remaining))"
-            }
-            return isPaused ? "Hospital · Stale" : "Hospital · Refreshing"
-        }
-        if isInJail {
-            let remaining = releaseTimeRemaining(at: now)
-            if remaining > 0 {
-                return "Jail · \(TornFormatter.clock(remaining))"
-            }
-            return isPaused ? "Jail · Stale" : "Jail · Refreshing"
-        }
-        if isAwayFromTorn {
-            if let desc = statusDescription, !desc.isEmpty {
-                return desc
-            }
-            return statusState ?? "Traveling"
-        }
-        if let state = statusState, !state.isEmpty {
-            return state
-        }
-        return lastChecked == nil && error == nil ? "Checking…" : "Unavailable"
+        statusText(
+            at: now,
+            expiredConfinedLabel: isPaused ? "Stale" : "Refreshing",
+            unknownStatusFallback: lastChecked == nil && error == nil ? "Checking…" : "Unavailable"
+        )
     }
 
     func isAlertEnabled(_ trigger: StakeoutTrigger) -> Bool {

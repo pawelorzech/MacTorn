@@ -90,6 +90,17 @@
 		AAA00080 /* CountdownScheduleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10080 /* CountdownScheduleTests.swift */; };
 		AAA00081 /* PollerConcurrencyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10081 /* PollerConcurrencyTests.swift */; };
 		AAA00082 /* UndoControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10082 /* UndoControllerTests.swift */; };
+		AAA00084 /* PlayerStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10084 /* PlayerStatus.swift */; };
+		AAA00085 /* PlayerStatusCountdownBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10085 /* PlayerStatusCountdownBadge.swift */; };
+		AAA00086 /* ForeignStockWatchRuleEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10086 /* ForeignStockWatchRuleEditor.swift */; };
+		AAA00087 /* ForeignStockTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10087 /* ForeignStockTableView.swift */; };
+		AAA00088 /* EnemyRosterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10088 /* EnemyRosterView.swift */; };
+		AAA00089 /* OC2StatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10089 /* OC2StatusView.swift */; };
+		AAA0008A /* RankedWarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008A /* RankedWarView.swift */; };
+		AAA0008B /* FactionNewsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008B /* FactionNewsView.swift */; };
+		AAA0008C /* StakeoutSectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008C /* StakeoutSectionView.swift */; };
+		AAA0008D /* AttackRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008D /* AttackRowView.swift */; };
+		AAA0008E /* PlayerStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008E /* PlayerStatusTests.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -320,6 +331,17 @@
 		AAA10080 /* CountdownScheduleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CountdownScheduleTests.swift"; sourceTree = "<group>"; };
 		AAA10081 /* PollerConcurrencyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PollerConcurrencyTests.swift"; sourceTree = "<group>"; };
 		AAA10082 /* UndoControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UndoControllerTests.swift"; sourceTree = "<group>"; };
+		AAA10084 /* PlayerStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerStatus.swift"; sourceTree = "<group>"; };
+		AAA10085 /* PlayerStatusCountdownBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerStatusCountdownBadge.swift"; sourceTree = "<group>"; };
+		AAA10086 /* ForeignStockWatchRuleEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockWatchRuleEditor.swift"; sourceTree = "<group>"; };
+		AAA10087 /* ForeignStockTableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockTableView.swift"; sourceTree = "<group>"; };
+		AAA10088 /* EnemyRosterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnemyRosterView.swift"; sourceTree = "<group>"; };
+		AAA10089 /* OC2StatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OC2StatusView.swift"; sourceTree = "<group>"; };
+		AAA1008A /* RankedWarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RankedWarView.swift"; sourceTree = "<group>"; };
+		AAA1008B /* FactionNewsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FactionNewsView.swift"; sourceTree = "<group>"; };
+		AAA1008C /* StakeoutSectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StakeoutSectionView.swift"; sourceTree = "<group>"; };
+		AAA1008D /* AttackRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AttackRowView.swift"; sourceTree = "<group>"; };
+		AAA1008E /* PlayerStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerStatusTests.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -526,6 +548,7 @@
 		AAA30003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				AAA10084 /* PlayerStatus.swift */,
 				AAA10071 /* StakeoutTarget.swift */,
 				AAA1006C /* ForeignStock.swift */,
 				AAA10061 /* CompanionModels.swift */,
@@ -583,6 +606,14 @@
 		AAA30005 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				AAA10086 /* ForeignStockWatchRuleEditor.swift */,
+				AAA10087 /* ForeignStockTableView.swift */,
+				AAA10088 /* EnemyRosterView.swift */,
+				AAA10089 /* OC2StatusView.swift */,
+				AAA1008A /* RankedWarView.swift */,
+				AAA1008B /* FactionNewsView.swift */,
+				AAA1008C /* StakeoutSectionView.swift */,
+				AAA1008D /* AttackRowView.swift */,
 				AAA1006F /* ForeignStockPanel.swift */,
 				AAA10068 /* ModuleRail.swift */,
 				AAA10064 /* CompanionViews.swift */,
@@ -637,6 +668,7 @@
 		AAA30006 /* Components */ = {
 			isa = PBXGroup;
 			children = (
+				AAA10085 /* PlayerStatusCountdownBadge.swift */,
 				AAA10008 /* ModuleSwitches.swift */,
 				AAA10013 /* ChainView.swift */,
 				AAA10014 /* PlayerStateLine.swift */,
@@ -746,6 +778,7 @@
 		BBB30003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				AAA1008E /* PlayerStatusTests.swift */,
 				AAA10074 /* StakeoutTargetTests.swift */,
 				AAA10060 /* HostileNumericTests.swift */,
 				AAA1005A /* HostileResponseTests.swift */,
@@ -1008,6 +1041,16 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA00086 /* ForeignStockWatchRuleEditor.swift in Sources */,
+				AAA00087 /* ForeignStockTableView.swift in Sources */,
+				AAA00088 /* EnemyRosterView.swift in Sources */,
+				AAA00089 /* OC2StatusView.swift in Sources */,
+				AAA0008A /* RankedWarView.swift in Sources */,
+				AAA0008B /* FactionNewsView.swift in Sources */,
+				AAA0008C /* StakeoutSectionView.swift in Sources */,
+				AAA0008D /* AttackRowView.swift in Sources */,
+				AAA00085 /* PlayerStatusCountdownBadge.swift in Sources */,
+				AAA00084 /* PlayerStatus.swift in Sources */,
 				AAA0007F /* CountdownSchedule.swift in Sources */,
 				AAA00072 /* StakeoutService.swift in Sources */,
 				AAA00073 /* AppState+Stakeouts.swift in Sources */,
@@ -1135,6 +1178,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA0008E /* PlayerStatusTests.swift in Sources */,
 				AAA00082 /* UndoControllerTests.swift in Sources */,
 				AAA00081 /* PollerConcurrencyTests.swift in Sources */,
 				AAA00080 /* CountdownScheduleTests.swift in Sources */,

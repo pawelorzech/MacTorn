@@ -102,6 +102,18 @@ extension AppState {
         notifications.foreignStockAlertDeliveryState
     }
 
+    /// Unmutes whichever alert setting is currently suppressing foreign stock restock alerts.
+    func enableMutedRestockAlerts(for state: ForeignStockAlertDeliveryState) {
+        switch state {
+        case .masterNotificationsDisabled:
+            alertPreferences.masterEnabled = true
+        case .restockAlertsDisabled:
+            alertPreferences.foreignStockRestockEnabled = true
+        case .active:
+            break
+        }
+    }
+
     var isForeignStockBackgroundPollingEligible: Bool {
         foreignStocks.isEnabled
             && foreignStocks.hasActiveWatchRules

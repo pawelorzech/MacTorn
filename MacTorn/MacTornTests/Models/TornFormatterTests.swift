@@ -14,6 +14,14 @@ final class TornFormatterTests: XCTestCase {
         XCTAssertEqual(TornFormatter.formatMoney(-500), "-$500")
     }
 
+    func testFormatSignedMoney_positiveNegativeZeroNilAndSuffix() {
+        XCTAssertEqual(TornFormatter.formatSignedMoney(nil, suffix: "/hr"), "—")
+        XCTAssertEqual(TornFormatter.formatSignedMoney(0, suffix: "/hr"), "$0/hr")
+        XCTAssertEqual(TornFormatter.formatSignedMoney(1_250, suffix: "/hr"), "+$1,250/hr")
+        XCTAssertEqual(TornFormatter.formatSignedMoney(-500, suffix: "/trip"), "-$500/trip")
+        XCTAssertEqual(TornFormatter.formatSignedMoney(42), "+$42")
+    }
+
     func testFormatNumber_standardNumbers() {
         XCTAssertEqual(TornFormatter.formatNumber(0), "0")
         XCTAssertEqual(TornFormatter.formatNumber(42), "42")

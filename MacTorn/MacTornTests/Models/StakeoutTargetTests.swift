@@ -101,6 +101,19 @@ final class StakeoutTargetTests: XCTestCase {
         XCTAssertEqual(noUntilHospital.statusText(at: now, isPaused: true), "Hospital · Stale")
     }
 
+    func testStatusText_unknownStateDistinguishesCheckingFromUnavailable() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let fresh = StakeoutTarget(id: 1, name: "Fresh", statusState: nil, lastChecked: nil, error: nil)
+        XCTAssertEqual(fresh.statusText(at: now), "Checking…")
+
+        let checkedEmpty = StakeoutTarget(id: 2, name: "Checked", statusState: "", lastChecked: now, error: nil)
+        XCTAssertEqual(checkedEmpty.statusText(at: now), "Unavailable")
+
+        let errored = StakeoutTarget(id: 3, name: "Errored", statusState: nil, lastChecked: nil, error: "Offline")
+        XCTAssertEqual(errored.statusText(at: now), "Unavailable")
+    }
+
     func testHasAnyAlertEnabled_reflectsPerTargetTriggers() {
         let none = StakeoutTarget(id: 1, name: "A", alertOnOkay: false, alertOnLanded: false, alertOnOnline: false)
         XCTAssertFalse(none.hasAnyAlertEnabled)

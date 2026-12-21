@@ -34,6 +34,14 @@ enum TornFormatter {
         return formatMoney(amount)
     }
 
+    /// Formats an optional integer amount as signed currency with an optional suffix
+    /// (e.g. "+$1,250/hr", "-$500/trip", "$0/hr", or "—" when `nil`).
+    static func formatSignedMoney(_ amount: Int?, suffix: String = "") -> String {
+        guard let amount else { return "—" }
+        let prefix = amount > 0 ? "+" : ""
+        return "\(prefix)\(formatMoney(amount))\(suffix)"
+    }
+
     /// Formats an integer with decimal grouping separators (e.g. "1,250,000").
     static func formatNumber(_ number: Int) -> String {
         decimalFormatter.string(from: NSNumber(value: number)) ?? "\(number)"

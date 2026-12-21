@@ -182,7 +182,7 @@ struct FactionNews: Codable, Equatable, Identifiable {
 // MARK: - Opposing Faction Member (v2 /faction/{id}/members)
 
 /// One opposing faction member loaded for the inline Ranked War enemy roster.
-struct EnemyFactionMember: Codable, Equatable, Identifiable, Sendable {
+struct EnemyFactionMember: Codable, Equatable, Identifiable, Sendable, PlayerStatusRepresentable {
     let id: Int
     let name: String
     let level: Int
@@ -214,59 +214,13 @@ struct EnemyFactionMember: Codable, Equatable, Identifiable, Sendable {
         self.lastActionStatus = lastActionStatus
     }
 
-    var isOkay: Bool { statusState == "Okay" }
-    var isInHospital: Bool { statusState == "Hospital" }
-    var isInJail: Bool { statusState == "Jail" }
-    var isTraveling: Bool { statusState == "Traveling" }
-    var isAbroad: Bool { statusState == "Abroad" }
-    var isAwayFromTorn: Bool { isTraveling || isAbroad }
-    var isConfined: Bool { isInHospital || isInJail }
-    var isOnline: Bool { lastActionStatus == "Online" }
-
-    /// Seconds until Hospital or Jail release. `statusUntil` is an absolute **server**
-    /// timestamp, so `now` must be Torn's now (`AppState.serverNow`).
-    func releaseTimeRemaining(at now: Date) -> Int {
-        guard isConfined else { return 0 }
-        return NumericSafety.secondsRemaining(until: statusUntil, at: now)
-    }
-
-    /// Whether this member currently has a future Hospital or Jail release timestamp.
-    func hasActiveCountdown(at now: Date) -> Bool {
-        isConfined && releaseTimeRemaining(at: now) > 0
-    }
-
     /// Concise status line for the row: state + live countdown or online indicator.
     func statusText(at now: Date, isRefreshing: Bool = false) -> String {
-        if isOkay {
-            if let online = lastActionStatus, !online.isEmpty {
-                return "Okay · \(online)"
-            }
-            return "Okay"
-        }
-        if isInHospital {
-            let remaining = releaseTimeRemaining(at: now)
-            if remaining > 0 {
-                return "Hospital · \(TornFormatter.clock(remaining))"
-            }
-            return isRefreshing ? "Hospital · Refreshing" : "Hospital · Stale"
-        }
-        if isInJail {
-            let remaining = releaseTimeRemaining(at: now)
-            if remaining > 0 {
-                return "Jail · \(TornFormatter.clock(remaining))"
-            }
-            return isRefreshing ? "Jail · Refreshing" : "Jail · Stale"
-        }
-        if isAwayFromTorn {
-            if let desc = statusDescription, !desc.isEmpty {
-                return desc
-            }
-            return statusState ?? "Traveling"
-        }
-        if let state = statusState, !state.isEmpty {
-            return state
-        }
-        return "Unavailable"
+        statusText(
+            at: now,
+            expiredConfinedLabel: isRefreshing ? "Refreshing" : "Stale",
+            unknownStatusFallback: "Unavailable"
+        )
     }
 }
 
