@@ -32,6 +32,31 @@ final class ForumWatchServiceTests: XCTestCase {
         XCTAssertEqual(reloaded.config.pollingIntervalSeconds, 300)
     }
 
+    func testParseCategoryInputAcceptsRawIDsAndTornCategoryURLs() {
+        let service = ForumWatchService(defaults: UserDefaults.createMockDefaults())
+
+        XCTAssertEqual(service.parseCategoryInput("4"), 4)
+        XCTAssertEqual(service.parseCategoryInput(" 42 "), 42)
+        XCTAssertEqual(service.parseCategoryInput("torn.com/forums.php#/p=forums&f=4"), 4)
+        XCTAssertEqual(service.parseCategoryInput("https://www.torn.com/forums.php#/p=forums&f=999&b=1&a=12345"), 999)
+        XCTAssertEqual(service.parseCategoryInput("https://www.torn.com/forums.php?f=17"), 17)
+        XCTAssertEqual(service.parseCategoryInput("https://www.torn.com/forums.php#f=8"), 8)
+        XCTAssertEqual(service.parseCategoryInput("https://www.torn.com/forums.php#/p=threads&f=4&t=16532308"), 4)
+
+        for rejected in [
+            "",
+            "   ",
+            "0",
+            "-4",
+            "abc",
+            "https://www.torn.com/forums.php",
+            "https://www.torn.com/forums.php#/p=forums&f=0",
+            "https://www.torn.com/forums.php#/p=threads&t=16532308",
+        ] {
+            XCTAssertNil(service.parseCategoryInput(rejected), "Expected nil for '\(rejected)'")
+        }
+    }
+
     func testLoadNormalizesUnsafePollingInterval() throws {
         let defaults = UserDefaults.createMockDefaults()
         defaults.set(

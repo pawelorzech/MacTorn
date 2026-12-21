@@ -330,4 +330,77 @@ final class CountdownScheduleTests: XCTestCase {
         XCTAssertEqual(activeTickingRows, 1, "Only the single confined target should tick")
         XCTAssertEqual(totalTicksInFirstMinute, 60, "Exactly 60 leaf ticks/min instead of 15 * 60 = 900 row evaluations/min")
     }
+
+    func testEnemyRosterLeafSchedules_onlyConfinedActiveMembersTick() {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let clock = ServerClock.synchronized
+        let nowUnix = clock.serverUnix(now)
+        let oneMinuteLater = now.addingTimeInterval(60)
+
+        // 100-member roster: 85 non-confined, 5 expired confined, 1 expiring at +15s, 9 active > 60s.
+        var members: [EnemyFactionMember] = (1...85).map { idx in
+            EnemyFactionMember(
+                id: idx,
+                name: "Static\(idx)",
+                level: 60,
+                statusState: idx % 3 == 0 ? "Traveling" : (idx % 5 == 0 ? "Abroad" : "Okay"),
+                statusUntil: nil
+            )
+        }
+        members.append(contentsOf: (86...90).map { idx in
+            EnemyFactionMember(
+                id: idx,
+                name: "Expired\(idx)",
+                level: 70,
+                statusState: "Hospital",
+                statusUntil: nowUnix - 10
+            )
+        })
+        members.append(
+            EnemyFactionMember(
+                id: 91,
+                name: "ShortTimer",
+                level: 75,
+                statusState: "Jail",
+                statusUntil: nowUnix + 15
+            )
+        )
+        members.append(contentsOf: (92...100).map { idx in
+            EnemyFactionMember(
+                id: idx,
+                name: "LongTimer\(idx)",
+                level: 80,
+                statusState: "Hospital",
+                statusUntil: nowUnix + 180
+            )
+        })
+
+        var activeTickingRows = 0
+        var totalTicksInFirstMinute = 0
+        for member in members {
+            let countdownTarget: Int? = (member.isConfined && (member.statusUntil ?? 0) > 0)
+                ? member.statusUntil
+                : nil
+            let schedule = CountdownSchedule(
+                targetTimestamp: countdownTarget,
+                serverClock: clock,
+                precision: .perSecond
+            )
+            let futureTicksInMinute = schedule
+                .entries(from: now, mode: .normal)
+                .prefix(65)
+                .filter { $0 > now && $0 <= oneMinuteLater }
+            if !futureTicksInMinute.isEmpty {
+                activeTickingRows += 1
+            }
+            totalTicksInFirstMinute += futureTicksInMinute.count
+        }
+
+        XCTAssertEqual(activeTickingRows, 10, "Only the 10 active confined members should tick")
+        XCTAssertEqual(
+            totalTicksInFirstMinute,
+            15 + 9 * 60,
+            "Short timer stops at 15s and 9 long timers tick 60s each, instead of 100 * 60 = 6,000 row evaluations/min"
+        )
+    }
 }
