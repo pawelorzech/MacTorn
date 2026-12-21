@@ -144,36 +144,15 @@ final class FactionStore: AccountResettable {
         members.reserveCapacity(rows.count)
         for row in rows {
             guard let id = row["id"] as? Int, id > 0,
-                  let name = StakeoutService.boundedText(row["name"]),
+                  let name = TornPlayerStatus.boundedText(row["name"]),
                   let level = row["level"] as? Int else { return nil }
-
-            let status = row["status"] as? [String: Any]
-            let statusState = StakeoutService.boundedText(status?["state"], maxLength: 32)
-            let statusDescription = StakeoutService.boundedText(status?["description"], maxLength: 120)
-            let statusDetails = StakeoutService.boundedText(status?["details"], maxLength: 160)
-
-            let statusUntil: Int?
-            if let rawUntil = status?["until"] as? Int {
-                statusUntil = rawUntil > 0 ? rawUntil : nil
-            } else if let text = status?["until"] as? String, let parsed = Int(text) {
-                statusUntil = parsed > 0 ? parsed : nil
-            } else {
-                statusUntil = nil
-            }
-
-            let lastAction = row["last_action"] as? [String: Any]
-            let lastActionStatus = StakeoutService.boundedText(lastAction?["status"], maxLength: 32)
 
             members.append(
                 EnemyFactionMember(
                     id: id,
                     name: name,
                     level: level,
-                    statusState: statusState,
-                    statusDescription: statusDescription,
-                    statusDetails: statusDetails,
-                    statusUntil: statusUntil,
-                    lastActionStatus: lastActionStatus
+                    status: TornPlayerStatus.decode(from: row)
                 )
             )
         }
