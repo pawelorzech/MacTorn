@@ -236,7 +236,7 @@ struct EnemyFactionMember: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// Concise status line for the row: state + live countdown or online indicator.
-    func statusText(at now: Date) -> String {
+    func statusText(at now: Date, isRefreshing: Bool = false) -> String {
         if isOkay {
             if let online = lastActionStatus, !online.isEmpty {
                 return "Okay · \(online)"
@@ -245,11 +245,17 @@ struct EnemyFactionMember: Codable, Equatable, Identifiable, Sendable {
         }
         if isInHospital {
             let remaining = releaseTimeRemaining(at: now)
-            return remaining > 0 ? "Hospital · \(TornFormatter.clock(remaining))" : "Hospital"
+            if remaining > 0 {
+                return "Hospital · \(TornFormatter.clock(remaining))"
+            }
+            return isRefreshing ? "Hospital · Refreshing" : "Hospital · Stale"
         }
         if isInJail {
             let remaining = releaseTimeRemaining(at: now)
-            return remaining > 0 ? "Jail · \(TornFormatter.clock(remaining))" : "Jail"
+            if remaining > 0 {
+                return "Jail · \(TornFormatter.clock(remaining))"
+            }
+            return isRefreshing ? "Jail · Refreshing" : "Jail · Stale"
         }
         if isAwayFromTorn {
             if let desc = statusDescription, !desc.isEmpty {
