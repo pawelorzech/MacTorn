@@ -7,7 +7,6 @@ enum StoredPreference {
     static let reduceTransparency = "reduceTransparency"
     static let preferredBrowser = "preferredBrowser"
     static let boosterCooldownTarget = "boosterCooldownTarget"
-    static let privateIsland = "privateIsland"
     static let liveForeignStocksEnabled = "liveForeignStocksEnabled"
     static let travelItemCapacity = "travelItemCapacity"
     static let foreignStockWatchRules = "foreignStockWatchRules"

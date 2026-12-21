@@ -74,10 +74,6 @@ enum PreferredBrowser: String, CaseIterable, Identifiable, Sendable {
         return nil
     }
 
-    var isInstalled: Bool {
-        self == .system || installedApplicationURL != nil
-    }
-
     static func availableBrowsers(
         using bundleLookup: ((String) -> URL?)? = nil
     ) -> [PreferredBrowser] {

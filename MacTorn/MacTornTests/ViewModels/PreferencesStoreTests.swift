@@ -12,7 +12,6 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(store.reduceTransparency)
         XCTAssertEqual(store.preferredBrowser, .system)
         XCTAssertEqual(store.boosterCooldownTarget, .boosters)
-        XCTAssertFalse(store.privateIsland)
         XCTAssertFalse(store.menuBarNextEvent)
         XCTAssertEqual(store.menuBarStyle, .compact)
         XCTAssertEqual(store.travelFlightMethod, .standard)
@@ -29,7 +28,6 @@ final class PreferencesStoreTests: XCTestCase {
         store.reduceTransparency = true
         store.preferredBrowser = .firefox
         store.boosterCooldownTarget = .alcohol
-        store.privateIsland = true
         store.menuBarNextEvent = true
         store.menuBarStyle = .verbose
         store.travelFlightMethod = .airstrip
@@ -42,7 +40,6 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.reduceTransparency)
         XCTAssertEqual(reloaded.preferredBrowser, .firefox)
         XCTAssertEqual(reloaded.boosterCooldownTarget, .alcohol)
-        XCTAssertTrue(reloaded.privateIsland)
         XCTAssertTrue(reloaded.menuBarNextEvent)
         XCTAssertEqual(reloaded.menuBarStyle, .verbose)
         XCTAssertEqual(reloaded.travelFlightMethod, .airstrip)
