@@ -233,8 +233,8 @@ struct WatchlistView: View {
         switch parseOptionalThreshold() {
         case .success(let value):
             parsedThreshold = value
-        case .failure(let message):
-            addItemError = message
+        case .failure(let failure):
+            addItemError = failure.message
             return
         }
 
@@ -250,13 +250,19 @@ struct WatchlistView: View {
         }
     }
 
-    private func parseOptionalThreshold() -> Result<Int?, String> {
+    private struct ThresholdInputFailure: Error {
+        let message: String
+    }
+
+    private func parseOptionalThreshold() -> Result<Int?, ThresholdInputFailure> {
         let trimmed = thresholdInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .success(nil) }
         if let value = TornPriceInput.value(from: trimmed) {
             return .success(value)
         }
-        return .failure(TornPriceInput.errorMessage(for: trimmed) ?? "Enter a valid price.")
+        return .failure(ThresholdInputFailure(
+            message: TornPriceInput.errorMessage(for: trimmed) ?? "Enter a valid price."
+        ))
     }
 
     /// The fallback shortlist, shown only until Torn's item catalog arrives.
@@ -278,8 +284,8 @@ struct WatchlistView: View {
         switch parseOptionalThreshold() {
         case .success(let value):
             parsedThreshold = value
-        case .failure(let message):
-            addItemError = message
+        case .failure(let failure):
+            addItemError = failure.message
             return
         }
 
