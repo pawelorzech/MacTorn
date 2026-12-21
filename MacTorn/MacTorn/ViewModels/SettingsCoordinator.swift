@@ -170,16 +170,6 @@ final class SettingsCoordinator {
         set { appState.forumWatch.setPollingInterval(newValue) }
     }
 
-    var forumCategoryMonitoring: Bool {
-        get { appState.forumWatch.config.factionForumAutoMonitor }
-        set { appState.forumWatch.setCategoryMonitoring(newValue) }
-    }
-
-    var forumCategoryIDText: String {
-        get { appState.forumWatch.config.factionForumCategoryId.map(String.init) ?? "" }
-        set { appState.forumWatch.setCategory(appState.forumWatch.parseCategoryInput(newValue)) }
-    }
-
     var stakeoutPollingInterval: Int {
         get { appState.stakeouts.config.pollingIntervalSeconds }
         set { appState.stakeouts.setPollingInterval(newValue) }
@@ -216,12 +206,6 @@ final class SettingsCoordinator {
         guard !Task.isCancelled else { return }
         applyAvailableBrowsers(browsers)
         hasLoadedGeneralSystemState = true
-    }
-
-    func refreshAvailableBrowsers() async {
-        let browsers = await availableBrowsersLoader()
-        guard !Task.isCancelled else { return }
-        applyAvailableBrowsers(browsers)
     }
 
     private func applyAvailableBrowsers(_ browsers: [PreferredBrowser]) {

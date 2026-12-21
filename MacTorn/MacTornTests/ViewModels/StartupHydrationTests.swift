@@ -435,7 +435,15 @@ final class StartupHydrationTests: XCTestCase {
         let defaults = UserDefaults.createMockDefaults()
         let failingStore = ControlledAPIKeyStore(initialValue: "existing-key", shouldSucceedOnWrite: false)
         let session = AccountSessionStore(defaults: defaults, credentialStore: failingStore, hydrateSynchronously: true)
-        let app = AppState(session: MockNetworkSession(), defaults: defaults, accountSession: session)
+        // A changed key is validated before it is saved, so Torn has to accept it first.
+        let network = MockNetworkSession()
+        XCTAssertNoThrow(try network.setSuccessResponse(json: SettingsCoordinatorTests.fullAccessKeyInfoJSON()))
+        let app = AppState(
+            session: network,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            accountSession: session
+        )
         defer { app.stopPolling() }
 
         let coordinator = SettingsCoordinator(appState: app, preferences: app.preferences)

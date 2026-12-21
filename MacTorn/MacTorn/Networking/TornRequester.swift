@@ -74,6 +74,14 @@ struct TornPreparedRequest: Sendable {
     let key: String
 }
 
+/// Per-endpoint `@Observable` cell so views checking `isInFlight(_:)` for one endpoint
+/// are not invalidated when unrelated background requests start or complete.
+@MainActor
+@Observable
+private final class EndpointInFlightCell {
+    var isInFlight: Bool = false
+}
+
 /// The one path every Torn request takes: build the URL for what the key can read, ask
 /// the gate, charge the budget, send, classify the answer, record health, and hand
 /// account-wide failures to the owner of the account.
@@ -87,7 +95,10 @@ final class TornRequester: AccountResettable {
     /// everything rather than guessing.
     private(set) var keyInfo: TornKeyInfo?
     @ObservationIgnored private(set) var keyInfoLoadedAt: Date?
-    private(set) var inFlight: [String: UUID] = [:]
+    @ObservationIgnored private var inFlightTokens: [String: UUID] = [:]
+    @ObservationIgnored private var inFlightCells: [String: EndpointInFlightCell] = [:]
+
+    var inFlight: [String: UUID] { inFlightTokens }
 
     @ObservationIgnored let session: NetworkSession
     @ObservationIgnored private let time: TimeSource
@@ -118,7 +129,10 @@ final class TornRequester: AccountResettable {
         keyInfo = nil
         keyInfoLoadedAt = nil
         lastAttempt.removeAll()
-        inFlight.removeAll()
+        inFlightTokens.removeAll()
+        for cell in inFlightCells.values where cell.isInFlight {
+            cell.isInFlight = false
+        }
     }
 
     func adopt(_ info: TornKeyInfo, at loadedAt: Date) {
@@ -168,7 +182,25 @@ final class TornRequester: AccountResettable {
         for id in endpointIDs { lastAttempt[id] = nil }
     }
 
-    func isInFlight(_ endpointID: String) -> Bool { inFlight[endpointID] != nil }
+    func isInFlight(_ endpointID: String) -> Bool {
+        inFlightCell(for: endpointID).isInFlight
+    }
+
+    private func inFlightCell(for endpointID: String) -> EndpointInFlightCell {
+        if let existing = inFlightCells[endpointID] {
+            return existing
+        }
+        let created = EndpointInFlightCell()
+        inFlightCells[endpointID] = created
+        return created
+    }
+
+    private func setInFlight(_ active: Bool, for endpointID: String) {
+        let cell = inFlightCell(for: endpointID)
+        if cell.isInFlight != active {
+            cell.isInFlight = active
+        }
+    }
 
     /// Builds the URL and charges the budget now, on the caller's turn, so a request the
     /// caller has accepted is already counted before its transport runs.
@@ -249,8 +281,14 @@ final class TornRequester: AccountResettable {
                      transport: (URL) async throws -> TornServiceResult<Value>) async -> TornFetch<Value> {
         let id = request.endpointID
         let token = UUID()
-        inFlight[id] = token
-        defer { if inFlight[id] == token { inFlight[id] = nil } }
+        inFlightTokens[id] = token
+        setInFlight(true, for: id)
+        defer {
+            if inFlightTokens[id] == token {
+                inFlightTokens[id] = nil
+                setInFlight(false, for: id)
+            }
+        }
         let start = Date()
         let result: TornServiceResult<Value>
         do {
