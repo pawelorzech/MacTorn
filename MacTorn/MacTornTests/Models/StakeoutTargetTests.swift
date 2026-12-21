@@ -19,6 +19,52 @@ final class StakeoutTargetTests: XCTestCase {
         XCTAssertNil(decoded.statusUntil)
     }
 
+    func testStakeoutTarget_roundTripPreservesLegacyFlatPersistenceKeys() throws {
+        let legacyJSON = """
+        {
+            "id": 987654,
+            "name": "Duke",
+            "statusState": "Hospital",
+            "statusDescription": "In hospital for 5 mins",
+            "statusDetails": "Mugged by Someone",
+            "statusUntil": 1700000300,
+            "lastActionStatus": "Offline",
+            "lastChecked": 700000000,
+            "error": "Rate limited",
+            "alertOnOkay": true,
+            "alertOnLanded": true,
+            "alertOnOnline": false
+        }
+        """
+
+        let decoded = try decode(StakeoutTarget.self, from: legacyJSON)
+        XCTAssertEqual(decoded.id, 987654)
+        XCTAssertEqual(decoded.name, "Duke")
+        XCTAssertEqual(decoded.status.state, "Hospital")
+        XCTAssertEqual(decoded.status.description, "In hospital for 5 mins")
+        XCTAssertEqual(decoded.status.details, "Mugged by Someone")
+        XCTAssertEqual(decoded.status.until, 1_700_000_300)
+        XCTAssertEqual(decoded.status.lastActionStatus, "Offline")
+        XCTAssertEqual(decoded.error, "Rate limited")
+        XCTAssertTrue(decoded.alertOnOkay)
+        XCTAssertTrue(decoded.alertOnLanded)
+        XCTAssertFalse(decoded.alertOnOnline)
+
+        let encodedData = try JSONEncoder().encode(decoded)
+        let rawObject = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: encodedData) as? [String: Any]
+        )
+        XCTAssertNil(rawObject["status"], "Must encode legacy flat keys rather than a nested status object")
+        XCTAssertEqual(rawObject["statusState"] as? String, "Hospital")
+        XCTAssertEqual(rawObject["statusDescription"] as? String, "In hospital for 5 mins")
+        XCTAssertEqual(rawObject["statusDetails"] as? String, "Mugged by Someone")
+        XCTAssertEqual(rawObject["statusUntil"] as? Int, 1_700_000_300)
+        XCTAssertEqual(rawObject["lastActionStatus"] as? String, "Offline")
+
+        let roundTripped = try JSONDecoder().decode(StakeoutTarget.self, from: encodedData)
+        XCTAssertEqual(roundTripped, decoded)
+    }
+
     func testStakeoutConfig_tolerantDecodingFallsBackForUnknownInterval() throws {
         let json = """
         {"pollingIntervalSeconds": 999, "isPaused": true}

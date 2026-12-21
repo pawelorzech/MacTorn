@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-21
+
+Crash reports move off Sentry.io. They are still opt-in and off by default.
+
+### Changed
+- **Crash reports go to a self-hosted GlitchTip.** If you opt in, anonymous crash reports are
+  sent to a GlitchTip server the developer runs himself in Germany (EU), `errors.orzech.me`,
+  instead of Sentry.io. The server stores no IP address and deletes reports after 30 days.
+  Nothing else changed: crash-only, no performance traces, no session replay, no default PII,
+  and the same scrubber that strips API keys and Torn data before anything is sent. The
+  opt-in text in Settings, README and SECURITY says the same.
+- Settings are consolidated into five tabs, with Quick Links in their own section.
+- Watchers can be set up inline with price shorthand and forum URL parsing; the inline editor
+  can undo and recover from a muted rule.
+- Ranked War shows an inline enemy roster with live filters and actions; racing countdowns
+  appear in Next Up and alerts, and the Racing ready button only shows for finished active races.
+- Player stakeouts and transition alerts on the Attacks tab, foreign stock watch rules with
+  background restock alerts, and chain alerts that are coalesced.
+- Many internal speed-ups: Keychain and startup decoding off the main thread, independent
+  requests in parallel, polls batched, fewer redraws.
+  (Summarised from the commits since 2.0.2.)
+
 ### Fixed
 - Watchlist items nobody is selling are no longer asked about on every refresh tick.
 - Diagnostics now shows a failing watchlist item or forum thread instead of letting the next one

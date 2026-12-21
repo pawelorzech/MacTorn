@@ -3,7 +3,7 @@
 
 .PHONY: test test-unit test-ui test-all build build-for-testing analyze clean coverage coverage-gate help \
 	release verify-release release-signed diagnose-xctest hooks scan quick-test watch \
-	open test-summary icon-check
+	open test-summary icon-check upload-dsyms
 
 DEBUG_DERIVED_DATA ?= DerivedData/Debug
 RELEASE_DERIVED_DATA ?= DerivedData/Release
@@ -23,6 +23,7 @@ help:
 	@echo "  make verify-release    - Verify universal architectures and strict ad-hoc signature"
 	@echo "  make release-signed    - Build Release signed with Developer ID (set DEVELOPER_ID)"
 	@echo "  make diagnose-xctest   - Collect read-only local XCTest runner diagnostics"
+	@echo "  make upload-dsyms      - Optional: upload dSYMs to GlitchTip (needs SENTRY_AUTH_TOKEN)"
 	@echo "  make clean             - Clean build artifacts"
 	@echo "  make coverage          - Run tests with code coverage"
 	@echo "  make coverage-gate     - Enforce >=80% coverage on critical modules"
@@ -159,6 +160,19 @@ endif
 	@echo "  codesign -dvv build/Build/Products/Release/MacTorn.app"
 	@echo "  spctl --assess --verbose=4 build/Build/Products/Release/MacTorn.app"
 	@echo "  (spctl will report 'rejected ... no notarization' until F-04 follow-up adds notarytool.)"
+
+# OPTIONAL: upload dSYMs to the self-hosted GlitchTip (errors.orzech.me) so crash stacks symbolicate.
+# Needs `sentry-cli` and SENTRY_AUTH_TOKEN in the environment (never commit it; the maintainer keeps it
+# in Keychain as `-a glitchtip -s errors-orzech-upload-token`). Not part of any required build step.
+#
+# Usage:
+#   SENTRY_AUTH_TOKEN="$(security find-generic-password -a glitchtip -s errors-orzech-upload-token -w)" \
+#     make upload-dsyms [DSYM_DIR=path/to/MacTorn.app.dSYM]
+DSYM_DIR ?= $(RELEASE_DERIVED_DATA)/Build/Products/Release/MacTorn.app.dSYM
+upload-dsyms:
+	@test -n "$$SENTRY_AUTH_TOKEN" || { echo "SENTRY_AUTH_TOKEN is not set"; exit 2; }
+	@test -d '$(DSYM_DIR)' || { echo "dSYM not found: $(DSYM_DIR)"; exit 2; }
+	sentry-cli --url https://errors.orzech.me/ debug-files upload --org orzech --project mactorn '$(DSYM_DIR)'
 
 # Clean build artifacts
 clean:

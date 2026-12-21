@@ -4,7 +4,7 @@ import os.log
 
 private let logger = Logger(subsystem: TornConstants.logSubsystem, category: "SentryManager")
 
-/// Opt-in crash + error reporting via Sentry.
+/// Opt-in crash + error reporting via the Sentry SDK, sent to a self-hosted GlitchTip.
 ///
 /// Off by default. User must enable explicitly via Settings or the post-update prompt.
 /// All breadcrumbs and event URLs run through `tornRedactedURL` to strip the `key=`
@@ -13,8 +13,9 @@ enum SentryManager {
     static let enabledKey = "sentryEnabled"
     static let promptShownKey = "sentryPromptShownVersion"
 
-    /// Public DSN — safe to embed in client builds (Sentry ingest endpoint, not a secret).
-    private static let dsn = "https://2626521b9d106444bdc5b1d1e4b3b87b@o4511309952712704.ingest.de.sentry.io/4511309955792976"
+    /// Public DSN — safe to embed in client builds (ingest endpoint, not a secret).
+    /// Points at the developer's self-hosted GlitchTip (Sentry-compatible), org `orzech`, project `mactorn`.
+    private static let dsn = "https://662094879e864ed0a29a945268be70cb@errors.orzech.me/19"
 
     private static var isStarted = false
 

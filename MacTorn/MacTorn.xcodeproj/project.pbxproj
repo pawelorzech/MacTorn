@@ -90,8 +90,11 @@
 		AAA00080 /* CountdownScheduleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10080 /* CountdownScheduleTests.swift */; };
 		AAA00081 /* PollerConcurrencyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10081 /* PollerConcurrencyTests.swift */; };
 		AAA00082 /* UndoControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10082 /* UndoControllerTests.swift */; };
-		AAA00084 /* StockPriceAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10084 /* StockPriceAlert.swift */; };
-		AAA00085 /* StockPriceAlertTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10085 /* StockPriceAlertTests.swift */; };
+		AAA00084 /* TornPlayerStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10084 /* TornPlayerStatus.swift */; };
+		AAA00085 /* PlayerStatusBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10085 /* PlayerStatusBadge.swift */; };
+		AAA00086 /* TornPlayerStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10086 /* TornPlayerStatusTests.swift */; };
+		AAA00087 /* StockPriceAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10087 /* StockPriceAlert.swift */; };
+		AAA00088 /* StockPriceAlertTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10088 /* StockPriceAlertTests.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -322,8 +325,11 @@
 		AAA10080 /* CountdownScheduleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CountdownScheduleTests.swift"; sourceTree = "<group>"; };
 		AAA10081 /* PollerConcurrencyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PollerConcurrencyTests.swift"; sourceTree = "<group>"; };
 		AAA10082 /* UndoControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UndoControllerTests.swift"; sourceTree = "<group>"; };
-		AAA10084 /* StockPriceAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockPriceAlert.swift"; sourceTree = "<group>"; };
-		AAA10085 /* StockPriceAlertTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockPriceAlertTests.swift"; sourceTree = "<group>"; };
+		AAA10084 /* TornPlayerStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TornPlayerStatus.swift"; sourceTree = "<group>"; };
+		AAA10085 /* PlayerStatusBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerStatusBadge.swift"; sourceTree = "<group>"; };
+		AAA10086 /* TornPlayerStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TornPlayerStatusTests.swift"; sourceTree = "<group>"; };
+		AAA10087 /* StockPriceAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockPriceAlert.swift"; sourceTree = "<group>"; };
+		AAA10088 /* StockPriceAlertTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockPriceAlertTests.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -530,7 +536,8 @@
 		AAA30003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
-				AAA10084 /* StockPriceAlert.swift */,
+				AAA10087 /* StockPriceAlert.swift */,
+				AAA10084 /* TornPlayerStatus.swift */,
 				AAA10071 /* StakeoutTarget.swift */,
 				AAA1006C /* ForeignStock.swift */,
 				AAA10061 /* CompanionModels.swift */,
@@ -642,6 +649,7 @@
 		AAA30006 /* Components */ = {
 			isa = PBXGroup;
 			children = (
+				AAA10085 /* PlayerStatusBadge.swift */,
 				AAA10008 /* ModuleSwitches.swift */,
 				AAA10013 /* ChainView.swift */,
 				AAA10014 /* PlayerStateLine.swift */,
@@ -751,7 +759,8 @@
 		BBB30003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
-				AAA10085 /* StockPriceAlertTests.swift */,
+				AAA10088 /* StockPriceAlertTests.swift */,
+				AAA10086 /* TornPlayerStatusTests.swift */,
 				AAA10074 /* StakeoutTargetTests.swift */,
 				AAA10060 /* HostileNumericTests.swift */,
 				AAA1005A /* HostileResponseTests.swift */,
@@ -1014,7 +1023,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AAA00084 /* StockPriceAlert.swift in Sources */,
+				AAA00087 /* StockPriceAlert.swift in Sources */,
+				AAA00085 /* PlayerStatusBadge.swift in Sources */,
+				AAA00084 /* TornPlayerStatus.swift in Sources */,
 				AAA0007F /* CountdownSchedule.swift in Sources */,
 				AAA00072 /* StakeoutService.swift in Sources */,
 				AAA00073 /* AppState+Stakeouts.swift in Sources */,
@@ -1142,7 +1153,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AAA00085 /* StockPriceAlertTests.swift in Sources */,
+				AAA00088 /* StockPriceAlertTests.swift in Sources */,
+				AAA00086 /* TornPlayerStatusTests.swift in Sources */,
 				AAA00082 /* UndoControllerTests.swift in Sources */,
 				AAA00081 /* PollerConcurrencyTests.swift in Sources */,
 				AAA00080 /* CountdownScheduleTests.swift in Sources */,
@@ -1259,12 +1271,12 @@
 				CODE_SIGN_ENTITLEMENTS = "MacTornWidgets/MacTornWidgets$(MACTORN_ENTITLEMENTS_SUFFIX).entitlements";
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 60;
+				CURRENT_PROJECT_VERSION = 61;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MacTornWidgets/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.2;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mactorn.app.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -1280,12 +1292,12 @@
 				CODE_SIGN_ENTITLEMENTS = "MacTornWidgets/MacTornWidgets$(MACTORN_ENTITLEMENTS_SUFFIX).entitlements";
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
-				CURRENT_PROJECT_VERSION = 60;
+				CURRENT_PROJECT_VERSION = 61;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MacTornWidgets/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.2;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mactorn.app.widgets;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -1428,7 +1440,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 60;
+				CURRENT_PROJECT_VERSION = 61;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1438,7 +1450,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.2;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mactorn.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -1455,7 +1467,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 60;
+				CURRENT_PROJECT_VERSION = 61;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1465,7 +1477,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 2.0.2;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mactorn.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -1478,11 +1490,11 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 60;
+				CURRENT_PROJECT_VERSION = 61;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.2;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mactorn.MacTornTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -1496,11 +1508,11 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 60;
+				CURRENT_PROJECT_VERSION = 61;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.2;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mactorn.MacTornTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -1513,11 +1525,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 60;
+				CURRENT_PROJECT_VERSION = 61;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.2;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mactorn.MacTornUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -1530,11 +1542,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 60;
+				CURRENT_PROJECT_VERSION = 61;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 2.0.2;
+				MARKETING_VERSION = 2.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mactorn.MacTornUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;

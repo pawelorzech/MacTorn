@@ -14,7 +14,18 @@ final class PlayerState {
             }
         }
     }
-    var lastUpdated: Date?
+    var lastUpdated: Date? {
+        didSet {
+            if lastUpdated != nil, !hasLoadedSnapshot {
+                hasLoadedSnapshot = true
+            }
+        }
+    }
+    /// Latches `true` when the first snapshot arrives for this account and resets only
+    /// when `PlayerState` is replaced on an account switch. Evaluating this before
+    /// `appState.isLoading` keeps steady-state polls from registering root observation
+    /// dependencies on `isLoading` or `lastUpdated`.
+    private(set) var hasLoadedSnapshot: Bool = false
     var moneyData: MoneyData? {
         didSet {
             if moneyData?.cityBankAmount != oldValue?.cityBankAmount

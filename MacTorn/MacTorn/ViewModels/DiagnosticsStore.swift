@@ -152,7 +152,7 @@ final class DiagnosticsStore {
         return ModulePresentationState.resolve(
             health: health,
             hasContent: hasContent,
-            isLoading: polling.isLoading || polling.awaitingFirstKeyInfo,
+            isLoading: !hasContent && (polling.isLoading || polling.awaitingFirstKeyInfo),
             isOffline: !connectivity.isConnected,
             fallbackError: polling.errorMsg,
             now: time.now,
