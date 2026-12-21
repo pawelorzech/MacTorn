@@ -268,7 +268,14 @@ final class UITestHarnessTests: XCTestCase {
     }
 
     func testSettingsSectionAnchorsAreUnique() {
-        XCTAssertEqual(SettingsSection.allCases.count, 8)
+        XCTAssertEqual(
+            SettingsSection.allCases,
+            [.account, .notifications, .display, .modules, .quickLinks]
+        )
+        XCTAssertEqual(
+            SettingsSection.allCases.map(\.title),
+            ["Account", "Alerts", "Display", "Polling & Modules", "Links & About"]
+        )
         XCTAssertEqual(
             Set(SettingsSection.allCases.map(\.anchorID)).count,
             SettingsSection.allCases.count
@@ -278,6 +285,33 @@ final class UITestHarnessTests: XCTestCase {
         navigation.showSettings(.quickLinks)
         XCTAssertTrue(navigation.isShowingSettings)
         XCTAssertEqual(navigation.settingsSection, .quickLinks)
+    }
+
+    func testOpenMacTornSettingsActionForwardsTargetSectionOrPreservesLastVisited() {
+        let navigation = AppNavigationState()
+        let openSettings = OpenMacTornSettingsAction { section in
+            navigation.showSettings(section)
+        }
+
+        navigation.showSettings(.display)
+        navigation.select(.status)
+        XCTAssertFalse(navigation.isShowingSettings)
+
+        // Contextual deep links override the last visited tab.
+        openSettings(.modules)
+        XCTAssertTrue(navigation.isShowingSettings)
+        XCTAssertEqual(navigation.settingsSection, .modules)
+
+        navigation.select(.travel)
+        openSettings(.account)
+        XCTAssertTrue(navigation.isShowingSettings)
+        XCTAssertEqual(navigation.settingsSection, .account)
+
+        // Calling without a section remembers the last visited tab.
+        navigation.select(.status)
+        openSettings()
+        XCTAssertTrue(navigation.isShowingSettings)
+        XCTAssertEqual(navigation.settingsSection, .account)
     }
 }
 

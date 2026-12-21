@@ -69,7 +69,7 @@ struct ModuleIssues: View {
                 .padding(.top, Board.Space.s)
         } else if app.keyHalted {
             BoardNotice(tone: .alert, message: "This module needs a working API key") {
-                Button("Settings") { openSettings() }.buttonStyle(.boardInline)
+                Button("Settings") { openSettings(.account) }.buttonStyle(.boardInline)
             }
             .padding(.top, Board.Space.s)
         } else {
@@ -81,8 +81,8 @@ struct ModuleIssues: View {
     }
 }
 
-/// Settings: one switch per optional module, with its alert option and filter underneath
-/// once it is on.
+/// Settings: one switch per optional module, with its filter underneath once it is on.
+/// Per-module alert toggles live in Settings › Alerts.
 struct ModuleSwitchList: View {
     @Environment(AppState.self) private var app
 
@@ -91,26 +91,20 @@ struct ModuleSwitchList: View {
             ForEach(CompanionStore.Feature.allCases, id: \.self) { feature in
                 SwitchRow(title: feature.title, detail: feature.summary, isOn: enabled(feature))
 
-                if app.companion.enabled.contains(feature) {
-                    if feature.canAlert {
-                        SwitchRow(title: "Notify on changes", isOn: alerts(feature))
-                            .padding(.leading, Board.Space.l)
-                    }
-                    if feature == .recruiting {
-                        BoardRow {
-                            Stepper(value: Binding(
-                                get: { app.companion.minimumCPR },
-                                set: { app.companion.minimumCPR = $0 }
-                            ), in: 0...100, step: 5) {
-                                Text("Minimum pass rate: \(app.companion.minimumCPR)%")
-                                    .font(.boardBody)
-                                    .foregroundStyle(Board.ink)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .controlSize(.small)
+                if app.companion.enabled.contains(feature), feature == .recruiting {
+                    BoardRow {
+                        Stepper(value: Binding(
+                            get: { app.companion.minimumCPR },
+                            set: { app.companion.minimumCPR = $0 }
+                        ), in: 0...100, step: 5) {
+                            Text("Minimum pass rate: \(app.companion.minimumCPR)%")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .padding(.leading, Board.Space.l)
+                        .controlSize(.small)
                     }
+                    .padding(.leading, Board.Space.l)
                 }
             }
         }
@@ -120,12 +114,6 @@ struct ModuleSwitchList: View {
         Binding(get: { app.companion.enabled.contains(feature) }, set: {
             app.companion.setEnabled(feature, $0)
             app.companion.start()
-        })
-    }
-
-    private func alerts(_ feature: CompanionStore.Feature) -> Binding<Bool> {
-        Binding(get: { app.companion.alerts.contains(feature) }, set: {
-            app.companion.setAlerts(feature, $0)
         })
     }
 }

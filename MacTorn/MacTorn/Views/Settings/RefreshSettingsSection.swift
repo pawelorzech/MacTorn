@@ -2,7 +2,6 @@ import SwiftUI
 
 struct RefreshSettingsSection: View {
     @Environment(AppState.self) private var appState
-    @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @Bindable var coordinator: SettingsCoordinator
 
     private static func intervalLabel(_ seconds: Int) -> String {
@@ -63,28 +62,6 @@ struct RefreshSettingsSection: View {
                 detail: "Keep your watched players saved without sending stakeout requests.",
                 isOn: $coordinator.stakeoutPollingPaused
             )
-
-            BoardRow {
-                HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Forum category watch")
-                            .font(.boardBody)
-                            .foregroundStyle(Board.ink)
-                        Text("Configure category monitoring and paste Torn forum URLs in the Forums tab.")
-                            .font(.boardDetail)
-                            .foregroundStyle(Board.inkSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let navigation {
-                        Spacer(minLength: Board.Space.s)
-                        Button("Forums") {
-                            navigation.select(.forums)
-                        }
-                        .buttonStyle(.boardInline)
-                        .accessibilityLabel("Open Forums tab to configure category watch")
-                    }
-                }
-            }
         }
     }
 }

@@ -44,14 +44,14 @@ final class SystemAccessibilitySettings {
 }
 
 struct OpenMacTornSettingsAction: @unchecked Sendable {
-    private let action: () -> Void
+    private let action: (SettingsSection?) -> Void
 
-    init(_ action: @escaping () -> Void = {}) {
+    init(_ action: @escaping (SettingsSection?) -> Void = { _ in }) {
         self.action = action
     }
 
-    func callAsFunction() {
-        action()
+    func callAsFunction(_ section: SettingsSection? = nil) {
+        action(section)
     }
 }
 
