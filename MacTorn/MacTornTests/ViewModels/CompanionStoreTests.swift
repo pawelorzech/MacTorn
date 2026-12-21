@@ -1172,6 +1172,156 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(tradesRequests, 2)
         app.companion.reset()
     }
+
+    // MARK: - Stock Price Alerts & Watchlist
+
+    func testStockPriceAlertsPersistAcrossRestartsAndStayAccountScoped() {
+        let defaults = UserDefaults.createMockDefaults()
+        let env1 = MockCompanionEnvironment(defaults: defaults)
+        let store1 = CompanionStore(defaults: defaults, environment: env1)
+
+        store1.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        store1.setStockPriceAlert(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0, priceReaches: 750.0)
+
+        // Session reset for the same account clears live responses but preserves persisted rules.
+        store1.stockReferences = [
+            StockReferenceV2(id: 2, name: "Torn City Times", acronym: "TCT",
+                             market: .init(price: 221.4), bonus: .init(passive: false, frequency: 31, requirement: 100_000, description: "Cash"))
+        ]
+        store1.reset()
+        XCTAssertTrue(store1.stockReferences.isEmpty)
+        XCTAssertEqual(store1.stockPriceAlertRule(for: 2)?.priceFalls, 215.0)
+        XCTAssertTrue(store1.stockPriceAlertRule(for: 2)?.isWatched == true)
+        XCTAssertEqual(store1.stockPriceAlertRule(for: 7)?.priceReaches, 750.0)
+
+        // New CompanionStore instance for the same account restores persisted rules.
+        let envReload = MockCompanionEnvironment(defaults: defaults)
+        let storeReload = CompanionStore(defaults: defaults, environment: envReload)
+        XCTAssertEqual(storeReload.stockPriceAlertRule(for: 2)?.priceFalls, 215.0)
+        XCTAssertEqual(storeReload.stockPriceAlertRule(for: 7)?.priceReaches, 750.0)
+
+        // Switching to a different API key isolates rules to the new account boundary.
+        _ = envReload.accountSession.updateAPIKeySynchronously("second_key")
+        storeReload.resetForAccountChange()
+        XCTAssertNil(storeReload.stockPriceAlertRule(for: 2))
+        XCTAssertNil(storeReload.stockPriceAlertRule(for: 7))
+
+        // Switching back to the original account restores its rules.
+        _ = envReload.accountSession.updateAPIKeySynchronously("companion-test-key")
+        storeReload.resetForAccountChange()
+        XCTAssertEqual(storeReload.stockPriceAlertRule(for: 2)?.priceFalls, 215.0)
+    }
+
+    func testStockPriceAlertsReloadAfterAsynchronousKeyHydration() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let seed = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        seed.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+
+        let app = AppState(
+            session: MockNetworkSession(),
+            defaults: defaults,
+            accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: false)
+        )
+        XCTAssertNil(app.companion.stockPriceAlertRule(for: 2))
+
+        await app.accountSession.hydrateCredentials()
+
+        XCTAssertEqual(app.companion.stockPriceAlertRule(for: 2)?.priceFalls, 215.0)
+    }
+
+    func testUnreadableStockPriceAlertBlobIsNotOverwritten() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("companion.stockPriceAlerts.v1.") })
+        let unreadable = Data("not json".utf8)
+        defaults.set(unreadable, forKey: key)
+
+        store.reset()
+        store.watchStock(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0)
+
+        XCTAssertEqual(defaults.data(forKey: key), unreadable)
+    }
+
+    func testRefreshStockReferencesDispatchesOncePerCrossingRearmsAndBatchesMultipleAlerts() async {
+        let notifier = RecordingNotifier()
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let stockRefPayload = Data(#"{"stocks":[{"id":1,"name":"Symbiotic Ltd.","acronym":"SYMP","market":{"price":705.0},"bonus":{"passive":false,"frequency":7,"requirement":500000,"description":"Drug pack"}},{"id":2,"name":"Torn City Times","acronym":"TCT","market":{"price":210.0},"bonus":{"passive":false,"frequency":31,"requirement":100000,"description":"Cash"}}]}"#.utf8)
+        let session = CompanionConcurrencySession(payloads: [
+            "/v2/torn/stocks": stockRefPayload,
+            "/v2/user/stocks": Data(#"{"stocks":[]}"#.utf8),
+        ])
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(),
+            defaults: defaults,
+            time: clock,
+            accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true),
+            notifier: notifier
+        )
+        app.alertPreferences.masterEnabled = true
+        app.companion.setEnabled(.stocks, true)
+        app.companion.setStockPriceAlert(stockId: 1, acronym: "SYMP", name: "Symbiotic Ltd.", priceFalls: nil, priceReaches: 700.0)
+        app.companion.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+
+        // First poll: both SYMP (>= 700) and TCT (<= 215) cross -> batched into one summary banner.
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .stockPriceAlert)
+        XCTAssertEqual(notifier.sent[0].title, "2 stock price alerts")
+        XCTAssertTrue(notifier.sent[0].body.contains("SYMP ↑ $705.00"))
+        XCTAssertTrue(notifier.sent[0].body.contains("TCT ↓ $210.00"))
+
+        // Second identical poll after cadence -> must NOT repeat alerts.
+        clock.advance(301)
+        app.requester.makeDue(["torn.stocksv2", "user.stocksv2"])
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(notifier.sent.count, 1, "identical subsequent poll must not repeat triggered stock alerts")
+
+        // Editing SYMP's target re-arms it so the next poll fires a single alert for SYMP.
+        app.companion.setStockPriceAlert(stockId: 1, acronym: "SYMP", name: "Symbiotic Ltd.", priceFalls: nil, priceReaches: 702.0)
+        clock.advance(301)
+        app.requester.makeDue(["torn.stocksv2", "user.stocksv2"])
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent[1].type, .stockPriceAlert)
+        XCTAssertEqual(notifier.sent[1].title, "Stock sell target hit: SYMP")
+
+        // Master mute silences stock price alerts too.
+        app.alertPreferences.masterEnabled = false
+        app.companion.setStockPriceAlert(stockId: 1, acronym: "SYMP", name: "Symbiotic Ltd.", priceFalls: nil, priceReaches: 701.0)
+        clock.advance(301)
+        app.requester.makeDue(["torn.stocksv2", "user.stocksv2"])
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(notifier.sent.count, 2, "masterEnabled=false must silence stock price alerts")
+        app.companion.reset()
+    }
+
+    func testSearchStockReferencesRanksAcronymMatchesAndExcludesOwned() {
+        let (store, _) = makeIsolatedStore()
+        store.stockReferences = [
+            StockReferenceV2(id: 1, name: "Symbiotic Ltd.", acronym: "SYMP",
+                             market: .init(price: 684.2), bonus: .init(passive: false, frequency: 7, requirement: 500_000, description: "Drug pack")),
+            StockReferenceV2(id: 2, name: "Torn City Times", acronym: "TCT",
+                             market: .init(price: 221.4), bonus: .init(passive: false, frequency: 31, requirement: 100_000, description: "Cash")),
+            StockReferenceV2(id: 3, name: "Wind Lines Travel", acronym: "WLT",
+                             market: .init(price: 652.1), bonus: .init(passive: true, frequency: 7, requirement: 9_000_000, description: "Private jet")),
+        ]
+
+        let results = store.searchStockReferences(query: "tct", excluding: [1], limit: 6)
+        XCTAssertEqual(results.map(\.acronym), ["TCT"])
+
+        let travelMatches = store.searchStockReferences(query: "travel", excluding: [1], limit: 6)
+        XCTAssertEqual(travelMatches.map(\.acronym), ["WLT"])
+
+        let allUnowned = store.searchStockReferences(query: "", excluding: [1], limit: 6)
+        XCTAssertEqual(allUnowned.map(\.acronym), ["TCT", "WLT"])
+    }
 }
 
 @MainActor

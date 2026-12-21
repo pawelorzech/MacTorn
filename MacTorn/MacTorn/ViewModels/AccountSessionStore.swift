@@ -129,6 +129,9 @@ final class AccountSessionStore: AccountResettable {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var tasks: [AccountTaskKind: Task<Void, Never>] = [:]
     @ObservationIgnored private var hydrationGeneration: UInt = 0
+    /// Called once the asynchronous Keychain read has published the saved key, so stores that
+    /// scope persisted data by key can load it.
+    @ObservationIgnored var onCredentialsHydrated: (() -> Void)?
     @ObservationIgnored private var credentialHydrationTask: Task<Void, Never>?
 
     init(
@@ -204,6 +207,7 @@ final class AccountSessionStore: AccountResettable {
                 self.persistenceError = "Could not move your saved key to Keychain. Unlock Keychain and save the key again."
             }
             self.apiKey = resolvedKey
+            self.onCredentialsHydrated?()
         }
         credentialHydrationTask = task
         await task.value
