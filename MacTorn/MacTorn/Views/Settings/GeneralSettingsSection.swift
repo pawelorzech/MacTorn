@@ -12,12 +12,18 @@ struct GeneralSettingsSection: View {
             displayGroupHeading("Menu bar & Status")
 
             SwitchRow(
+                title: "Active chain in the menu bar",
+                detail: "Show active faction chain countdown above cooldowns.",
+                isOn: $preferences.menuBarActiveChain
+            )
+
+            SwitchRow(
                 title: "Next event in the menu bar",
                 detail: "When no travel, hospital, jail or cooldown timer is running, the menu bar shows the soonest Next up event. Off by default.",
                 isOn: $preferences.menuBarNextEvent
             )
 
-            if preferences.menuBarNextEvent {
+            if preferences.menuBarActiveChain || preferences.menuBarNextEvent {
                 SettingChoiceRow(title: "Menu bar detail") {
                     Picker("Menu bar detail", selection: $preferences.menuBarStyle) {
                         ForEach(MenuBarStyle.allCases, id: \.self) { style in

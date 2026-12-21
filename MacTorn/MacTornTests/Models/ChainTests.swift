@@ -173,4 +173,46 @@ final class ChainTests: XCTestCase {
         XCTAssertEqual(ChainView.mode(for: Chain(current: 0, maximum: 10, timeout: 0, cooldown: 0)),
                        .hidden)
     }
+
+    // MARK: - MenuBarDisplay activeChain VoiceOver
+
+    @MainActor
+    func testMenuBarDisplayActiveChainAccessibilityDescription() {
+        XCTAssertEqual(
+            MenuBarDisplay.activeChain(current: 420, maximum: 500, seconds: 240).accessibilityDescription,
+            "Chain 420/500, healthy, 4 minutes remaining"
+        )
+        XCTAssertEqual(
+            MenuBarDisplay.activeChain(current: 420, maximum: 500, seconds: 102).accessibilityDescription,
+            "Chain 420/500, warning, 1 minute remaining"
+        )
+        XCTAssertEqual(
+            MenuBarDisplay.activeChain(current: 420, maximum: 500, seconds: 45).accessibilityDescription,
+            "Chain 420/500, critical, 40 seconds remaining"
+        )
+        XCTAssertEqual(
+            MenuBarDisplay.activeChain(current: 420, maximum: 500, seconds: 8).accessibilityDescription,
+            "Chain 420/500, critical, less than 10 seconds remaining"
+        )
+        // Consecutive seconds inside the same quantization bucket stay identical for VoiceOver.
+        XCTAssertEqual(
+            MenuBarDisplay.activeChain(current: 420, maximum: 500, seconds: 102).accessibilityDescription,
+            MenuBarDisplay.activeChain(current: 420, maximum: 500, seconds: 101).accessibilityDescription
+        )
+        XCTAssertEqual(
+            MenuBarDisplay.activeChain(current: 420, maximum: 500, seconds: 45).accessibilityDescription,
+            MenuBarDisplay.activeChain(current: 420, maximum: 500, seconds: 44).accessibilityDescription
+        )
+        // Missing maximum falls back to bare hit count.
+        XCTAssertEqual(
+            MenuBarDisplay.activeChain(current: 42, maximum: 0, seconds: 102).accessibilityDescription,
+            "Chain 42, warning, 1 minute remaining"
+        )
+        // Unread badge appends cleanly after active chain VoiceOver text.
+        let base = MenuBarDisplay.activeChain(current: 420, maximum: 500, seconds: 102).accessibilityDescription
+        XCTAssertEqual(
+            MenuBarLabel.accessibilityText(base: base, unreadMessages: 2, unreadEvents: 1, showBadge: true),
+            "Chain 420/500, warning, 1 minute remaining, 2 unread messages, 1 unread event"
+        )
+    }
 }
