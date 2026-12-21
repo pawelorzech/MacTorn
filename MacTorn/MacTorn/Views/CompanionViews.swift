@@ -366,8 +366,13 @@ struct StockBonusPanel: View {
         app.companion.stocks.reduce(0) { $0 + $1.costBasis }
     }
 
+    /// A holding without a cost basis would count entirely as profit.
+    private var hasFullCostBasis: Bool {
+        app.companion.stocks.allSatisfy { $0.costBasis > 0 }
+    }
+
     private var totalProfitLoss: StockProfitLoss? {
-        guard let totalMarketValue else { return nil }
+        guard let totalMarketValue, hasFullCostBasis else { return nil }
         return StockProfitLoss.compute(marketValue: totalMarketValue, costBasis: totalCostBasis)
     }
 
@@ -383,7 +388,7 @@ struct StockBonusPanel: View {
                         label: "Market value",
                         value: totalMarketValue.map(money) ?? "Unavailable"
                     )
-                    if totalCostBasis > 0 {
+                    if hasFullCostBasis && totalCostBasis > 0 {
                         ValueRow(label: "Cost basis", value: money(totalCostBasis))
                     }
                     if let totalProfitLoss {
@@ -472,7 +477,7 @@ struct StockBonusPanel: View {
                             Spacer(minLength: Board.Space.s)
 
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text(marketValue.map(money) ?? money(stock.costBasis))
+                                Text(marketValue.map(money) ?? "Unavailable")
                                     .font(.figureValue)
                                     .foregroundStyle(Board.ink)
                                     .lineLimit(1)

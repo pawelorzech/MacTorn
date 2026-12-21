@@ -72,7 +72,7 @@ enum StockTargetPriceInput {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .empty }
 
-        var compact = String(trimmed.filter { !$0.isWhitespace && $0 != "," })
+        var compact = String(trimmed.filter { !$0.isWhitespace })
         guard !compact.isEmpty else { return .invalid }
 
         var isNegative = false
@@ -91,7 +91,15 @@ enum StockTargetPriceInput {
 
         let parts = compact.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count <= 2 else { return .invalid }
-        let wholePart = String(parts[0])
+        var wholePart = String(parts[0])
+        // A comma is only a thousands separator. "690,50" must not silently become 69050.
+        if wholePart.contains(",") {
+            let groups = wholePart.split(separator: ",", omittingEmptySubsequences: false)
+            guard (1...3).contains(groups[0].count), groups.dropFirst().allSatisfy({ $0.count == 3 }) else {
+                return .invalid
+            }
+            wholePart = groups.joined()
+        }
         let fracPart = parts.count == 2 ? String(parts[1]) : ""
         guard wholePart.allSatisfy({ $0.isASCII && $0.isNumber }),
               fracPart.allSatisfy({ $0.isASCII && $0.isNumber }),

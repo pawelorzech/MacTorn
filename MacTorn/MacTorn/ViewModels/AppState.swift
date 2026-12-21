@@ -326,6 +326,10 @@ class AppState {
         )
         let companionStore = CompanionStore(defaults: resolvedDefaults, environment: companionEnvironment)
 
+        resolvedAccountSession.onCredentialsHydrated = { [weak companionStore] in
+            companionStore?.reloadStockPriceAlerts()
+        }
+
         self.preferences = resolvedPreferences
         self.companion = companionStore
         self.foreignStocks = ForeignStockStore(

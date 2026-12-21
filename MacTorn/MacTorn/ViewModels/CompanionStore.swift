@@ -145,6 +145,7 @@ final class CompanionStore: AccountResettable {
     private(set) var stockReferenceByID: [Int: StockReferenceV2] = [:]
     /// Persisted per-stock price alert rules and unowned watchlist entries, scoped to the active account.
     private(set) var stockPriceAlerts: [Int: StockPriceAlertRule] = [:]
+    @ObservationIgnored private var stockPriceAlertsUnreadable = false
     var competition: CompetitionV2?
     var teams: [EliminationTeam] = []
     var calendarActivities: [(activity: CalendarActivity, isCompetition: Bool)] = [] {
@@ -198,10 +199,7 @@ final class CompanionStore: AccountResettable {
         enabled = Set((defaults.stringArray(forKey: "companion.enabled") ?? []).compactMap(Feature.init))
         alerts = Set((defaults.stringArray(forKey: "companion.alerts") ?? []).compactMap(Feature.init))
         minimumCPR = min(100, max(0, defaults.integer(forKey: "companion.minimumCPR")))
-        stockPriceAlerts = Self.loadStockPriceAlerts(
-            from: defaults,
-            accountKey: environment.accountSession.apiKey
-        )
+        reloadStockPriceAlerts()
     }
 
     func setEnabled(_ feature: Feature, _ value: Bool) {
@@ -257,10 +255,7 @@ final class CompanionStore: AccountResettable {
         calendarActivities = []; calendarStartTime = nil; notAvailable = [:]
         teams = []; trades = []; tradeDetails = [:]; shops = []; warfare = [:]; nextWarPage = [:]
         errors = [:]; fetchedAt = [:]
-        stockPriceAlerts = Self.loadStockPriceAlerts(
-            from: defaults,
-            accountKey: environment.accountSession.apiKey
-        )
+        reloadStockPriceAlerts()
     }
 
     func start() {
@@ -374,14 +369,23 @@ final class CompanionStore: AccountResettable {
         return stockPriceAlertsKeyPrefix + scope
     }
 
+    /// Loads the rules saved for the current key. Runs again once the Keychain read finishes,
+    /// because the key is still empty when the store is created.
+    func reloadStockPriceAlerts() {
+        let saved = Self.loadStockPriceAlerts(from: defaults, accountKey: environment.accountSession.apiKey)
+        stockPriceAlertsUnreadable = saved == nil
+        stockPriceAlerts = saved ?? [:]
+    }
+
+    /// `nil` when a saved blob exists but cannot be decoded.
     private static func loadStockPriceAlerts(
         from defaults: UserDefaults,
         accountKey: String
-    ) -> [Int: StockPriceAlertRule] {
+    ) -> [Int: StockPriceAlertRule]? {
         let key = stockPriceAlertsDefaultsKey(for: accountKey)
-        guard let data = defaults.data(forKey: key),
-              let decoded = try? JSONDecoder().decode([LossyStockPriceAlertRule].self, from: data) else {
-            return [:]
+        guard let data = defaults.data(forKey: key) else { return [:] }
+        guard let decoded = try? JSONDecoder().decode([LossyStockPriceAlertRule].self, from: data) else {
+            return nil
         }
         var rules: [Int: StockPriceAlertRule] = [:]
         for entry in decoded {
@@ -392,6 +396,8 @@ final class CompanionStore: AccountResettable {
     }
 
     private func persistStockPriceAlerts() {
+        // Never overwrite a blob that could not be read.
+        guard !stockPriceAlertsUnreadable else { return }
         let key = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
         let sorted = stockPriceAlerts.values.sorted { $0.stockId < $1.stockId }
         if sorted.isEmpty {

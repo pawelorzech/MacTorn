@@ -43,6 +43,15 @@ final class StockPriceAlertTests: XCTestCase {
         XCTAssertEqual(StockTargetPriceInput.parse("   "), .empty)
     }
 
+    func testStockTargetPriceInputTreatsCommaOnlyAsThousandsSeparator() {
+        XCTAssertEqual(StockTargetPriceInput.parse("1,250"), .valid(1250))
+        XCTAssertEqual(StockTargetPriceInput.parse("1,234,567.5"), .valid(1_234_567.5))
+        XCTAssertEqual(StockTargetPriceInput.parse("690,50"), .invalid)
+        XCTAssertEqual(StockTargetPriceInput.parse(",5"), .invalid)
+        XCTAssertEqual(StockTargetPriceInput.parse("1,25.0"), .invalid)
+        XCTAssertEqual(StockTargetPriceInput.parse("1.000,50"), .invalid)
+    }
+
     func testStockTargetPriceInputRejectsInvalidNonPositiveAndHugeValues() {
         XCTAssertEqual(StockTargetPriceInput.parse("0"), .nonPositive)
         XCTAssertEqual(StockTargetPriceInput.parse("0.00"), .nonPositive)

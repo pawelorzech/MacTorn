@@ -1212,6 +1212,37 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(storeReload.stockPriceAlertRule(for: 2)?.priceFalls, 215.0)
     }
 
+    func testStockPriceAlertsReloadAfterAsynchronousKeyHydration() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let seed = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        seed.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+
+        let app = AppState(
+            session: MockNetworkSession(),
+            defaults: defaults,
+            accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: false)
+        )
+        XCTAssertNil(app.companion.stockPriceAlertRule(for: 2))
+
+        await app.accountSession.hydrateCredentials()
+
+        XCTAssertEqual(app.companion.stockPriceAlertRule(for: 2)?.priceFalls, 215.0)
+    }
+
+    func testUnreadableStockPriceAlertBlobIsNotOverwritten() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("companion.stockPriceAlerts.v1.") })
+        let unreadable = Data("not json".utf8)
+        defaults.set(unreadable, forKey: key)
+
+        store.reset()
+        store.watchStock(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0)
+
+        XCTAssertEqual(defaults.data(forKey: key), unreadable)
+    }
+
     func testRefreshStockReferencesDispatchesOncePerCrossingRearmsAndBatchesMultipleAlerts() async {
         let notifier = RecordingNotifier()
         let defaults = UserDefaults.createMockDefaults()

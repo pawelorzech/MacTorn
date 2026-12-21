@@ -160,8 +160,8 @@ struct StockPriceAlertEditor: View {
     }
 }
 
-/// "What are my shares worth": portfolio P/L, owned holdings with inline price targets,
-/// and watched unowned stocks.
+/// "What are my shares worth": portfolio P/L and holdings; with the Stocks module on, inline
+/// price targets and watched unowned stocks.
 struct StocksView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -187,7 +187,16 @@ struct StocksView: View {
 
             StockBonusPanel()
 
-            watchedStocksSection
+            if appState.companion.enabled.contains(.stocks) {
+                watchedStocksSection
+            } else {
+                BoardSection("Price alerts") {
+                    BoardEmptyState(
+                        title: "Price alerts are off",
+                        detail: "Turn on Stocks in Settings › Modules to watch stocks and set price targets."
+                    )
+                }
+            }
 
             BoardSection("Open in Torn") {
                 TornLinks(links: [TornLinks.Link(title: "Stock market", url: TornLink.stocks)], columns: 2)
@@ -233,13 +242,9 @@ struct StocksView: View {
     }
 
     private func holdingRow(_ stock: StockHolding) -> some View {
-        let reference = appState.companion.stockReferenceByID[stock.stockId]
         let metadata = appState.stocksMetadata[stock.stockId]
-        let acronym = reference?.acronym ?? metadata?.acronym
-        let name = reference?.name ?? metadata?.name
-        let sharePrice = reference?.market.price ?? metadata?.currentPrice
+        let sharePrice = metadata?.currentPrice
         let marketValue = stock.marketValue(using: appState.stocksMetadata)
-            ?? sharePrice.flatMap { NumericSafety.integerAmount(Double(stock.totalShares) * $0) }
         let value = TornFormatter.formatMoney(marketValue)
         let profitLoss = StockProfitLoss.compute(marketValue: marketValue, costBasis: stock.totalCostBasis)
         let shares = "\(TornFormatter.formatNumber(stock.totalShares)) \(stock.totalShares == 1 ? "share" : "shares")"
@@ -249,102 +254,62 @@ struct StocksView: View {
             }
             return shares
         }()
-        let rule = appState.companion.stockPriceAlertRule(for: stock.stockId)
-        let isExpanded = expandedStockId == stock.stockId
 
-        return VStack(spacing: 0) {
-            Button {
-                toggleExpanded(stock.stockId)
-            } label: {
-                BoardRow {
-                    HStack(alignment: .top, spacing: Board.Space.m) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            if let acronym, let name {
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text(acronym)
-                                        .font(.boardStrong)
-                                        .foregroundStyle(Board.ink)
-                                    Text(name)
-                                        .font(.boardCaption)
-                                        .foregroundStyle(Board.inkSecondary)
-                                        .lineLimit(1)
-                                }
-                            } else {
-                                Text("Stock details unavailable")
-                                    .font(.boardStrong)
-                                    .foregroundStyle(Board.ink)
-                                    .lineLimit(1)
-                            }
-                            Text(detailLine)
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .monospacedDigit()
-                        }
-
-                        Spacer(minLength: Board.Space.s)
-
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(value)
-                                .font(.figureValue)
+        return BoardRow {
+            HStack(alignment: .top, spacing: Board.Space.m) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let metadata {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(metadata.acronym)
+                                .font(.boardStrong)
                                 .foregroundStyle(Board.ink)
+                            Text(metadata.name)
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.inkSecondary)
                                 .lineLimit(1)
-                            if let profitLoss {
-                                Text(profitLoss.formatted)
-                                    .font(.boardDetail)
-                                    .monospacedDigit()
-                                    .foregroundStyle(profitLoss.boardTone?.ink ?? Board.inkSecondary)
-                                    .lineLimit(1)
-                            }
-                            if let badge = rule?.compactTargetSummary, !isExpanded {
-                                StockAlertBadge(summary: badge)
-                                    .padding(.top, 1)
-                            }
                         }
+                    } else {
+                        Text("Stock details unavailable")
+                            .font(.boardStrong)
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
                     }
-                    .contentShape(Rectangle())
+                    Text(detailLine)
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .monospacedDigit()
+                }
+
+                Spacer(minLength: Board.Space.s)
+
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(value)
+                        .font(.figureValue)
+                        .foregroundStyle(Board.ink)
+                        .lineLimit(1)
+                    if let profitLoss {
+                        Text(profitLoss.formatted)
+                            .font(.boardDetail)
+                            .monospacedDigit()
+                            .foregroundStyle(profitLoss.boardTone?.ink ?? Board.inkSecondary)
+                            .lineLimit(1)
+                    }
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(holdingAccessibilityLabel(
-                name: name ?? "Stock details unavailable",
-                shares: shares,
-                value: value,
-                profitLoss: profitLoss,
-                alertSummary: rule?.compactTargetSummary
-            ))
-            .accessibilityHint(isExpanded ? "Collapse price alert editor" : "Expand to set buy-below or sell-above price alerts")
-
-            if isExpanded {
-                StockPriceAlertEditor(
-                    stockId: stock.stockId,
-                    rule: rule,
-                    onSave: { falls, reaches in
-                        appState.companion.setStockPriceAlert(
-                            stockId: stock.stockId,
-                            acronym: acronym,
-                            name: name,
-                            priceFalls: falls,
-                            priceReaches: reaches
-                        )
-                        toggleExpanded(stock.stockId)
-                    },
-                    onClear: {
-                        appState.companion.clearStockPriceTargets(stockId: stock.stockId)
-                        toggleExpanded(stock.stockId)
-                    }
-                )
-            }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(holdingAccessibilityLabel(
+            name: metadata?.name ?? "Stock details unavailable",
+            shares: shares,
+            value: value,
+            profitLoss: profitLoss
+        ))
     }
 
     // MARK: - Watched Stocks (Unowned)
 
     private var ownedStockIDs: Set<Int> {
-        if appState.companion.enabled.contains(.stocks) {
-            return Set(appState.companion.stocks.map(\.id))
-        }
-        return Set(appState.player.stocksData.map(\.stockId))
+        Set(appState.companion.stocks.map(\.id))
     }
 
     private var watchedRules: [StockPriceAlertRule] {
@@ -621,15 +586,11 @@ struct StocksView: View {
         name: String,
         shares: String,
         value: String,
-        profitLoss: StockProfitLoss?,
-        alertSummary: String?
+        profitLoss: StockProfitLoss?
     ) -> String {
         var parts = [name, shares, "market value \(value)"]
         if let profitLoss {
             parts.append("unrealized P/L \(profitLoss.formatted)")
-        }
-        if let alertSummary {
-            parts.append("price alert \(alertSummary)")
         }
         return parts.joined(separator: ", ")
     }
