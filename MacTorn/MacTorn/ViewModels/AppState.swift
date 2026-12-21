@@ -340,7 +340,11 @@ class AppState {
             time: time,
             loadPersistedState: hydratePersistedStateSynchronously
         )
-        self.npcLoot = NPCLootStore(session: session, time: time)
+        self.npcLoot = NPCLootStore(
+            session: session,
+            preferences: resolvedPreferences,
+            time: time
+        )
         self.referenceCatalog = referenceCatalogStore
         self.notifications = notificationStore
         self.liveNextAction = liveNextActionStore
@@ -386,10 +390,12 @@ class AppState {
             return self.companion.stocks.contains { $0.bonus.available }
         }
         liveNextActionStore.npcLootVersionProvider = { [weak self] in
-            self?.npcLoot.snapshotVersion ?? 0
+            guard let self, self.npcLoot.isEnabled else { return 0 }
+            return self.npcLoot.snapshotVersion
         }
         liveNextActionStore.npcLootNextActionProvider = { [weak self] nowUnix in
-            self?.npcLoot.snapshot?.soonestNextAction(at: nowUnix)
+            guard let self, self.npcLoot.isEnabled else { return nil }
+            return self.npcLoot.snapshot?.soonestNextAction(at: nowUnix)
         }
         liveNextActionStore.onHiddenCategoriesChanged = { [weak self] in
             self?.publishWidgets()
@@ -488,6 +494,16 @@ class AppState {
         }
         foreignStocks.onSnapshotUpdated = { [weak self] snapshot in
             self?.evaluateForeignStockRestockAlerts(for: snapshot)
+        }
+        npcLoot.onEnabledChanged = { [weak self] in
+            guard let self else { return }
+            self.syncScheduledNPCLootNotifications()
+            self.syncNPCLootPolling()
+            self.scheduleLiveTimerUpdate()
+            self.publishWidgets()
+            if self.isNPCLootBackgroundPollingEligible, self.npcLoot.snapshot == nil {
+                self.refreshNPCLootInBackground()
+            }
         }
         npcLoot.onSnapshotUpdated = { [weak self] _ in
             guard let self else { return }

@@ -8,6 +8,7 @@ enum StoredPreference {
     static let preferredBrowser = "preferredBrowser"
     static let boosterCooldownTarget = "boosterCooldownTarget"
     static let liveForeignStocksEnabled = "liveForeignStocksEnabled"
+    static let npcLootTimersEnabled = "npcLootTimersEnabled"
     static let travelItemCapacity = "travelItemCapacity"
     static let foreignStockWatchRules = "foreignStockWatchRules"
     static let menuBarNextEvent = "menuBarNextEvent"

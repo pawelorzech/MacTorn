@@ -17,6 +17,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(store.travelFlightMethod, .standard)
         XCTAssertFalse(store.sentryEnabled)
         XCTAssertFalse(store.liveForeignStocksEnabled)
+        XCTAssertFalse(store.npcLootTimersEnabled)
         XCTAssertEqual(store.travelItemCapacity, ForeignStockLimits.defaultCapacity)
     }
 
@@ -33,6 +34,7 @@ final class PreferencesStoreTests: XCTestCase {
         store.travelFlightMethod = .airstrip
         store.sentryEnabled = true
         store.liveForeignStocksEnabled = true
+        store.npcLootTimersEnabled = true
         store.travelItemCapacity = 25
 
         let reloaded = PreferencesStore(defaults: defaults)
@@ -45,6 +47,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.travelFlightMethod, .airstrip)
         XCTAssertTrue(reloaded.sentryEnabled)
         XCTAssertTrue(reloaded.liveForeignStocksEnabled)
+        XCTAssertTrue(reloaded.npcLootTimersEnabled)
         XCTAssertEqual(reloaded.travelItemCapacity, 25)
     }
 
@@ -98,12 +101,14 @@ final class PreferencesStoreTests: XCTestCase {
         storeA.appearanceMode = .light
         storeA.travelFlightMethod = .airstrip
         storeA.liveForeignStocksEnabled = true
+        storeA.npcLootTimersEnabled = true
         storeA.travelItemCapacity = 24
 
         let storeB = PreferencesStore(defaults: suiteB)
         XCTAssertEqual(storeB.appearanceMode, .system)
         XCTAssertEqual(storeB.travelFlightMethod, .standard)
         XCTAssertFalse(storeB.liveForeignStocksEnabled)
+        XCTAssertFalse(storeB.npcLootTimersEnabled)
         XCTAssertEqual(storeB.travelItemCapacity, ForeignStockLimits.defaultCapacity)
     }
 

@@ -6,17 +6,31 @@ private final class NPCLootMockSession: NetworkSession, @unchecked Sendable {
     private var recordedRequests: [URLRequest] = []
     private var handlers: [String: (URLRequest) async throws -> (Data, URLResponse)] = [:]
 
-    func setResponse(for host: String, statusCode: Int = 200, body: Data) {
+    func setResponse(
+        for host: String,
+        statusCode: Int = 200,
+        headers: [String: String]? = nil,
+        body: Data
+    ) {
         lock.withLock {
             handlers[host] = { request in
                 let response = HTTPURLResponse(
                     url: request.url ?? URL(string: "https://\(host)")!,
                     statusCode: statusCode,
                     httpVersion: nil,
-                    headerFields: nil
+                    headerFields: headers
                 )!
                 return (body, response)
             }
+        }
+    }
+
+    func setHandler(
+        for host: String,
+        handler: @escaping (URLRequest) async throws -> (Data, URLResponse)
+    ) {
+        lock.withLock {
+            handlers[host] = handler
         }
     }
 
@@ -213,7 +227,7 @@ final class NPCLootTests: XCTestCase {
         let service = NPCLootService(session: session)
         let outcome = await service.fetchLatest(now: Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
 
-        guard case .loaded(let snapshot, let notice) = outcome else {
+        guard case .loaded(let snapshot, let notice, _) = outcome else {
             return XCTFail("Expected YATA fallback snapshot, got \(outcome)")
         }
         XCTAssertEqual(snapshot.provider, .yata)
@@ -236,10 +250,210 @@ final class NPCLootTests: XCTestCase {
         let service = NPCLootService(session: session)
         let outcome = await service.fetchLatest(now: Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
 
-        guard case .failed(let message) = outcome else {
+        guard case .failed(let message, _, _) = outcome else {
             return XCTFail("Expected failure when all providers fail")
         }
         XCTAssertFalse(message.isEmpty)
+    }
+
+    // MARK: - Opt-in Gating, Backoff & 429 Retry-After
+
+    func testDisabledByDefaultGatesForegroundManualBackgroundAndNextUp() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        let session = NPCLootMockSession()
+        session.setResponse(for: "api.lzpt.io", statusCode: 200, body: Self.sampleLootRangersPayload)
+        let notifier = RecordingNotifier()
+        let appState = AppState(
+            session: session,
+            defaults: .createMockDefaults(),
+            time: clock,
+            notifier: notifier,
+            hydratePersistedStateSynchronously: true
+        )
+
+        XCTAssertFalse(appState.npcLoot.isEnabled)
+        appState.alertPreferences.masterEnabled = true
+        appState.alertPreferences.npcLootLevel4Enabled = true
+        XCTAssertFalse(appState.isNPCLootBackgroundPollingEligible)
+
+        await appState.npcLoot.refreshIfDue(isConnected: true)
+        appState.npcLoot.refreshManually(isConnected: true)
+        await appState.npcLoot.fetchTask?.value
+        appState.refreshNPCLootInBackground()
+
+        XCTAssertTrue(session.requests.isEmpty, "disabled NPC loot must make zero third-party requests")
+        XCTAssertNil(appState.npcLoot.snapshot)
+
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: clock.now,
+            feedTimestamp: Self.baseNow,
+            npcs: [
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true, clear: 0),
+            ],
+            lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 600, order: [15], reason: nil)
+        )
+        appState.npcLoot.adoptSnapshotForTesting(snapshot)
+        XCTAssertTrue(appState.nextEvents(now: clock.now).isEmpty)
+        XCTAssertTrue(notifier.scheduledEntries.isEmpty)
+
+        // Enabling opts into Next Up, background polling eligibility, and scheduled alerts.
+        appState.npcLoot.setEnabled(true)
+        XCTAssertTrue(appState.isNPCLootBackgroundPollingEligible)
+        XCTAssertEqual(appState.nextEvents(now: clock.now).first?.category, .npcLoot)
+        XCTAssertEqual(notifier.scheduledEntries.map(\.identifier), ["npcLoot.15.4"])
+
+        // Disabling cancels pending notifications and removes Next Up entry.
+        appState.npcLoot.setEnabled(false)
+        XCTAssertFalse(appState.isNPCLootBackgroundPollingEligible)
+        XCTAssertTrue(appState.nextEvents(now: clock.now).isEmpty)
+        XCTAssertTrue(notifier.cancelled.flatMap { $0 }.contains("npcLoot.15.4"))
+    }
+
+    func testDisablingCancelsInFlightRequestImmediately() async {
+        let session = NPCLootMockSession()
+        let started = expectation(description: "request started")
+        session.setHandler(for: "api.lzpt.io") { _ in
+            started.fulfill()
+            try await Task.sleep(for: .seconds(5))
+            return (
+                Self.sampleLootRangersPayload,
+                HTTPURLResponse(
+                    url: NPCLootProvider.lootRangers.url,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+            )
+        }
+        let store = NPCLootStore(
+            session: session,
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        )
+        store.setEnabled(true)
+        store.refreshManually(isConnected: true)
+        await fulfillment(of: [started], timeout: 2)
+
+        store.setEnabled(false)
+        XCTAssertFalse(store.isEnabled)
+        XCTAssertFalse(store.isLoading)
+        XCTAssertNil(store.snapshot)
+    }
+
+    func testFailureBackoffEscalatesAndResetsOnSuccess() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        let session = NPCLootMockSession()
+        session.setError(for: "api.lzpt.io", error: MockNetworkError.connectionFailed)
+        session.setError(for: "yata.yt", error: MockNetworkError.connectionFailed)
+
+        let store = NPCLootStore(session: session, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
+
+        // 1st failure -> 120s backoff
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 1)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 120)
+        XCTAssertEqual(session.requests.count, 2)
+
+        // At +60s (normal cooldown), backoff still blocks retry.
+        clock.advance(60)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(session.requests.count, 2)
+
+        // At +120s, 2nd failure -> 300s backoff.
+        clock.advance(60)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 2)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 300)
+        XCTAssertEqual(session.requests.count, 4)
+
+        // At +300s, 3rd failure -> 600s backoff.
+        clock.advance(300)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 3)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 600)
+
+        // At +600s, 4th failure -> 1800s backoff.
+        clock.advance(600)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 4)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 1_800)
+
+        // Recovery resets backoff to standard 60s cooldown.
+        clock.advance(1_800)
+        session.setResponse(for: "api.lzpt.io", statusCode: 200, body: Self.sampleLootRangersPayload)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 0)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 60)
+        XCTAssertNotNil(store.snapshot)
+    }
+
+    func testRetryAfterHeaderParsingDeltaSecondsHTTPDateAndClamping() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(NPCLootService.parseRetryAfter("180", now: now), 180)
+        XCTAssertEqual(NPCLootService.parseRetryAfter(" 45 ", now: now), 45)
+        XCTAssertNil(NPCLootService.parseRetryAfter("0", now: now))
+        XCTAssertNil(NPCLootService.parseRetryAfter("-10", now: now))
+        XCTAssertEqual(
+            NPCLootService.parseRetryAfter("99999", now: now),
+            NPCLootService.maxRetryAfterSeconds
+        )
+        XCTAssertNil(NPCLootService.parseRetryAfter("not-a-date", now: now))
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        let futureHeader = formatter.string(from: now.addingTimeInterval(240))
+        XCTAssertEqual(NPCLootService.parseRetryAfter(futureHeader, now: now), 240)
+
+        let pastHeader = formatter.string(from: now.addingTimeInterval(-60))
+        XCTAssertNil(NPCLootService.parseRetryAfter(pastHeader, now: now))
+    }
+
+    func testHTTP429RetryAfterDefersRefreshAndSkipsRateLimitedProvider() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        let session = NPCLootMockSession()
+        session.setResponse(
+            for: "api.lzpt.io",
+            statusCode: 429,
+            headers: ["Retry-After": "300"],
+            body: Data()
+        )
+        session.setResponse(for: "yata.yt", statusCode: 200, body: Self.sampleYATAPayload)
+
+        let store = NPCLootStore(session: session, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
+
+        // Primary returns 429 (Retry-After: 300), fallback succeeds.
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.snapshot?.provider, .yata)
+        XCTAssertTrue(store.statusNotice?.contains("rate-limited") == true)
+        XCTAssertEqual(session.requests.map { $0.url?.host }, ["api.lzpt.io", "yata.yt"])
+
+        // After 61s, primary is still rate-limited so only YATA is queried.
+        clock.advance(61)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(session.requests.map { $0.url?.host }, ["api.lzpt.io", "yata.yt", "yata.yt"])
+
+        // When both providers return 429 with Retry-After, store waits for the earliest Retry-After.
+        clock.advance(250) // 311s total -> api.lzpt.io cooldown expired
+        session.setResponse(
+            for: "api.lzpt.io",
+            statusCode: 429,
+            headers: ["Retry-After": "400"],
+            body: Data()
+        )
+        session.setResponse(
+            for: "yata.yt",
+            statusCode: 429,
+            headers: ["Retry-After": "250"],
+            body: Data()
+        )
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 250)
+        XCTAssertTrue(store.statusNotice?.contains("rate-limited") == true)
     }
 
     // MARK: - Store Cooldown & Snapshot Preservation
@@ -249,7 +463,8 @@ final class NPCLootTests: XCTestCase {
         let session = NPCLootMockSession()
         session.setResponse(for: "api.lzpt.io", statusCode: 200, body: Self.sampleLootRangersPayload)
 
-        let store = NPCLootStore(session: session, time: clock)
+        let store = NPCLootStore(session: session, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
         await store.refreshIfDue(isConnected: true)
 
         XCTAssertNotNil(store.snapshot)
@@ -295,6 +510,7 @@ final class NPCLootTests: XCTestCase {
     func testAppStateNextEventsUpdatesWhenNPCLootSnapshotChanges() {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
         let appState = AppState(session: NPCLootMockSession(), defaults: .createMockDefaults(), time: clock)
+        appState.npcLoot.setEnabled(true)
 
         let snapshot = NPCLootSnapshot(
             provider: .lootRangers,
@@ -343,6 +559,7 @@ final class NPCLootTests: XCTestCase {
             hydratePersistedStateSynchronously: true
         )
 
+        appState.npcLoot.setEnabled(true)
         appState.alertPreferences.masterEnabled = true
         appState.alertPreferences.npcLootLevel4Enabled = true
         appState.alertPreferences.npcLootLevel5Enabled = true
@@ -424,6 +641,7 @@ final class NPCLootTests: XCTestCase {
         }
 
         let first = makeApp(RecordingNotifier())
+        first.npcLoot.setEnabled(true)
         first.alertPreferences.masterEnabled = true
         first.alertPreferences.npcLootLevel4Enabled = true
         first.npcLoot.adoptSnapshotForTesting(snapshot)

@@ -394,63 +394,76 @@ struct NotificationsSettingsSection: View {
         lootRangersEnabled: Binding<Bool>,
         leadMinutes: Binding<Int>
     ) -> some View {
-        let hasAnyAlert = appState.alertPreferences.hasAnyNPCLootAlertEnabled
+        let isFeedEnabled = appState.npcLoot.isEnabled
+        let hasAnyAlert = isFeedEnabled && appState.alertPreferences.hasAnyNPCLootAlertEnabled
         let selectedLead = appState.alertPreferences.effectiveNPCLootLeadMinutes
 
         return VStack(alignment: .leading, spacing: 0) {
-            SwitchRow(
-                title: "Loot Level IV",
-                detail: "Schedule an alert before an NPC reaches Loot Level IV.",
-                isOn: level4Enabled
-            )
-            .uiTestID("uitest.alerts.npcLootLevel4")
-
-            SwitchRow(
-                title: "Loot Level V",
-                detail: "Schedule an alert before an NPC reaches Loot Level V.",
-                isOn: level5Enabled
-            )
-            .uiTestID("uitest.alerts.npcLootLevel5")
-
-            SwitchRow(
-                title: "Loot Rangers attacks",
-                detail: "Schedule an alert before a planned Loot Rangers attack.",
-                isOn: lootRangersEnabled
-            )
-            .uiTestID("uitest.alerts.lootRangers")
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Alert before")
-                    .font(.boardBody)
-                    .foregroundStyle(Board.ink)
-
-                HStack(spacing: 4) {
-                    ForEach(NPCLootLimits.leadTimeOptions, id: \.self) { minutes in
-                        ToggleChip(
-                            title: "\(minutes)m",
-                            isOn: Binding(
-                                get: { selectedLead == minutes },
-                                set: { isSelected in
-                                    if isSelected {
-                                        leadMinutes.wrappedValue = minutes
-                                    }
-                                }
-                            )
-                        )
-                        .accessibilityLabel("Alert \(minutes) minutes before NPC loot")
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("NPC loot alert lead time")
-
-                Text("Clicking a delivered banner opens the target NPC's attack page in Torn.")
+            if !isFeedEnabled {
+                Text("Enable NPC loot timers in Modules to fetch community feeds and schedule alerts.")
                     .font(.boardDetail)
                     .foregroundStyle(Board.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
             }
-            .padding(.vertical, 8)
-            .disabled(!hasAnyAlert)
-            .opacity(hasAnyAlert ? 1 : 0.55)
+
+            VStack(alignment: .leading, spacing: 0) {
+                SwitchRow(
+                    title: "Loot Level IV",
+                    detail: "Schedule an alert before an NPC reaches Loot Level IV.",
+                    isOn: level4Enabled
+                )
+                .uiTestID("uitest.alerts.npcLootLevel4")
+
+                SwitchRow(
+                    title: "Loot Level V",
+                    detail: "Schedule an alert before an NPC reaches Loot Level V.",
+                    isOn: level5Enabled
+                )
+                .uiTestID("uitest.alerts.npcLootLevel5")
+
+                SwitchRow(
+                    title: "Loot Rangers attacks",
+                    detail: "Schedule an alert before a planned Loot Rangers attack.",
+                    isOn: lootRangersEnabled
+                )
+                .uiTestID("uitest.alerts.lootRangers")
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Alert before")
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+
+                    HStack(spacing: 4) {
+                        ForEach(NPCLootLimits.leadTimeOptions, id: \.self) { minutes in
+                            ToggleChip(
+                                title: "\(minutes)m",
+                                isOn: Binding(
+                                    get: { selectedLead == minutes },
+                                    set: { isSelected in
+                                        if isSelected {
+                                            leadMinutes.wrappedValue = minutes
+                                        }
+                                    }
+                                )
+                            )
+                            .accessibilityLabel("Alert \(minutes) minutes before NPC loot")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("NPC loot alert lead time")
+
+                    Text("Clicking a delivered banner opens the target NPC's attack page in Torn.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 8)
+                .disabled(!hasAnyAlert)
+                .opacity(hasAnyAlert ? 1 : 0.55)
+            }
+            .disabled(!isFeedEnabled)
+            .opacity(isFeedEnabled ? 1 : 0.55)
         }
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))

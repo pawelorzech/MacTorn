@@ -2,8 +2,16 @@ import Foundation
 import os.log
 
 enum NPCLootFetchOutcome: Equatable, Sendable {
-    case loaded(NPCLootSnapshot, fallbackNotice: String?)
-    case failed(String)
+    case loaded(
+        NPCLootSnapshot,
+        fallbackNotice: String?,
+        providerRetryAfter: [NPCLootProvider: TimeInterval] = [:]
+    )
+    case failed(
+        String,
+        retryAfter: TimeInterval? = nil,
+        providerRetryAfter: [NPCLootProvider: TimeInterval] = [:]
+    )
 }
 
 /// Decodes third-party community NPC loot feeds (Loot Rangers and YATA)
@@ -186,6 +194,13 @@ enum NPCLootFeedParser {
 final class NPCLootService: Sendable {
     private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "NPCLootService")
     private static let requestTimeout: TimeInterval = 10
+    static let defaultRateLimitCooldown: TimeInterval = 120
+    static let maxRetryAfterSeconds: TimeInterval = 3_600
+
+    private enum ProviderFetchResult {
+        case success(NPCLootSnapshot)
+        case failure(retryAfter: TimeInterval?, isRateLimited: Bool)
+    }
 
     private let session: NetworkSession
     private let providers: [NPCLootProvider]
@@ -198,37 +213,91 @@ final class NPCLootService: Sendable {
         self.providers = providers
     }
 
-    func fetchLatest(now: Date) async -> NPCLootFetchOutcome {
+    /// Parses an HTTP `Retry-After` header value (delta-seconds or RFC 7231 HTTP-date)
+    /// into a bounded positive delay in seconds.
+    nonisolated static func parseRetryAfter(_ rawValue: String?, now: Date) -> TimeInterval? {
+        guard let trimmed = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+
+        if let seconds = TimeInterval(trimmed), seconds.isFinite {
+            guard seconds > 0 else { return nil }
+            return min(ceil(seconds), maxRetryAfterSeconds)
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let date = formatter.date(from: trimmed) {
+            let delta = date.timeIntervalSince(now)
+            guard delta > 0 else { return nil }
+            return min(ceil(delta), maxRetryAfterSeconds)
+        }
+
+        return nil
+    }
+
+    func fetchLatest(
+        now: Date,
+        skipping skippedProviders: Set<NPCLootProvider> = []
+    ) async -> NPCLootFetchOutcome {
         guard !providers.isEmpty else {
             return .failed("No NPC loot providers configured.")
         }
 
         var failedProviders: [NPCLootProvider] = []
+        var providerRetryAfter: [NPCLootProvider: TimeInterval] = [:]
+        var anyRateLimited = false
 
         for provider in providers {
             if Task.isCancelled {
                 return .failed("Refresh cancelled.")
             }
 
-            if let snapshot = await fetch(provider: provider, now: now) {
+            if skippedProviders.contains(provider) {
+                failedProviders.append(provider)
+                anyRateLimited = true
+                continue
+            }
+
+            switch await fetch(provider: provider, now: now) {
+            case .success(let snapshot):
                 let notice: String?
                 if failedProviders.isEmpty {
                     notice = nil
                 } else {
                     let failedNames = failedProviders.map(\.displayName).joined(separator: ", ")
-                    notice = "\(failedNames) unavailable; showing \(provider.displayName)."
+                    let reason = anyRateLimited ? "rate-limited" : "unavailable"
+                    notice = "\(failedNames) \(reason); showing \(provider.displayName)."
                 }
-                return .loaded(snapshot, fallbackNotice: notice)
-            }
+                return .loaded(snapshot, fallbackNotice: notice, providerRetryAfter: providerRetryAfter)
 
-            failedProviders.append(provider)
+            case .failure(let retryAfter, let isRateLimited):
+                failedProviders.append(provider)
+                if let retryAfter {
+                    providerRetryAfter[provider] = retryAfter
+                }
+                if isRateLimited {
+                    anyRateLimited = true
+                }
+            }
+        }
+
+        let overallRetryAfter: TimeInterval?
+        if providerRetryAfter.count == providers.count {
+            overallRetryAfter = providerRetryAfter.values.min()
+        } else {
+            overallRetryAfter = providerRetryAfter.values.max()
         }
 
         let providerNames = providers.map(\.displayName).joined(separator: ", ")
-        return .failed("Could not reach NPC loot feeds (\(providerNames)).")
+        let message = anyRateLimited
+            ? "NPC loot feeds rate-limited (\(providerNames)); retrying later."
+            : "Could not reach NPC loot feeds (\(providerNames))."
+        return .failed(message, retryAfter: overallRetryAfter, providerRetryAfter: providerRetryAfter)
     }
 
-    private func fetch(provider: NPCLootProvider, now: Date) async -> NPCLootSnapshot? {
+    private func fetch(provider: NPCLootProvider, now: Date) async -> ProviderFetchResult {
         var request = URLRequest(url: provider.url)
         request.httpMethod = "GET"
         request.timeoutInterval = Self.requestTimeout
@@ -238,22 +307,36 @@ final class NPCLootService: Sendable {
 
         do {
             let (data, response) = try await session.data(for: request)
-            guard !Task.isCancelled else { return nil }
-            guard let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode) else {
-                Self.logger.warning("NPC loot feed \(provider.displayName) returned non-2xx status")
-                return nil
+            guard !Task.isCancelled else {
+                return .failure(retryAfter: nil, isRateLimited: false)
+            }
+            guard let http = response as? HTTPURLResponse else {
+                Self.logger.warning("NPC loot feed \(provider.displayName) returned non-HTTP response")
+                return .failure(retryAfter: nil, isRateLimited: false)
+            }
+            if http.statusCode == 429 {
+                let parsed = Self.parseRetryAfter(http.value(forHTTPHeaderField: "Retry-After"), now: now)
+                let delay = parsed ?? Self.defaultRateLimitCooldown
+                Self.logger.warning("NPC loot feed \(provider.displayName) rate-limited (429); retry after \(Int(delay))s")
+                return .failure(retryAfter: delay, isRateLimited: true)
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                let retryAfter = http.statusCode == 503
+                    ? Self.parseRetryAfter(http.value(forHTTPHeaderField: "Retry-After"), now: now)
+                    : nil
+                Self.logger.warning("NPC loot feed \(provider.displayName) returned status \(http.statusCode)")
+                return .failure(retryAfter: retryAfter, isRateLimited: false)
             }
             guard let snapshot = NPCLootFeedParser.parse(data: data, provider: provider, fetchedAt: now) else {
                 Self.logger.warning("NPC loot feed \(provider.displayName) returned an unreadable payload")
-                return nil
+                return .failure(retryAfter: nil, isRateLimited: false)
             }
-            return snapshot
+            return .success(snapshot)
         } catch {
             if !Task.isCancelled {
                 Self.logger.warning("NPC loot feed \(provider.displayName) failed: \(error.localizedDescription)")
             }
-            return nil
+            return .failure(retryAfter: nil, isRateLimited: false)
         }
     }
 }

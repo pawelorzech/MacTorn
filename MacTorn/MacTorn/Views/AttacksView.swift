@@ -17,12 +17,14 @@ struct AttacksView: View {
                     hasContent: appState.player.battleStats != nil
                         || appState.player.recentAttacks != nil
                         || !appState.stakeouts.targets.isEmpty
-                        || appState.npcLoot.snapshot != nil
+                        || (appState.npcLoot.isEnabled && appState.npcLoot.snapshot != nil)
                 ),
                 onRetry: appState.refreshNow
             )
 
-            npcLootSection
+            if appState.npcLoot.isEnabled {
+                npcLootSection
+            }
 
             stakeoutsSection
 
@@ -41,13 +43,22 @@ struct AttacksView: View {
                 undoRemoval()
             }
         }
-        .task {
-            while !Task.isCancelled {
+        .task(id: appState.npcLoot.isEnabled) {
+            guard appState.npcLoot.isEnabled else { return }
+            while !Task.isCancelled && appState.npcLoot.isEnabled {
                 await appState.npcLoot.refreshIfDue(
                     isConnected: appState.connectivity.isConnected,
                     origin: .foreground
                 )
-                try? await Task.sleep(for: .seconds(60))
+                let waitSeconds = max(
+                    Int(NPCLootStore.minimumRefreshCooldown),
+                    appState.npcLoot.secondsUntilNextRefresh()
+                )
+                do {
+                    try await Task.sleep(for: .seconds(waitSeconds))
+                } catch {
+                    break
+                }
             }
         }
         .onDisappear {
