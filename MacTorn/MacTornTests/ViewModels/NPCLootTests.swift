@@ -408,6 +408,39 @@ final class NPCLootTests: XCTestCase {
         XCTAssertTrue(notifier.cancelled.flatMap { $0 }.contains("lootRangers"))
     }
 
+    func testPendingNPCLootAlertsStayCancellableAfterRelaunchAndRescheduleAfterReset() {
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: clock.now,
+            feedTimestamp: Self.baseNow,
+            npcs: [NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true, clear: 0)],
+            lootRangers: nil
+        )
+        func makeApp(_ notifier: RecordingNotifier) -> AppState {
+            AppState(session: NPCLootMockSession(), defaults: defaults, time: clock,
+                     notifier: notifier, hydratePersistedStateSynchronously: true)
+        }
+
+        let first = makeApp(RecordingNotifier())
+        first.alertPreferences.masterEnabled = true
+        first.alertPreferences.npcLootLevel4Enabled = true
+        first.npcLoot.adoptSnapshotForTesting(snapshot)
+
+        let notifier = RecordingNotifier()
+        let relaunched = makeApp(notifier)
+        relaunched.notifications.resetForAccountChange()
+        XCTAssertTrue(notifier.cancelled.flatMap { $0 }.contains("npcLoot.15.4"))
+        relaunched.npcLoot.adoptSnapshotForTesting(snapshot)
+        XCTAssertEqual(notifier.scheduledEntries.map(\.identifier), ["npcLoot.15.4"])
+
+        let afterSecondRelaunch = RecordingNotifier()
+        let again = makeApp(afterSecondRelaunch)
+        again.alertPreferences.npcLootLevel4Enabled = false
+        XCTAssertTrue(afterSecondRelaunch.cancelled.flatMap { $0 }.contains("npcLoot.15.4"))
+    }
+
     func testAlertPreferencesTolerantDecodingAndLeadTimeValidation() throws {
         let legacyJSON = Data("{\"masterEnabled\": true}".utf8)
         let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacyJSON)

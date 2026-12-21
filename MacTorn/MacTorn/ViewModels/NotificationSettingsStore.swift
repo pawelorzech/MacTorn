@@ -134,8 +134,19 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onChainAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onForeignStockAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
-    @ObservationIgnored private var scheduledNPCLootIdentifiers: Set<String> = []
-    @ObservationIgnored private var scheduledNPCLootAlertKeys: [String: String] = [:]
+    private static var scheduledNPCLootKey: String { "npcLootScheduledAlerts" }
+    /// Pending NPC loot requests (identifier to dedup key). Persisted because the system keeps
+    /// pending notifications across relaunches and they must stay cancellable.
+    private var scheduledNPCLootAlerts: [String: String] {
+        get { defaults.dictionary(forKey: Self.scheduledNPCLootKey) as? [String: String] ?? [:] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Self.scheduledNPCLootKey)
+            } else if newValue != scheduledNPCLootAlerts {
+                defaults.set(newValue, forKey: Self.scheduledNPCLootKey)
+            }
+        }
+    }
 
     init(
         defaults: UserDefaults,
@@ -215,7 +226,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// runs on a transient permanent-key error; real API key switches call `resetDeduplicationForAPIKeyChange()`.
     func resetForAccountChange() {
         cancelLandingAlerts()
-        cancelNPCLootAlerts(forgettingEpochs: false)
+        cancelNPCLootAlerts()
         chainThresholdDangerState.removeAll()
     }
 
@@ -253,6 +264,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .lootRangers: guard alertPreferences.lootRangersEnabled else { return }
         case .newMessage: guard alertPreferences.newMessagesEnabled else { return }
         case .newEvent: guard alertPreferences.newEventsEnabled else { return }
+        case .refillReminder: guard alertPreferences.refillReminderEnabled else { return }
         default: break
         }
         notifier.send(
@@ -411,6 +423,81 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             ? "You have 1 unread event in Torn. Click to open Events."
             : "You have \(total) unread events in Torn. Click to open Events."
         return (title, body)
+    }
+
+    // MARK: - Daily refills (v2 /user?selections=refills)
+
+    private static let utcCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    /// Evaluates unclaimed daily refills against the user's TCT cutoff hour and selected refill
+    /// types, firing at most once per UTC/TCT calendar day. Returns early before touching the
+    /// coordinator whenever alerts are disabled, no selected refills are unclaimed, or `serverNow`
+    /// is still before the cutoff hour so enabling reminders later that evening still fires.
+    func checkRefillReminder(_ refills: Refills, at serverNow: Date) {
+        guard alertPreferences.masterEnabled, alertPreferences.refillReminderEnabled else { return }
+
+        var unclaimed: [String] = []
+        if alertPreferences.refillEnergyEnabled && !refills.energy {
+            unclaimed.append("Energy")
+        }
+        if alertPreferences.refillNerveEnabled && !refills.nerve {
+            unclaimed.append("Nerve")
+        }
+        if alertPreferences.refillTokenEnabled && !refills.token {
+            unclaimed.append("Token")
+        }
+        guard !unclaimed.isEmpty else { return }
+
+        let components = Self.utcCalendar.dateComponents([.year, .month, .day, .hour], from: serverNow)
+        guard let year = components.year,
+              let month = components.month,
+              let day = components.day,
+              let hour = components.hour else {
+            return
+        }
+        guard hour >= alertPreferences.clampedRefillReminderHourTCT else { return }
+
+        let monthPart = month < 10 ? "0\(month)" : "\(month)"
+        let dayPart = day < 10 ? "0\(day)" : "\(day)"
+        let utcDateKey = "\(year)-\(monthPart)-\(dayPart)"
+
+        guard coordinator.shouldFireOnce(AlertKey.refillReminder, epoch: utcDateKey) else { return }
+
+        let banner = Self.refillReminderBanner(unclaimed: unclaimed)
+        sendAlert(
+            title: banner.title,
+            body: banner.body,
+            type: .refillReminder,
+            identifier: NotificationType.refillReminder.rawValue
+        )
+    }
+
+    static func refillReminderBanner(unclaimed: [String]) -> (title: String, body: String) {
+        switch unclaimed.count {
+        case 0:
+            return ("Daily refills unclaimed", "Daily refills reset at 00:00 TCT. Click to open Points Building.")
+        case 1:
+            return (
+                "Daily refill unclaimed",
+                "\(unclaimed[0]) refill resets at 00:00 TCT. Click to open Points Building."
+            )
+        case 2:
+            return (
+                "Daily refills unclaimed",
+                "\(unclaimed[0]) and \(unclaimed[1]) refills reset at 00:00 TCT. Click to open Points Building."
+            )
+        default:
+            let head = unclaimed.dropLast().joined(separator: ", ")
+            let last = unclaimed[unclaimed.count - 1]
+            return (
+                "Daily refills unclaimed",
+                "\(head), and \(last) refills reset at 00:00 TCT. Click to open Points Building."
+            )
+        }
     }
 
     func shouldFireCooldownReady(_ kind: CooldownKind, seconds: Int) -> Bool {
@@ -665,26 +752,25 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
     static let lootRangersNotificationIdentifier = "lootRangers"
 
-    func cancelNPCLootAlerts(forgettingEpochs: Bool = false) {
-        if !scheduledNPCLootIdentifiers.isEmpty {
-            notifier.cancelPending(identifiers: Array(scheduledNPCLootIdentifiers))
-        }
-        if forgettingEpochs, !scheduledNPCLootAlertKeys.isEmpty {
-            coordinator.batched {
-                for key in scheduledNPCLootAlertKeys.values {
-                    coordinator.forgetEpoch(forKey: key)
-                }
+    /// Cancels pending NPC loot requests and forgets their epochs, so the next snapshot can
+    /// schedule them again.
+    func cancelNPCLootAlerts() {
+        let scheduled = scheduledNPCLootAlerts
+        guard !scheduled.isEmpty else { return }
+        notifier.cancelPending(identifiers: Array(scheduled.keys))
+        coordinator.batched {
+            for key in scheduled.values {
+                coordinator.forgetEpoch(forKey: key)
             }
         }
-        scheduledNPCLootIdentifiers.removeAll()
-        scheduledNPCLootAlertKeys.removeAll()
+        scheduledNPCLootAlerts = [:]
     }
 
     /// Reconciles scheduled advance local notifications for NPC Loot Levels IV/V and Loot Rangers
     /// against the latest community feed snapshot and user alert preferences.
     func syncScheduledNPCLootNotifications(snapshot: NPCLootSnapshot?, serverClock: ServerClock) {
         guard alertPreferences.masterEnabled, alertPreferences.hasAnyNPCLootAlertEnabled else {
-            cancelNPCLootAlerts(forgettingEpochs: true)
+            cancelNPCLootAlerts()
             return
         }
         guard let snapshot else { return }
@@ -698,6 +784,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         if alertPreferences.npcLootLevel4Enabled { enabledLevels.append(.level4) }
         if alertPreferences.npcLootLevel5Enabled { enabledLevels.append(.level5) }
 
+        let previouslyScheduled = scheduledNPCLootAlerts
         var desiredIdentifiers: Set<String> = []
         var desiredAlertKeys: [String: String] = [:]
 
@@ -764,19 +851,18 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 }
             }
 
-            let staleIdentifiers = scheduledNPCLootIdentifiers.subtracting(desiredIdentifiers)
+            let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
             if !staleIdentifiers.isEmpty {
                 notifier.cancelPending(identifiers: Array(staleIdentifiers))
                 for staleID in staleIdentifiers {
-                    if let key = scheduledNPCLootAlertKeys[staleID] {
+                    if let key = previouslyScheduled[staleID] {
                         coordinator.forgetEpoch(forKey: key)
                     }
                 }
             }
         }
 
-        scheduledNPCLootIdentifiers = desiredIdentifiers
-        scheduledNPCLootAlertKeys = desiredAlertKeys
+        scheduledNPCLootAlerts = desiredAlertKeys
     }
 
     func scheduleTravelNotifications(for travel: Travel, serverClock: ServerClock) {

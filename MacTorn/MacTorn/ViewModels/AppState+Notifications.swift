@@ -63,6 +63,10 @@ extension AppState {
         notifications.checkInboxNotifications(counts)
     }
 
+    func checkRefillReminder(_ refills: Refills) {
+        notifications.checkRefillReminder(refills, at: serverNow)
+    }
+
     func updateChainThreshold(id: String, enabled: Bool) {
         notifications.updateChainThreshold(id: id, enabled: enabled)
     }

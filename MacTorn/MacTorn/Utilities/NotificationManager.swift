@@ -22,7 +22,7 @@ enum NotificationType: String {
     case bountyOnMe
     case forumNewPosts
     case factionNewThread
-    case ocOpportunity, stockBonus, tradeChanged
+    case ocOpportunity, stockBonus, stockPriceAlert, tradeChanged
     case virusReady
     case cityBankReady
     case educationComplete
@@ -34,6 +34,7 @@ enum NotificationType: String {
     case racingIdle
     case npcLoot
     case lootRangers
+    case refillReminder
 
     var url: URL {
         switch self {
@@ -53,7 +54,7 @@ enum NotificationType: String {
             return TornLink.hospital
         case .priceAlert:
             return TornLink.itemMarket
-        case .stockBonus:
+        case .stockBonus, .stockPriceAlert:
             return TornLink.stocks
         case .tradeChanged:
             return TornLink.trades
@@ -81,6 +82,8 @@ enum NotificationType: String {
             return TornLink.racing
         case .npcLoot, .lootRangers:
             return TornLink.hospital
+        case .refillReminder:
+            return TornLink.points
         }
     }
 }

@@ -235,6 +235,9 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var cityBankReadyEnabled: Bool = true
     var foreignStockRestockEnabled: Bool = true
     var stakeoutEnabled: Bool = true
+    static let refillReminderHourRange: ClosedRange<Int> = 16...23
+    static let defaultRefillReminderHourTCT: Int = 22
+
     var newMessagesEnabled: Bool = true
     var newEventsEnabled: Bool = true
     var menuBarUnreadBadgeEnabled: Bool = true
@@ -252,6 +255,11 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var effectiveNPCLootLeadMinutes: Int {
         NPCLootLimits.validatedLeadMinutes(npcLootLeadMinutes)
     }
+    var refillReminderEnabled: Bool = false
+    var refillEnergyEnabled: Bool = true
+    var refillNerveEnabled: Bool = true
+    var refillTokenEnabled: Bool = false
+    var refillReminderHourTCT: Int = AlertPreferences.defaultRefillReminderHourTCT
 
     /// Enabled chain thresholds sorted descending (e.g. 180, 120, 60, 30) so higher
     /// stepped warnings are evaluated in chronological countdown order.
@@ -265,6 +273,18 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     /// `.default` explicitly selects the macOS system notification chime.
     var effectiveChainSound: NotificationSound? {
         chainSound
+    }
+
+    var hasSelectedRefillReminders: Bool {
+        refillEnergyEnabled || refillNerveEnabled || refillTokenEnabled
+    }
+
+    var clampedRefillReminderHourTCT: Int {
+        Self.clampRefillReminderHourTCT(refillReminderHourTCT)
+    }
+
+    static func clampRefillReminderHourTCT(_ hour: Int) -> Int {
+        min(refillReminderHourRange.upperBound, max(refillReminderHourRange.lowerBound, hour))
     }
 }
 
@@ -305,6 +325,13 @@ extension AlertPreferences {
         let rawLeadMinutes = try container.decodeIfPresent(Int.self, forKey: .npcLootLeadMinutes)
             ?? NPCLootLimits.defaultLeadMinutes
         npcLootLeadMinutes = NPCLootLimits.validatedLeadMinutes(rawLeadMinutes)
+        refillReminderEnabled = try container.decodeIfPresent(Bool.self, forKey: .refillReminderEnabled) ?? false
+        refillEnergyEnabled = try container.decodeIfPresent(Bool.self, forKey: .refillEnergyEnabled) ?? true
+        refillNerveEnabled = try container.decodeIfPresent(Bool.self, forKey: .refillNerveEnabled) ?? true
+        refillTokenEnabled = try container.decodeIfPresent(Bool.self, forKey: .refillTokenEnabled) ?? false
+        let decodedRefillHour = try container.decodeIfPresent(Int.self, forKey: .refillReminderHourTCT)
+            ?? Self.defaultRefillReminderHourTCT
+        refillReminderHourTCT = Self.clampRefillReminderHourTCT(decodedRefillHour)
     }
 }
 
