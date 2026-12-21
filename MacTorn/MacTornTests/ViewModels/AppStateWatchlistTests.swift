@@ -60,6 +60,67 @@ final class AppStateWatchlistTests: XCTestCase {
         XCTAssertNil(PositiveIntegerInput.errorMessage(for: "2500"))
     }
 
+    func testTornPriceInput_acceptsTornFormattedPricesAndShorthand() {
+        XCTAssertEqual(TornPriceInput.value(from: "$1,500,000"), 1_500_000)
+        XCTAssertEqual(TornPriceInput.value(from: "1,500,000"), 1_500_000)
+        XCTAssertEqual(TornPriceInput.value(from: "1.5m"), 1_500_000)
+        XCTAssertEqual(TornPriceInput.value(from: "1.5M"), 1_500_000)
+        XCTAssertEqual(TornPriceInput.value(from: "500k"), 500_000)
+        XCTAssertEqual(TornPriceInput.value(from: "$800k"), 800_000)
+        XCTAssertEqual(TornPriceInput.value(from: "$ 1 250 000 "), 1_250_000)
+        XCTAssertEqual(TornPriceInput.value(from: "2.5b"), 2_500_000_000)
+        XCTAssertEqual(TornPriceInput.value(from: "0.5k"), 500)
+        XCTAssertEqual(TornPriceInput.value(from: "1.5000m"), 1_500_000)
+        XCTAssertEqual(TornPriceInput.value(from: " 42 "), 42)
+    }
+
+    func testTornPriceInput_rejectsZeroNegativeDecimalAndInvalidInputs() {
+        for rejected in ["", "   ", "0", "$0", "0k", "0.0m", "-1", "-$500", "$-500", "-1.5m", "1.5", "1.5555k", "abc", "$", "k", "$$500", "1.2.3m", "500kk"] {
+            XCTAssertNil(TornPriceInput.value(from: rejected), "Expected nil for '\(rejected)'")
+        }
+
+        XCTAssertEqual(TornPriceInput.errorMessage(for: ""), "Enter a price.")
+        XCTAssertEqual(TornPriceInput.errorMessage(for: "0"), "Price must be greater than zero.")
+        XCTAssertEqual(TornPriceInput.errorMessage(for: "-$500"), "Price must be greater than zero.")
+        XCTAssertEqual(TornPriceInput.errorMessage(for: "$-500"), "Price must be greater than zero.")
+        XCTAssertEqual(TornPriceInput.errorMessage(for: "-1.5m"), "Price must be greater than zero.")
+        XCTAssertEqual(TornPriceInput.errorMessage(for: "1.5"), "Enter a whole number or shorthand like 800k or 1.5m.")
+        XCTAssertEqual(TornPriceInput.errorMessage(for: "abc"), "Enter a whole number or shorthand like 800k or 1.5m.")
+        XCTAssertNil(TornPriceInput.errorMessage(for: "$800k"))
+    }
+
+    func testTornPriceInput_discountedPricePresets() {
+        XCTAssertEqual(TornPriceInput.discountedPrice(from: 1_000_000, percentOff: 5), 950_000)
+        XCTAssertEqual(TornPriceInput.discountedPrice(from: 1_000_000, percentOff: 10), 900_000)
+        XCTAssertEqual(TornPriceInput.discountedPrice(from: 1_000_000, percentOff: 15), 850_000)
+        XCTAssertEqual(TornPriceInput.discountedPrice(from: 1, percentOff: 15), 1)
+        XCTAssertNil(TornPriceInput.discountedPrice(from: 0, percentOff: 10))
+        XCTAssertNil(TornPriceInput.discountedPrice(from: -100, percentOff: 10))
+        XCTAssertNil(TornPriceInput.discountedPrice(from: 1_000, percentOff: 0))
+        XCTAssertNil(TornPriceInput.discountedPrice(from: 1_000, percentOff: 100))
+    }
+
+    func testAddToWatchlist_withOptionalPriceThresholdArmsAlertImmediately() async {
+        XCTAssertTrue(appState.addToWatchlist(itemId: 206, name: "Xanax", priceThreshold: 800_000))
+        XCTAssertEqual(appState.watchlist.items.first?.id, 206)
+        XCTAssertEqual(appState.watchlist.items.first?.priceThreshold, 800_000)
+
+        let reloaded = AppState(session: mockSession, defaults: testDefaults)
+        await reloaded.waitForHydration()
+        XCTAssertEqual(reloaded.watchlist.items.first?.priceThreshold, 800_000)
+    }
+
+    func testAddToWatchlistByInput_withPriceThresholdPersistsThreshold() {
+        XCTAssertEqual(appState.addToWatchlist(input: "206", priceThreshold: 750_000), .added(itemId: 206))
+        XCTAssertEqual(appState.watchlist.items.first?.priceThreshold, 750_000)
+    }
+
+    func testAddToWatchlist_rejectsNonPositivePriceThreshold() {
+        XCTAssertFalse(appState.addToWatchlist(itemId: 206, name: "Xanax", priceThreshold: 0))
+        XCTAssertFalse(appState.addToWatchlist(itemId: 206, name: "Xanax", priceThreshold: -100))
+        XCTAssertTrue(appState.watchlist.items.isEmpty)
+    }
+
     // MARK: - Price Refresh Tests
 
     func testRefreshWatchlistPrices_refreshesAllItems() async throws {

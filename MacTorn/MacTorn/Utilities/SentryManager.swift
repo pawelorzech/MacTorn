@@ -22,11 +22,38 @@ enum SentryManager {
         defaults.bool(forKey: enabledKey)
     }
 
-    /// The opt-in prompt is offered once per app version, and never once crash reporting is on.
-    static func isPromptDue(in defaults: UserDefaults = .standard) -> Bool {
-        !UITestConfiguration.isIsolated
-            && !isEnabled(in: defaults)
-            && defaults.string(forKey: promptShownKey) != BuildInfo.appVersion
+    /// The opt-in prompt is offered once per app version, never once crash reporting is on,
+    /// and never during first-run onboarding or before live Torn data has loaded.
+    static func isPromptDue(
+        in defaults: UserDefaults = .standard,
+        hasLoadedLiveData: Bool = true,
+        isDeferringForOnboarding: Bool = false
+    ) -> Bool {
+        shouldShowPrompt(
+            isEnabled: isEnabled(in: defaults),
+            promptShownVersion: defaults.string(forKey: promptShownKey),
+            currentVersion: BuildInfo.appVersion,
+            isIsolated: UITestConfiguration.isIsolated,
+            hasLoadedLiveData: hasLoadedLiveData,
+            isDeferringForOnboarding: isDeferringForOnboarding
+        )
+    }
+
+    /// Pure prompt-gating policy so onboarding deferral and opt-in defaults stay unit-testable
+    /// even when `UITestConfiguration.isIsolated` is true under XCTest.
+    static func shouldShowPrompt(
+        isEnabled: Bool,
+        promptShownVersion: String?,
+        currentVersion: String,
+        isIsolated: Bool,
+        hasLoadedLiveData: Bool,
+        isDeferringForOnboarding: Bool
+    ) -> Bool {
+        !isIsolated
+            && !isEnabled
+            && hasLoadedLiveData
+            && !isDeferringForOnboarding
+            && promptShownVersion != currentVersion
     }
 
     static func markPromptShown(in defaults: UserDefaults = .standard) {

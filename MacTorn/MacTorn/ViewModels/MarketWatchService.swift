@@ -114,8 +114,9 @@ final class MarketWatchService {
     /// was rejected instead of guessing; see `AppState.WatchlistAddOutcome`.
     static let maximumItemID = 100_000
 
-    func add(itemID: Int, name: String) -> Bool {
+    func add(itemID: Int, name: String, priceThreshold: Int? = nil) -> Bool {
         guard itemID > 0, itemID < Self.maximumItemID else { return false }
+        if let priceThreshold, priceThreshold <= 0 { return false }
         let trimmed = String(
             name.trimmingCharacters(in: .whitespacesAndNewlines)
                 .prefix(WatchlistItem.maximumNameLength)
@@ -132,7 +133,8 @@ final class MarketWatchService {
                 lowestPriceQuantity: 0,
                 secondLowestPrice: 0,
                 lastUpdated: nil,
-                error: nil
+                error: nil,
+                priceThreshold: priceThreshold
             )
         )
         allowPersistenceAfterUserEdit()

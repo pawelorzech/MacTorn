@@ -20,6 +20,11 @@ final class FactionStore: AccountResettable {
     var enemyMembersUpdatedAt: Date?
     var enemyMembersError: String?
     var isLoadingEnemyMembers: Bool = false
+    /// Session-scoped view controls for the inline Ranked War enemy roster.
+    var isEnemyRosterExpanded: Bool = false
+    var enemyRosterFilter: EnemyRosterFilter = .all
+    var enemyRosterSort: EnemyRosterSort = .attackableFirst
+    var enemyRosterPollCadence: EnemyRosterPollCadence = .off
     /// Monotonic counter bumped whenever `basic` (and its live chain) changes.
     @ObservationIgnored private(set) var chainInputsVersion: UInt = 0
 
@@ -43,6 +48,10 @@ final class FactionStore: AccountResettable {
         enemyMembersUpdatedAt = nil
         enemyMembersError = nil
         isLoadingEnemyMembers = false
+        isEnemyRosterExpanded = false
+        enemyRosterFilter = .all
+        enemyRosterSort = .attackableFirst
+        enemyRosterPollCadence = .off
     }
 
     func reset() {

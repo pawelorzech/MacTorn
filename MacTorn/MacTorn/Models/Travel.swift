@@ -79,6 +79,11 @@ enum TornDestination: String, Codable, CaseIterable, Identifiable, Hashable, Sen
     enum FlightMethod: String, CaseIterable, Sendable {
         case standard = "Standard"
         case airstrip = "Airstrip + pilot"
+
+        /// Airstrip travel uses the Private Island, so return-trip shortcuts show 🏝️.
+        var usesPrivateIsland: Bool {
+            self == .airstrip
+        }
     }
 
     /// Maps community stock feed country codes (e.g. "mex", "uni", "sou") or full country

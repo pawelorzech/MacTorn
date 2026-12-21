@@ -278,14 +278,23 @@ private struct EnemyRosterSection: View {
     let opponent: RankedWarFaction
     let appState: AppState
 
-    @State private var isExpanded = false
-    @State private var selectedFilter: EnemyRosterFilter = .all
-    @State private var selectedSort: EnemyRosterSort = .attackableFirst
-    @State private var pollCadence: EnemyRosterPollCadence = .off
     @State private var stakeoutNotice: String?
+
+    private var isExpanded: Bool { appState.faction.isEnemyRosterExpanded }
+    private var selectedFilter: EnemyRosterFilter { appState.faction.enemyRosterFilter }
+    private var selectedSort: EnemyRosterSort { appState.faction.enemyRosterSort }
+    private var pollCadence: EnemyRosterPollCadence { appState.faction.enemyRosterPollCadence }
 
     private var members: [EnemyFactionMember] {
         appState.faction.enemyFactionId == opponent.id ? appState.faction.enemyMembers : []
+    }
+
+    private var updatedAt: Date? {
+        appState.faction.enemyFactionId == opponent.id ? appState.faction.enemyMembersUpdatedAt : nil
+    }
+
+    private var isRefreshing: Bool {
+        appState.faction.isLoadingEnemyMembers || (pollCadence != .off && appState.canTalkToTorn)
     }
 
     var body: some View {
@@ -300,7 +309,10 @@ private struct EnemyRosterSection: View {
                 VStack(alignment: .leading, spacing: Board.Space.xs) {
                     filterChipsRow
 
-                    HStack {
+                    HStack(alignment: .center, spacing: Board.Space.xs) {
+                        if let updatedAt {
+                            freshnessLabel(updatedAt: updatedAt)
+                        }
                         Spacer(minLength: Board.Space.xs)
                         sortMenu
                     }
@@ -314,13 +326,32 @@ private struct EnemyRosterSection: View {
                 }
 
                 if let error = appState.faction.enemyMembersError {
-                    BoardNotice(tone: .alert, message: error)
-                        .padding(.bottom, Board.Space.s)
+                    BoardNotice(tone: .alert, message: error) {
+                        Button("Retry") {
+                            stakeoutNotice = nil
+                            appState.refreshEnemyRoster(opponentFactionId: opponent.id)
+                        }
+                        .buttonStyle(.boardInline)
+                        .disabled(appState.faction.isLoadingEnemyMembers || !appState.canTalkToTorn)
+                        .uiTestID("uitest.faction.enemyRoster.retry")
+                    }
+                    .padding(.bottom, Board.Space.s)
+                    .uiTestID("uitest.faction.enemyRoster.error")
                 }
 
-                Board.hairline.frame(height: 1)
+                if !members.isEmpty || appState.faction.isLoadingEnemyMembers || appState.faction.enemyMembersError == nil {
+                    Board.hairline.frame(height: 1)
 
-                rosterBody
+                    rosterBody
+                }
+            }
+        }
+        .onAppear {
+            if isExpanded {
+                if members.isEmpty && !appState.faction.isLoadingEnemyMembers && appState.faction.enemyMembersError == nil {
+                    appState.refreshEnemyRoster(opponentFactionId: opponent.id)
+                }
+                appState.startEnemyRosterPolling(opponentFactionId: opponent.id, cadence: pollCadence)
             }
         }
         .onChange(of: isExpanded) { _, expanded in
@@ -354,10 +385,21 @@ private struct EnemyRosterSection: View {
         }
     }
 
+    private func freshnessLabel(updatedAt: Date) -> some View {
+        TimelineView(.periodic(from: updatedAt, by: 15)) { context in
+            Text("Updated " + TornFormatter.relativeDate(updatedAt, relativeTo: context.date, abbreviated: true))
+                .font(.boardDetail)
+                .foregroundStyle(Board.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .uiTestID("uitest.faction.enemyRoster.updatedAt")
+    }
+
     private var headerRow: some View {
         HStack(alignment: .center, spacing: Board.Space.xs) {
             Button {
-                isExpanded.toggle()
+                appState.faction.isEnemyRosterExpanded.toggle()
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -409,7 +451,7 @@ private struct EnemyRosterSection: View {
         Menu {
             ForEach(EnemyRosterPollCadence.allCases) { cadence in
                 Button {
-                    pollCadence = cadence
+                    appState.faction.enemyRosterPollCadence = cadence
                 } label: {
                     if pollCadence == cadence {
                         Label(cadence.label, systemImage: "checkmark")
@@ -440,13 +482,14 @@ private struct EnemyRosterSection: View {
     }
 
     private var filterChipsRow: some View {
-        HStack(spacing: 4) {
+        let counts = EnemyRosterFilterCounts(members: members)
+        return HStack(spacing: 4) {
             ForEach(EnemyRosterFilter.allCases) { filter in
-                let count = members.filter { filter.matches($0) }.count
+                let count = counts.count(for: filter)
                 let isSelected = selectedFilter == filter
 
                 Button {
-                    selectedFilter = filter
+                    appState.faction.enemyRosterFilter = filter
                 } label: {
                     Text("\(filter.label) \(count)")
                         .font(.boardDetail.weight(isSelected ? .semibold : .medium))
@@ -475,7 +518,7 @@ private struct EnemyRosterSection: View {
         Menu {
             ForEach(EnemyRosterSort.allCases) { sort in
                 Button {
-                    selectedSort = sort
+                    appState.faction.enemyRosterSort = sort
                 } label: {
                     if selectedSort == sort {
                         Label(sort.label, systemImage: "checkmark")
@@ -509,22 +552,27 @@ private struct EnemyRosterSection: View {
                     .foregroundStyle(Board.inkSecondary)
             }
             .padding(.vertical, Board.Space.m)
-        } else if members.isEmpty {
+        } else if members.isEmpty && appState.faction.enemyMembersError == nil {
             BoardEmptyState(
                 title: "No opposing members loaded",
                 detail: "Tap refresh to load \(opponent.name)'s roster."
             )
-        } else {
-            let needsLiveCountdown = members.contains {
-                $0.hasActiveCountdown(at: appState.serverNow)
-            }
-            if needsLiveCountdown {
-                TimelineView(.periodic(from: .now, by: 1.0)) { context in
-                    let serverNow = appState.player.serverClock.serverNow(context.date)
+        } else if !members.isEmpty {
+            let serverClock = appState.player.serverClock
+            let anchorNow = appState.time.now
+            let expiryDates = EnemyRosterSort.expiryDates(
+                for: members,
+                sort: selectedSort,
+                serverClock: serverClock,
+                now: anchorNow
+            )
+            if expiryDates.isEmpty {
+                rosterRows(at: serverClock.serverNow(anchorNow))
+            } else {
+                TimelineView(.explicit([anchorNow] + expiryDates)) { context in
+                    let serverNow = serverClock.serverNow(context.date)
                     rosterRows(at: serverNow)
                 }
-            } else {
-                rosterRows(at: appState.serverNow)
             }
         }
     }
@@ -543,11 +591,14 @@ private struct EnemyRosterSection: View {
                 detail: "Try another status filter or refresh the roster."
             )
         } else {
+            let watchedIDs = appState.stakeouts.watchedPlayerIDs
+            let serverClock = appState.player.serverClock
             ForEach(visible) { member in
                 EnemyMemberRow(
                     member: member,
-                    now: now,
-                    isStakedOut: appState.stakeouts.isWatching(member.id),
+                    serverClock: serverClock,
+                    isRefreshing: isRefreshing,
+                    isStakedOut: watchedIDs.contains(member.id),
                     onProfile: { openTorn(TornLink.profile(member.id)) },
                     onAttack: { openTorn(TornLink.attack(member.id)) },
                     onStakeOut: { stakeOutEnemy(member) }
@@ -570,7 +621,8 @@ private struct EnemyRosterSection: View {
 
 private struct EnemyMemberRow: View {
     let member: EnemyFactionMember
-    let now: Date
+    let serverClock: ServerClock
+    let isRefreshing: Bool
     let isStakedOut: Bool
     let onProfile: () -> Void
     let onAttack: () -> Void
@@ -578,7 +630,6 @@ private struct EnemyMemberRow: View {
 
     var body: some View {
         let tone = member.statusTone
-        let remaining = member.releaseTimeRemaining(at: now)
         let attackStyle: BoardButtonStyle = member.isOkay ? .board(.ready, fillsWidth: false) : .board
 
         BoardRow {
@@ -594,7 +645,12 @@ private struct EnemyMemberRow: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open \(member.name) profile in Torn")
 
-                    statusLine(tone: tone, remaining: remaining)
+                    EnemyMemberStatusBadge(
+                        member: member,
+                        tone: tone,
+                        serverClock: serverClock,
+                        isRefreshing: isRefreshing
+                    )
                 }
 
                 Spacer(minLength: Board.Space.xs)
@@ -619,10 +675,43 @@ private struct EnemyMemberRow: View {
         .transaction { $0.animation = nil }
         .uiTestID("uitest.faction.enemy.\(member.id)")
     }
+}
 
-    @ViewBuilder
-    private func statusLine(tone: Board.Tone, remaining: Int) -> some View {
-        HStack(spacing: 4) {
+/// Leaf status badge for an opposing faction member. Only confined members with a positive
+/// `statusUntil` install a bounded 1 Hz `CountdownSchedule`, keeping all other rows idle.
+private struct EnemyMemberStatusBadge: View {
+    let member: EnemyFactionMember
+    let tone: Board.Tone
+    let serverClock: ServerClock
+    let isRefreshing: Bool
+
+    private var countdownTarget: Int? {
+        guard member.isConfined, let until = member.statusUntil, until > 0 else {
+            return nil
+        }
+        return until
+    }
+
+    var body: some View {
+        if let until = countdownTarget {
+            TimelineView(
+                CountdownSchedule(
+                    targetTimestamp: until,
+                    serverClock: serverClock,
+                    precision: .perSecond
+                )
+            ) { context in
+                badgeContent(at: serverClock.serverNow(context.date))
+            }
+            .transaction { $0.animation = nil }
+        } else {
+            badgeContent(at: serverClock.serverNow(Date()))
+        }
+    }
+
+    private func badgeContent(at serverNow: Date) -> some View {
+        let remaining = member.releaseTimeRemaining(at: serverNow)
+        return HStack(spacing: 4) {
             StateDot(tone: tone)
             if member.isConfined, remaining > 0 {
                 HStack(spacing: 3) {
@@ -634,7 +723,7 @@ private struct EnemyMemberRow: View {
                 .foregroundStyle(Board.inkSecondary)
                 .lineLimit(1)
             } else {
-                Text(member.statusText(at: now))
+                Text(member.statusText(at: serverNow, isRefreshing: isRefreshing))
                     .font(.boardDetail)
                     .foregroundStyle(Board.inkSecondary)
                     .lineLimit(1)
@@ -642,15 +731,15 @@ private struct EnemyMemberRow: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenStatus(remaining: remaining))
+        .accessibilityLabel(spokenStatus(remaining: remaining, at: serverNow))
     }
 
-    private func spokenStatus(remaining: Int) -> String {
+    private func spokenStatus(remaining: Int, at serverNow: Date) -> String {
         if member.isConfined, remaining > 0 {
             let place = member.isInHospital ? "Hospital" : "Jail"
             return "\(place), \(TornFormatter.spokenDuration(remaining)) remaining"
         }
-        return member.statusText(at: now)
+        return member.statusText(at: serverNow, isRefreshing: isRefreshing)
     }
 }
 

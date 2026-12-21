@@ -3,39 +3,30 @@ import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case account
-    case refresh
     case notifications
+    case display
     case modules
-    case privacy
-    case general
     case quickLinks
-    case diagnostics
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .account: return "Account"
-        case .refresh: return "Refresh"
-        case .notifications: return "Notifications"
-        case .modules: return "Modules"
-        case .privacy: return "Privacy"
-        case .general: return "General"
-        case .quickLinks: return "Quick Links"
-        case .diagnostics: return "Diagnostics & About"
+        case .notifications: return "Alerts"
+        case .display: return "Display"
+        case .modules: return "Polling & Modules"
+        case .quickLinks: return "Links & About"
         }
     }
 
     var icon: String {
         switch self {
         case .account: return "person.crop.circle"
-        case .refresh: return "arrow.clockwise"
         case .notifications: return "bell"
+        case .display: return "display"
         case .modules: return "square.grid.2x2"
-        case .privacy: return "lock.shield"
-        case .general: return "gearshape"
         case .quickLinks: return "link"
-        case .diagnostics: return "stethoscope"
         }
     }
 
@@ -46,13 +37,10 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var compactTitle: String {
         switch self {
         case .account: return "Account"
-        case .refresh: return "Refresh"
         case .notifications: return "Alerts"
+        case .display: return "Display"
         case .modules: return "Modules"
-        case .privacy: return "Privacy"
-        case .general: return "General"
         case .quickLinks: return "Links"
-        case .diagnostics: return "About"
         }
     }
 }
@@ -128,7 +116,7 @@ private struct SettingsShellView: View {
         @Bindable var coordinator = coordinator
         return VStack(alignment: .leading, spacing: 0) {
             settingsHeader
-            // First run: explain what the key is for instead of eight chips and a bare field.
+            // First run: explain what the key is for instead of five tabs and a bare field.
             if isFirstRun {
                 welcomeIntro
             } else {
@@ -136,10 +124,12 @@ private struct SettingsShellView: View {
             }
 
             BoardPage(showsBanner: visibleSection == .quickLinks && quickLinksUndo.pending != nil) {
-                sectionBody
-                    .accessibilityElement(children: .contain)
-                    .id(visibleSection.anchorID)
-                    .uiTestID("uitest.settingsContent.\(visibleSection.rawValue)")
+                VStack(alignment: .leading, spacing: 18) {
+                    sectionBody
+                }
+                .accessibilityElement(children: .contain)
+                .id(visibleSection.anchorID)
+                .uiTestID("uitest.settingsContent.\(visibleSection.rawValue)")
             } banner: {
                 if visibleSection == .quickLinks {
                     PendingUndoBanner(controller: quickLinksUndo, message: \.message) {
@@ -208,19 +198,18 @@ private struct SettingsShellView: View {
     }
 
     private var sectionPicker: some View {
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4),
-            spacing: 6
-        ) {
+        HStack(spacing: 4) {
             ForEach(SettingsSection.allCases) { section in
                 let isSelected = navigation.settingsSection == section
                 Button {
                     navigation.settingsSection = section
                 } label: {
                     Text(section.compactTitle)
-                        .font(.boardCaption.weight(isSelected ? .semibold : .regular))
+                        .font(.boardDetail.weight(isSelected ? .semibold : .regular))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .foregroundStyle(isSelected ? Board.onAccent : Board.inkSecondary)
+                        .padding(.horizontal, 2)
                         .frame(maxWidth: .infinity, minHeight: 30)
                         .background(
                             isSelected ? Board.accent : Color.clear,
@@ -269,35 +258,30 @@ private struct SettingsShellView: View {
     @ViewBuilder
     private var sectionBody: some View {
         switch visibleSection {
-        case .quickLinks:
-            QuickLinksEditorView(
-                undo: quickLinksUndo,
-                isInterceptingEscape: $isQuickLinksInterceptingEscape,
-                escapeRequestToken: quickLinksEscapeRequestToken,
-                onExitCommandUnhandled: handleEscape
-            )
-        default:
-            BoardSection(visibleSection.title) {
-                selectedSectionContent
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var selectedSectionContent: some View {
-        switch visibleSection {
         case .account:
-            AccountSettingsSection(coordinator: coordinator, settingsFocus: $settingsFocus)
-        case .refresh:
-            RefreshSettingsSection(coordinator: coordinator)
+            BoardSection("Account") {
+                AccountSettingsSection(coordinator: coordinator, settingsFocus: $settingsFocus)
+            }
+            if !isFirstRun {
+                BoardSection("Privacy") {
+                    PrivacySettingsSection(coordinator: coordinator)
+                }
+            }
         case .notifications:
-            NotificationsSettingsSection(coordinator: coordinator)
+            BoardSection("Alerts") {
+                NotificationsSettingsSection(coordinator: coordinator)
+            }
+        case .display:
+            BoardSection("Display") {
+                GeneralSettingsSection(coordinator: coordinator)
+            }
         case .modules:
-            ModulesSettingsSection(coordinator: coordinator)
-        case .privacy:
-            PrivacySettingsSection(coordinator: coordinator)
-        case .general:
-            GeneralSettingsSection(coordinator: coordinator)
+            BoardSection("Polling") {
+                RefreshSettingsSection(coordinator: coordinator)
+            }
+            BoardSection("Modules") {
+                ModulesSettingsSection(coordinator: coordinator)
+            }
         case .quickLinks:
             QuickLinksEditorView(
                 undo: quickLinksUndo,
@@ -305,8 +289,9 @@ private struct SettingsShellView: View {
                 escapeRequestToken: quickLinksEscapeRequestToken,
                 onExitCommandUnhandled: handleEscape
             )
-        case .diagnostics:
-            DiagnosticsSettingsSection(showDiagnostics: $showDiagnostics, showCredits: $showCredits)
+            BoardSection("Diagnostics & About") {
+                DiagnosticsSettingsSection(showDiagnostics: $showDiagnostics, showCredits: $showCredits)
+            }
         }
     }
 

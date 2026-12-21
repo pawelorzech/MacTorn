@@ -314,7 +314,7 @@ struct MenuBarLabel: View {
     /// Presentation-only mapping. `MenuBarDisplay` carries the destination *name*; the
     /// flag glyph is derived here so the model stays speakable (see `MenuBarDisplay`).
     private func flag(for destination: String?) -> String {
-        TornDestination.flag(for: destination ?? "?", hasPrivateIsland: preferences.privateIsland)
+        TornDestination.flag(for: destination ?? "?", hasPrivateIsland: preferences.travelFlightMethod.usesPrivateIsland)
     }
 
     /// Menu-bar label is the one surface where a zero countdown means "0:00" rather than
