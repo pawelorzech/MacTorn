@@ -13,6 +13,7 @@ private struct AppRootModifier: ViewModifier {
             .environment(appState)
             .environment(preferences)
             .environment(navigation)
+            .environment(\.openMacTornSettings, OpenMacTornSettingsAction(navigation: navigation))
             .environment(\.reduceTransparency,
                           TransparencyPolicy.effective(system: systemAccessibility.reduceTransparency,
                                                        userOverride: preferences.reduceTransparency))
