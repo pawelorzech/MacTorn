@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import MacTorn
 
@@ -361,6 +362,287 @@ final class DiagnosticsTests: XCTestCase {
                 allowedSummaries.contains(summary),
                 "lastErrorSummary must be one of the app's own fixed classifications, got: \(summary)"
             )
+        }
+    }
+
+    // MARK: - Per-endpoint observation isolation
+
+    func testHealthTrackerIsolatesObservationPerEndpointAndNotifiesOnReset() {
+        let clock = MutableTimeSource()
+        let tracker = EndpointHealthTracker(time: clock)
+
+        let trackedChanges = ObservationCounter()
+        withObservationTracking {
+            _ = tracker.latest(for: "user.fast")
+        } onChange: {
+            trackedChanges.increment()
+        }
+
+        tracker.record(endpointID: "market.item", outcome: .ok, latencyMs: 12, responseBytes: 256)
+        tracker.record(endpointID: "market.item", item: 1, outcome: .error, latencyMs: 15, responseBytes: 0, errorClass: .transport)
+        tracker.retain(endpointID: "market.item", items: [])
+        XCTAssertEqual(trackedChanges.count, 0, "unrelated endpoint health updates must not invalidate user.fast observers")
+
+        tracker.record(endpointID: "user.fast", outcome: .ok, latencyMs: 20, responseBytes: 512)
+        XCTAssertEqual(trackedChanges.count, 1, "recording user.fast must notify user.fast observers")
+
+        let resetChanges = ObservationCounter()
+        withObservationTracking {
+            _ = tracker.latest(for: "user.fast")
+        } onChange: {
+            resetChanges.increment()
+        }
+
+        tracker.record(endpointID: "faction.basic", outcome: .ok, latencyMs: 10, responseBytes: 128)
+        XCTAssertEqual(resetChanges.count, 0)
+
+        tracker.reset()
+        XCTAssertEqual(resetChanges.count, 1, "reset() must notify active observers of cleared cells")
+        XCTAssertNil(tracker.latest(for: "user.fast"))
+        XCTAssertTrue(tracker.all.isEmpty)
+
+        let noopResetChanges = ObservationCounter()
+        withObservationTracking {
+            _ = tracker.latest(for: "user.fast")
+        } onChange: {
+            noopResetChanges.increment()
+        }
+        tracker.reset()
+        XCTAssertEqual(noopResetChanges.count, 0, "reset() on already-nil cells must not fire spurious notifications")
+    }
+
+    func testRequesterInFlightIsolatesObservationPerEndpointAndNotifiesOnTransitionsAndReset() async {
+        let app = AppState(session: MockNetworkSession(), connectivity: ControllableConnectivity(),
+                           defaults: .createMockDefaults())
+        defer { app.stopPolling() }
+        app.apiKey = "valid_key"
+
+        func makeRequest(_ endpointID: String) -> TornPreparedRequest {
+            TornPreparedRequest(
+                endpointID: endpointID,
+                url: URL(string: "https://api.torn.com/v2/test")!,
+                identity: app.accountSession.identity,
+                key: app.accountSession.apiKey
+            )
+        }
+
+        let unrelatedChanges = ObservationCounter()
+        withObservationTracking {
+            _ = app.requester.isInFlight("user.trade")
+        } onChange: {
+            unrelatedChanges.increment()
+        }
+
+        _ = await app.requester.send(makeRequest("market.item")) { _ in
+            .success((), responseBytes: 32)
+        }
+        XCTAssertEqual(unrelatedChanges.count, 0, "unrelated market.item requests must not invalidate user.trade observers")
+        XCTAssertTrue(app.requester.inFlight.isEmpty)
+
+        let startGate = SuspendedTransportGate()
+        let startChanges = ObservationCounter()
+        withObservationTracking {
+            _ = app.requester.isInFlight("user.trade")
+        } onChange: {
+            startChanges.increment()
+        }
+
+        let tradeTask = Task {
+            await app.requester.send(makeRequest("user.trade")) { _ in
+                await startGate.enterAndWait()
+                return .success((), responseBytes: 64)
+            }
+        }
+        await startGate.waitUntilStarted()
+        XCTAssertEqual(startChanges.count, 1, "starting user.trade must notify user.trade observers")
+        XCTAssertTrue(app.requester.isInFlight("user.trade"))
+        XCTAssertNotNil(app.requester.inFlight["user.trade"])
+
+        let finishChanges = ObservationCounter()
+        withObservationTracking {
+            _ = app.requester.isInFlight("user.trade")
+        } onChange: {
+            finishChanges.increment()
+        }
+
+        _ = await app.requester.send(makeRequest("market.item")) { _ in
+            .success((), responseBytes: 32)
+        }
+        XCTAssertEqual(finishChanges.count, 0, "unrelated request while user.trade is in flight must not notify user.trade observers")
+
+        await startGate.release()
+        _ = await tradeTask.value
+        XCTAssertEqual(finishChanges.count, 1, "completing user.trade must notify user.trade observers")
+        XCTAssertFalse(app.requester.isInFlight("user.trade"))
+        XCTAssertTrue(app.requester.inFlight.isEmpty)
+
+        let resetGate = SuspendedTransportGate()
+        let resetTask = Task {
+            await app.requester.send(makeRequest("user.trade")) { _ in
+                await resetGate.enterAndWait()
+                return .success((), responseBytes: 64)
+            }
+        }
+        await resetGate.waitUntilStarted()
+        XCTAssertTrue(app.requester.isInFlight("user.trade"))
+
+        let resetChanges = ObservationCounter()
+        withObservationTracking {
+            _ = app.requester.isInFlight("user.trade")
+        } onChange: {
+            resetChanges.increment()
+        }
+
+        app.requester.reset()
+        XCTAssertEqual(resetChanges.count, 1, "reset() must clear active in-flight cells in place and notify observers")
+        XCTAssertFalse(app.requester.isInFlight("user.trade"))
+        XCTAssertTrue(app.requester.inFlight.isEmpty)
+
+        await resetGate.release()
+        _ = await resetTask.value
+    }
+
+    func testPresentationStateGuardsIsLoadingObservationBehindHasContent() {
+        let clock = MutableTimeSource()
+        let app = AppState(session: MockNetworkSession(), connectivity: ControllableConnectivity(),
+                           defaults: .createMockDefaults(), time: clock)
+        defer { app.stopPolling() }
+        app.requester.health.record(endpointID: "user.fast", outcome: .ok, latencyMs: 10, responseBytes: 100)
+
+        let loadedChanges = ObservationCounter()
+        withObservationTracking {
+            _ = app.presentationState(endpointIDs: ["user.fast"], hasContent: true, staleAfter: 120)
+        } onChange: {
+            loadedChanges.increment()
+        }
+
+        app.polling.isLoading = true
+        app.polling.isLoading = false
+        XCTAssertEqual(loadedChanges.count, 0, "toggling polling.isLoading must not invalidate presentationState when hasContent is true")
+
+        let emptyChanges = ObservationCounter()
+        withObservationTracking {
+            _ = app.presentationState(endpointIDs: ["user.fast"], hasContent: false, staleAfter: 120)
+        } onChange: {
+            emptyChanges.increment()
+        }
+
+        app.polling.isLoading = true
+        XCTAssertEqual(emptyChanges.count, 1, "toggling polling.isLoading must notify presentationState when hasContent is false")
+        XCTAssertEqual(
+            app.presentationState(endpointIDs: ["user.fast"], hasContent: false, staleAfter: 120).kind,
+            .loading
+        )
+        app.polling.isLoading = false
+    }
+
+    func testSimulatedPollCycleWithMixedRequestsTriggersZeroCrossEndpointInvalidations() async {
+        let clock = MutableTimeSource()
+        let app = AppState(session: MockNetworkSession(), connectivity: ControllableConnectivity(),
+                           defaults: .createMockDefaults(), time: clock)
+        defer { app.stopPolling() }
+        app.apiKey = "valid_key"
+        app.requester.health.record(endpointID: "user.fast", outcome: .ok, latencyMs: 10, responseBytes: 100)
+
+        let healthChanges = ObservationCounter()
+        withObservationTracking {
+            _ = app.requester.health.latest(for: "user.fast")
+        } onChange: {
+            healthChanges.increment()
+        }
+
+        let inFlightChanges = ObservationCounter()
+        withObservationTracking {
+            _ = app.requester.isInFlight("user.trade")
+        } onChange: {
+            inFlightChanges.increment()
+        }
+
+        let statusTabChanges = ObservationCounter()
+        withObservationTracking {
+            _ = app.presentationState(for: .status, hasContent: true)
+        } onChange: {
+            statusTabChanges.increment()
+        }
+
+        let unrelatedEndpoints = [
+            "market.item",
+            "forum.thread",
+            "user.trades",
+            "user.recruiting",
+            "faction.basic",
+            "faction.rankedwars",
+            "faction.news",
+            "torn.items",
+            "torn.stocks",
+            "user.stocks",
+        ]
+
+        app.polling.isLoading = true
+        for endpointID in unrelatedEndpoints {
+            let request = TornPreparedRequest(
+                endpointID: endpointID,
+                url: URL(string: "https://api.torn.com/v2/test")!,
+                identity: app.accountSession.identity,
+                key: app.accountSession.apiKey
+            )
+            _ = await app.requester.send(request) { _ in
+                .success((), responseBytes: 128)
+            }
+        }
+        app.polling.isLoading = false
+
+        XCTAssertEqual(healthChanges.count, 0, "10 unrelated requests must trigger zero health invalidations on user.fast")
+        XCTAssertEqual(inFlightChanges.count, 0, "10 unrelated requests must trigger zero in-flight invalidations on user.trade")
+        XCTAssertEqual(statusTabChanges.count, 0, "10 unrelated requests and isLoading toggles must trigger zero status tab invalidations when loaded")
+    }
+}
+
+private final class ObservationCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = 0
+
+    func increment() {
+        lock.withLock { storage += 1 }
+    }
+
+    var count: Int {
+        lock.withLock { storage }
+    }
+}
+
+private actor SuspendedTransportGate {
+    private var startedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+    private var hasStarted = false
+    private var hasReleased = false
+
+    func enterAndWait() async {
+        hasStarted = true
+        let waiters = startedWaiters
+        startedWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+        if hasReleased { return }
+        await withCheckedContinuation { continuation in
+            releaseWaiters.append(continuation)
+        }
+    }
+
+    func waitUntilStarted() async {
+        if hasStarted { return }
+        await withCheckedContinuation { continuation in
+            startedWaiters.append(continuation)
+        }
+    }
+
+    func release() {
+        hasReleased = true
+        let waiters = releaseWaiters
+        releaseWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
         }
     }
 }
