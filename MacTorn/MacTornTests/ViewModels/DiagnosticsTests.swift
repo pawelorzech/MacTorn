@@ -411,6 +411,22 @@ final class DiagnosticsTests: XCTestCase {
         XCTAssertEqual(noopResetChanges.count, 0, "reset() on already-nil cells must not fire spurious notifications")
     }
 
+    func testHealthListNotifiesOnAnEndpointsFirstRecord() {
+        let tracker = EndpointHealthTracker(time: MutableTimeSource())
+
+        let changes = ObservationCounter()
+        withObservationTracking {
+            _ = tracker.all
+        } onChange: {
+            changes.increment()
+        }
+
+        tracker.record(endpointID: "faction.basic", outcome: .ok, latencyMs: 10, responseBytes: 128)
+
+        XCTAssertEqual(changes.count, 1, "a list read before the first record must still hear about it")
+        XCTAssertEqual(tracker.all.map(\.endpointID), ["faction.basic"])
+    }
+
     func testRequesterInFlightIsolatesObservationPerEndpointAndNotifiesOnTransitionsAndReset() async {
         let app = AppState(session: MockNetworkSession(), connectivity: ControllableConnectivity(),
                            defaults: .createMockDefaults())

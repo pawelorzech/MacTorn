@@ -134,7 +134,8 @@ final class EndpointHealthTracker {
 
     /// All tracked endpoints, ordered by the registry's display order.
     var all: [EndpointHealth] {
-        TornEndpointRegistry.all.compactMap { cells[$0.id]?.value }
+        // Creates the missing cells so a reader is also told about an endpoint's first record.
+        TornEndpointRegistry.all.compactMap { cell(for: $0.id).value }
     }
 }
 
