@@ -215,9 +215,23 @@ extension ChainAlertSetting {
     }
 }
 
+enum BannerSnoozeDuration: Int, CaseIterable, Codable, Identifiable, Sendable {
+    case fiveMinutes = 5
+    case tenMinutes = 10
+    case fifteenMinutes = 15
+
+    var id: Int { rawValue }
+    var minutes: Int { rawValue }
+    var timeInterval: TimeInterval { TimeInterval(rawValue * 60) }
+    var shortTitle: String { "\(rawValue)m" }
+    var displayName: String { "\(rawValue) min" }
+    var actionTitle: String { "Snooze \(rawValue) min" }
+}
+
 struct AlertPreferences: Codable, Equatable, Sendable {
     var masterEnabled: Bool = true
     var sound: NotificationSound = .default
+    var bannerSnoozeDuration: BannerSnoozeDuration = .fiveMinutes
     var drugReadyEnabled: Bool = true
     var medicalReadyEnabled: Bool = true
     var boosterReadyEnabled: Bool = true
@@ -283,6 +297,8 @@ extension AlertPreferences {
         // to `.default` instead of throwing and discarding all other alert toggles.
         let rawSound = try container.decodeIfPresent(String.self, forKey: .sound)
         sound = rawSound.flatMap(NotificationSound.init(rawValue:)) ?? .default
+        let rawSnoozeMinutes = try container.decodeIfPresent(Int.self, forKey: .bannerSnoozeDuration)
+        bannerSnoozeDuration = rawSnoozeMinutes.flatMap(BannerSnoozeDuration.init(rawValue:)) ?? .fiveMinutes
         drugReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .drugReadyEnabled) ?? true
         medicalReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .medicalReadyEnabled) ?? true
         boosterReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .boosterReadyEnabled) ?? true
