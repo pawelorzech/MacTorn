@@ -356,6 +356,8 @@ struct ForeignStockFilterQuery: Equatable, Sendable {
     var sort: ForeignStockSort = .profitPerHour
     var watchedOnly: Bool = false
     var watchedRuleIDs: Set<String> = []
+    var fitsTimerWindow: Bool = false
+    var conflictingDestinations: Set<TornDestination> = []
 }
 
 enum ForeignStockCatalog {
@@ -389,6 +391,7 @@ enum ForeignStockCatalog {
             if let country = query.country, entry.country != country { return nil }
             if query.inStockOnly && entry.quantity <= 0 { return nil }
             if query.watchedOnly && !query.watchedRuleIDs.contains(entry.id) { return nil }
+            if query.fitsTimerWindow && query.conflictingDestinations.contains(entry.country) { return nil }
             if query.itemType != .all && classified.itemType != query.itemType { return nil }
 
             if !trimmedSearch.isEmpty {
@@ -458,7 +461,9 @@ enum ForeignStockCatalog {
         inStockOnly: Bool = false,
         sort: ForeignStockSort = .profitPerHour,
         watchedOnly: Bool = false,
-        watchedRuleIDs: Set<String> = []
+        watchedRuleIDs: Set<String> = [],
+        fitsTimerWindow: Bool = false,
+        conflictingDestinations: Set<TornDestination> = []
     ) -> [ForeignStockProfitRow] {
         let classified = classifyEntries(from: snapshot, catalogTypes: catalogTypes)
         let query = ForeignStockFilterQuery(
@@ -470,7 +475,9 @@ enum ForeignStockCatalog {
             inStockOnly: inStockOnly,
             sort: sort,
             watchedOnly: watchedOnly,
-            watchedRuleIDs: watchedRuleIDs
+            watchedRuleIDs: watchedRuleIDs,
+            fitsTimerWindow: fitsTimerWindow,
+            conflictingDestinations: conflictingDestinations
         )
         return rows(
             from: classified,
@@ -497,6 +504,7 @@ enum ForeignStockCatalog {
         return watchRules.filter { rule in
             guard !presentEntryIDs.contains(rule.id) else { return false }
             if let country = query.country, rule.country != country { return false }
+            if query.fitsTimerWindow && query.conflictingDestinations.contains(rule.country) { return false }
             if query.itemType != .all {
                 let itemType = ForeignStockItemType.classify(
                     catalogType: catalogTypes[rule.itemId],

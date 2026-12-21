@@ -14,11 +14,17 @@ struct ForeignStockPanel: View {
     @State private var selectedItemType: ForeignStockItemType = .all
     @State private var inStockOnly = false
     @State private var watchedOnly = false
+    @State private var fitsTimerWindow = false
     @State private var selectedSort: ForeignStockSort = .profitPerHour
     @State private var showFilters = false
     @State private var expandedWatchRuleID: String?
     @State private var coordinator = ForeignStockRowCoordinator()
     @State private var undo = UndoController<RemovedForeignStockWatchRule>()
+
+    private struct TimerConflictState {
+        let hasActiveDeadlines: Bool
+        let summaries: [TornDestination: TravelConflictSummary]
+    }
 
     private struct DiscreteInputs: Equatable {
         let snapshotVersion: UInt
@@ -29,9 +35,39 @@ struct ForeignStockPanel: View {
         let inStockOnly: Bool
         let watchedOnly: Bool
         let watchedRulesVersion: UInt
+        let fitsTimerWindow: Bool
+        let conflictingDestinations: Set<TornDestination>
         let selectedSort: ForeignStockSort
         let catalogLookupsVersion: UInt
         let watchlistPricesVersion: UInt
+    }
+
+    private var isPlayerInTorn: Bool {
+        guard let travel = app.player.data?.travel else { return false }
+        return !travel.isTraveling && !travel.isAbroad
+    }
+
+    private var timerConflictState: TimerConflictState {
+        guard isPlayerInTorn else {
+            return TimerConflictState(hasActiveDeadlines: false, summaries: [:])
+        }
+        let snapshot = app.makeNextActionSnapshot(now: app.time.now)
+        let hidden = app.hiddenNextActionCategories
+        let activeDeadlines = TravelConflictEvaluator.activeDeadlines(in: snapshot, hidden: hidden)
+        guard !activeDeadlines.isEmpty else {
+            return TimerConflictState(hasActiveDeadlines: false, summaries: [:])
+        }
+        let summaries = TravelConflictEvaluator.summariesByDestination(
+            method: flightMethod,
+            snapshot: snapshot,
+            hidden: hidden
+        )
+        return TimerConflictState(hasActiveDeadlines: true, summaries: summaries)
+    }
+
+    private var activeConflictingDestinations: Set<TornDestination> {
+        guard fitsTimerWindow else { return [] }
+        return Set(timerConflictState.summaries.keys)
     }
 
     private var discreteInputs: DiscreteInputs {
@@ -44,6 +80,8 @@ struct ForeignStockPanel: View {
             inStockOnly: inStockOnly,
             watchedOnly: watchedOnly,
             watchedRulesVersion: watchedOnly ? app.foreignStocks.watchRulesVersion : 0,
+            fitsTimerWindow: fitsTimerWindow,
+            conflictingDestinations: activeConflictingDestinations,
             selectedSort: selectedSort,
             catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
             watchlistPricesVersion: app.watchlist.lowestPricesVersion
@@ -58,14 +96,15 @@ struct ForeignStockPanel: View {
     }
 
     var body: some View {
+        let conflictState = timerConflictState
         BoardSection(title: "Foreign stocks", trailing: { freshnessControl }) {
             statusNotices
             PendingUndoBanner(controller: undo, message: \.message) {
                 undoRemovedWatchRule()
             }
             .padding(.top, undo.pending == nil ? 0 : Board.Space.s)
-            controls
-            contentBody
+            controls(hasActiveDeadlines: conflictState.hasActiveDeadlines)
+            contentBody(conflictState: conflictState)
         }
         .onAppear {
             preselectDestination()
@@ -212,6 +251,7 @@ struct ForeignStockPanel: View {
         if selectedItemType != .all { count += 1 }
         if inStockOnly { count += 1 }
         if watchedOnly { count += 1 }
+        if fitsTimerWindow { count += 1 }
         return count
     }
 
@@ -219,7 +259,7 @@ struct ForeignStockPanel: View {
         activeSecondaryFilterCount > 0 ? "Filters (\(activeSecondaryFilterCount))" : "Filters"
     }
 
-    private var controls: some View {
+    private func controls(hasActiveDeadlines: Bool) -> some View {
         VStack(alignment: .leading, spacing: Board.Space.s) {
             HStack(spacing: 6) {
                 TextField("Filter item or country", text: $search)
@@ -252,7 +292,7 @@ struct ForeignStockPanel: View {
                 .accessibilityHint(
                     showFilters
                         ? "Hides secondary foreign stock filters"
-                        : "Shows capacity, country, type, stock, and sort filters"
+                        : "Shows capacity, country, type, stock, timer window, and sort filters"
                 )
             }
 
@@ -321,6 +361,23 @@ struct ForeignStockPanel: View {
                             .foregroundStyle(Board.ink)
                             .lineLimit(1)
                     }
+
+                    Toggle("Fits timer window", isOn: $fitsTimerWindow)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .font(.boardDetail)
+                        .foregroundStyle(hasActiveDeadlines ? Board.ink : Board.inkSecondary)
+                        .lineLimit(1)
+                        .accessibilityHint(
+                            hasActiveDeadlines
+                                ? "Hides destinations whose round-trip flight overlaps an active bar, cooldown, or Organized Crime timer"
+                                : "No active bar, cooldown, or Organized Crime timers right now"
+                        )
+                        .help(
+                            hasActiveDeadlines
+                                ? "Hide flights whose round trip overlaps an active bar, cooldown, or OC timer."
+                                : "No active bar, cooldown, or OC timers right now."
+                        )
                 }
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
@@ -332,7 +389,7 @@ struct ForeignStockPanel: View {
     // MARK: - Table
 
     @ViewBuilder
-    private var contentBody: some View {
+    private func contentBody(conflictState: TimerConflictState) -> some View {
         let orphanedRules = coordinator.orphanedWatchRules
 
         if let snapshot = app.foreignStocks.snapshot {
@@ -344,14 +401,22 @@ struct ForeignStockPanel: View {
                     detail: "Fetching current quantities from community feeds."
                 )
             } else if totalCount == 0 {
-                BoardEmptyState(
-                    title: watchedOnly && app.foreignStocks.watchRules.isEmpty
-                        ? "No watched foreign stocks"
-                        : "No foreign stocks match",
-                    detail: watchedOnly && app.foreignStocks.watchRules.isEmpty
-                        ? "Click the bell on any item to get notified when it restocks."
-                        : "Try widening your search, type, or filter settings."
-                )
+                if watchedOnly && app.foreignStocks.watchRules.isEmpty {
+                    BoardEmptyState(
+                        title: "No watched foreign stocks",
+                        detail: "Click the bell on any item to get notified when it restocks."
+                    )
+                } else if fitsTimerWindow && !conflictState.summaries.isEmpty {
+                    BoardEmptyState(
+                        title: "Active timers block matching flights",
+                        detail: "Every matching destination overlaps an active timer. Turn off Fits timer window or widen your filters."
+                    )
+                } else {
+                    BoardEmptyState(
+                        title: "No foreign stocks match",
+                        detail: "Try widening your search, type, or filter settings."
+                    )
+                }
             } else {
                 let nowUnix = Int(app.time.now.timeIntervalSince1970)
                 VStack(alignment: .leading, spacing: 0) {
@@ -369,7 +434,11 @@ struct ForeignStockPanel: View {
 
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(rows) { row in
-                            stockRow(row, nowUnix: nowUnix)
+                            stockRow(
+                                row,
+                                nowUnix: nowUnix,
+                                conflict: conflictState.summaries[row.entry.country]
+                            )
                         }
                         ForEach(orphanedRules) { rule in
                             orphanedWatchRuleRow(rule)
@@ -415,7 +484,11 @@ struct ForeignStockPanel: View {
         }
     }
 
-    private func stockRow(_ row: ForeignStockProfitRow, nowUnix: Int) -> some View {
+    private func stockRow(
+        _ row: ForeignStockProfitRow,
+        nowUnix: Int,
+        conflict: TravelConflictSummary?
+    ) -> some View {
         let entry = row.entry
         let ageText = TornFormatter.timeAgo(since: entry.updatedAt, now: nowUnix) ?? "—"
         let primaryProfit = selectedSort == .profitPerTrip ? row.profitPerTrip : row.profitPerHour
@@ -501,9 +574,17 @@ struct ForeignStockPanel: View {
                     .font(.boardDetail)
                     .foregroundStyle(Board.inkSecondary)
                     .lineLimit(1)
+
+                    if let conflict {
+                        Text(conflict.inlineLabel)
+                            .font(.boardDetail)
+                            .foregroundStyle(conflict.severity.boardTone.ink)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(accessibilitySummary(for: row, ageText: ageText, watchRule: watchRule))
+                .accessibilityLabel(accessibilitySummary(for: row, ageText: ageText, watchRule: watchRule, conflict: conflict))
 
                 watchToggleButton(for: entry, watchRule: watchRule)
             }
@@ -731,7 +812,9 @@ struct ForeignStockPanel: View {
             inStockOnly: inStockOnly,
             sort: selectedSort,
             watchedOnly: watchedOnly,
-            watchedRuleIDs: watchedOnly ? app.foreignStocks.watchedRuleIDs : []
+            watchedRuleIDs: watchedOnly ? app.foreignStocks.watchedRuleIDs : [],
+            fitsTimerWindow: fitsTimerWindow,
+            conflictingDestinations: activeConflictingDestinations
         )
     }
 
@@ -772,15 +855,18 @@ struct ForeignStockPanel: View {
     private func accessibilitySummary(
         for row: ForeignStockProfitRow,
         ageText: String,
-        watchRule: ForeignStockWatchRule?
+        watchRule: ForeignStockWatchRule?,
+        conflict: TravelConflictSummary?
     ) -> String {
         let entry = row.entry
         let stockPart = entry.quantity > 0 ? "\(entry.quantity) in stock" : "out of stock"
         let marketPart = row.marketPrice.map { "market \(TornFormatter.formatMoney($0))" } ?? "market price unavailable"
         let tripPart = row.profitPerTrip.map { ", trip profit \(Self.formatSignedMoney($0, suffix: ""))" } ?? ""
         let hourPart = row.profitPerHour.map { ", \(Self.formatSignedMoney($0, suffix: " per hour"))" } ?? ""
+        let durationPart = ", \(TornFormatter.spokenDuration(row.roundTripMinutes * 60)) round trip"
+        let conflictPart = conflict.map { ", \($0.spokenSummary)" } ?? ""
         let watchPart = watchRule.map { ", \(watchAccessibilityFragment(for: $0))" } ?? ""
-        return "\(entry.name) in \(entry.country.rawValue), \(stockPart), buy \(TornFormatter.formatMoney(entry.buyPrice)), \(marketPart)\(tripPart)\(hourPart)\(watchPart), updated \(ageText)"
+        return "\(entry.name) in \(entry.country.rawValue), \(stockPart), buy \(TornFormatter.formatMoney(entry.buyPrice)), \(marketPart)\(tripPart)\(hourPart)\(durationPart)\(conflictPart)\(watchPart), updated \(ageText)"
     }
 
     private static func formatSignedMoney(_ amount: Int?, suffix: String) -> String {
