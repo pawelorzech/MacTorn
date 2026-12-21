@@ -50,8 +50,8 @@ struct ContentView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Board.surface)
         .tint(Board.accent)
-        .environment(\.openMacTornSettings, OpenMacTornSettingsAction {
-            navigation.showSettings()
+        .environment(\.openMacTornSettings, OpenMacTornSettingsAction { section in
+            navigation.showSettings(section)
         })
         .onExitCommand(perform: handleEscape)
         .onAppear {

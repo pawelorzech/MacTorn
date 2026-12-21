@@ -175,7 +175,7 @@ struct ShopPricesPanel: View {
                         message: "Live foreign stock counts are off",
                         detail: "Enable opt-in community feeds in Settings for live quantities and trip profit."
                     ) {
-                        Button("Settings") { openSettings() }
+                        Button("Settings") { openSettings(.modules) }
                             .buttonStyle(.boardInline)
                     }
                     .padding(.top, Board.Space.s)
@@ -428,7 +428,7 @@ struct RecruitingPanel: View {
                         title: app.requester.isInFlight("user.recruiting") ? "Checking open slots"
                             : app.companion.fetchedAt["user.recruiting"] == nil ? "No recruiting data yet"
                             : "No open slot at \(app.companion.minimumCPR)% pass rate or better",
-                        detail: "The minimum pass rate is set in Settings › Modules."
+                        detail: "The minimum pass rate is set in Settings › Polling & Modules."
                     )
                 } else {
                     ForEach(app.companion.recruiting.filter { $0.status == "Recruiting" }) { crime in

@@ -29,6 +29,19 @@ final class TravelTests: XCTestCase {
         XCTAssertEqual(TornDestination.southAfrica.flightTimeFormatted(method: .standard), "4h 42m")
     }
 
+    func testReturnTripFlagDerivesFromFlightMethod() {
+        XCTAssertFalse(TornDestination.FlightMethod.standard.usesPrivateIsland)
+        XCTAssertTrue(TornDestination.FlightMethod.airstrip.usesPrivateIsland)
+        XCTAssertEqual(
+            TornDestination.flag(for: "Torn", hasPrivateIsland: TornDestination.FlightMethod.standard.usesPrivateIsland),
+            "🏠"
+        )
+        XCTAssertEqual(
+            TornDestination.flag(for: "Torn", hasPrivateIsland: TornDestination.FlightMethod.airstrip.usesPrivateIsland),
+            "🏝️"
+        )
+    }
+
     func testActiveFlightProgressUsesAPITimestampsNotQuickTravelEstimate() throws {
         let now = Int(Date().timeIntervalSince1970)
         let json: [String: Any] = [

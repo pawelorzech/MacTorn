@@ -161,7 +161,7 @@ final class SettingsCoordinator {
 
     var forumCategoryIDText: String {
         get { appState.forumWatch.config.factionForumCategoryId.map(String.init) ?? "" }
-        set { appState.forumWatch.setCategory(PositiveIntegerInput.value(from: newValue)) }
+        set { appState.forumWatch.setCategory(appState.forumWatch.parseCategoryInput(newValue)) }
     }
 
     var stakeoutPollingInterval: Int {

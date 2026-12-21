@@ -353,6 +353,210 @@ final class FactionServiceTests: XCTestCase {
         XCTAssertEqual(byLevel.map(\.name), ["Draco", "ViperX", "Kestrel", "Nyx", "Riven"])
     }
 
+    func testEnemyRosterFilterCounts_matchesSingleFilterPasses() {
+        let emptyCounts = EnemyRosterFilterCounts(members: [])
+        for filter in EnemyRosterFilter.allCases {
+            XCTAssertEqual(emptyCounts.count(for: filter), 0)
+        }
+
+        let members = [
+            EnemyFactionMember(id: 1, name: "A", level: 50, statusState: "Okay", lastActionStatus: "Online"),
+            EnemyFactionMember(id: 2, name: "B", level: 60, statusState: "Okay", lastActionStatus: "Idle"),
+            EnemyFactionMember(id: 3, name: "C", level: 70, statusState: "Hospital", statusUntil: 1_800_000_120, lastActionStatus: "Online"),
+            EnemyFactionMember(id: 4, name: "D", level: 80, statusState: "Hospital", statusUntil: 1_800_000_240, lastActionStatus: "Offline"),
+            EnemyFactionMember(id: 5, name: "E", level: 40, statusState: "Jail", statusUntil: 1_800_000_060, lastActionStatus: "Offline"),
+            EnemyFactionMember(id: 6, name: "F", level: 90, statusState: "Traveling", lastActionStatus: "Online"),
+            EnemyFactionMember(id: 7, name: "G", level: 30, statusState: "Abroad", lastActionStatus: "Offline"),
+        ]
+
+        let counts = EnemyRosterFilterCounts(members: members)
+        XCTAssertEqual(counts.all, 7)
+        XCTAssertEqual(counts.okay, 2)
+        XCTAssertEqual(counts.hospital, 2)
+        XCTAssertEqual(counts.online, 3)
+
+        for filter in EnemyRosterFilter.allCases {
+            XCTAssertEqual(
+                counts.count(for: filter),
+                members.filter { filter.matches($0) }.count,
+                "Single-pass count for \(filter) must match filter.matches(_:)"
+            )
+        }
+    }
+
+    func testEnemyRosterExpiryDates_extractsSortedUniqueFutureBoundariesAndSkipsLevelSort() {
+        let localNow = Date(timeIntervalSince1970: 1_800_000_000)
+        let syncedClock = ServerClock.synchronized
+        let nowUnix = syncedClock.serverUnix(localNow)
+
+        let members = [
+            // Future confined with duplicate expiry timestamps and unsorted order.
+            EnemyFactionMember(id: 1, name: "Late", level: 80, statusState: "Hospital", statusUntil: nowUnix + 120),
+            EnemyFactionMember(id: 2, name: "SoonA", level: 70, statusState: "Jail", statusUntil: nowUnix + 30),
+            EnemyFactionMember(id: 3, name: "SoonB", level: 90, statusState: "Hospital", statusUntil: nowUnix + 30),
+            // Elapsed, zero, negative, and nil confined timestamps must be excluded.
+            EnemyFactionMember(id: 4, name: "AtZero", level: 50, statusState: "Hospital", statusUntil: nowUnix),
+            EnemyFactionMember(id: 5, name: "Past", level: 50, statusState: "Hospital", statusUntil: nowUnix - 10),
+            EnemyFactionMember(id: 6, name: "Zero", level: 50, statusState: "Jail", statusUntil: 0),
+            EnemyFactionMember(id: 7, name: "Negative", level: 50, statusState: "Jail", statusUntil: -5),
+            EnemyFactionMember(id: 8, name: "NoUntil", level: 50, statusState: "Hospital", statusUntil: nil),
+            // Non-confined members with stale future statusUntil must be ignored.
+            EnemyFactionMember(id: 9, name: "OkayStale", level: 60, statusState: "Okay", statusUntil: nowUnix + 45),
+            EnemyFactionMember(id: 10, name: "TravelStale", level: 60, statusState: "Traveling", statusUntil: nowUnix + 60),
+        ]
+
+        let expectedSynced = [
+            localNow.addingTimeInterval(30),
+            localNow.addingTimeInterval(120),
+        ]
+        XCTAssertEqual(
+            EnemyRosterSort.expiryDates(for: members, sort: .attackableFirst, serverClock: syncedClock, now: localNow),
+            expectedSynced
+        )
+        XCTAssertEqual(
+            EnemyRosterSort.expiryDates(for: members, sort: .hospitalTimer, serverClock: syncedClock, now: localNow),
+            expectedSynced
+        )
+        XCTAssertEqual(
+            EnemyRosterSort.expiryDates(for: members, sort: .level, serverClock: syncedClock, now: localNow),
+            [],
+            ".level sort never depends on now and must schedule zero expiry boundaries"
+        )
+
+        // Verify exact boundary transition under .hospitalTimer and .attackableFirst.
+        let beforeBoundary = syncedClock.serverNow(localNow.addingTimeInterval(29))
+        let atBoundary = syncedClock.serverNow(expectedSynced[0])
+        let hospBefore = EnemyRosterSort.filteredAndSorted(
+            [members[0], members[1], members[2], members[8]],
+            filter: .all,
+            sort: .hospitalTimer,
+            at: beforeBoundary
+        )
+        XCTAssertEqual(hospBefore.map(\.name), ["SoonB", "SoonA", "Late", "OkayStale"])
+
+        let hospAtBoundary = EnemyRosterSort.filteredAndSorted(
+            [members[0], members[1], members[2], members[8]],
+            filter: .all,
+            sort: .hospitalTimer,
+            at: atBoundary
+        )
+        XCTAssertEqual(
+            hospAtBoundary.map(\.name),
+            ["Late", "OkayStale", "SoonB", "SoonA"],
+            "Expired confined members must move into the expired bucket at the exact boundary"
+        )
+
+        // Positive skew: Mac is 45s behind Torn -> serverNow = localNow + 45.
+        let behindClock = ServerClock(offset: 45)
+        let behindNowUnix = behindClock.serverUnix(localNow) // 1_800_000_045
+        let skewedMembers = [
+            // Already elapsed under skewed server clock (localNow + 40 < behindNowUnix).
+            EnemyFactionMember(id: 11, name: "SkewElapsed", level: 50, statusState: "Hospital", statusUntil: behindNowUnix - 5),
+            // Expires 15s from now in server time -> localDate = localNow + 15.
+            EnemyFactionMember(id: 12, name: "SkewFuture", level: 50, statusState: "Hospital", statusUntil: behindNowUnix + 15),
+        ]
+        XCTAssertEqual(
+            EnemyRosterSort.expiryDates(for: skewedMembers, sort: .hospitalTimer, serverClock: behindClock, now: localNow),
+            [localNow.addingTimeInterval(15)]
+        )
+
+        // Negative skew: Mac is 120s ahead of Torn -> serverNow = localNow - 120.
+        let aheadClock = ServerClock(offset: -120)
+        let aheadNowUnix = aheadClock.serverUnix(localNow)
+        let aheadMembers = [
+            EnemyFactionMember(id: 13, name: "AheadFuture", level: 50, statusState: "Jail", statusUntil: aheadNowUnix + 25),
+        ]
+        XCTAssertEqual(
+            EnemyRosterSort.expiryDates(for: aheadMembers, sort: .attackableFirst, serverClock: aheadClock, now: localNow),
+            [localNow.addingTimeInterval(25)]
+        )
+    }
+
+    func testEnemyRosterBoundaryScheduleAndStakeoutLookup_on100MemberRosterWith15Stakeouts() {
+        let localNow = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = ServerClock.synchronized
+        let nowUnix = clock.serverUnix(localNow)
+
+        // 100 members: 20 confined sharing 5 distinct expiry timestamps within 60s, 80 static.
+        let expiryOffsets = [10, 20, 30, 45, 60]
+        let members: [EnemyFactionMember] = (1...100).map { idx in
+            if idx <= 20 {
+                let offset = expiryOffsets[(idx - 1) % expiryOffsets.count]
+                return EnemyFactionMember(
+                    id: idx,
+                    name: "Enemy\(idx)",
+                    level: 50 + (idx % 50),
+                    statusState: idx % 2 == 0 ? "Hospital" : "Jail",
+                    statusUntil: nowUnix + offset,
+                    lastActionStatus: idx % 4 == 0 ? "Online" : "Offline"
+                )
+            } else {
+                let state = idx % 3 == 0 ? "Traveling" : (idx % 5 == 0 ? "Abroad" : "Okay")
+                return EnemyFactionMember(
+                    id: idx,
+                    name: "Enemy\(idx)",
+                    level: 30 + (idx % 70),
+                    statusState: state,
+                    statusUntil: nil,
+                    lastActionStatus: idx % 2 == 0 ? "Online" : "Idle"
+                )
+            }
+        }
+
+        // Single-pass filter counts match 4-pass filter results.
+        let counts = EnemyRosterFilterCounts(members: members)
+        for filter in EnemyRosterFilter.allCases {
+            XCTAssertEqual(counts.count(for: filter), members.filter { filter.matches($0) }.count)
+        }
+
+        // Only 5 boundary re-sorts over 60 seconds instead of 60 per-second sorts.
+        let boundaries = EnemyRosterSort.expiryDates(
+            for: members,
+            sort: .hospitalTimer,
+            serverClock: clock,
+            now: localNow
+        )
+        XCTAssertEqual(boundaries.count, expiryOffsets.count)
+        XCTAssertEqual(
+            boundaries,
+            expiryOffsets.map { localNow.addingTimeInterval(TimeInterval($0)) }
+        )
+
+        // Zero wakeups after all timers expire.
+        let afterAllExpired = localNow.addingTimeInterval(60)
+        XCTAssertTrue(
+            EnemyRosterSort.expiryDates(
+                for: members,
+                sort: .hospitalTimer,
+                serverClock: clock,
+                now: afterAllExpired
+            ).isEmpty
+        )
+
+        // Zero wakeups under .level sort even while timers are active.
+        XCTAssertTrue(
+            EnemyRosterSort.expiryDates(
+                for: members,
+                sort: .level,
+                serverClock: clock,
+                now: localNow
+            ).isEmpty
+        )
+
+        // O(1) watchedPlayerIDs lookup matches linear target membership across all 100 members.
+        let stakeouts = StakeoutService(defaults: .createMockDefaults())
+        let stakedIDs = Set((1...StakeoutConfig.maxTargets).map { $0 * 5 })
+        for id in stakedIDs.sorted() {
+            XCTAssertEqual(stakeouts.add(playerID: id, name: "Enemy\(id)"), .added(id))
+        }
+        XCTAssertEqual(stakeouts.watchedPlayerIDs, stakedIDs)
+        for member in members {
+            let expected = stakedIDs.contains(member.id)
+            XCTAssertEqual(stakeouts.watchedPlayerIDs.contains(member.id), expected)
+            XCTAssertEqual(stakeouts.isWatching(member.id), expected)
+        }
+    }
+
     func testFetchEnemyRosterAndClearsWhenWarEndsOrAccountChanges() async throws {
         let mock = MockNetworkSession()
         let state = AppState(
@@ -400,6 +604,7 @@ final class FactionServiceTests: XCTestCase {
         XCTAssertEqual(state.faction.enemyFactionId, 200)
         XCTAssertEqual(state.faction.enemyMembers.count, 1)
         XCTAssertEqual(state.faction.enemyMembers.first?.name, "ViperX")
+        XCTAssertNotNil(state.faction.enemyMembersUpdatedAt)
         XCTAssertNil(state.faction.enemyMembersError)
         XCTAssertFalse(state.faction.isLoadingEnemyMembers)
         XCTAssertEqual(mock.seenURLs.last?.path, "/v2/faction/200/members")
@@ -425,6 +630,183 @@ final class FactionServiceTests: XCTestCase {
 
         XCTAssertTrue(state.faction.enemyMembers.isEmpty)
         XCTAssertNil(state.faction.enemyFactionId)
+        XCTAssertNil(state.faction.enemyMembersUpdatedAt)
+        XCTAssertFalse(state.enemyRosterTimer.isRunning)
+    }
+
+    func testEnemyMemberExpiredTimersDistinguishStaleAndRefreshing() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let expiredHospital = EnemyFactionMember(
+            id: 1,
+            name: "Nyx",
+            level: 68,
+            statusState: "Hospital",
+            statusUntil: 1_799_999_990
+        )
+        XCTAssertEqual(expiredHospital.statusText(at: now), "Hospital · Stale")
+        XCTAssertEqual(expiredHospital.statusText(at: now, isRefreshing: false), "Hospital · Stale")
+        XCTAssertEqual(expiredHospital.statusText(at: now, isRefreshing: true), "Hospital · Refreshing")
+
+        let expiredJail = EnemyFactionMember(
+            id: 2,
+            name: "Draco",
+            level: 91,
+            statusState: "Jail",
+            statusUntil: 1_800_000_000
+        )
+        XCTAssertEqual(expiredJail.statusText(at: now, isRefreshing: false), "Jail · Stale")
+        XCTAssertEqual(expiredJail.statusText(at: now, isRefreshing: true), "Jail · Refreshing")
+
+        let noUntilHospital = EnemyFactionMember(
+            id: 3,
+            name: "Kestrel",
+            level: 72,
+            statusState: "Hospital",
+            statusUntil: nil
+        )
+        XCTAssertEqual(noUntilHospital.statusText(at: now), "Hospital · Stale")
+        XCTAssertEqual(noUntilHospital.statusText(at: now, isRefreshing: true), "Hospital · Refreshing")
+
+        let noUntilJail = EnemyFactionMember(
+            id: 4,
+            name: "Riven",
+            level: 63,
+            statusState: "Jail",
+            statusUntil: nil
+        )
+        XCTAssertEqual(noUntilJail.statusText(at: now, isRefreshing: false), "Jail · Stale")
+        XCTAssertEqual(noUntilJail.statusText(at: now, isRefreshing: true), "Jail · Refreshing")
+
+        let activeHospital = EnemyFactionMember(
+            id: 5,
+            name: "ViperX",
+            level: 84,
+            statusState: "Hospital",
+            statusUntil: 1_800_000_125
+        )
+        XCTAssertEqual(activeHospital.statusText(at: now, isRefreshing: false), "Hospital · \(TornFormatter.clock(125))")
+        XCTAssertEqual(activeHospital.statusText(at: now, isRefreshing: true), "Hospital · \(TornFormatter.clock(125))")
+
+        let activeJail = EnemyFactionMember(
+            id: 6,
+            name: "Sable",
+            level: 77,
+            statusState: "Jail",
+            statusUntil: 1_800_000_045
+        )
+        XCTAssertEqual(activeJail.statusText(at: now, isRefreshing: false), "Jail · \(TornFormatter.clock(45))")
+        XCTAssertEqual(activeJail.statusText(at: now, isRefreshing: true), "Jail · \(TornFormatter.clock(45))")
+    }
+
+    func testFactionStoreResetsHoistedEnemyRosterControlsOnClearAccountChangeAndWarTransitions() {
+        let state = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: .createMockDefaults()
+        )
+        defer { state.stopPolling() }
+
+        let store = state.faction
+        state.apiKey = "war-key-a"
+        store.basic = FactionData(
+            name: "Monarch",
+            factionId: 100,
+            respect: 500_000,
+            chain: FactionChain()
+        )
+        store.wars = [
+            RankedWar(
+                id: 99,
+                start: 1_799_900_000,
+                end: 0,
+                target: 4_500,
+                winner: nil,
+                factions: [
+                    RankedWarFaction(id: 100, name: "Monarch", score: 1_000, chain: 0),
+                    RankedWarFaction(id: 200, name: "Shadow Syndicate", score: 800, chain: 0),
+                ]
+            )
+        ]
+
+        func seedRosterControls() {
+            store.enemyFactionId = 200
+            store.enemyMembers = [EnemyFactionMember(id: 501, name: "ViperX", level: 84, statusState: "Okay")]
+            store.enemyMembersUpdatedAt = Date(timeIntervalSince1970: 1_800_000_000)
+            store.enemyMembersError = "Temporary failure"
+            store.isLoadingEnemyMembers = true
+            store.isEnemyRosterExpanded = true
+            store.enemyRosterFilter = .hospital
+            store.enemyRosterSort = .hospitalTimer
+            store.enemyRosterPollCadence = .seconds30
+        }
+
+        func assertRosterReset(file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertNil(store.enemyFactionId, file: file, line: line)
+            XCTAssertTrue(store.enemyMembers.isEmpty, file: file, line: line)
+            XCTAssertNil(store.enemyMembersUpdatedAt, file: file, line: line)
+            XCTAssertNil(store.enemyMembersError, file: file, line: line)
+            XCTAssertFalse(store.isLoadingEnemyMembers, file: file, line: line)
+            XCTAssertFalse(store.isEnemyRosterExpanded, file: file, line: line)
+            XCTAssertEqual(store.enemyRosterFilter, .all, file: file, line: line)
+            XCTAssertEqual(store.enemyRosterSort, .attackableFirst, file: file, line: line)
+            XCTAssertEqual(store.enemyRosterPollCadence, .off, file: file, line: line)
+        }
+
+        // 1. Direct clearEnemyRoster()
+        seedRosterControls()
+        store.clearEnemyRoster()
+        assertRosterReset()
+
+        // 2. Opposing faction changes during active war
+        seedRosterControls()
+        state.startEnemyRosterPolling(opponentFactionId: 200, cadence: .seconds30)
+        XCTAssertTrue(state.enemyRosterTimer.isRunning)
+        store.wars = [
+            RankedWar(
+                id: 100,
+                start: 1_800_100_000,
+                end: 0,
+                target: 4_500,
+                winner: nil,
+                factions: [
+                    RankedWarFaction(id: 100, name: "Monarch", score: 0, chain: 0),
+                    RankedWarFaction(id: 300, name: "Iron Vanguard", score: 0, chain: 0),
+                ]
+            )
+        ]
+        state.syncEnemyRosterForActiveWar()
+        assertRosterReset()
+        XCTAssertFalse(state.enemyRosterTimer.isRunning)
+
+        // 3. Active war ends
+        seedRosterControls()
+        state.startEnemyRosterPolling(opponentFactionId: 300, cadence: .seconds60)
+        XCTAssertTrue(state.enemyRosterTimer.isRunning)
+        store.wars = []
+        state.syncEnemyRosterForActiveWar()
+        assertRosterReset()
+        XCTAssertFalse(state.enemyRosterTimer.isRunning)
+
+        // 4. Account change resets hoisted controls via resetForAccountChange() and stops polling
+        store.wars = [
+            RankedWar(
+                id: 101,
+                start: 1_800_200_000,
+                end: 0,
+                target: 4_500,
+                winner: nil,
+                factions: [
+                    RankedWarFaction(id: 100, name: "Monarch", score: 0, chain: 0),
+                    RankedWarFaction(id: 400, name: "Nightfall", score: 0, chain: 0),
+                ]
+            )
+        ]
+        seedRosterControls()
+        state.startEnemyRosterPolling(opponentFactionId: 400, cadence: .seconds30)
+        XCTAssertTrue(state.enemyRosterTimer.isRunning)
+        state.apiKey = "war-key-b"
+        assertRosterReset()
         XCTAssertFalse(state.enemyRosterTimer.isRunning)
     }
 

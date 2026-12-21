@@ -24,7 +24,7 @@ struct ModuleStateView: View {
                         .buttonStyle(.boardInline)
                         .uiTestID("uitest.moduleState.recovery")
                 case .settings:
-                    Button("Settings") { openSettings() }
+                    Button("Settings") { openSettings(.account) }
                         .buttonStyle(.boardInline)
                         .uiTestID("uitest.moduleState.recovery")
                 case .none:
