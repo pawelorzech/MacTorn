@@ -42,6 +42,10 @@ extension AppState {
         liveNextAction.manageLiveTimer()
     }
 
+    func scheduleLiveTimerUpdate() {
+        liveNextAction.scheduleLiveTimerUpdate()
+    }
+
     func tick() {
         liveNextAction.tick()
     }

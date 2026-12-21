@@ -1,6 +1,6 @@
 import Foundation
 
-struct TornResponse: Codable {
+struct TornResponse: Codable, Equatable {
     let name: String?
     let playerId: Int?
     let energy: Bar?
@@ -41,6 +41,43 @@ struct TornResponse: Codable {
               let life = life,
               let happy = happy else { return nil }
         return Bars(energy: energy, nerve: nerve, life: life, happy: happy)
+    }
+
+    /// Schedule-relevant subset of a user snapshot, excluding per-poll timestamps
+    /// (`serverTimestamp`, `legacyTimestamp`) and non-schedule fields (`name`, `playerId`, `events`).
+    struct ScheduleInputs: Equatable {
+        let energy: Bar?
+        let nerve: Bar?
+        let life: Bar?
+        let happy: Bar?
+        let travel: Travel?
+        let status: Status?
+    }
+
+    var scheduleInputs: ScheduleInputs {
+        ScheduleInputs(
+            energy: energy,
+            nerve: nerve,
+            life: life,
+            happy: happy,
+            travel: travel,
+            status: status
+        )
+    }
+
+    /// True when every player-visible field matches `other`, ignoring per-poll transport
+    /// timestamps (`serverTimestamp`, `legacyTimestamp`).
+    func equalsIgnoringTimestamps(_ other: TornResponse) -> Bool {
+        name == other.name
+            && playerId == other.playerId
+            && energy == other.energy
+            && nerve == other.nerve
+            && life == other.life
+            && happy == other.happy
+            && cooldowns == other.cooldowns
+            && travel == other.travel
+            && status == other.status
+            && events == other.events
     }
 }
 
@@ -202,7 +239,7 @@ struct Status: Codable, Equatable {
     }
 }
 
-struct TornEvent: Codable, Identifiable {
+struct TornEvent: Codable, Identifiable, Equatable {
     let timestamp: Int
     let event: String
     let seen: Int?

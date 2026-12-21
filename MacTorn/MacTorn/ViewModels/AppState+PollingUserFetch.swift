@@ -145,6 +145,9 @@ extension AppState {
                 return
             }
 
+            // The snapshot above already refreshed the live timer. The secondary reads below share
+            // one rebuild once they have all landed.
+            self.liveNextAction.beginLiveTimerBatch()
             async let faction: Void = self.fetchFactionData()
             async let userV2: Void = self.fetchUserV2Data()
             async let factionV2: Void = self.fetchFactionV2Data()
@@ -152,6 +155,7 @@ extension AppState {
             async let virusRead: Void = self.fetchVirusIfNeeded()
             async let racingRead: Void = self.fetchRacingIfNeeded()
             _ = await (faction, userV2, factionV2, activity, virusRead, racingRead)
+            self.liveNextAction.endLiveTimerBatch(flush: self.accountSession.isCurrent(identity))
 
             guard !Task.isCancelled, self.accountSession.isCurrent(identity) else { return }
             if case .loaded = result { self.triggerReferenceDataFetchIfNeeded() }
@@ -161,44 +165,72 @@ extension AppState {
 
     /// `receivedAt` anchors the Mac↔Torn offset and becomes `lastFetchTime`, so the two
     /// never disagree.
-    private func publishSnapshot(_ payload: UserSnapshotPayload, receivedAt: Date) {
+    func publishSnapshot(_ payload: UserSnapshotPayload, receivedAt: Date) {
         let decoded = payload.snapshot
 
         // The skew is re-derived from this snapshot (so it cannot accumulate or latch across a Mac clock
         // correction) and damped against the pinned value, as `CooldownEnds.merged` does for `endsAt`: the
         // raw value wobbles by a second or three per poll and would walk every countdown backwards.
         let derivedClock = ServerClock(anchor: decoded.anchorTimestamp, localNow: receivedAt)
-        player.serverClock = player.serverClock.merged(with: derivedClock)
+        let mergedClock = player.serverClock.merged(with: derivedClock)
+        if player.serverClock != mergedClock {
+            player.serverClock = mergedClock
+        }
 
         checkNotifications(newData: decoded, money: payload.money)
-        player.data = decoded
+        if player.data?.equalsIgnoringTimestamps(decoded) != true {
+            player.data = decoded
+        }
 
+        let nextCooldownEnds: CooldownEnds?
         if let cooldowns = decoded.cooldowns {
             // Deliberately the raw anchor: a cooldown's `endsAt` only has to agree with the
             // response that produced it, and the plausibility clamp would silently
             // re-anchor cooldowns from a payload whose timestamp is merely unusual.
             let anchor = decoded.anchorTimestamp ?? Int(receivedAt.timeIntervalSince1970)
             let fresh = CooldownEnds.from(cooldowns: cooldowns, anchor: anchor)
-            player.cooldownEnds = player.cooldownEnds?.merged(with: fresh) ?? fresh
+            nextCooldownEnds = player.cooldownEnds?.merged(with: fresh) ?? fresh
         } else {
-            player.cooldownEnds = nil
+            nextCooldownEnds = nil
+        }
+        if player.cooldownEnds != nextCooldownEnds {
+            player.cooldownEnds = nextCooldownEnds
         }
 
         // Travel's alert schedules and cancels local notifications, so it still compares
         // against the previous poll; everything else latches in `notificationCoordinator`.
-        player.previousTravel = decoded.travel
+        if player.previousTravel != decoded.travel {
+            player.previousTravel = decoded.travel
+        }
 
-        player.moneyData = payload.money
-        player.battleStats = payload.battleStats
-        if let attacks = payload.recentAttacks { player.recentAttacks = attacks }
-        if let properties = payload.properties { player.propertiesData = properties }
-        player.stocksData = payload.stocks
+        if player.moneyData != payload.money {
+            player.moneyData = payload.money
+        }
+        if player.battleStats != payload.battleStats {
+            player.battleStats = payload.battleStats
+        }
+        if let attacks = payload.recentAttacks, player.recentAttacks != attacks {
+            player.recentAttacks = attacks
+        }
+        if let properties = payload.properties, player.propertiesData != properties {
+            player.propertiesData = properties
+        }
+        if player.stocksData != payload.stocks {
+            player.stocksData = payload.stocks
+        }
 
-        player.lastUpdated = time.now
-        player.lastFetchTime = receivedAt
-        errorMsg = nil
+        let now = time.now
+        if player.lastUpdated != now {
+            player.lastUpdated = now
+        }
+        if player.lastFetchTime != receivedAt {
+            player.lastFetchTime = receivedAt
+        }
+        if errorMsg != nil {
+            errorMsg = nil
+        }
 
-        manageLiveTimer()
+        scheduleLiveTimerUpdate()
         publishWidgets()
         checkFeedbackPrompt()
     }
@@ -209,8 +241,8 @@ extension AppState {
         guard requester.isDue("user.activity"),
               let payload = await requester.fetchDecodable("user.activity", as: UserActivityPayload.self).value
         else { return }
-        if let events = payload.events { player.activityEvents = events }
-        if let attacks = payload.recentAttacks { player.recentAttacks = attacks }
+        if let events = payload.events, player.activityEvents != events { player.activityEvents = events }
+        if let attacks = payload.recentAttacks, player.recentAttacks != attacks { player.recentAttacks = attacks }
     }
 
     /// Writing a virus takes days and Torn answers with an absolute finish time, so the
@@ -222,9 +254,11 @@ extension AppState {
               case .loaded(let value) = await requester.fetch("user.virus", decode: UserSnapshotService.decodeVirus)
         else { return }
         let wasProgramming = player.virus
-        player.virus = value
-        if menuBarNextEventEnabled {
-            manageLiveTimer()
+        if player.virus != value {
+            player.virus = value
+            if menuBarNextEventEnabled {
+                scheduleLiveTimerUpdate()
+            }
         }
         publishWidgets()
         if let wasProgramming, value == nil || value?.itemID != wasProgramming.itemID,
@@ -260,9 +294,11 @@ extension AppState {
 
     func applyRacingStatus(_ value: RacingStatus) {
         let previousActive = player.racing?.activeRace
-        player.racing = value
-        if menuBarNextEventEnabled {
-            manageLiveTimer()
+        if player.racing != value {
+            player.racing = value
+            if menuBarNextEventEnabled {
+                scheduleLiveTimerUpdate()
+            }
         }
         publishWidgets()
 
@@ -322,22 +358,34 @@ extension AppState {
             case .unchanged:
                 break
             case .replace(let value):
-                player.organizedCrime = value
-                player.organizedCrimeUnavailableReason = nil
-                scheduleChanged = true
+                if player.organizedCrime != value {
+                    player.organizedCrime = value
+                    scheduleChanged = true
+                }
+                if player.organizedCrimeUnavailableReason != nil {
+                    player.organizedCrimeUnavailableReason = nil
+                }
                 if shouldNotifyOCReady(value), let value {
                     sendAlert(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
                 }
             case .unavailable(let message):
-                player.organizedCrime = nil
-                player.organizedCrimeUnavailableReason = message
-                scheduleChanged = true
+                if player.organizedCrime != nil {
+                    player.organizedCrime = nil
+                    scheduleChanged = true
+                }
+                if player.organizedCrimeUnavailableReason != message {
+                    player.organizedCrimeUnavailableReason = message
+                }
             }
-            if case .replace(let value) = payload.refills { player.refills = value }
+            if case .replace(let value) = payload.refills, player.refills != value {
+                player.refills = value
+            }
             if case .replace(let value) = payload.education {
                 let previousCourse = player.education?.current
-                player.education = value
-                scheduleChanged = true
+                if player.education != value {
+                    player.education = value
+                    scheduleChanged = true
+                }
                 if shouldNotifyEducationComplete(previous: previousCourse, current: value.current) {
                     sendAlert(
                         title: "Education complete",
@@ -347,21 +395,35 @@ extension AppState {
                 }
             }
             if scheduleChanged && menuBarNextEventEnabled {
-                manageLiveTimer()
+                scheduleLiveTimerUpdate()
             }
             if case .replace(let value) = payload.bounties {
                 let incoming = payload.bountiesTimestamp.map { Date(timeIntervalSince1970: TimeInterval($0)) }
-                player.bountiesFetchedAt = time.now
-                player.bountiesCacheDelay = payload.bountiesDelay.map(TimeInterval.init)
+                let fetchedAt = time.now
+                if player.bountiesFetchedAt != fetchedAt {
+                    player.bountiesFetchedAt = fetchedAt
+                }
+                let cacheDelay = payload.bountiesDelay.map(TimeInterval.init)
+                if player.bountiesCacheDelay != cacheDelay {
+                    player.bountiesCacheDelay = cacheDelay
+                }
                 if incoming == nil || player.bountiesDataTimestamp == nil || incoming! > player.bountiesDataTimestamp! {
-                    player.bountiesDataTimestamp = incoming
-                    player.bountiesOnMe = value
+                    if player.bountiesDataTimestamp != incoming {
+                        player.bountiesDataTimestamp = incoming
+                    }
+                    if player.bountiesOnMe != value {
+                        player.bountiesOnMe = value
+                    }
                     notifyBountiesOnMe()
                 }
             }
             if case .replace(let counts) = payload.notifications {
-                player.notificationCounts = counts
-                player.unreadMessages = counts.messages
+                if player.notificationCounts != counts {
+                    player.notificationCounts = counts
+                }
+                if player.unreadMessages != counts.messages {
+                    player.unreadMessages = counts.messages
+                }
                 checkInboxNotifications(counts)
             }
         }

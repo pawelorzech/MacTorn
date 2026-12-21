@@ -1,6 +1,6 @@
 import Foundation
 
-struct MoneyData {
+struct MoneyData: Equatable {
     let cash: Int
     let vault: Int
     let points: Int
@@ -39,7 +39,7 @@ struct MoneyData {
 //   the property. We deliberately do NOT show these — labeling them is too easy to mistake
 //   for current debt or unconditional cost.
 // - `rented`: object|null in API. Non-null means RENTED OUT to another player.
-struct PropertyInfo: Identifiable {
+struct PropertyInfo: Identifiable, Equatable {
     let id: Int
     let propertyType: String
     let status: String
@@ -61,7 +61,7 @@ struct PropertyInfo: Identifiable {
     }
 }
 
-struct StockHolding: Codable, Identifiable {
+struct StockHolding: Codable, Identifiable, Equatable {
     let stockId: Int
     let totalShares: Int
     let transactions: [StockTransaction]?
@@ -87,7 +87,20 @@ struct StockHolding: Codable, Identifiable {
         // Torn API returns `transactions` as a dict keyed by transaction_id.
         // Try dict first, fall back to array for forward compatibility.
         if let dict = try? container.decode([String: StockTransaction].self, forKey: .transactions) {
-            transactions = Array(dict.values)
+            transactions = dict
+                .sorted { lhs, rhs in
+                    if lhs.value.timeBought != rhs.value.timeBought {
+                        return lhs.value.timeBought < rhs.value.timeBought
+                    }
+                    if lhs.value.shares != rhs.value.shares {
+                        return lhs.value.shares < rhs.value.shares
+                    }
+                    if lhs.value.boughtPrice != rhs.value.boughtPrice {
+                        return lhs.value.boughtPrice < rhs.value.boughtPrice
+                    }
+                    return lhs.key < rhs.key
+                }
+                .map(\.value)
         } else if let array = try? container.decode([StockTransaction].self, forKey: .transactions) {
             transactions = array
         } else {
@@ -155,7 +168,7 @@ struct StockMetadata: Codable, Identifiable, Equatable, Sendable {
 // `torn/?selections=stocks` is parsed with JSONSerialization (`AppState.parseStocksMetadata(json:logger:)`)
 // to stay resilient to extra or changing fields in the live response.
 
-struct StockTransaction: Codable {
+struct StockTransaction: Codable, Equatable {
     let shares: Int
     let boughtPrice: Int
     let timeBought: Int

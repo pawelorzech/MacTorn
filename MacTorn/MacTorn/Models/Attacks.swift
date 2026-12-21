@@ -1,6 +1,6 @@
 import Foundation
 
-struct BattleStats {
+struct BattleStats: Equatable {
     let strength: Int
     let defense: Int
     let speed: Int
@@ -16,7 +16,7 @@ struct BattleStats {
     }
 }
 
-struct AttackResult: Identifiable {
+struct AttackResult: Identifiable, Equatable {
     let code: String?
     let timestampStarted: Int?
     let timestampEnded: Int?
@@ -40,6 +40,18 @@ struct AttackResult: Identifiable {
         self.result = result
         self.respect = respect
         self.id = code ?? UUID().uuidString
+    }
+
+    static func == (lhs: AttackResult, rhs: AttackResult) -> Bool {
+        lhs.code == rhs.code
+            && lhs.timestampStarted == rhs.timestampStarted
+            && lhs.timestampEnded == rhs.timestampEnded
+            && lhs.attackerId == rhs.attackerId
+            && lhs.attackerName == rhs.attackerName
+            && lhs.defenderId == rhs.defenderId
+            && lhs.defenderName == rhs.defenderName
+            && lhs.result == rhs.result
+            && lhs.respect == rhs.respect
     }
 
     func opponentName(forUserId userId: Int) -> String {

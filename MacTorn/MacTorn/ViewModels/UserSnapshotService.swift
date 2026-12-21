@@ -195,7 +195,12 @@ final class UserSnapshotService: UserSnapshotServicing, @unchecked Sendable {
                 result: attack["result"] as? String,
                 respect: attack["respect"] as? Double
             )
-        }.sorted { ($0.timestampEnded ?? 0) > ($1.timestampEnded ?? 0) }
+        }.sorted { lhs, rhs in
+            let lhsEnd = lhs.timestampEnded ?? 0
+            let rhsEnd = rhs.timestampEnded ?? 0
+            if lhsEnd != rhsEnd { return lhsEnd > rhsEnd }
+            return (lhs.code ?? "") < (rhs.code ?? "")
+        }
     }
 }
 
@@ -252,7 +257,12 @@ private func decodeAttacks<K: CodingKey>(
             )
         )
     }
-    return results.sorted { ($0.timestampEnded ?? 0) > ($1.timestampEnded ?? 0) }
+    return results.sorted { lhs, rhs in
+        let lhsEnd = lhs.timestampEnded ?? 0
+        let rhsEnd = rhs.timestampEnded ?? 0
+        if lhsEnd != rhsEnd { return lhsEnd > rhsEnd }
+        return (lhs.code ?? "") < (rhs.code ?? "")
+    }
 }
 
 /// Single-pass decoder for the v1 fast-user payload. Checks the Torn error envelope and
@@ -462,7 +472,10 @@ extension UserActivityPayload: Decodable {
            let rawEvents = try? container.decode([String: TornEvent].self, forKey: .events) {
             events = rawEvents
                 .map { apiID, event in event.identified(by: apiID) }
-                .sorted { $0.timestamp > $1.timestamp }
+                .sorted { lhs, rhs in
+                    if lhs.timestamp != rhs.timestamp { return lhs.timestamp > rhs.timestamp }
+                    return lhs.id < rhs.id
+                }
         } else {
             events = nil
         }

@@ -49,7 +49,7 @@ enum ChainUrgency {
     }
 }
 
-struct FactionData: Codable {
+struct FactionData: Codable, Equatable {
     let name: String
     let factionId: Int
     let respect: Int
@@ -93,7 +93,7 @@ struct FactionData: Codable {
 /// 1788292436. Every consumer compares `timeout` against the server clock as an absolute timestamp,
 /// so a raw payload must go through `resolvingExpiry(fetchedAt:clock:)` before it is published;
 /// after that `timeout == end`.
-struct FactionChain: Codable {
+struct FactionChain: Codable, Equatable {
     let current: Int
     let max: Int
     /// Raw off the wire: seconds remaining. After `resolvingExpiry`: absolute expiry.

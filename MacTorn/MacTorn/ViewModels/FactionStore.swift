@@ -5,7 +5,13 @@ import Observation
 @MainActor
 @Observable
 final class FactionStore: AccountResettable {
-    var basic: FactionData? { didSet { chainInputsVersion &+= 1 } }
+    var basic: FactionData? {
+        didSet {
+            if basic?.chain != oldValue?.chain {
+                chainInputsVersion &+= 1
+            }
+        }
+    }
     var wars: [RankedWar] = []
     var news: [FactionNews] = []
     /// Opposing Ranked War faction members currently loaded for the inline enemy roster.
