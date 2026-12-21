@@ -541,7 +541,7 @@ final class NPCLootTests: XCTestCase {
             sound: .default
         )
 
-        XCTAssertEqual(content.userInfo["notificationType"] as? String, NotificationType.npcLoot.rawValue)
+        XCTAssertEqual(content.categoryIdentifier, NotificationType.npcLoot.rawValue)
         XCTAssertEqual(content.userInfo["customURL"] as? String, attackURL.absoluteString)
         XCTAssertEqual(NotificationType.npcLoot.url, TornLink.hospital)
         XCTAssertEqual(NotificationType.lootRangers.url, TornLink.hospital)
