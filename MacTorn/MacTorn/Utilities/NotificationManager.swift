@@ -32,6 +32,8 @@ enum NotificationType: String {
     case newEvent
     case raceFinished
     case racingIdle
+    case npcLoot
+    case lootRangers
     case refillReminder
 
     var url: URL {
@@ -78,6 +80,8 @@ enum NotificationType: String {
             return TornLink.events
         case .raceFinished, .racingIdle:
             return TornLink.racing
+        case .npcLoot, .lootRangers:
+            return TornLink.hospital
         case .refillReminder:
             return TornLink.points
         }
@@ -142,11 +146,11 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         }
     }
 
-    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, sound: NotificationSound) {
+    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, url: URL?, sound: NotificationSound) {
         let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let request = UNNotificationRequest(
             identifier: identifier,
-            content: Self.scheduledContent(title: title, body: body, type: type, sound: sound),
+            content: Self.scheduledContent(title: title, body: body, type: type, url: url, sound: sound),
             trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
         )
         UNUserNotificationCenter.current().add(request) { error in
@@ -195,9 +199,14 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         title: String,
         body: String,
         type: NotificationType,
+        url: URL? = nil,
         sound: NotificationSound
     ) -> UNMutableNotificationContent {
-        makeContent(title: title, body: body, type: type, systemSound: sound == .none ? nil : .default)
+        let content = makeContent(title: title, body: body, type: type, systemSound: sound == .none ? nil : .default)
+        if let url {
+            content.userInfo["customURL"] = url.absoluteString
+        }
+        return content
     }
 
     private static func makeContent(
