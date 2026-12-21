@@ -42,13 +42,6 @@ final class PreferencesStore {
         }
     }
 
-    var privateIsland: Bool {
-        didSet {
-            guard privateIsland != oldValue else { return }
-            defaults.set(privateIsland, forKey: StoredPreference.privateIsland)
-        }
-    }
-
     var menuBarNextEvent: Bool {
         didSet {
             guard menuBarNextEvent != oldValue else { return }
@@ -107,7 +100,6 @@ final class PreferencesStore {
         )
         self.boosterCooldownTarget = defaults.string(forKey: StoredPreference.boosterCooldownTarget)
             .flatMap(BoosterCooldownTarget.init(rawValue:)) ?? .boosters
-        self.privateIsland = defaults.bool(forKey: StoredPreference.privateIsland)
         self.menuBarNextEvent = defaults.bool(forKey: StoredPreference.menuBarNextEvent)
         self.menuBarStyle = defaults.string(forKey: StoredPreference.menuBarStyle)
             .flatMap(MenuBarStyle.init(rawValue:)) ?? .compact

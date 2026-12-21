@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 private struct ReduceTransparencyKey: EnvironmentKey {
     static let defaultValue: Bool = false
@@ -12,42 +11,35 @@ enum TransparencyPolicy {
     }
 }
 
-/// Live view of the macOS accessibility display options this app reacts to.
-@MainActor
-@Observable
-final class SystemAccessibilitySettings {
-    private(set) var reduceTransparency: Bool
-
-    @ObservationIgnored private var observer: NSObjectProtocol?
-
-    init() {
-        reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        // The setting can be flipped while the app runs; without this the window keeps
-        // whatever it sampled at launch.
-        observer = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.reduceTransparency =
-                    NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-            }
-        }
+struct OpenMacTornSettingsAction: Equatable, @unchecked Sendable {
+    private enum Identity: Equatable, Sendable {
+        case noop
+        case navigation(ObjectIdentifier)
+        case custom(UUID)
     }
 
-    deinit {
-        if let observer {
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
-        }
-    }
-}
-
-struct OpenMacTornSettingsAction: @unchecked Sendable {
+    private let identity: Identity
     private let action: (SettingsSection?) -> Void
 
-    init(_ action: @escaping (SettingsSection?) -> Void = { _ in }) {
+    init() {
+        self.identity = .noop
+        self.action = { _ in }
+    }
+
+    init(_ action: @escaping (SettingsSection?) -> Void) {
+        self.identity = .custom(UUID())
         self.action = action
+    }
+
+    init(navigation: AppNavigationState) {
+        self.identity = .navigation(ObjectIdentifier(navigation))
+        self.action = { section in
+            navigation.showSettings(section)
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.identity == rhs.identity
     }
 
     func callAsFunction(_ section: SettingsSection? = nil) {

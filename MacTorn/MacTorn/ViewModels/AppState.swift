@@ -160,10 +160,6 @@ class AppState {
         get { referenceCatalog.itemSearchIndexDirty }
         set { referenceCatalog.itemSearchIndexDirty = newValue }
     }
-    var itemCatalogFetchedAt: Date? {
-        get { referenceCatalog.itemCatalogFetchedAt }
-        set { referenceCatalog.itemCatalogFetchedAt = newValue }
-    }
     var itemCatalogCacheExpanded: Bool {
         get { referenceCatalog.itemCatalogCacheExpanded }
         set { referenceCatalog.itemCatalogCacheExpanded = newValue }
@@ -622,11 +618,6 @@ class AppState {
         await accountSession.hydrateCredentials()
         guard !wasHydrated else { return }
         startBackgroundServices()
-    }
-
-    /// Waits for startup JSON hydration to finish. Intended for deterministic unit tests.
-    func waitForPersistedStateHydration() async {
-        await persistedStateHydrationTask?.value
     }
 
     /// Waits for both startup JSON hydration and credential hydration to finish.

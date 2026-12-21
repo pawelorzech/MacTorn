@@ -706,11 +706,13 @@ private struct StakeoutRow: View {
                     }
                 }
 
-                StakeoutStatusBadge(
-                    target: target,
+                PlayerStatusBadge(
+                    status: target.status,
                     tone: tone,
                     serverClock: serverClock,
-                    isPaused: isPaused
+                    textColor: tone.ink,
+                    expiredLabel: isPaused ? "Stale" : "Refreshing",
+                    emptyFallback: target.statusEmptyFallback
                 )
 
                 HStack(alignment: .center, spacing: Board.Space.s) {
@@ -787,72 +789,6 @@ private struct StakeoutRow: View {
         .accessibilityValue(accessibilityValue)
         .accessibilityAddTraits(isOn ? [.isToggle, .isSelected] : .isToggle)
         .help(tooltip)
-    }
-}
-
-/// Leaf status badge for a stakeout target. Only confined targets with a positive
-/// `statusUntil` install a bounded 1 Hz `CountdownSchedule`, keeping all other rows idle.
-private struct StakeoutStatusBadge: View {
-    let target: StakeoutTarget
-    let tone: Board.Tone
-    let serverClock: ServerClock
-    let isPaused: Bool
-
-    private var countdownTarget: Int? {
-        guard target.isConfined, let until = target.statusUntil, until > 0 else {
-            return nil
-        }
-        return until
-    }
-
-    var body: some View {
-        if let until = countdownTarget {
-            TimelineView(
-                CountdownSchedule(
-                    targetTimestamp: until,
-                    serverClock: serverClock,
-                    precision: .perSecond
-                )
-            ) { context in
-                badgeContent(at: serverClock.serverNow(context.date))
-            }
-            .transaction { $0.animation = nil }
-        } else {
-            badgeContent(at: serverClock.serverNow(Date()))
-        }
-    }
-
-    private func badgeContent(at serverNow: Date) -> some View {
-        let remaining = target.releaseTimeRemaining(at: serverNow)
-        return HStack(spacing: 4) {
-            StateDot(tone: tone)
-            if target.isConfined, remaining > 0 {
-                HStack(spacing: 3) {
-                    Text("\(target.isInHospital ? "Hospital" : "Jail") ·")
-                        .font(.boardDetail)
-                    Text(TornFormatter.clock(remaining))
-                        .font(.figure(12, weight: .medium))
-                }
-                .foregroundStyle(tone.ink)
-                .lineLimit(1)
-            } else {
-                Text(target.statusText(at: serverNow, isPaused: isPaused))
-                    .font(.boardDetail)
-                    .foregroundStyle(tone.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenStatus(remaining: remaining, at: serverNow))
-    }
-
-    private func spokenStatus(remaining: Int, at serverNow: Date) -> String {
-        if target.isConfined, remaining > 0 {
-            let place = target.isInHospital ? "Hospital" : "Jail"
-            return "\(place), \(TornFormatter.spokenDuration(remaining)) remaining"
-        }
-        return target.statusText(at: serverNow, isPaused: isPaused)
     }
 }
 

@@ -147,7 +147,9 @@ or corrupted artifact; it does not replace Apple notarization.
 - The App Sandbox grants only outbound network access, and Hardened Runtime is enabled.
 - Request URLs, logs, notifications, and copied diagnostics are sanitized to avoid
   exposing keys or Torn PII.
-- Sentry crash reporting is **off by default**. If enabled, performance tracing,
+- Crash reporting is **off by default**. If enabled, reports go to a self-hosted
+  GlitchTip run by the developer on his own server in Germany (EU), `errors.orzech.me` (not Sentry.io). It stores no IP
+  address and deletes reports after 30 days. Performance tracing,
   session replay, default PII, network breadcrumbs, and failed-request capture remain
   disabled; URLs are redacted before an event can be sent.
 - Update checks contact GitHub Releases, but do not include Torn account data.
@@ -321,8 +323,8 @@ fake networking, and controllable connectivity, so CI never reads a developer's 
 Torn account.
 
 CI runs unit tests and coverage, fixture UI tests, static analysis, and a verified
-universal ad-hoc Release build. Swift Package Manager currently resolves Sentry Cocoa as
-the only third-party runtime dependency.
+universal ad-hoc Release build. Swift Package Manager currently resolves Sentry Cocoa (the SDK; reports go
+to the self-hosted GlitchTip) as the only third-party runtime dependency.
 
 ## Documentation and support
 

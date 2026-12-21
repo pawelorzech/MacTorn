@@ -10,9 +10,7 @@ final class LiveNextActionStore: AccountResettable {
     private static var hiddenNextActionKey: String { "hiddenNextActionCategories" }
 
     static let fastLiveTimerInterval: TimeInterval = LiveTimerCadence.oneSecond.interval
-    static let fastLiveTimerTolerance: TimeInterval = LiveTimerCadence.oneSecond.tolerance
     static let coarseLiveTimerInterval: TimeInterval = LiveTimerCadence.coarse.interval
-    static let coarseLiveTimerTolerance: TimeInterval = LiveTimerCadence.coarse.tolerance
 
     var menuBarNextEventEnabled: Bool {
         get { preferences.menuBarNextEvent }

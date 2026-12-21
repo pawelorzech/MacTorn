@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// One-time prompt asking the user to opt into anonymous crash reporting.
-/// Shown after upgrading to a version that ships Sentry. Default stays OFF
+/// Shown after upgrading to a version that ships crash reporting (Sentry SDK -> self-hosted GlitchTip). Default stays OFF
 /// regardless; the prompt just makes the toggle discoverable.
 struct SentryOptInPromptView: View {
     @Environment(PreferencesStore.self) private var preferences
