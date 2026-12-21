@@ -426,6 +426,11 @@ class AppState {
                 self.refreshNPCLootInBackground()
             }
         }
+        notificationStore.onPropertyRentAlertPreferencesChanged = { [weak self] in
+            guard let self else { return }
+            self.scheduleLiveTimerUpdate()
+            self.publishWidgets()
+        }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
         }

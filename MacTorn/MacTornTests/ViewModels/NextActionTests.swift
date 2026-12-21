@@ -312,6 +312,77 @@ final class NextActionTests: XCTestCase {
             now: afterFinish
         ).contains { $0.id == "racing" })
     }
+
+    func testPropertyRentOrderedSoonestFirstAndCanBeHidden() {
+        let s = snapshot {
+            $0.drugReadyAt = now + 4_320
+            $0.propertyRentEndsAt = now + 2 * 86_400
+            $0.propertyRentTitle = "Property rent · Private Island"
+            $0.cityBankMaturesAt = now + 4 * 86_400
+        }
+        let events = engine.events(from: s)
+        XCTAssertEqual(events.map(\.category), [.drug, .propertyRent, .cityBank])
+        let rentEvent = events[1]
+        XCTAssertEqual(rentEvent.title, "Property rent · Private Island")
+        XCTAssertEqual(rentEvent.systemImage, "house.fill")
+        XCTAssertEqual(NextActionCategory.propertyRent.label, "Property rent")
+        XCTAssertEqual(rentEvent.eta, 2 * 86_400)
+        XCTAssertFalse(rentEvent.isReady)
+
+        let defaultTitleSnapshot = snapshot {
+            $0.propertyRentEndsAt = now + 86_400
+        }
+        XCTAssertEqual(engine.events(from: defaultTitleSnapshot).first?.title, "Property rent")
+
+        let filtered = engine.events(from: s, hidden: [.propertyRent])
+        XCTAssertEqual(filtered.map(\.category), [.drug, .cityBank])
+    }
+
+    @MainActor
+    func testAppStateMakeNextActionSnapshot_propertyRentFiltersThresholdAndTenantsAndPicksSoonest() {
+        let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
+        defer { appState.stopPolling() }
+
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        appState.alertPreferences.propertyRentLeadDays = 3
+        appState.alertPreferences.propertyRentIncludeTenants = false
+
+        // Non-urgent lease (> 3d) and tenant lease (excluded by default) produce no Next Up event.
+        let versionBefore = appState.player.nextActionInputsVersion
+        appState.player.propertiesData = [
+            PropertyInfo(id: 1, propertyType: "Private Island", status: "Rented from Alice", rented: true, rentDaysLeft: 10),
+            PropertyInfo(id: 2, propertyType: "Mansion", status: "Owned by you and rented to Bob", rented: true, rentDaysLeft: 1),
+        ]
+        XCTAssertEqual(appState.player.nextActionInputsVersion, versionBefore &+ 1)
+        XCTAssertTrue(appState.nextEvents(now: now).filter { $0.category == .propertyRent }.isEmpty)
+
+        // Enabling tenant leases surfaces the 1-day tenant Mansion.
+        appState.alertPreferences.propertyRentIncludeTenants = true
+        let tenantEvent = appState.nextEvents(now: now).first { $0.category == .propertyRent }
+        XCTAssertEqual(tenantEvent?.title, "Property rent · Mansion")
+        XCTAssertEqual(tenantEvent?.fireAt, nowUnix + 86_400)
+
+        // When both own and tenant leases are eligible, picks the soonest (or own lease on tie).
+        appState.player.propertiesData = [
+            PropertyInfo(id: 2, propertyType: "Mansion", status: "Owned by you and rented to Bob", rented: true, rentDaysLeft: 2),
+            PropertyInfo(id: 3, propertyType: "Private Island", status: "Rented from Alice", rented: true, rentDaysLeft: 2),
+        ]
+        let tieEvent = appState.nextEvents(now: now).first { $0.category == .propertyRent }
+        XCTAssertEqual(tieEvent?.title, "Property rent · Private Island")
+        XCTAssertEqual(tieEvent?.fireAt, nowUnix + 2 * 86_400)
+
+        // Hiding .propertyRent removes it from Next Up.
+        appState.hiddenNextActionCategories.insert(.propertyRent)
+        XCTAssertTrue(appState.nextEvents(now: now).filter { $0.category == .propertyRent }.isEmpty)
+        appState.hiddenNextActionCategories.remove(.propertyRent)
+
+        // Renewing above threshold hides it again.
+        appState.player.propertiesData = [
+            PropertyInfo(id: 3, propertyType: "Private Island", status: "Rented from Alice", rented: true, rentDaysLeft: 30),
+        ]
+        XCTAssertTrue(appState.nextEvents(now: now).filter { $0.category == .propertyRent }.isEmpty)
+    }
 }
 
 final class NextUpTimelineScheduleTests: XCTestCase {
