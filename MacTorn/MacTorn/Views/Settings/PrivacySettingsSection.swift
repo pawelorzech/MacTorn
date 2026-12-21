@@ -33,7 +33,7 @@ struct PrivacySettingsSection: View {
                     )
                     SettingsDisclosureLine(
                         "exclamationmark.shield",
-                        "Crash reporting is **opt-in** and off by default; no Torn data is sent."
+                        "Crash reporting is **opt-in** and off by default; no Torn data is sent. Reports go to a self-hosted GlitchTip run by the developer."
                     )
                     SettingsDisclosureLine(
                         "globe",
