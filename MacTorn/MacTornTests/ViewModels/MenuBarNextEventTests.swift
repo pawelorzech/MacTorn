@@ -357,18 +357,19 @@ final class MenuBarNextEventTests: XCTestCase {
         app.apiKey = "valid_key"
         app.requester.testKeyInfo = TornKeyInfo.testFixture()
 
-        // Poll 1: user, v2, and faction all populate in one batched fetchData() cycle -> at most 1 rebuild.
+        // One fetchData() cycle rebuilds twice: once right away for the snapshot, so the menu bar does not wait
+        // for slower reads, and once for all the secondary reads (v2, faction, ...) together.
         XCTAssertTrue(app.fetchData())
         let poll1Done = await eventually {
             app.player.data != nil
                 && app.player.organizedCrime?.id == 1
                 && app.faction.basic?.chain.current == 10
-                && app.nextActionScheduleBuildCount >= 1
+                && app.nextActionScheduleBuildCount >= 2
         }
         XCTAssertTrue(poll1Done)
-        XCTAssertEqual(app.nextActionScheduleBuildCount, 1, "first batched fetchData() cycle must build schedule at most once")
+        XCTAssertEqual(app.nextActionScheduleBuildCount, 2, "first cycle: one rebuild for the snapshot, one shared by the secondary reads")
 
-        // Poll 2: user, v2, and faction schedule inputs ALL change together -> at most 1 rebuild.
+        // Poll 2: user, v2, and faction schedule inputs ALL change together -> the same two rebuilds.
         clock.advance(30)
         session.userFastJSON["server_time"] = 1_700_000_030
         session.userFastJSON["energy"] = ["current": 110, "maximum": 150, "fulltime": 3000]
@@ -380,10 +381,10 @@ final class MenuBarNextEventTests: XCTestCase {
         let poll2Done = await eventually {
             app.player.organizedCrime?.id == 2
                 && app.faction.basic?.chain.current == 11
-                && app.nextActionScheduleBuildCount >= 2
+                && app.nextActionScheduleBuildCount >= 4
         }
         XCTAssertTrue(poll2Done)
-        XCTAssertEqual(app.nextActionScheduleBuildCount, 2, "changed user+v2+faction poll cycle must rebuild schedule at most once")
+        XCTAssertEqual(app.nextActionScheduleBuildCount, 4, "changed cycle: one rebuild for the snapshot, one shared by the secondary reads")
 
         // Standalone applyUserV2Payload outside fetchData() still updates immediately.
         let standaloneV2 = UserV2Payload(
@@ -397,7 +398,7 @@ final class MenuBarNextEventTests: XCTestCase {
             malformedSelections: []
         )
         app.applyUserV2Payload(standaloneV2)
-        XCTAssertEqual(app.nextActionScheduleBuildCount, 3, "standalone handler calls outside fetchData() must update immediately")
+        XCTAssertEqual(app.nextActionScheduleBuildCount, 5, "standalone handler calls outside fetchData() must update immediately")
     }
 
     @MainActor
