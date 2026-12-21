@@ -62,7 +62,7 @@ final class SettingsCoordinatorTests: XCTestCase {
         XCTAssertEqual(appState.keyValidation, .idle)
     }
 
-    private func fullAccessKeyInfoJSON() -> [String: Any] {
+    static func fullAccessKeyInfoJSON() -> [String: Any] {
         var granted: [String: [String]] = [:]
         for category in TornKeyInfo.Category.allCases {
             granted[category.rawValue] = []
@@ -109,7 +109,7 @@ final class SettingsCoordinatorTests: XCTestCase {
 
     func testSaveAndConnectTrimsPersistsAndStartsRefresh() async throws {
         let (appState, _, coordinator, session, notifier) = makeHarness()
-        try session.setSuccessResponse(json: fullAccessKeyInfoJSON())
+        try session.setSuccessResponse(json: Self.fullAccessKeyInfoJSON())
 
         coordinator.inputKey = "  valid_key  \n"
         await coordinator.saveAndConnect()
@@ -133,7 +133,7 @@ final class SettingsCoordinatorTests: XCTestCase {
         let (appState, _, coordinator, session, notifier) = makeHarness(
             credentialStore: FailingAPIKeyStore()
         )
-        try session.setSuccessResponse(json: fullAccessKeyInfoJSON())
+        try session.setSuccessResponse(json: Self.fullAccessKeyInfoJSON())
 
         coordinator.inputKey = "  valid_key  "
         await coordinator.saveAndConnect()
