@@ -1253,7 +1253,8 @@ final class NotificationRestartTests: XCTestCase {
             connectivity: ControllableConnectivity(),
             defaults: installStore,
             time: clock,
-            notifier: restartedNotifier
+            notifier: restartedNotifier,
+            hydratePersistedStateSynchronously: true
         )
         restarted.applyUserV2Payload(makeRefillsPayload(unclaimed))
         XCTAssertTrue(restartedNotifier.sent.isEmpty, "persisted daily epoch must survive restart")
