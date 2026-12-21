@@ -23,6 +23,16 @@ enum TornFormatter {
         return formatter
     }()
 
+    private static let stockPriceFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.numberStyle = .currency
+        formatter.currencySymbol = "$"
+        formatter.minimumFractionDigits = 2
+        formatter.maximumFractionDigits = 2
+        return formatter
+    }()
+
     /// Formats an integer amount as currency (e.g. "$1,250,000").
     static func formatMoney(_ amount: Int) -> String {
         currencyFormatter.string(from: NSNumber(value: amount)) ?? "$\(amount)"
@@ -32,6 +42,23 @@ enum TornFormatter {
     static func formatMoney(_ amount: Int?) -> String {
         guard let amount else { return "Unavailable" }
         return formatMoney(amount)
+    }
+
+    /// Formats a per-share stock price with two decimal places (e.g. "$684.20").
+    static func formatStockPrice(_ price: Double) -> String {
+        guard price.isFinite, price >= 0 else { return "Unavailable" }
+        return stockPriceFormatter.string(from: NSNumber(value: price)) ?? String(format: "$%.2f", price)
+    }
+
+    /// Formats a compact stock alert target (e.g. "$700" for whole dollars, "$690.50" otherwise).
+    static func formatStockTarget(_ price: Double) -> String {
+        guard price.isFinite, price >= 0 else { return "Unavailable" }
+        let rounded = (price * 100).rounded() / 100
+        if rounded.truncatingRemainder(dividingBy: 1) == 0,
+           let whole = NumericSafety.integerAmount(rounded) {
+            return formatMoney(whole)
+        }
+        return formatStockPrice(rounded)
     }
 
     /// Formats an integer with decimal grouping separators (e.g. "1,250,000").

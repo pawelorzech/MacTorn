@@ -344,44 +344,78 @@ struct TradesPanel: View {
 
 struct StockBonusPanel: View {
     @Environment(AppState.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expandedStockId: Int?
 
     private func money(_ value: Double) -> String {
         guard let amount = NumericSafety.integerAmount(value) else { return "Unavailable" }
         return TornFormatter.formatMoney(amount)
     }
 
+    private var totalMarketValue: Double? {
+        guard !app.companion.stocks.isEmpty else { return nil }
+        var total = 0.0
+        for stock in app.companion.stocks {
+            guard let price = livePrice(for: stock.id), price.isFinite, price >= 0 else { return nil }
+            total += Double(stock.shares) * price
+        }
+        return total.isFinite ? total : nil
+    }
+
+    private var totalCostBasis: Double {
+        app.companion.stocks.reduce(0) { $0 + $1.costBasis }
+    }
+
+    /// A holding without a cost basis would count entirely as profit.
+    private var hasFullCostBasis: Bool {
+        app.companion.stocks.allSatisfy { $0.costBasis > 0 }
+    }
+
+    private var totalProfitLoss: StockProfitLoss? {
+        guard let totalMarketValue, hasFullCostBasis else { return nil }
+        return StockProfitLoss.compute(marketValue: totalMarketValue, costBasis: totalCostBasis)
+    }
+
+    private func livePrice(for stockId: Int) -> Double? {
+        app.companion.stockReferenceByID[stockId]?.market.price ?? app.stocksMetadata[stockId]?.currentPrice
+    }
+
     var body: some View {
         if app.companion.enabled.contains(.stocks) {
-            BoardSection(title: "Stock bonuses", trailing: { ModuleFreshness(feature: .stocks) }) {
+            if !app.companion.stocks.isEmpty {
+                BoardSection("Portfolio") {
+                    ValueRow(
+                        label: "Market value",
+                        value: totalMarketValue.map(money) ?? "Unavailable"
+                    )
+                    if hasFullCostBasis && totalCostBasis > 0 {
+                        ValueRow(label: "Cost basis", value: money(totalCostBasis))
+                    }
+                    if let totalProfitLoss {
+                        ValueRow(
+                            label: "Unrealized P/L",
+                            value: totalProfitLoss.formatted,
+                            tone: totalProfitLoss.boardTone
+                        )
+                    }
+                }
+            }
+
+            let countNote = app.companion.stocks.count == 1 ? "1 stock" : "\(app.companion.stocks.count) stocks"
+            BoardSection(title: "Holdings", trailing: {
+                HStack(spacing: 6) {
+                    if !app.companion.stocks.isEmpty {
+                        Text(countNote)
+                    }
+                    ModuleFreshness(feature: .stocks)
+                }
+            }) {
                 ModuleIssues(feature: .stocks)
                 if app.companion.stocks.isEmpty {
                     BoardEmptyState(title: "No share blocks loaded")
                 }
                 ForEach(app.companion.stocks) { stock in
-                    let reference = app.companion.stockReferenceByID[stock.id]
-                    BoardRow {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(reference?.name ?? "Stock \(stock.id)")
-                                    .font(.boardStrong)
-                                    .foregroundStyle(Board.ink)
-                                    .lineLimit(1)
-                                Spacer(minLength: Board.Space.s)
-                                bonusState(stock, reference: reference)
-                            }
-                            Text("\(TornFormatter.formatNumber(stock.shares)) shares, cost \(money(stock.costBasis))"
-                                 + (reference.map { ", value \(money(Double(stock.shares) * $0.market.price))" } ?? ""))
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if let reference {
-                                Text("Bonus: \(reference.bonus.description)")
-                                    .font(.boardDetail)
-                                    .foregroundStyle(Board.inkSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
+                    stockRow(stock)
                 }
                 if app.companion.stocks.contains(where: { $0.bonus.available }) {
                     Button("Collect in Torn") { BrowserManager.shared.open(TornLink.stocks) }
@@ -392,20 +426,130 @@ struct StockBonusPanel: View {
         }
     }
 
+    private func stockRow(_ stock: StockV2) -> some View {
+        let reference = app.companion.stockReferenceByID[stock.id]
+        let metadata = app.stocksMetadata[stock.id]
+        let acronym = reference?.acronym ?? metadata?.acronym
+        let name = reference?.name ?? metadata?.name ?? "Stock \(stock.id)"
+        let price = livePrice(for: stock.id)
+        let marketValue = price.map { Double(stock.shares) * $0 }
+        let profitLoss = marketValue.flatMap { StockProfitLoss.compute(marketValue: $0, costBasis: stock.costBasis) }
+        let rule = app.companion.stockPriceAlertRule(for: stock.id)
+        let isExpanded = expandedStockId == stock.id
+        let sharesText = "\(TornFormatter.formatNumber(stock.shares)) \(stock.shares == 1 ? "share" : "shares")"
+
+        return VStack(spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .default) {
+                    expandedStockId = expandedStockId == stock.id ? nil : stock.id
+                }
+            } label: {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .top, spacing: Board.Space.m) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    if let acronym {
+                                        Text(acronym)
+                                            .font(.boardStrong)
+                                            .foregroundStyle(Board.ink)
+                                        Text(name)
+                                            .font(.boardCaption)
+                                            .foregroundStyle(Board.inkSecondary)
+                                            .lineLimit(1)
+                                    } else {
+                                        Text(name)
+                                            .font(.boardStrong)
+                                            .foregroundStyle(Board.ink)
+                                            .lineLimit(1)
+                                    }
+                                }
+
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    Text(price.map { "\(sharesText) · \(TornFormatter.formatStockPrice($0))/sh ·" } ?? "\(sharesText) ·")
+                                        .font(.boardDetail)
+                                        .foregroundStyle(Board.inkSecondary)
+                                        .monospacedDigit()
+                                    bonusState(stock, reference: reference)
+                                }
+                            }
+
+                            Spacer(minLength: Board.Space.s)
+
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(marketValue.map(money) ?? "Unavailable")
+                                    .font(.figureValue)
+                                    .foregroundStyle(Board.ink)
+                                    .lineLimit(1)
+                                if let profitLoss {
+                                    Text(profitLoss.formatted)
+                                        .font(.boardDetail)
+                                        .monospacedDigit()
+                                        .foregroundStyle(profitLoss.boardTone?.ink ?? Board.inkSecondary)
+                                        .lineLimit(1)
+                                }
+                                if let badge = rule?.compactTargetSummary, !isExpanded {
+                                    StockAlertBadge(summary: badge)
+                                        .padding(.top, 1)
+                                }
+                            }
+                        }
+
+                        if let reference {
+                            Text("Bonus: \(reference.bonus.description)")
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(isExpanded ? "Collapse price alert editor" : "Expand to set buy-below or sell-above price alerts")
+
+            if isExpanded {
+                StockPriceAlertEditor(
+                    stockId: stock.id,
+                    rule: rule,
+                    onSave: { falls, reaches in
+                        app.companion.setStockPriceAlert(
+                            stockId: stock.id,
+                            acronym: acronym,
+                            name: name,
+                            priceFalls: falls,
+                            priceReaches: reaches
+                        )
+                        withAnimation(reduceMotion ? nil : .default) {
+                            expandedStockId = nil
+                        }
+                    },
+                    onClear: {
+                        app.companion.clearStockPriceTargets(stockId: stock.id)
+                        withAnimation(reduceMotion ? nil : .default) {
+                            expandedStockId = nil
+                        }
+                    }
+                )
+            }
+        }
+    }
+
     @ViewBuilder
     private func bonusState(_ stock: StockV2, reference: StockReferenceV2?) -> some View {
         if reference?.bonus.passive == true {
             Text(stock.bonus.increment > 0 ? "Passive, active" : "Needs more shares")
-                .font(.boardCaption)
+                .font(.boardDetail)
                 .foregroundStyle(stock.bonus.increment > 0 ? Board.Tone.ready.ink : Board.inkSecondary)
         } else if stock.bonus.available {
             Text("Ready")
-                .font(.figureValue)
+                .font(.boardDetail.weight(.medium))
                 .foregroundStyle(Board.Tone.ready.ink)
         } else {
             Text("\(stock.bonus.progress) / \(stock.bonus.frequency) d")
-                .font(.figureValue)
-                .foregroundStyle(Board.ink)
+                .font(.boardDetail)
+                .monospacedDigit()
+                .foregroundStyle(Board.inkSecondary)
                 .accessibilityLabel("Bonus progress \(stock.bonus.progress) of \(stock.bonus.frequency) days, \(stock.bonus.increment) blocks")
         }
     }

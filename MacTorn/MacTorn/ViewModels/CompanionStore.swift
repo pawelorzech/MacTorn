@@ -121,6 +121,14 @@ final class CompanionStore: AccountResettable {
 
     /// Torn's answer when a competition or elimination round is not running (code 33).
     private static let noCompetitionCode = 33
+    private static let stockPriceAlertsKeyPrefix = "companion.stockPriceAlerts.v1."
+
+    private struct LossyStockPriceAlertRule: Decodable {
+        let value: StockPriceAlertRule?
+        init(from decoder: Decoder) {
+            value = try? StockPriceAlertRule(from: decoder)
+        }
+    }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let environment: any CompanionEnvironment
@@ -135,6 +143,9 @@ final class CompanionStore: AccountResettable {
         }
     }
     private(set) var stockReferenceByID: [Int: StockReferenceV2] = [:]
+    /// Persisted per-stock price alert rules and unowned watchlist entries, scoped to the active account.
+    private(set) var stockPriceAlerts: [Int: StockPriceAlertRule] = [:]
+    @ObservationIgnored private var stockPriceAlertsUnreadable = false
     var competition: CompetitionV2?
     var teams: [EliminationTeam] = []
     var calendarActivities: [(activity: CalendarActivity, isCompetition: Bool)] = [] {
@@ -188,6 +199,7 @@ final class CompanionStore: AccountResettable {
         enabled = Set((defaults.stringArray(forKey: "companion.enabled") ?? []).compactMap(Feature.init))
         alerts = Set((defaults.stringArray(forKey: "companion.alerts") ?? []).compactMap(Feature.init))
         minimumCPR = min(100, max(0, defaults.integer(forKey: "companion.minimumCPR")))
+        reloadStockPriceAlerts()
     }
 
     func setEnabled(_ feature: Feature, _ value: Bool) {
@@ -243,6 +255,7 @@ final class CompanionStore: AccountResettable {
         calendarActivities = []; calendarStartTime = nil; notAvailable = [:]
         teams = []; trades = []; tradeDetails = [:]; shops = []; warfare = [:]; nextWarPage = [:]
         errors = [:]; fetchedAt = [:]
+        reloadStockPriceAlerts()
     }
 
     func start() {
@@ -343,6 +356,234 @@ final class CompanionStore: AccountResettable {
               let value: StockReferencesResponse = await request("torn.stocksv2", feature: .stocks),
               isFeatureActive(.stocks, token: token, resetToken: resetToken) else { return }
         stockReferences = value.stocks
+        evaluateStockPriceAlerts(using: value.stocks)
+    }
+
+    // MARK: - Stock Price Alerts & Watchlist
+
+    private static func stockPriceAlertsDefaultsKey(for apiKey: String) -> String {
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return stockPriceAlertsKeyPrefix + "default" }
+        let digest = SHA256.hash(data: Data(trimmed.utf8))
+        let scope = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return stockPriceAlertsKeyPrefix + scope
+    }
+
+    /// Loads the rules saved for the current key. Runs again once the Keychain read finishes,
+    /// because the key is still empty when the store is created.
+    func reloadStockPriceAlerts() {
+        let saved = Self.loadStockPriceAlerts(from: defaults, accountKey: environment.accountSession.apiKey)
+        stockPriceAlertsUnreadable = saved == nil
+        stockPriceAlerts = saved ?? [:]
+    }
+
+    /// `nil` when a saved blob exists but cannot be decoded.
+    private static func loadStockPriceAlerts(
+        from defaults: UserDefaults,
+        accountKey: String
+    ) -> [Int: StockPriceAlertRule]? {
+        let key = stockPriceAlertsDefaultsKey(for: accountKey)
+        guard let data = defaults.data(forKey: key) else { return [:] }
+        guard let decoded = try? JSONDecoder().decode([LossyStockPriceAlertRule].self, from: data) else {
+            return nil
+        }
+        var rules: [Int: StockPriceAlertRule] = [:]
+        for entry in decoded {
+            guard let rule = entry.value, rule.hasAnyTarget || rule.isWatched else { continue }
+            rules[rule.stockId] = rule
+        }
+        return rules
+    }
+
+    private func persistStockPriceAlerts() {
+        // Never overwrite a blob that could not be read.
+        guard !stockPriceAlertsUnreadable else { return }
+        let key = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
+        let sorted = stockPriceAlerts.values.sorted { $0.stockId < $1.stockId }
+        if sorted.isEmpty {
+            defaults.removeObject(forKey: key)
+            return
+        }
+        if let data = try? JSONEncoder().encode(sorted) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    func stockPriceAlertRule(for stockId: Int) -> StockPriceAlertRule? {
+        stockPriceAlerts[stockId]
+    }
+
+    /// Watched stock rules excluding any stocks currently owned by the player.
+    func watchedStockRules(excluding ownedStockIDs: Set<Int>) -> [StockPriceAlertRule] {
+        stockPriceAlerts.values
+            .filter { $0.isWatched && !ownedStockIDs.contains($0.stockId) }
+            .sorted { lhs, rhs in
+                let lhsCode = (stockReferenceByID[lhs.stockId]?.acronym ?? lhs.acronym ?? "").uppercased()
+                let rhsCode = (stockReferenceByID[rhs.stockId]?.acronym ?? rhs.acronym ?? "").uppercased()
+                if lhsCode != rhsCode { return lhsCode < rhsCode }
+                return lhs.stockId < rhs.stockId
+            }
+    }
+
+    /// Sets or updates buy-below and sell-above targets for a stock.
+    /// Editing a direction re-arms that direction so the new threshold can fire on crossing.
+    func setStockPriceAlert(
+        stockId: Int,
+        acronym: String? = nil,
+        name: String? = nil,
+        priceFalls: Double?,
+        priceReaches: Double?,
+        isEnabled: Bool = true,
+        isWatched: Bool? = nil
+    ) {
+        guard stockId > 0 else { return }
+        let existing = stockPriceAlerts[stockId]
+        let resolvedWatched = isWatched ?? existing?.isWatched ?? false
+        let resolvedAcronym = acronym ?? stockReferenceByID[stockId]?.acronym ?? existing?.acronym
+        let resolvedName = name ?? stockReferenceByID[stockId]?.name ?? existing?.name
+
+        var updated = StockPriceAlertRule(
+            stockId: stockId,
+            acronym: resolvedAcronym,
+            name: resolvedName,
+            priceFalls: priceFalls,
+            priceReaches: priceReaches,
+            isEnabled: isEnabled,
+            isWatched: resolvedWatched,
+            fallsTriggered: existing?.fallsTriggered ?? false,
+            reachesTriggered: existing?.reachesTriggered ?? false,
+            lastTriggeredFallsAt: existing?.lastTriggeredFallsAt,
+            lastTriggeredReachesAt: existing?.lastTriggeredReachesAt
+        )
+
+        let wasDisabled = existing?.isEnabled == false && isEnabled
+        if updated.priceFalls != existing?.priceFalls || wasDisabled {
+            updated.fallsTriggered = false
+            updated.lastTriggeredFallsAt = nil
+        }
+        if updated.priceReaches != existing?.priceReaches || wasDisabled {
+            updated.reachesTriggered = false
+            updated.lastTriggeredReachesAt = nil
+        }
+
+        if !updated.hasAnyTarget && !updated.isWatched {
+            stockPriceAlerts.removeValue(forKey: stockId)
+        } else {
+            stockPriceAlerts[stockId] = updated
+        }
+        persistStockPriceAlerts()
+    }
+
+    /// Clears buy-below and sell-above targets for a stock, removing the rule unless it is watched.
+    func clearStockPriceTargets(stockId: Int) {
+        guard var rule = stockPriceAlerts[stockId] else { return }
+        if rule.isWatched {
+            rule.priceFalls = nil
+            rule.priceReaches = nil
+            rule.fallsTriggered = false
+            rule.reachesTriggered = false
+            rule.lastTriggeredFallsAt = nil
+            rule.lastTriggeredReachesAt = nil
+            stockPriceAlerts[stockId] = rule
+        } else {
+            stockPriceAlerts.removeValue(forKey: stockId)
+        }
+        persistStockPriceAlerts()
+    }
+
+    /// Adds an unowned stock to the Watched stocks list with optional buy-below / sell-above targets.
+    func watchStock(
+        stockId: Int,
+        acronym: String?,
+        name: String?,
+        priceFalls: Double? = nil,
+        priceReaches: Double? = nil
+    ) {
+        setStockPriceAlert(
+            stockId: stockId,
+            acronym: acronym,
+            name: name,
+            priceFalls: priceFalls,
+            priceReaches: priceReaches,
+            isEnabled: true,
+            isWatched: true
+        )
+    }
+
+    /// Removes a stock from the Watched stocks list and clears its unowned alert rule.
+    func unwatchStock(stockId: Int) {
+        guard stockPriceAlerts.removeValue(forKey: stockId) != nil else { return }
+        persistStockPriceAlerts()
+    }
+
+    /// Searches loaded `stockReferences` by acronym or name, prioritizing acronym prefix matches.
+    func searchStockReferences(
+        query: String,
+        excluding excludedIDs: Set<Int> = [],
+        limit: Int = 6
+    ) -> [StockReferenceV2] {
+        let cap = max(0, limit)
+        guard cap > 0 else { return [] }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let eligible = stockReferences.filter { !excludedIDs.contains($0.id) }
+        if trimmed.isEmpty {
+            return Array(eligible.sorted { $0.acronym.localizedCaseInsensitiveCompare($1.acronym) == .orderedAscending }.prefix(cap))
+        }
+        let lowered = trimmed.lowercased()
+        let matches = eligible.filter {
+            $0.acronym.lowercased().contains(lowered) || $0.name.lowercased().contains(lowered)
+        }
+        let ranked = matches.sorted { lhs, rhs in
+            let lhsAcronymExact = lhs.acronym.lowercased() == lowered
+            let rhsAcronymExact = rhs.acronym.lowercased() == lowered
+            if lhsAcronymExact != rhsAcronymExact { return lhsAcronymExact }
+            let lhsAcronymPrefix = lhs.acronym.lowercased().hasPrefix(lowered)
+            let rhsAcronymPrefix = rhs.acronym.lowercased().hasPrefix(lowered)
+            if lhsAcronymPrefix != rhsAcronymPrefix { return lhsAcronymPrefix }
+            return lhs.acronym.localizedCaseInsensitiveCompare(rhs.acronym) == .orderedAscending
+        }
+        return Array(ranked.prefix(cap))
+    }
+
+    /// Evaluates all persisted stock price alert rules against the latest `torn/stocks` snapshot.
+    /// Dispatches a single `.stockPriceAlert` notification (individual or batched summary) when
+    /// one or more armed thresholds are crossed.
+    @discardableResult
+    func evaluateStockPriceAlerts(using references: [StockReferenceV2]) -> [StockPriceAlertTrigger] {
+        guard !stockPriceAlerts.isEmpty, !references.isEmpty else { return [] }
+        let byID = Dictionary(references.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        let now = environment.time.now
+        var triggers: [StockPriceAlertTrigger] = []
+        var anyChanged = false
+
+        for stockId in stockPriceAlerts.keys.sorted() {
+            guard var rule = stockPriceAlerts[stockId],
+                  let reference = byID[stockId] else { continue }
+            let (fired, changed) = rule.evaluate(
+                currentPrice: reference.market.price,
+                acronym: reference.acronym,
+                name: reference.name,
+                at: now
+            )
+            if changed {
+                stockPriceAlerts[stockId] = rule
+                anyChanged = true
+            }
+            triggers.append(contentsOf: fired)
+        }
+
+        if anyChanged {
+            persistStockPriceAlerts()
+        }
+
+        if let banner = StockPriceAlertBatchFormatter.notification(for: triggers) {
+            environment.alertDispatcher.sendAlert(
+                title: banner.title,
+                body: banner.body,
+                type: .stockPriceAlert
+            )
+        }
+        return triggers
     }
 
     private func refreshUserStocks(token: UInt, resetToken: UInt) async {

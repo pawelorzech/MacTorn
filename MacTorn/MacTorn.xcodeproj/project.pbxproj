@@ -93,6 +93,8 @@
 		AAA00084 /* TornPlayerStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10084 /* TornPlayerStatus.swift */; };
 		AAA00085 /* PlayerStatusBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10085 /* PlayerStatusBadge.swift */; };
 		AAA00086 /* TornPlayerStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10086 /* TornPlayerStatusTests.swift */; };
+		AAA00087 /* StockPriceAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10087 /* StockPriceAlert.swift */; };
+		AAA00088 /* StockPriceAlertTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10088 /* StockPriceAlertTests.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -326,6 +328,8 @@
 		AAA10084 /* TornPlayerStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TornPlayerStatus.swift"; sourceTree = "<group>"; };
 		AAA10085 /* PlayerStatusBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayerStatusBadge.swift"; sourceTree = "<group>"; };
 		AAA10086 /* TornPlayerStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TornPlayerStatusTests.swift"; sourceTree = "<group>"; };
+		AAA10087 /* StockPriceAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockPriceAlert.swift"; sourceTree = "<group>"; };
+		AAA10088 /* StockPriceAlertTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockPriceAlertTests.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -532,6 +536,7 @@
 		AAA30003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				AAA10087 /* StockPriceAlert.swift */,
 				AAA10084 /* TornPlayerStatus.swift */,
 				AAA10071 /* StakeoutTarget.swift */,
 				AAA1006C /* ForeignStock.swift */,
@@ -754,6 +759,7 @@
 		BBB30003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				AAA10088 /* StockPriceAlertTests.swift */,
 				AAA10086 /* TornPlayerStatusTests.swift */,
 				AAA10074 /* StakeoutTargetTests.swift */,
 				AAA10060 /* HostileNumericTests.swift */,
@@ -1017,6 +1023,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA00087 /* StockPriceAlert.swift in Sources */,
 				AAA00085 /* PlayerStatusBadge.swift in Sources */,
 				AAA00084 /* TornPlayerStatus.swift in Sources */,
 				AAA0007F /* CountdownSchedule.swift in Sources */,
@@ -1146,6 +1153,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA00088 /* StockPriceAlertTests.swift in Sources */,
 				AAA00086 /* TornPlayerStatusTests.swift in Sources */,
 				AAA00082 /* UndoControllerTests.swift in Sources */,
 				AAA00081 /* PollerConcurrencyTests.swift in Sources */,
