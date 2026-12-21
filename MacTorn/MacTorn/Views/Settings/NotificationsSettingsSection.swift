@@ -76,6 +76,15 @@ struct NotificationsSettingsSection: View {
                     isOn: $appState.alertPreferences.stakeoutEnabled
                 )
 
+                alertGroupHeading("Daily refills")
+                dailyRefillsGroup(
+                    refillReminderEnabled: $appState.alertPreferences.refillReminderEnabled,
+                    refillEnergyEnabled: $appState.alertPreferences.refillEnergyEnabled,
+                    refillNerveEnabled: $appState.alertPreferences.refillNerveEnabled,
+                    refillTokenEnabled: $appState.alertPreferences.refillTokenEnabled,
+                    refillReminderHourTCT: $appState.alertPreferences.refillReminderHourTCT
+                )
+
                 alertGroupHeading("Chain watcher")
                 chainWatcherGroup(
                     chainExpiringEnabled: $appState.alertPreferences.chainExpiringEnabled,
@@ -198,6 +207,85 @@ struct NotificationsSettingsSection: View {
                 .disabled(appState.alertPreferences.sound == .none)
             }
         }
+    }
+
+    private func dailyRefillsGroup(
+        refillReminderEnabled: Binding<Bool>,
+        refillEnergyEnabled: Binding<Bool>,
+        refillNerveEnabled: Binding<Bool>,
+        refillTokenEnabled: Binding<Bool>,
+        refillReminderHourTCT: Binding<Int>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SwitchRow(
+                title: "Refill reminder",
+                detail: "Remind before 00:00 TCT reset if selected refills are unclaimed.",
+                isOn: refillReminderEnabled
+            )
+            .uiTestID("uitest.alerts.refillReminder")
+
+            VStack(alignment: .leading, spacing: 0) {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Track refills")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+
+                        HStack(spacing: 4) {
+                            ToggleChip(title: "Energy", isOn: refillEnergyEnabled)
+                                .accessibilityLabel("Track Energy refill")
+                            ToggleChip(title: "Nerve", isOn: refillNerveEnabled)
+                                .accessibilityLabel("Track Nerve refill")
+                            ToggleChip(title: "Token", isOn: refillTokenEnabled)
+                                .accessibilityLabel("Track Token refill")
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Refills to track")
+
+                        if appState.alertPreferences.refillReminderEnabled
+                            && !appState.alertPreferences.hasSelectedRefillReminders {
+                            BoardNotice(
+                                tone: .counting,
+                                message: "Select at least one refill, daily refill reminders are inactive."
+                            )
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: Board.Space.s) {
+                        Text("Remind after")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+                        Spacer(minLength: Board.Space.s)
+                        Picker("Remind after", selection: refillReminderHourTCT) {
+                            ForEach(Array(AlertPreferences.refillReminderHourRange), id: \.self) { hour in
+                                Text("\(hour):00 TCT").tag(hour)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel("Remind after")
+                    }
+
+                    Text("Fires once per TCT day and opens the Points Building.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 8)
+            }
+            .disabled(!appState.alertPreferences.refillReminderEnabled)
+            .opacity(appState.alertPreferences.refillReminderEnabled ? 1 : 0.55)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
     }
 
     private func chainWatcherGroup(
