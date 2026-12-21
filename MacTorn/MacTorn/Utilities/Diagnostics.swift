@@ -42,15 +42,32 @@ struct EndpointHealth: Equatable, Sendable {
     }
 }
 
+/// Per-endpoint `@Observable` cell so views reading one endpoint's health are not
+/// invalidated when unrelated background requests finish.
+@MainActor
+@Observable
+private final class EndpointHealthCell {
+    var value: EndpointHealth?
+}
+
 /// Records the most recent health of each endpoint. Time is injected so "age" is testable.
 @MainActor
 @Observable
 final class EndpointHealthTracker {
     @ObservationIgnored private let time: TimeSource
-    private(set) var health: [String: EndpointHealth] = [:]
+    @ObservationIgnored private var cells: [String: EndpointHealthCell] = [:]
     @ObservationIgnored private var perItem: [String: [Int: EndpointHealth]] = [:]
 
     init(time: TimeSource = SystemTimeSource()) { self.time = time }
+
+    private func cell(for endpointID: String) -> EndpointHealthCell {
+        if let existing = cells[endpointID] {
+            return existing
+        }
+        let created = EndpointHealthCell()
+        cells[endpointID] = created
+        return created
+    }
 
     /// `item` names the thing a per-item endpoint (`market.item`, `forum.thread`) was asked
     /// about. Those loops share one endpoint id, so each item keeps its own entry and the
@@ -62,7 +79,7 @@ final class EndpointHealthTracker {
                 latencyMs: Int,
                 responseBytes: Int,
                 errorClass: TornErrorClass? = nil) {
-        let previous = item == nil ? health[endpointID] : item.flatMap { perItem[endpointID]?[$0] }
+        let previous = item == nil ? cells[endpointID]?.value : item.flatMap { perItem[endpointID]?[$0] }
         let successfulAt = outcome == .ok ? time.now : previous?.dataUpdatedAt
         let entry = EndpointHealth(
             endpointID: endpointID,
@@ -74,7 +91,7 @@ final class EndpointHealthTracker {
             lastSuccessfulAt: successfulAt
         )
         guard let item else {
-            health[endpointID] = entry
+            cell(for: endpointID).value = entry
             return
         }
         perItem[endpointID, default: [:]][item] = entry
@@ -87,7 +104,13 @@ final class EndpointHealthTracker {
         guard var entries = perItem[endpointID] else { return }
         entries = entries.filter { live.contains($0.key) }
         perItem[endpointID] = entries
-        if entries.isEmpty { health[endpointID] = nil } else { refreshHeadline(for: endpointID, fallback: nil) }
+        if entries.isEmpty {
+            if let existing = cells[endpointID], existing.value != nil {
+                existing.value = nil
+            }
+        } else {
+            refreshHeadline(for: endpointID, fallback: nil)
+        }
     }
 
     private func refreshHeadline(for endpointID: String, fallback: EndpointHealth?) {
@@ -95,19 +118,24 @@ final class EndpointHealthTracker {
         let failing = entries.filter { $0.outcome == .error }
         guard var headline = failing.max(by: { $0.at < $1.at }) ?? entries.max(by: { $0.at < $1.at }) ?? fallback else { return }
         headline.lastSuccessfulAt = entries.compactMap(\.dataUpdatedAt).max()
-        health[endpointID] = headline
+        cell(for: endpointID).value = headline
     }
 
-    func latest(for endpointID: String) -> EndpointHealth? { health[endpointID] }
+    func latest(for endpointID: String) -> EndpointHealth? {
+        cell(for: endpointID).value
+    }
 
     func reset() {
-        health.removeAll(keepingCapacity: true)
+        for cell in cells.values where cell.value != nil {
+            cell.value = nil
+        }
         perItem.removeAll(keepingCapacity: true)
     }
 
     /// All tracked endpoints, ordered by the registry's display order.
     var all: [EndpointHealth] {
-        TornEndpointRegistry.all.compactMap { health[$0.id] }
+        // Creates the missing cells so a reader is also told about an endpoint's first record.
+        TornEndpointRegistry.all.compactMap { cell(for: $0.id).value }
     }
 }
 
