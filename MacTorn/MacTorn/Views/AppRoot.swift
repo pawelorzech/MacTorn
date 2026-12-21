@@ -5,7 +5,7 @@ import SwiftUI
 private struct AppRootModifier: ViewModifier {
     let appState: AppState
     let navigation: AppNavigationState
-    @State private var systemAccessibility = SystemAccessibilitySettings()
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
 
     func body(content: Content) -> some View {
         let preferences = appState.preferences
@@ -14,7 +14,7 @@ private struct AppRootModifier: ViewModifier {
             .environment(preferences)
             .environment(navigation)
             .environment(\.reduceTransparency,
-                          TransparencyPolicy.effective(system: systemAccessibility.reduceTransparency,
+                          TransparencyPolicy.effective(system: systemReduceTransparency,
                                                        userOverride: preferences.reduceTransparency))
             .onAppear { apply(preferences.appearanceMode) }
             .onChange(of: preferences.appearanceMode) { _, mode in apply(mode) }
