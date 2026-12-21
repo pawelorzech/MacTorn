@@ -238,6 +238,32 @@ final class NextActionTests: XCTestCase {
             now: now
         ).contains { $0.id == "racing" })
 
+        // Fetched idle racing (no active race) produces neither countdown nor Ready now button.
+        appState.player.racing = RacingStatus(activeRace: nil)
+        let idleSnap = appState.makeNextActionSnapshot(now: now)
+        XCTAssertNil(idleSnap.raceFinishesAt)
+        XCTAssertFalse(idleSnap.racingReady)
+        let idleEvents = appState.nextEvents(now: now)
+        XCTAssertTrue(idleEvents.filter { $0.category == .racing }.isEmpty)
+        XCTAssertFalse(NextUpSection.readyActions(
+            events: idleEvents,
+            player: appState.player,
+            hiddenCategories: [],
+            now: now
+        ).contains { $0.id == "racing" })
+
+        // Open race without a finish timestamp produces neither countdown nor Ready now button.
+        appState.player.racing = RacingStatus(activeRace: ActiveRace(id: 98, title: "Waiting", finishesAt: nil))
+        let openSnap = appState.makeNextActionSnapshot(now: now)
+        XCTAssertNil(openSnap.raceFinishesAt)
+        XCTAssertFalse(openSnap.racingReady)
+        XCTAssertFalse(NextUpSection.readyActions(
+            events: appState.nextEvents(now: now),
+            player: appState.player,
+            hiddenCategories: [],
+            now: now
+        ).contains { $0.id == "racing" })
+
         // Active race bumps nextActionInputsVersion and produces a future countdown.
         let versionBefore = appState.player.nextActionInputsVersion
         appState.player.racing = RacingStatus(activeRace: ActiveRace(id: 99, title: "Mudpit", finishesAt: nowUnix + 600))
@@ -271,6 +297,12 @@ final class NextActionTests: XCTestCase {
         let racingButton = readyButtons.first { $0.id == "racing" }
         XCTAssertEqual(racingButton?.title, "Racing")
         XCTAssertEqual(racingButton?.url, TornLink.racing)
+        XCTAssertTrue(NextUpSection.readyActions(
+            events: [],
+            player: appState.player,
+            hiddenCategories: [],
+            now: afterFinish
+        ).contains { $0.id == "racing" })
 
         // Hiding .racing removes both the ready action and timeline event.
         XCTAssertFalse(NextUpSection.readyActions(
