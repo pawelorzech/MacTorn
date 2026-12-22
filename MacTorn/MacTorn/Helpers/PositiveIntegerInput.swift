@@ -6,18 +6,6 @@ enum PositiveIntegerInput {
         guard let value = Int(trimmed), value > 0 else { return nil }
         return value
     }
-
-    static func errorMessage(for input: String) -> String? {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value(from: input) == nil else { return nil }
-        if trimmed.isEmpty {
-            return "Enter a price."
-        }
-        if let value = Int(trimmed), value <= 0 {
-            return "Price must be greater than zero."
-        }
-        return "Enter a whole number."
-    }
 }
 
 /// Parses Torn-formatted dollar prices such as "$1,500,000", "1,500,000", "1.5m", "500k",
