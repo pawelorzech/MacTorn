@@ -182,6 +182,10 @@ class AppState {
     }
 
     // MARK: - Live Next Action Facade
+    var menuBarActiveChainEnabled: Bool {
+        get { liveNextAction.menuBarActiveChainEnabled }
+        set { liveNextAction.menuBarActiveChainEnabled = newValue }
+    }
     var menuBarNextEventEnabled: Bool {
         get { liveNextAction.menuBarNextEventEnabled }
         set { liveNextAction.menuBarNextEventEnabled = newValue }
@@ -426,6 +430,11 @@ class AppState {
                 self.refreshNPCLootInBackground()
             }
         }
+        notificationStore.onPropertyRentAlertPreferencesChanged = { [weak self] in
+            guard let self else { return }
+            self.scheduleLiveTimerUpdate()
+            self.publishWidgets()
+        }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
         }
@@ -474,6 +483,9 @@ class AppState {
         }
         referenceCatalog.loadItemCatalogFromCache()
 
+        resolvedPreferences.onMenuBarActiveChainChanged = { [weak self] _ in
+            self?.manageLiveTimer()
+        }
         resolvedPreferences.onMenuBarNextEventChanged = { [weak self] _ in
             self?.manageLiveTimer()
         }

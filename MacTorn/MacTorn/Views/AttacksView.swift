@@ -3,6 +3,7 @@ import SwiftUI
 /// Live NPC loot timers, target stakeouts, recent fights with one-click watch, and battle stats.
 struct AttacksView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.openMacTornSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddTarget = true
     @State private var targetInput = ""
@@ -411,7 +412,11 @@ struct AttacksView: View {
                 BoardEmptyState(
                     title: "No battle stats",
                     detail: "Your API key may not have access. Check its access level in Settings."
-                )
+                ) {
+                    Button("Account Settings") { openSettings(.account) }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Open Account Settings")
+                }
             }
         }
     }

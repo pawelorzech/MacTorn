@@ -13,6 +13,8 @@ struct NextActionScheduleCacheKey: Equatable {
     let factionInputsVersion: UInt
     let hiddenCategoriesVersion: UInt
     let npcLootVersion: UInt
+    let propertyRentLeadDays: Int
+    let propertyRentIncludeTenants: Bool
 }
 
 /// Adaptive cadence for `LiveNextActionStore.liveTimer`.
