@@ -526,6 +526,31 @@ enum ForeignStockCatalog {
         }
     }
 
+    /// True when rows or orphaned watch rules would match `query` with "Fits timer window" off,
+    /// so an empty list can be blamed on timers and not on the search or another filter.
+    static func timerFilterHidesMatches(
+        from snapshot: ForeignStockSnapshot,
+        catalogTypes: [Int: String],
+        watchRules: [ForeignStockWatchRule],
+        query: ForeignStockFilterQuery
+    ) -> Bool {
+        guard query.fitsTimerWindow, !query.conflictingDestinations.isEmpty else { return false }
+        var unfiltered = query
+        unfiltered.fitsTimerWindow = false
+        let matchingRows = rows(
+            from: classifyEntries(from: snapshot, catalogTypes: catalogTypes),
+            catalogPrices: [:],
+            watchlistPrices: [:],
+            query: unfiltered
+        )
+        return !matchingRows.isEmpty || !orphanedWatchRules(
+            from: watchRules,
+            snapshot: snapshot,
+            catalogTypes: catalogTypes,
+            query: unfiltered
+        ).isEmpty
+    }
+
     private static func compareOptionalDescending(_ lhs: Int?, _ rhs: Int?) -> Bool {
         switch (lhs, rhs) {
         case let (l?, r?): return l > r

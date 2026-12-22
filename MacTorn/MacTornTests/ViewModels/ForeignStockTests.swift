@@ -2137,6 +2137,39 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
     }
 
+    func testTimerFilterIsBlamedOnlyWhenItActuallyHidesMatches() throws {
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        var query = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .standard,
+            fitsTimerWindow: true,
+            conflictingDestinations: Set(TornDestination.allCases)
+        )
+        func hidesMatches(_ watchRules: [ForeignStockWatchRule] = []) -> Bool {
+            ForeignStockCatalog.timerFilterHidesMatches(
+                from: snapshot, catalogTypes: [:], watchRules: watchRules, query: query
+            )
+        }
+
+        XCTAssertTrue(hidesMatches())
+
+        // A search that matches nothing is empty because of the search, not the timers.
+        query.search = "no such item"
+        XCTAssertFalse(hidesMatches())
+
+        // An orphaned watch rule is a match the timer filter hides too.
+        let orphan = ForeignStockWatchRule(country: .japan, itemId: 998, itemName: "Orphan Japan")
+        query.search = "Orphan"
+        query.watchedOnly = true
+        query.watchedRuleIDs = [orphan.id]
+        XCTAssertTrue(hidesMatches([orphan]))
+
+        query.fitsTimerWindow = false
+        XCTAssertFalse(hidesMatches([orphan]))
+    }
+
     // MARK: - Watch Rule Undo & VoiceOver Announcements
 
     func testRemovedForeignStockWatchRuleFormatsMessageAndAnnouncements() {
