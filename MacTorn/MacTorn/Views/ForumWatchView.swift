@@ -10,7 +10,6 @@ struct ForumWatchView: View {
     @State private var threadInputError: String?
     @State private var categoryInput = ""
     @State private var categoryInputError: String?
-    @FocusState private var isCategoryFieldFocused: Bool
     @State private var undo = UndoController<RemovedWatchedThread>()
 
     var body: some View {
@@ -94,12 +93,10 @@ struct ForumWatchView: View {
         }
         .onChange(of: appState.forumWatch.config.factionForumAutoMonitor) { _, isEnabled in
             if !isEnabled {
-                isCategoryFieldFocused = false
                 syncCategoryInputFromConfig(forceReset: true)
             }
         }
         .onChange(of: appState.accountSession.identity) { _, _ in
-            isCategoryFieldFocused = false
             syncCategoryInputFromConfig(forceReset: true)
         }
         .onDisappear {
@@ -174,16 +171,8 @@ struct ForumWatchView: View {
                             TextField("Category URL or ID (e.g. f=4)", text: $categoryInput)
                                 .accessibilityLabel("Forum category URL or ID")
                                 .textFieldStyle(.board)
-                                .focused($isCategoryFieldFocused)
                                 .onChange(of: categoryInput) { _, _ in
                                     categoryInputError = nil
-                                }
-                                .onChange(of: isCategoryFieldFocused) { wasFocused, isFocused in
-                                    if wasFocused && !isFocused
-                                        && appState.forumWatch.config.factionForumAutoMonitor
-                                        && hasUnsavedCategoryDraft {
-                                        commitCategoryInput()
-                                    }
                                 }
                                 .onSubmit {
                                     commitCategoryInput()
@@ -192,7 +181,8 @@ struct ForumWatchView: View {
                             Button("Save") {
                                 commitCategoryInput()
                             }
-                            .buttonStyle(.boardPrimary)
+                            .buttonStyle(.boardInline)
+                            .accessibilityLabel("Save forum category")
                             .disabled(!hasUnsavedCategoryDraft)
                         }
 
