@@ -253,6 +253,21 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var stakeoutEnabled: Bool = true
     static let refillReminderHourRange: ClosedRange<Int> = 16...23
     static let defaultRefillReminderHourTCT: Int = 22
+    static let propertyRentLeadDayOptions: [Int] = [1, 3, 7]
+    static let defaultPropertyRentLeadDays: Int = 3
+
+    var propertyRentExpiringEnabled: Bool = true
+    var propertyRentLeadDays: Int = AlertPreferences.defaultPropertyRentLeadDays
+    var propertyRentIncludeTenants: Bool = false
+
+    /// Validated property rent warning threshold in days (1, 3, or 7).
+    var effectivePropertyRentLeadDays: Int {
+        Self.validatedPropertyRentLeadDays(propertyRentLeadDays)
+    }
+
+    static func validatedPropertyRentLeadDays(_ days: Int) -> Int {
+        propertyRentLeadDayOptions.contains(days) ? days : defaultPropertyRentLeadDays
+    }
 
     var newMessagesEnabled: Bool = true
     var newEventsEnabled: Bool = true
@@ -350,6 +365,11 @@ extension AlertPreferences {
         let decodedRefillHour = try container.decodeIfPresent(Int.self, forKey: .refillReminderHourTCT)
             ?? Self.defaultRefillReminderHourTCT
         refillReminderHourTCT = Self.clampRefillReminderHourTCT(decodedRefillHour)
+        propertyRentExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .propertyRentExpiringEnabled) ?? true
+        let rawPropertyRentLeadDays = try container.decodeIfPresent(Int.self, forKey: .propertyRentLeadDays)
+            ?? Self.defaultPropertyRentLeadDays
+        propertyRentLeadDays = Self.validatedPropertyRentLeadDays(rawPropertyRentLeadDays)
+        propertyRentIncludeTenants = try container.decodeIfPresent(Bool.self, forKey: .propertyRentIncludeTenants) ?? false
     }
 }
 

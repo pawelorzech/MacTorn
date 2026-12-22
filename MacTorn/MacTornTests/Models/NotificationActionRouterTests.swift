@@ -208,6 +208,16 @@ final class NotificationActionRouterTests: XCTestCase {
         )
         XCTAssertEqual(lootRangersPanel, .openPanel(URL(string: "mactorn://attacks")!))
 
+        let propertyRentPanel = NotificationActionRouter.route(
+            actionIdentifier: NotificationActionIdentifier.openPanel,
+            categoryIdentifier: NotificationType.propertyRentExpiring.rawValue,
+            requestIdentifier: "propertyRent.101",
+            title: "Property rent expiring",
+            body: "Private Island rent ends in 2 days. Click to open Properties.",
+            userInfo: [:]
+        )
+        XCTAssertEqual(propertyRentPanel, .openPanel(URL(string: "mactorn://properties")!))
+
         let explicitOverride = NotificationActionRouter.route(
             actionIdentifier: NotificationActionIdentifier.openPanel,
             categoryIdentifier: NotificationType.drugReady.rawValue,

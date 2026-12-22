@@ -101,6 +101,8 @@
 		AAA00088 /* StockPriceAlertTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10088 /* StockPriceAlertTests.swift */; };
 		AAA00089 /* NotificationActionRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10089 /* NotificationActionRouter.swift */; };
 		AAA0008A /* NotificationActionRouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008A /* NotificationActionRouterTests.swift */; };
+		AAA0008B /* TravelConflictEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008B /* TravelConflictEvaluator.swift */; };
+		AAA0008C /* TravelConflictEvaluatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008C /* TravelConflictEvaluatorTests.swift */; };
 		AAA000C5 /* CommunityFeedSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C5 /* CommunityFeedSupport.swift */; };
 		AAA000C6 /* CommunityFeedRefreshController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C6 /* CommunityFeedRefreshController.swift */; };
 		AAA000C7 /* CommunityFeedSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C7 /* CommunityFeedSupportTests.swift */; };
@@ -345,6 +347,8 @@
 		AAA10088 /* StockPriceAlertTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockPriceAlertTests.swift"; sourceTree = "<group>"; };
 		AAA10089 /* NotificationActionRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotificationActionRouter.swift"; sourceTree = "<group>"; };
 		AAA1008A /* NotificationActionRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotificationActionRouterTests.swift"; sourceTree = "<group>"; };
+		AAA1008B /* TravelConflictEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TravelConflictEvaluator.swift"; sourceTree = "<group>"; };
+		AAA1008C /* TravelConflictEvaluatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TravelConflictEvaluatorTests.swift"; sourceTree = "<group>"; };
 		AAA100C5 /* CommunityFeedSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedSupport.swift"; sourceTree = "<group>"; };
 		AAA100C6 /* CommunityFeedRefreshController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedRefreshController.swift"; sourceTree = "<group>"; };
 		AAA100C7 /* CommunityFeedSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedSupportTests.swift"; sourceTree = "<group>"; };
@@ -697,6 +701,7 @@
 				AAA10034 /* PollingCoordinator.swift */,
 				AAA10035 /* Diagnostics.swift */,
 				AAA10037 /* NextAction.swift */,
+				AAA1008B /* TravelConflictEvaluator.swift */,
 				3AF028A1DCFBF9509F0B9E37 /* SentryManager.swift */,
 				C33BF3CCD4185AE63EF64320 /* UpdateManager.swift */,
 				1C3DB98B7075D60768CC8CFC /* BuildInfo.swift */,
@@ -784,6 +789,7 @@
 			isa = PBXGroup;
 			children = (
 				AAA1008A /* NotificationActionRouterTests.swift */,
+				AAA1008C /* TravelConflictEvaluatorTests.swift */,
 				AAA10088 /* StockPriceAlertTests.swift */,
 				AAA10086 /* TornPlayerStatusTests.swift */,
 				AAA10074 /* StakeoutTargetTests.swift */,
@@ -1118,6 +1124,7 @@
 				AAA00035 /* Diagnostics.swift in Sources */,
 				AAA00036 /* DiagnosticsView.swift in Sources */,
 				AAA00037 /* NextAction.swift in Sources */,
+				AAA0008B /* TravelConflictEvaluator.swift in Sources */,
 				AAA00038 /* NextUpSection.swift in Sources */,
 				AAA0006B /* Controls.swift in Sources */,
 				AAA0006A /* Primitives.swift in Sources */,
@@ -1188,6 +1195,7 @@
 			files = (
 				AAA000C7 /* CommunityFeedSupportTests.swift in Sources */,
 				AAA0008A /* NotificationActionRouterTests.swift in Sources */,
+				AAA0008C /* TravelConflictEvaluatorTests.swift in Sources */,
 				AAA00088 /* StockPriceAlertTests.swift in Sources */,
 				AAA00086 /* TornPlayerStatusTests.swift in Sources */,
 				AAA00082 /* UndoControllerTests.swift in Sources */,

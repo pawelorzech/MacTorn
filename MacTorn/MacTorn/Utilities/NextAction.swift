@@ -8,7 +8,7 @@ import Foundation
 enum NextActionCategory: String, CaseIterable, Codable, Sendable {
     case energy, nerve, happy, life
     case drug, medical, booster
-    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing, npcLoot
+    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing, npcLoot, propertyRent
 
     var label: String {
         switch self {
@@ -31,6 +31,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .cityBank: return "City Bank matures"
         case .racing: return "Race finishes"
         case .npcLoot: return "NPC loot"
+        case .propertyRent: return "Property rent"
         }
     }
 
@@ -55,6 +56,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .cityBank: return "building.columns.fill"
         case .racing: return "flag.checkered"
         case .npcLoot: return "target"
+        case .propertyRent: return "house.fill"
         }
     }
 
@@ -103,6 +105,8 @@ struct NextActionSnapshot: Equatable {
     var racingReady = false
     var npcLootAt: Int?
     var npcLootTitle: String?
+    var propertyRentEndsAt: Int?
+    var propertyRentTitle: String?
     var stockBonusReady = false
     var refillsAvailable: Bool
 
@@ -143,6 +147,14 @@ struct NextActionEngine {
             out.append(NextEvent(
                 category: .npcLoot,
                 title: s.npcLootTitle ?? NextActionCategory.npcLoot.label,
+                fireAt: at,
+                eta: at - s.now
+            ))
+        }
+        if let at = s.propertyRentEndsAt, at > s.now, !hidden.contains(.propertyRent) {
+            out.append(NextEvent(
+                category: .propertyRent,
+                title: s.propertyRentTitle ?? NextActionCategory.propertyRent.label,
                 fireAt: at,
                 eta: at - s.now
             ))
