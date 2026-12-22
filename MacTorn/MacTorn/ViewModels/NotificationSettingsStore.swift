@@ -105,6 +105,9 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.propertyRentIncludeTenants != oldValue.propertyRentIncludeTenants {
                 onPropertyRentAlertPreferencesChanged?()
             }
+            if !isApplyingHydration && alertPreferences.bannerSnoozeDuration != oldValue.bannerSnoozeDuration {
+                notifier.updateBannerSnoozeDuration(alertPreferences.bannerSnoozeDuration)
+            }
         }
     }
 
@@ -170,6 +173,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             if let storedAlerts = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
                 self.alertPreferences = storedAlerts
             }
+            notifier.updateBannerSnoozeDuration(self.alertPreferences.bannerSnoozeDuration)
             self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
             loadNotificationRules()
             loadTravelNotificationSettings()
@@ -188,6 +192,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         defer { isApplyingHydration = false }
         alertPreferences = storedAlerts
         cachedEnabledChainThresholds = alertPreferences.enabledChainThresholds
+        notifier.updateBannerSnoozeDuration(alertPreferences.bannerSnoozeDuration)
     }
 
     func applyHydratedNotificationRules(

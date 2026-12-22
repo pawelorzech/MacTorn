@@ -91,6 +91,14 @@ struct ForumWatchView: View {
         .onChange(of: appState.forumWatch.config.factionForumCategoryId) { _, _ in
             syncCategoryInputFromConfig()
         }
+        .onChange(of: appState.forumWatch.config.factionForumAutoMonitor) { _, isEnabled in
+            if !isEnabled {
+                syncCategoryInputFromConfig(forceReset: true)
+            }
+        }
+        .onChange(of: appState.accountSession.identity) { _, _ in
+            syncCategoryInputFromConfig(forceReset: true)
+        }
         .onDisappear {
             undo.reset()
         }
@@ -159,20 +167,34 @@ struct ForumWatchView: View {
             if appState.forumWatch.config.factionForumAutoMonitor {
                 BoardRow {
                     VStack(alignment: .leading, spacing: Board.Space.s) {
-                        TextField("Category URL or ID (e.g. f=4)", text: $categoryInput)
-                            .accessibilityLabel("Forum category URL or ID")
-                            .textFieldStyle(.board)
-                            .onChange(of: categoryInput) { _, newValue in
-                                handleCategoryInputChange(newValue)
-                            }
-                            .onSubmit {
+                        HStack(spacing: 6) {
+                            TextField("Category URL or ID (e.g. f=4)", text: $categoryInput)
+                                .accessibilityLabel("Forum category URL or ID")
+                                .textFieldStyle(.board)
+                                .onChange(of: categoryInput) { _, _ in
+                                    categoryInputError = nil
+                                }
+                                .onSubmit {
+                                    commitCategoryInput()
+                                }
+
+                            Button("Save") {
                                 commitCategoryInput()
                             }
+                            .buttonStyle(.boardInline)
+                            .accessibilityLabel("Save forum category")
+                            .disabled(!hasUnsavedCategoryDraft)
+                        }
 
                         if let categoryInputError {
                             BoardNotice(tone: .alert, message: categoryInputError)
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("Category input error: \(categoryInputError)")
+                        } else if hasUnsavedCategoryDraft {
+                            Text(unsavedCategoryDraftMessage)
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         } else if let categoryID = appState.forumWatch.config.factionForumCategoryId {
                             Text("Watching category #\(categoryID). The first check learns existing threads; alerts start from the next new thread.")
                                 .font(.boardDetail)
@@ -190,41 +212,37 @@ struct ForumWatchView: View {
         }
     }
 
-    private func syncCategoryInputFromConfig() {
-        let storedID = appState.forumWatch.config.factionForumCategoryId
-        if appState.forumWatch.parseCategoryInput(categoryInput) != storedID {
-            categoryInput = storedID.map(String.init) ?? ""
-        }
+    private var hasUnsavedCategoryDraft: Bool {
+        appState.forumWatch.hasUnsavedCategoryInput(categoryInput)
     }
 
-    private func handleCategoryInputChange(_ newValue: String) {
-        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            appState.forumWatch.setCategory(nil)
-            categoryInputError = nil
-            return
+    private var unsavedCategoryDraftMessage: String {
+        let trimmed = categoryInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty, let categoryID = appState.forumWatch.config.factionForumCategoryId {
+            return "Press Return or click Save to stop watching category #\(categoryID)."
         }
-        if let parsed = appState.forumWatch.parseCategoryInput(trimmed) {
-            appState.forumWatch.setCategory(parsed)
-            categoryInputError = nil
-        } else {
-            categoryInputError = nil
+        return "Unsaved change — press Return or click Save to apply."
+    }
+
+    private func syncCategoryInputFromConfig(forceReset: Bool = false) {
+        let storedID = appState.forumWatch.config.factionForumCategoryId
+        if forceReset || hasUnsavedCategoryDraft {
+            categoryInput = storedID.map(String.init) ?? ""
         }
+        categoryInputError = nil
     }
 
     private func commitCategoryInput() {
-        let trimmed = categoryInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            appState.forumWatch.setCategory(nil)
+        switch appState.forumWatch.commitCategoryInput(categoryInput) {
+        case .saved(let categoryID):
+            categoryInput = String(categoryID)
             categoryInputError = nil
-            return
+        case .cleared:
+            categoryInput = ""
+            categoryInputError = nil
+        case .invalid(let message):
+            categoryInputError = message
         }
-        guard let parsed = appState.forumWatch.parseCategoryInput(trimmed) else {
-            categoryInputError = "Enter a positive category ID or Torn forum URL containing f=<id>."
-            return
-        }
-        appState.forumWatch.setCategory(parsed)
-        categoryInputError = nil
     }
 
     private var moduleState: ModulePresentationState {

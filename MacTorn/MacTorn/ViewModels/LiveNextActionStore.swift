@@ -12,6 +12,11 @@ final class LiveNextActionStore: AccountResettable {
     static let fastLiveTimerInterval: TimeInterval = LiveTimerCadence.oneSecond.interval
     static let coarseLiveTimerInterval: TimeInterval = LiveTimerCadence.coarse.interval
 
+    var menuBarActiveChainEnabled: Bool {
+        get { preferences.menuBarActiveChain }
+        set { preferences.menuBarActiveChain = newValue }
+    }
+
     var menuBarNextEventEnabled: Bool {
         get { preferences.menuBarNextEvent }
         set { preferences.menuBarNextEvent = newValue }
@@ -136,6 +141,10 @@ final class LiveNextActionStore: AccountResettable {
         let nowUnix = player.serverClock.serverUnix(localNow)
         let fetchTime = player.serverClock.serverNow(player.lastFetchTime)
 
+        let chain = faction.liveChain
+        let chainIsActive = chain?.isActive == true
+        let chainRemaining = chainIsActive ? (chain?.timeoutRemaining(at: now) ?? 0) : 0
+
         let display: MenuBarDisplay
         let displayCadence: LiveTimerCadence?
 
@@ -164,6 +173,16 @@ final class LiveNextActionStore: AccountResettable {
                     let secs = status.timeRemaining(at: now)
                     display = .jail(seconds: secs)
                     displayCadence = secs > 0 ? .oneSecond : nil
+                } else if preferences.menuBarActiveChain,
+                          let chain,
+                          chainIsActive,
+                          chainRemaining > 0 {
+                    display = .activeChain(
+                        current: chain.current ?? 0,
+                        maximum: chain.maximum ?? 0,
+                        seconds: chainRemaining
+                    )
+                    displayCadence = .oneSecond
                 } else if let ends = player.cooldownEnds,
                           let soonest = ends.soonestActive(at: now) {
                     display = .cooldown(kind: soonest.kind, seconds: soonest.seconds)
@@ -191,9 +210,6 @@ final class LiveNextActionStore: AccountResettable {
             player.menuBarDisplay = display
         }
 
-        let chain = faction.liveChain
-        let chainIsActive = chain?.isActive == true
-        let chainRemaining = chainIsActive ? (chain?.timeoutRemaining(at: now) ?? 0) : 0
         let chainAlertsActive = notifications.alertPreferences.masterEnabled
             && notifications.alertPreferences.chainExpiringEnabled
             && !notifications.cachedEnabledChainThresholds.isEmpty

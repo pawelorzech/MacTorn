@@ -21,7 +21,7 @@ struct PrivacySettingsSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     SettingsDisclosureLine(
                         "key.fill",
-                        "Requires a Torn key with at least **\(TornEndpointRegistry.requiredAccessLevel.label)** for every feature. Lower access still works, and unavailable modules are shown after Test Connection."
+                        "Requires a Torn key with at least **\(TornEndpointRegistry.requiredAccessLevel.label)** for every feature. Lower access still works, and unavailable modules are shown after Connect or Re-test Key."
                     )
                     SettingsDisclosureLine(
                         "lock.fill",

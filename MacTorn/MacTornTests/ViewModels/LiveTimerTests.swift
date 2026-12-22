@@ -146,11 +146,11 @@ final class LiveTimerTests: XCTestCase {
         XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
 
         // Disabling chain alerts alone keeps 1.0s cadence while the active chain countdown
-        // remains the soonest visible next event in the menu bar.
+        // remains visible in the menu bar.
         app.alertPreferences.chainExpiringEnabled = false
         XCTAssertTrue(app.liveTimer.isRunning)
         XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
-        XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .chain, seconds: 120))
+        XCTAssertEqual(app.player.menuBarDisplay, .activeChain(current: 15, maximum: 100, seconds: 120))
 
         // Clearing the active chain leaves only the distant energy event, stepping cadence back down to 60.0s.
         app.faction.basic = nil
@@ -160,5 +160,152 @@ final class LiveTimerTests: XCTestCase {
         XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 7140))
 
         app.liveTimer.stop()
+    }
+
+    @MainActor
+    func testActiveChainOverridesDrugMedicalAndBoosterCooldowns() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let app = AppState(defaults: .createMockDefaults(), time: clock)
+        defer { app.liveTimer.stop() }
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+        app.faction.basic = FactionData(
+            chain: FactionChain(current: 420, max: 500, timeout: 1102, cooldown: 0)
+        )
+
+        let cooldownCases: [CooldownEnds] = [
+            CooldownEnds(drugEndsAt: 1300, boosterEndsAt: 0, medicalEndsAt: 0),
+            CooldownEnds(drugEndsAt: 0, boosterEndsAt: 0, medicalEndsAt: 1150),
+            CooldownEnds(drugEndsAt: 0, boosterEndsAt: 1600, medicalEndsAt: 0),
+            CooldownEnds(drugEndsAt: 1300, boosterEndsAt: 1600, medicalEndsAt: 1150)
+        ]
+
+        for ends in cooldownCases {
+            app.player.cooldownEnds = ends
+            app.manageLiveTimer()
+            XCTAssertEqual(
+                app.player.menuBarDisplay,
+                .activeChain(current: 420, maximum: 500, seconds: 102)
+            )
+            XCTAssertTrue(app.liveTimer.isRunning)
+            XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
+        }
+
+        XCTAssertEqual(
+            MenuBarLabel.formatActiveChainText(current: 420, seconds: 102, style: .compact),
+            "1:42"
+        )
+        XCTAssertEqual(
+            MenuBarLabel.formatActiveChainText(current: 420, seconds: 102, style: .verbose),
+            "420 · 1:42"
+        )
+    }
+
+    @MainActor
+    func testActiveChainYieldsToTravelHospitalAndJail() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let app = AppState(defaults: .createMockDefaults(), time: clock)
+        defer { app.liveTimer.stop() }
+        app.faction.basic = FactionData(
+            chain: FactionChain(current: 42, max: 100, timeout: 1200, cooldown: 0)
+        )
+        app.player.lastFetchTime = clock.now
+
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"travel":{"destination":"Japan","time_left":300,"timestamp":1300}}"#.utf8)
+        )
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .traveling(destination: "Japan", seconds: 300))
+
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"status":{"description":"In hospital","state":"Hospital","until":1250}}"#.utf8)
+        )
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .hospitalAtHome(seconds: 250))
+
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"travel":{"destination":"Mexico","timestamp":0,"departed":0,"time_left":0},"status":{"description":"In hospital","state":"Hospital","until":1250}}"#.utf8)
+        )
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .hospitalAbroad(destination: "Mexico", seconds: 250))
+
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"status":{"description":"In jail","state":"Jail","until":1180}}"#.utf8)
+        )
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .jail(seconds: 180))
+    }
+
+    @MainActor
+    func testActiveChainRevertsOnExpiryOrToggleOff() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let app = AppState(defaults: .createMockDefaults(), time: clock)
+        defer { app.liveTimer.stop() }
+        app.alertPreferences.chainExpiringEnabled = false
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+        app.player.cooldownEnds = CooldownEnds(drugEndsAt: 1300, boosterEndsAt: 0, medicalEndsAt: 0)
+        app.faction.basic = FactionData(
+            chain: FactionChain(current: 42, max: 100, timeout: 1120, cooldown: 0)
+        )
+
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .activeChain(current: 42, maximum: 100, seconds: 120))
+
+        // Toggling off immediately falls back to the running drug cooldown.
+        app.preferences.menuBarActiveChain = false
+        XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 300))
+
+        // Re-enabling immediately restores the active chain override.
+        app.preferences.menuBarActiveChain = true
+        XCTAssertEqual(app.player.menuBarDisplay, .activeChain(current: 42, maximum: 100, seconds: 120))
+
+        // Expiring the chain falls back to the remaining drug cooldown on tick.
+        clock.advance(120)
+        app.tick()
+        XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 180))
+
+        // Without any cooldown, toggling off stops the live timer and restores the fallback icon.
+        app.player.cooldownEnds = nil
+        app.faction.basic = FactionData(
+            chain: FactionChain(current: 43, max: 100, timeout: 1240, cooldown: 0)
+        )
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .activeChain(current: 43, maximum: 100, seconds: 120))
+        XCTAssertTrue(app.liveTimer.isRunning)
+
+        app.preferences.menuBarActiveChain = false
+        XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
+        XCTAssertFalse(app.liveTimer.isRunning)
+    }
+
+    @MainActor
+    func testChainOnCooldownOrWithoutTimeoutDoesNotOverrideMenuBar() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let app = AppState(defaults: .createMockDefaults(), time: clock)
+        defer { app.liveTimer.stop() }
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+        app.player.cooldownEnds = CooldownEnds(drugEndsAt: 1300, boosterEndsAt: 0, medicalEndsAt: 0)
+
+        // Missing faction data falls through to cooldown.
+        app.faction.basic = nil
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 300))
+
+        // Chain on cooldown does not show .activeChain.
+        app.faction.basic = FactionData(
+            chain: FactionChain(current: 0, max: 100, timeout: 0, cooldown: 3600)
+        )
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 300))
+
+        // Chain with hits but unavailable timeout (0) avoids showing a frozen 0:00 timer.
+        app.faction.basic = FactionData(
+            chain: FactionChain(current: 25, max: 100, timeout: 0, cooldown: 0)
+        )
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 300))
     }
 }
