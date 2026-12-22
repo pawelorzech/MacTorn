@@ -168,6 +168,7 @@ final class RecordingNotifier: Notifying {
     private(set) var scheduledSounds: [NotificationSound] = []
     private(set) var cancelled: [[String]] = []
     private(set) var sounds: [NotificationSound] = []
+    private(set) var updatedSnoozeDurations: [BannerSnoozeDuration] = []
 
     nonisolated init() {}
 
@@ -191,6 +192,7 @@ final class RecordingNotifier: Notifying {
     }
     func cancelPending(identifiers: [String]) { cancelled.append(identifiers) }
     func play(_ sound: NotificationSound) { sounds.append(sound) }
+    func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) { updatedSnoozeDurations.append(duration) }
 }
 
 /// The selections a v2 user URL asks for, as the app's request would carry them.

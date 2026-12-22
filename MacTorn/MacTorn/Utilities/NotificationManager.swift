@@ -5,7 +5,7 @@ import os.log
 
 private let logger = Logger(subsystem: TornConstants.logSubsystem, category: "NotificationManager")
 
-enum NotificationType: String {
+enum NotificationType: String, CaseIterable {
     case drugReady
     case medicalReady
     case boosterReady
@@ -99,9 +99,31 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
     static let notificationTitleMaxLength = 80
     static let notificationBodyMaxLength = 200
 
+    private nonisolated let snoozeDurationBox = SnoozeDurationBox()
+
     private override init() {
         super.init()
-        UNUserNotificationCenter.current().delegate = self
+        let initialDuration = UserDefaults.standard
+            .decoded(AlertPreferences.self, forKey: NotificationSettingsStore.alertPreferencesKey)?
+            .bannerSnoozeDuration ?? .fiveMinutes
+        snoozeDurationBox.set(initialDuration)
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        registerNotificationCategories(snoozeDuration: initialDuration, on: center)
+    }
+
+    func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) {
+        snoozeDurationBox.set(duration)
+        registerNotificationCategories(snoozeDuration: duration, on: UNUserNotificationCenter.current())
+    }
+
+    private func registerNotificationCategories(
+        snoozeDuration: BannerSnoozeDuration,
+        on center: UNUserNotificationCenter
+    ) {
+        center.setNotificationCategories(
+            NotificationActionRouter.categories(snoozeDuration: snoozeDuration)
+        )
     }
 
     func requestPermission() async {
@@ -131,7 +153,7 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
     func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound, identifier: String?) {
         let content = Self.immediateContent(title: title, body: body, type: type, sound: sound)
         if let url {
-            content.userInfo["customURL"] = url.absoluteString
+            content.userInfo[NotificationUserInfoKey.customURL] = url.absoluteString
         }
         let request = UNNotificationRequest(identifier: identifier ?? UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
@@ -204,7 +226,7 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
     ) -> UNMutableNotificationContent {
         let content = makeContent(title: title, body: body, type: type, systemSound: sound == .none ? nil : .default)
         if let url {
-            content.userInfo["customURL"] = url.absoluteString
+            content.userInfo[NotificationUserInfoKey.customURL] = url.absoluteString
         }
         return content
     }
@@ -228,12 +250,39 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let content = response.notification.request.content
-        if let customURLString = content.userInfo["customURL"] as? String,
-           let customURL = URL(string: customURLString) {
-            BrowserManager.shared.open(customURL)
-        } else if let type = NotificationType(rawValue: content.categoryIdentifier) {
-            BrowserManager.shared.open(type.url)
+        let request = response.notification.request
+        let content = request.content
+        let route = NotificationActionRouter.route(
+            actionIdentifier: response.actionIdentifier,
+            categoryIdentifier: content.categoryIdentifier,
+            requestIdentifier: request.identifier,
+            title: content.title,
+            body: content.body,
+            userInfo: content.userInfo
+        )
+
+        switch route {
+        case .openBrowser(let url):
+            BrowserManager.shared.open(url)
+        case .openPanel(let url):
+            NSWorkspace.shared.open(url)
+        case .snooze(let payload):
+            let duration = snoozeDurationBox.get()
+            let snoozeRequest = NotificationActionRouter.makeSnoozeRequest(
+                from: payload,
+                duration: duration,
+                sound: content.sound
+            )
+            center.removePendingNotificationRequests(withIdentifiers: [snoozeRequest.identifier])
+            center.add(snoozeRequest) { error in
+                if let error {
+                    logger.error("Snooze notification error: \(error.localizedDescription)")
+                } else {
+                    logger.info("Snoozed notification '\(snoozeRequest.identifier)' for \(duration.minutes) min")
+                }
+            }
+        case .ignore:
+            break
         }
         completionHandler()
     }
@@ -246,5 +295,18 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         let options: UNNotificationPresentationOptions =
             notification.request.content.sound == nil ? [.banner] : [.banner, .sound]
         completionHandler(options)
+    }
+}
+
+private final class SnoozeDurationBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: BannerSnoozeDuration = .fiveMinutes
+
+    func get() -> BannerSnoozeDuration {
+        lock.withLock { value }
+    }
+
+    func set(_ newValue: BannerSnoozeDuration) {
+        lock.withLock { value = newValue }
     }
 }
