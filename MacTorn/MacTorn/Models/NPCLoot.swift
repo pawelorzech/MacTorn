@@ -155,6 +155,25 @@ struct NPCLootEntry: Identifiable, Equatable, Sendable {
     func remainingSeconds(until targetTimestamp: Int, at nowUnix: Int) -> Int {
         NumericSafety.remaining(until: targetTimestamp, now: nowUnix) ?? 0
     }
+
+    /// Next countdown target timestamp displayed on `NPCLootRow` at `nowUnix`:
+    /// `hospOut` while in hospital, Level IV while in Levels I–III, Level V while in Level IV,
+    /// and `nil` once at Level V or when timestamps are invalid.
+    func countdownTarget(at nowUnix: Int) -> Int? {
+        switch currentLevel(at: nowUnix) {
+        case .hospital:
+            let ts = levelTimestamp(.level1)
+            return ts > 0 ? ts : nil
+        case .level1, .level2, .level3:
+            let ts = levelTimestamp(.level4)
+            return ts > 0 ? ts : nil
+        case .level4:
+            let ts = levelTimestamp(.level5)
+            return ts > 0 ? ts : nil
+        case .level5:
+            return nil
+        }
+    }
 }
 
 /// Planned Loot Rangers attack schedule and target order.
@@ -269,6 +288,53 @@ struct NPCLootSnapshot: Equatable, Sendable {
         }
 
         return best
+    }
+
+    /// Sorted, deduplicated future server Unix timestamps (`> nowUnix`) at which any NPC changes
+    /// loot level (hospital release through Level V) or an upcoming Loot Rangers attack begins.
+    func transitionTimestamps(after nowUnix: Int) -> [Int] {
+        var timestamps: [Int] = []
+        timestamps.reserveCapacity(npcs.count * 5 + 1)
+
+        let transitionLevels: [NPCLootLevel] = [.level1, .level2, .level3, .level4, .level5]
+        for npc in npcs {
+            for level in transitionLevels {
+                let ts = npc.levelTimestamp(level)
+                if ts > 0, ts > nowUnix {
+                    timestamps.append(ts)
+                }
+            }
+        }
+
+        if let schedule = lootRangers,
+           schedule.isUpcoming(at: nowUnix),
+           schedule.attackAt <= NPCLootLimits.maxTimestamp {
+            timestamps.append(schedule.attackAt)
+        }
+
+        timestamps.sort()
+        var unique: [Int] = []
+        unique.reserveCapacity(timestamps.count)
+        for ts in timestamps where unique.last != ts {
+            unique.append(ts)
+        }
+        return unique
+    }
+
+    /// Full explicit `TimelineView` schedule for `NPCLootBoardContent`, anchored at `now`
+    /// followed by each future transition boundary converted through `serverClock`.
+    func boardScheduleDates(serverClock: ServerClock, now: Date) -> [Date] {
+        let nowUnix = serverClock.serverUnix(now)
+        let transitions = transitionTimestamps(after: nowUnix)
+        var dates: [Date] = [now]
+        dates.reserveCapacity(transitions.count + 1)
+        for ts in transitions {
+            let date = serverClock.localDate(forServerTimestamp: ts)
+            if date > now, dates.last != date {
+                dates.append(date)
+            }
+        }
+        return dates
     }
 
     private func sortBucket(for level: NPCLootLevel) -> Int {
