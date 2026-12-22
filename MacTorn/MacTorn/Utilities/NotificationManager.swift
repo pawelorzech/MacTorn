@@ -109,21 +109,24 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         snoozeDurationBox.set(initialDuration)
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        registerNotificationCategories(snoozeDuration: initialDuration, on: center)
+        Self.registerNotificationCategories(using: snoozeDurationBox, on: center)
     }
 
     func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) {
         snoozeDurationBox.set(duration)
-        registerNotificationCategories(snoozeDuration: duration, on: UNUserNotificationCenter.current())
+        Self.registerNotificationCategories(using: snoozeDurationBox, on: UNUserNotificationCenter.current())
     }
 
-    private func registerNotificationCategories(
-        snoozeDuration: BannerSnoozeDuration,
+    /// The duration is read when the callback runs, so overlapping registrations all
+    /// end on the latest setting.
+    private nonisolated static func registerNotificationCategories(
+        using durationBox: SnoozeDurationBox,
         on center: UNUserNotificationCenter
     ) {
-        center.setNotificationCategories(
-            NotificationActionRouter.categories(snoozeDuration: snoozeDuration)
-        )
+        center.getNotificationCategories { existing in
+            let own = NotificationActionRouter.categories(snoozeDuration: durationBox.get())
+            center.setNotificationCategories(NotificationActionRouter.merging(own, into: existing))
+        }
     }
 
     func requestPermission() async {
@@ -211,7 +214,11 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         type: NotificationType,
         sound: NotificationSound
     ) -> UNMutableNotificationContent {
-        makeContent(title: title, body: body, type: type, systemSound: sound == .default ? .default : nil)
+        let content = makeContent(title: title, body: body, type: type, systemSound: sound == .default ? .default : nil)
+        if sound != .none {
+            content.userInfo[NotificationUserInfoKey.audible] = true
+        }
+        return content
     }
 
     /// Builds banner content for a scheduled notification, where `NSSound` cannot be
@@ -263,9 +270,9 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
 
         switch route {
         case .openBrowser(let url):
-            BrowserManager.shared.open(url)
+            DispatchQueue.main.async { BrowserManager.shared.open(url) }
         case .openPanel(let url):
-            NSWorkspace.shared.open(url)
+            DispatchQueue.main.async { _ = NSWorkspace.shared.open(url) }
         case .snooze(let payload):
             let duration = snoozeDurationBox.get()
             let snoozeRequest = NotificationActionRouter.makeSnoozeRequest(

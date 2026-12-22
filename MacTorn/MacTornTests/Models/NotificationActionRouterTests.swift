@@ -46,6 +46,44 @@ final class NotificationActionRouterTests: XCTestCase {
         }
     }
 
+    func testRegistrationKeepsForeignCategoriesAndReplacesOwn() {
+        func category(_ identifier: String) -> UNNotificationCategory {
+            UNNotificationCategory(identifier: identifier, actions: [], intentIdentifiers: [], options: [])
+        }
+        let own = NotificationActionRouter.categories(snoozeDuration: .tenMinutes)
+        let merged = NotificationActionRouter.merging(
+            own,
+            into: [category("someone.else"), category(NotificationType.stakeout.rawValue)]
+        )
+
+        XCTAssertEqual(merged.count, own.count + 1)
+        XCTAssertTrue(merged.contains { $0.identifier == "someone.else" })
+        XCTAssertEqual(merged.first { $0.identifier == NotificationType.stakeout.rawValue }?.actions.count, 3)
+    }
+
+    @MainActor
+    func testSnoozedReminderStaysAudibleForNamedSounds() {
+        func snoozedSound(for setting: NotificationSound) -> UNNotificationSound? {
+            let content = NotificationManager.immediateContent(title: "T", body: "B", type: .energy, sound: setting)
+            let route = NotificationActionRouter.route(
+                actionIdentifier: NotificationActionIdentifier.snooze,
+                categoryIdentifier: content.categoryIdentifier,
+                requestIdentifier: "energy",
+                title: content.title,
+                body: content.body,
+                userInfo: content.userInfo
+            )
+            guard case .snooze(let payload) = route else { return nil }
+            return NotificationActionRouter
+                .makeSnoozeRequest(from: payload, duration: .fiveMinutes, sound: content.sound)
+                .content.sound
+        }
+
+        XCTAssertNotNil(snoozedSound(for: .glass))
+        XCTAssertNotNil(snoozedSound(for: .default))
+        XCTAssertNil(snoozedSound(for: .none))
+    }
+
     // MARK: - Default tap & primary action routing
 
     func testDefaultTapPreservesCustomURLAndFallsBackToTypeURL() {

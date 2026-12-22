@@ -221,62 +221,24 @@ struct NotificationsSettingsSection: View {
     private func bannerActionsGroup(
         snoozeDuration: Binding<BannerSnoozeDuration>
     ) -> some View {
-        VStack(alignment: .leading, spacing: Board.Space.s) {
-            HStack(spacing: Board.Space.s) {
-                Text("Banner Actions")
-                    .font(.boardStrong)
-                    .foregroundStyle(Board.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: Board.Space.s)
-                Text("Snooze")
-                    .font(.boardDetail.weight(.medium))
-                    .foregroundStyle(Board.Tone.counting.ink)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Board.Tone.counting.wash,
-                        in: RoundedRectangle(cornerRadius: Board.Radius.small)
-                    )
-                    .overlay {
-                        RoundedRectangle(cornerRadius: Board.Radius.small)
-                            .strokeBorder(Board.Tone.counting.outline, lineWidth: 1)
-                    }
-                    .accessibilityHidden(true)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Banner snooze duration")
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.inkSecondary)
-
-                Picker("Banner snooze duration", selection: snoozeDuration) {
-                    ForEach(BannerSnoozeDuration.allCases) { duration in
-                        Text(duration.shortTitle)
-                            .accessibilityLabel(duration.displayName)
-                            .tag(duration)
-                    }
+        SettingChoiceRow(
+            title: "Banner snooze duration",
+            detail: "Choose Options on a macOS banner to open MacTorn or snooze it."
+        ) {
+            Picker("Banner snooze duration", selection: snoozeDuration) {
+                ForEach(BannerSnoozeDuration.allCases) { duration in
+                    Text(duration.shortTitle)
+                        .accessibilityLabel(duration.displayName)
+                        .tag(duration)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel("Banner snooze duration")
-                .accessibilityHint("Choose how long snoozed notification banners wait before reappearing")
-                .uiTestID("uitest.alerts.bannerSnoozeDuration")
             }
-
-            Text("Click Options on any macOS banner to open MacTorn or snooze.")
-                .font(.boardDetail)
-                .foregroundStyle(Board.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("Banner snooze duration")
+            .accessibilityHint("Choose how long snoozed notification banners wait before reappearing")
+            .uiTestID("uitest.alerts.bannerSnoozeDuration")
         }
-        .padding(Board.Space.m)
-        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
-        .overlay {
-            RoundedRectangle(cornerRadius: Board.Radius.control)
-                .strokeBorder(Board.hairline, lineWidth: 1)
-        }
-        .padding(.top, Board.Space.s)
-        .padding(.bottom, Board.Space.xs)
     }
 
     private func dailyRefillsGroup(
