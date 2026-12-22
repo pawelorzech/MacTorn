@@ -88,11 +88,16 @@ final class FirstPollOrderingTests: XCTestCase {
 
         app.refreshNow()
 
-        let sent = await eventually { session.requestedPaths().count >= 2 }
+        let sent = await eventually { session.requestedPaths().contains("/user") }
         XCTAssertTrue(sent)
         let paths = session.requestedPaths()
         XCTAssertEqual(paths.first, "/v2/key/info")
-        XCTAssertEqual(paths.first(where: { $0 != "/v2/key/info" }), "/user")
+        if let keyInfoIndex = paths.firstIndex(of: "/v2/key/info"),
+           let userIndex = paths.firstIndex(of: "/user") {
+            XCTAssertLessThan(keyInfoIndex, userIndex)
+        } else {
+            XCTFail("expected both /v2/key/info and /user in \(paths)")
+        }
     }
 
     // MARK: - Account changes
@@ -152,6 +157,174 @@ final class FirstPollOrderingTests: XCTestCase {
         XCTAssertTrue(polled)
         XCTAssertEqual(session.requestedPaths().filter { $0 == "/v2/key/info" }.count, 0,
                        "a validated key costs no round-trip on a later startPolling")
+    }
+
+    // MARK: - Persisted key capabilities
+
+    func testKeyInfoCacheKeyUsesNonReversibleFingerprintWithoutRawKeyOrPlayerID() {
+        let rawKey = "fingerprint-test-key-alpha"
+        let key = TornRequester.keyInfoCacheKey(for: "  \(rawKey)\n ")
+        XCTAssertNotNil(key)
+        XCTAssertFalse(key?.contains(rawKey) ?? true, "cache key must never contain raw API key")
+        XCTAssertEqual(key, TornRequester.keyInfoCacheKey(for: rawKey), "trimmed keys must map to the same fingerprint")
+        XCTAssertNotEqual(key, TornRequester.keyInfoCacheKey(for: "fingerprint-test-key-beta"))
+        XCTAssertNil(TornRequester.keyInfoCacheKey(for: "   "))
+    }
+
+    func testPersistedKeyInfoRestoresOnCredentialHydrationAndSkipsBlockingKeyInfo() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let apiKey = "persisted-\(UUID().uuidString)"
+
+        // First launch: learn and persist key capabilities.
+        let warmApp = AppState(
+            session: FirstPollRoutingSession(holdKeyInfo: false),
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock
+        )
+        warmApp.apiKey = apiKey
+        warmApp.requester.adopt(TornKeyInfo.testFixture(), at: clock.now)
+
+        let cacheKey = try XCTUnwrap(TornRequester.keyInfoCacheKey(for: apiKey))
+        XCTAssertNotNil(defaults.data(forKey: cacheKey), "adopt must persist keyInfo")
+        XCTAssertFalse(cacheKey.contains(apiKey), "cache key must not embed raw API key")
+        XCTAssertFalse(cacheKey.contains("42"), "cache key must not embed TornKeyInfo.User.id")
+
+        // Second launch: async credential hydration restores cached capabilities and launches
+        // user.fast, secondary endpoints, and reference catalogs without waiting on key.info.
+        let session = FirstPollRoutingSession(holdKeyInfo: false)
+        let accountSession = AccountSessionStore(
+            defaults: defaults,
+            credentialStore: InMemoryAPIKeyStore(apiKey),
+            hydrateSynchronously: false
+        )
+        let coldApp = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock,
+            accountSession: accountSession
+        )
+        defer { coldApp.stopPolling() }
+
+        XCTAssertNil(coldApp.requester.keyInfo, "before hydration, keyInfo is not yet restored")
+        await coldApp.hydrateCredentialsIfNeeded()
+
+        XCTAssertEqual(coldApp.requester.keyInfo, TornKeyInfo.testFixture())
+        XCTAssertEqual(coldApp.requester.keyInfoLoadedAt, clock.now)
+
+        let polled = await eventually {
+            session.userPolls() >= 1
+                && session.requestedPaths().contains("/faction")
+                && session.requestedPaths().contains("/torn")
+        }
+        XCTAssertTrue(polled, "returning launch must dispatch user, secondary, and reference fetches")
+        XCTAssertEqual(session.requestedPaths().filter { $0 == "/v2/key/info" }.count, 0,
+                       "fresh cached capabilities must not trigger /v2/key/info on cold launch")
+    }
+
+    func testStalePersistedKeyInfoSkipsBlockingWaitAndRefreshesInBackground() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let apiKey = "stale-\(UUID().uuidString)"
+
+        // Seed capabilities older than PollingSessionCoordinator.keyInfoMaxAge (3,600s).
+        let seedApp = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock
+        )
+        seedApp.apiKey = apiKey
+        seedApp.requester.adopt(TornKeyInfo.testFixture(), at: clock.now)
+
+        clock.advance(PollingSessionCoordinator.keyInfoMaxAge + 60)
+
+        let session = FirstPollRoutingSession(holdKeyInfo: true)
+        let accountSession = AccountSessionStore(
+            defaults: defaults,
+            credentialStore: InMemoryAPIKeyStore(apiKey),
+            hydrateSynchronously: false
+        )
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock,
+            accountSession: accountSession
+        )
+        defer { session.releaseKeyInfo(); app.stopPolling() }
+
+        await app.hydrateCredentialsIfNeeded()
+
+        // Even while /v2/key/info is held, user.fast must proceed immediately using cached capabilities.
+        let proceededWhileKeyInfoHeld = await eventually {
+            session.userPolls() >= 1 && session.requestedPaths().contains("/v2/key/info")
+        }
+        XCTAssertTrue(
+            proceededWhileKeyInfoHeld,
+            "stale cached capabilities must allow user.fast immediately while refreshing key.info in the background"
+        )
+        session.releaseKeyInfo()
+        let refreshedTimestamp = await eventually { app.requester.keyInfoLoadedAt == clock.now }
+        XCTAssertTrue(refreshedTimestamp, "background refresh must update keyInfoLoadedAt")
+    }
+
+    func testCode16InvalidatesPersistedCacheAndTriggersOneCapabilityRefresh() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let apiKey = "code16-\(UUID().uuidString)"
+        let session = FirstPollRoutingSession(holdKeyInfo: false)
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock
+        )
+        defer { app.stopPolling() }
+        app.apiKey = apiKey
+        app.requester.adopt(TornKeyInfo.testFixture(), at: clock.now)
+
+        let cacheKey = try XCTUnwrap(TornRequester.keyInfoCacheKey(for: apiKey))
+        XCTAssertNotNil(defaults.data(forKey: cacheKey))
+
+        app.handleAccountError(.insufficientPermissions(code: 16, message: "Access level of this key is not high enough"), for: "faction.basic")
+
+        XCTAssertNil(app.requester.keyInfo, "code 16 must clear in-memory keyInfo")
+        XCTAssertNil(defaults.data(forKey: cacheKey), "code 16 must delete persisted keyInfo cache")
+
+        let refreshed = await eventually {
+            session.requestedPaths().filter { $0 == "/v2/key/info" }.count == 1
+                && app.requester.keyInfo != nil
+        }
+        XCTAssertTrue(refreshed, "code 16 must trigger one capability refresh")
+    }
+
+    func testPermanentKeyErrorAndForgetKeyInfoDeletePersistedCacheAndCorruptCacheIsRemoved() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let apiKey = "perm-\(UUID().uuidString)"
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock
+        )
+        app.apiKey = apiKey
+        app.requester.adopt(TornKeyInfo.testFixture(), at: clock.now)
+        let cacheKey = try XCTUnwrap(TornRequester.keyInfoCacheKey(for: apiKey))
+        XCTAssertNotNil(defaults.data(forKey: cacheKey))
+
+        app.handlePermanentKeyError(.permanentKey(code: 2, message: "Incorrect key"))
+        XCTAssertNil(app.requester.keyInfo)
+        XCTAssertNil(defaults.data(forKey: cacheKey), "permanent key error must delete persisted capability cache")
+
+        // Corrupt cache payload is ignored and removed on restore.
+        defaults.set(Data("not-valid-json".utf8), forKey: cacheKey)
+        app.requester.restoreCachedKeyInfo()
+        XCTAssertNil(app.requester.keyInfo)
+        XCTAssertNil(defaults.data(forKey: cacheKey), "corrupt cache entry must be removed")
     }
 }
 

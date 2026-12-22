@@ -163,9 +163,14 @@ final class PollingSessionCoordinator: AccountResettable {
             return
         }
         installPollingTimer()
-        let needsCapabilities = requester.keyInfo == nil && !accountSession.apiKey.isEmpty && connectivity.isConnected
-        startFirstFetch()
-        if !needsCapabilities { onTriggerReferenceData?() }
+        let hasCapabilities = requester.keyInfo != nil && !accountSession.apiKey.isEmpty && connectivity.isConnected
+        if hasCapabilities {
+            refreshKeyInfoIfNeeded()
+        }
+        let started = startFirstFetch()
+        if hasCapabilities && !started {
+            onTriggerReferenceData?()
+        }
     }
 
     @discardableResult
@@ -398,6 +403,7 @@ final class PollingSessionCoordinator: AccountResettable {
     }
 
     func handlePermanentKeyError(_ error: TornAPIError) {
+        requester.forgetKeyInfo()
         onResetAccountScopedState?()
         accountSession.isHalted = true
         keyValidation = .failure(error.userMessage)
@@ -436,7 +442,8 @@ final class PollingSessionCoordinator: AccountResettable {
 
     private var keyInfoIsFresh: Bool {
         guard requester.keyInfo != nil, let loadedAt = requester.keyInfoLoadedAt else { return false }
-        return time.now.timeIntervalSince(loadedAt) < Self.keyInfoMaxAge
+        let age = time.now.timeIntervalSince(loadedAt)
+        return age >= 0 && age < Self.keyInfoMaxAge
     }
 
     func loadKeyInfoIfNeeded(

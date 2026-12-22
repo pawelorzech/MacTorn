@@ -52,6 +52,8 @@ class AppState {
             stopForumPolling()
             stopStakeoutPolling()
             stopEnemyRosterPolling()
+        } else {
+            requester.restoreCachedKeyInfo()
         }
         keyValidation = .idle
     }
@@ -277,7 +279,7 @@ class AppState {
         let forumWatchService = ForumWatchService(defaults: resolvedDefaults)
         let stakeoutService = StakeoutService(defaults: resolvedDefaults)
         let tornRequester = TornRequester(session: session, time: time, account: resolvedAccountSession,
-                                          budget: pollingCoordinator)
+                                          budget: pollingCoordinator, defaults: resolvedDefaults)
         let referenceCatalogStore = ReferenceCatalogStore(
             defaults: resolvedDefaults,
             time: time,
@@ -328,7 +330,8 @@ class AppState {
         )
         let companionStore = CompanionStore(defaults: resolvedDefaults, environment: companionEnvironment)
 
-        resolvedAccountSession.onCredentialsHydrated = { [weak companionStore] in
+        resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore] in
+            tornRequester?.restoreCachedKeyInfo()
             companionStore?.reloadStockPriceAlerts()
         }
 

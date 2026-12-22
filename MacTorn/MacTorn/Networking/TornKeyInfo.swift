@@ -19,19 +19,19 @@ import Foundation
 
 /// The `info` object from `/key/info`. Only the fields MacTorn needs are modelled; the
 /// `access.log` block is intentionally omitted (MacTorn reads no log categories).
-struct TornKeyInfo: Decodable, Equatable, Sendable {
+struct TornKeyInfo: Codable, Equatable, Sendable {
     let access: Access
     let user: User
     let selections: Selections
 
-    struct Access: Decodable, Equatable, Sendable {
+    struct Access: Codable, Equatable, Sendable {
         let level: Int
         /// Raw Torn access-type label, shown verbatim to the user.
         let type: String
         let faction: Bool
     }
 
-    struct User: Decodable, Equatable, Sendable {
+    struct User: Codable, Equatable, Sendable {
         /// The key owner's own Torn ID. Shown to the user to confirm the right key;
         /// treated as PII — never logged, committed, or put in a diagnostics report.
         let id: Int
@@ -44,7 +44,7 @@ struct TornKeyInfo: Decodable, Equatable, Sendable {
     }
 
     /// Per-category lists of the selection names this key can read.
-    struct Selections: Decodable, Equatable, Sendable {
+    struct Selections: Codable, Equatable, Sendable {
         let user: [String]
         let faction: [String]
         let market: [String]

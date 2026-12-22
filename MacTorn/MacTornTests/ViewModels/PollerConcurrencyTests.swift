@@ -386,6 +386,339 @@ final class PollerConcurrencyTests: XCTestCase {
             app.companion.reset()
         }
     }
+
+    // MARK: - Parallel Poll Stages (`fetchData`)
+
+    func testColdLaunchWithCachedKeyInfoDispatchesUserSecondaryAndReferenceConcurrentlyBeforeUserFastFinishes() async throws {
+        let session = ControlledPollWaveSession(holdUserFast: true)
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let apiKey = "wave-\(UUID().uuidString)"
+
+        // Persist cached capabilities for the account.
+        let seedApp = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock
+        )
+        seedApp.apiKey = apiKey
+        seedApp.requester.adopt(TornKeyInfo.testFixture(factionID: 100), at: clock.now)
+
+        let accountSession = AccountSessionStore(
+            defaults: defaults,
+            credentialStore: InMemoryAPIKeyStore(apiKey),
+            hydrateSynchronously: false
+        )
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock,
+            accountSession: accountSession
+        )
+        defer {
+            Task { await session.releaseAll() }
+            app.stopPolling()
+        }
+
+        await app.hydrateCredentialsIfNeeded()
+
+        // While user.fast is still suspended in the mock transport, due secondary endpoints
+        // and reference catalogs MUST already have started concurrently. This regression test
+        // fails if fetchData reverts to awaiting user.fast before starting secondary requests.
+        let waveStarted = await eventually(timeout: 3) {
+            let paths = session.snapshotStartedPaths()
+            return paths.contains("/user#fast")
+                && paths.contains("/faction")
+                && paths.contains("/v2/user")
+                && paths.contains("/v2/faction/rankedwars")
+                && paths.contains("/v2/faction/news")
+                && paths.contains("/user#activity")
+                && paths.contains("/v2/user/virus")
+                && paths.contains("/v2/user/races")
+                && paths.contains("/torn")
+                && paths.contains("/v2/torn/items")
+        }
+        XCTAssertTrue(
+            waveStarted,
+            "user.fast, due secondary endpoints, and reference catalogs must all start before user.fast completes; started: \(session.snapshotStartedPaths())"
+        )
+        XCTAssertFalse(
+            session.snapshotStartedPaths().contains("/v2/key/info"),
+            "cached key capabilities must skip /v2/key/info on cold launch"
+        )
+
+        await session.releaseAll()
+        let hydrated = await eventually(timeout: 3) {
+            app.player.data != nil
+                && app.faction.basic != nil
+                && !app.faction.wars.isEmpty
+                && !app.faction.news.isEmpty
+                && !app.stocksMetadata.isEmpty
+                && !app.itemCatalog.isEmpty
+        }
+        XCTAssertTrue(hydrated, "all primary, secondary, and reference tabs must hydrate")
+    }
+
+    func testIsLoadingClearsAfterUserFastCompletesWhileSlowSecondaryEndpointRemainsSuspended() async throws {
+        let session = ControlledPollWaveSession(holdUserFast: false, holdPaths: ["/v2/faction/news"])
+        let app = makeApp(session)
+        app.requester.testKeyInfo = TornKeyInfo.testFixture(factionID: 100)
+        defer {
+            Task { await session.releaseAll() }
+            app.stopPolling()
+        }
+
+        XCTAssertTrue(app.fetchData())
+        XCTAssertTrue(app.isLoading)
+
+        let newsSuspended = await eventually(timeout: 2) {
+            session.snapshotStartedPaths().contains("/v2/faction/news") && app.player.data != nil
+        }
+        XCTAssertTrue(newsSuspended, "user.fast should publish while faction.news is still suspended")
+
+        // After the 0.5-second spinner display floor, isLoading must become false even though
+        // faction.news is still suspended in the mock transport.
+        let spinnerCleared = await eventually(timeout: 2) { !app.isLoading }
+        XCTAssertTrue(spinnerCleared, "isLoading must clear after user.fast + 0.5s floor even while faction.news is in flight")
+        XCTAssertTrue(app.faction.news.isEmpty, "faction.news must still be suspended")
+
+        await session.releaseAll()
+        let newsLoaded = await eventually(timeout: 2) { !app.faction.news.isEmpty }
+        XCTAssertTrue(newsLoaded, "faction.news should still publish once released")
+    }
+
+    func testAccountWideErrorOnUserFastCancelsAndDiscardsInFlightSecondaryResults() async throws {
+        let session = ControlledPollWaveSession(
+            holdUserFast: false,
+            userFastStatusCode: 200,
+            userFastOverrideBody: try TornAPIFixtures.toData(TornAPIFixtures.tornErrorInvalidKey)
+        )
+        let app = makeApp(session)
+        app.requester.testKeyInfo = TornKeyInfo.testFixture(factionID: 100)
+        defer {
+            Task { await session.releaseAll() }
+            app.stopPolling()
+        }
+
+        XCTAssertTrue(app.fetchData())
+        let halted = await eventually(timeout: 2) { app.keyHalted }
+        XCTAssertTrue(halted, "code 2 on user.fast must halt the account")
+        await settle(milliseconds: 200)
+
+        XCTAssertNil(app.player.data, "halted account must not publish user data")
+        XCTAssertNil(app.faction.basic, "halted account must discard in-flight faction.basic")
+        XCTAssertTrue(app.faction.wars.isEmpty, "halted account must discard in-flight faction.rankedwars")
+        XCTAssertTrue(app.faction.news.isEmpty, "halted account must discard in-flight faction.news")
+        XCTAssertNil(app.player.organizedCrime, "halted account must discard in-flight user.v2")
+    }
+
+    func testDeterministic200msMockTransportTimingBenchmark() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let apiKey = "bench-\(UUID().uuidString)"
+
+        // Seed persisted capabilities for returning cold launch.
+        let seedApp = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock
+        )
+        seedApp.apiKey = apiKey
+        seedApp.requester.adopt(TornKeyInfo.testFixture(factionID: 100), at: clock.now)
+
+        let latency = Duration.milliseconds(200)
+        let session = ControlledPollWaveSession(latency: latency)
+        let accountSession = AccountSessionStore(
+            defaults: defaults,
+            credentialStore: InMemoryAPIKeyStore(apiKey),
+            hydrateSynchronously: false
+        )
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock,
+            accountSession: accountSession
+        )
+        defer { app.stopPolling() }
+
+        // 1. Returning cold launch: user.fast, due secondary endpoints, and reference catalogs
+        // all complete in 1 parallel wave (~200ms) instead of 4 serial stages (~800ms).
+        let coldStart = ContinuousClock.now
+        await app.hydrateCredentialsIfNeeded()
+        let coldHydrated = await eventually(timeout: 3) {
+            app.player.data != nil
+                && app.faction.basic != nil
+                && !app.faction.wars.isEmpty
+                && !app.faction.news.isEmpty
+                && !app.stocksMetadata.isEmpty
+                && !app.itemCatalog.isEmpty
+        }
+        let coldElapsed = coldStart.duration(to: .now)
+        XCTAssertTrue(coldHydrated)
+        XCTAssertLessThan(
+            coldElapsed,
+            .milliseconds(500),
+            "returning cold launch with 200ms per-endpoint latency should hydrate in ~1 wave (~200ms), not 4 serial waves (~800ms); elapsed: \(coldElapsed)"
+        )
+
+        // 2. Manual refresh with a slow secondary endpoint: isLoading clears bounded by the
+        // 500ms display floor rather than waiting for secondary endpoints.
+        let clearFirstLoading = await eventually(timeout: 2) { !app.isLoading }
+        XCTAssertTrue(clearFirstLoading)
+        clock.advance(10)
+        await session.setHoldPaths(["/faction"])
+
+        let refreshStart = ContinuousClock.now
+        app.refreshNow()
+        let refreshSpinnerCleared = await eventually(timeout: 2) { !app.isLoading }
+        let refreshLoadingElapsed = refreshStart.duration(to: .now)
+        XCTAssertTrue(refreshSpinnerCleared)
+        XCTAssertGreaterThanOrEqual(refreshLoadingElapsed, .milliseconds(450), "0.5s display floor must be preserved")
+        XCTAssertLessThan(refreshLoadingElapsed, .milliseconds(900), "isLoading must not wait for suspended secondary endpoint")
+        await session.releaseAll()
+    }
+}
+
+private final class ControlledPollWaveSession: NetworkSession, @unchecked Sendable {
+    private let lock = NSLock()
+    private var startedPaths: [String] = []
+    private var holdUserFast: Bool
+    private var holdPaths: Set<String>
+    private var heldContinuations: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private let latency: Duration
+    private let userFastStatusCode: Int
+    private let userFastOverrideBody: Data?
+
+    init(
+        holdUserFast: Bool = false,
+        holdPaths: Set<String> = [],
+        latency: Duration = .zero,
+        userFastStatusCode: Int = 200,
+        userFastOverrideBody: Data? = nil
+    ) {
+        self.holdUserFast = holdUserFast
+        self.holdPaths = holdPaths
+        self.latency = latency
+        self.userFastStatusCode = userFastStatusCode
+        self.userFastOverrideBody = userFastOverrideBody
+    }
+
+    func snapshotStartedPaths() -> [String] {
+        lock.withLock { startedPaths }
+    }
+
+    func setHoldPaths(_ paths: Set<String>) async {
+        lock.withLock { holdPaths = paths }
+    }
+
+    func releaseAll() async {
+        let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            holdUserFast = false
+            holdPaths.removeAll()
+            defer { heldContinuations.removeAll() }
+            return Array(heldContinuations.values)
+        }
+        for continuation in pending {
+            continuation.resume()
+        }
+    }
+
+    private func routeKey(for url: URL) -> String {
+        if url.path == "/user" {
+            return (url.query ?? "").contains("bars") ? "/user#fast" : "/user#activity"
+        }
+        return url.path
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = request.url ?? URL(string: "https://api.torn.com")!
+        let key = routeKey(for: url)
+        lock.withLock { startedPaths.append(key) }
+
+        let shouldHold = lock.withLock { () -> Bool in
+            (key == "/user#fast" && holdUserFast) || holdPaths.contains(key) || holdPaths.contains(url.path)
+        }
+        if shouldHold {
+            let requestID = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    let resumeNow = lock.withLock { () -> Bool in
+                        if Task.isCancelled { return true }
+                        let stillHeld = (key == "/user#fast" && holdUserFast) || holdPaths.contains(key) || holdPaths.contains(url.path)
+                        if stillHeld {
+                            heldContinuations[requestID] = continuation
+                            return false
+                        }
+                        return true
+                    }
+                    if resumeNow { continuation.resume() }
+                }
+            } onCancel: {
+                let continuation = self.lock.withLock { self.heldContinuations.removeValue(forKey: requestID) }
+                continuation?.resume()
+            }
+            try Task.checkCancellation()
+        }
+
+        if latency > .zero {
+            try await Task.sleep(for: latency)
+        }
+
+        let body: Data
+        let statusCode: Int
+        switch key {
+        case "/user#fast":
+            statusCode = userFastStatusCode
+            body = try userFastOverrideBody ?? TornAPIFixtures.toData(TornAPIFixtures.validFullResponse())
+        case "/user#activity":
+            statusCode = 200
+            body = Data(#"{"events":{},"attacks":{}}"#.utf8)
+        case "/faction":
+            statusCode = 200
+            body = try TornAPIFixtures.toData([
+                "name": "Wave Faction",
+                "ID": 100,
+                "respect": 12_345,
+                "chain": ["current": 5, "max": 100, "timeout": 180, "cooldown": 0, "end": 1_700_000_180],
+            ])
+        case "/v2/user":
+            statusCode = 200
+            body = try TornAPIFixtures.toData(TornAPIFixtures.userV2Response())
+        case "/v2/faction/rankedwars":
+            statusCode = 200
+            body = try TornAPIFixtures.toData(TornAPIFixtures.rankedWarsResponse())
+        case "/v2/faction/news":
+            statusCode = 200
+            body = try TornAPIFixtures.toData(TornAPIFixtures.factionNewsResponse)
+        case "/v2/user/virus":
+            statusCode = 200
+            body = Data(#"{"virus":null}"#.utf8)
+        case "/v2/user/races":
+            statusCode = 200
+            body = Data(#"{"races":[]}"#.utf8)
+        case "/torn":
+            statusCode = 200
+            body = Data(#"{"stocks":{"1":{"name":"Torn Stock","acronym":"TSB","current_price":123.45}}}"#.utf8)
+        case "/v2/torn/items":
+            statusCode = 200
+            body = Data(#"{"items":[{"id":1,"name":"Hammer","type":"Melee","value":{"market_price":100}}]}"#.utf8)
+        default:
+            statusCode = 200
+            body = Data("{}".utf8)
+        }
+
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: statusCode,
+            httpVersion: nil,
+            headerFields: nil
+        )!
+        return (body, response)
+    }
 }
 
 private actor PollerConcurrencySession: NetworkSession {
