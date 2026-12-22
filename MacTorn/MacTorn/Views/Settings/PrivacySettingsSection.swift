@@ -21,7 +21,7 @@ struct PrivacySettingsSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     SettingsDisclosureLine(
                         "key.fill",
-                        "Requires a Torn key with at least **\(TornEndpointRegistry.requiredAccessLevel.label)** for every feature. Lower access still works, and unavailable modules are shown after Test Connection."
+                        "Requires a Torn key with at least **\(TornEndpointRegistry.requiredAccessLevel.label)** for every feature. Lower access still works, and unavailable modules are shown after Connect or Re-test Key."
                     )
                     SettingsDisclosureLine(
                         "lock.fill",
@@ -38,6 +38,10 @@ struct PrivacySettingsSection: View {
                     SettingsDisclosureLine(
                         "globe",
                         "Live foreign stocks is **opt-in** and off by default. When enabled, MacTorn fetches public stock counts from **yata.yt** and **prombot.co.uk** (and refreshes them about every 5 minutes in the background while a restock alert is enabled), without sending your Torn API key, player ID, or account data."
+                    )
+                    SettingsDisclosureLine(
+                        "target",
+                        "NPC loot timers is **opt-in** and off by default. When enabled, MacTorn fetches public NPC loot timers from **api.lzpt.io** (Loot Rangers) with fallback to **yata.yt** (and refreshes them about every 5 minutes in the background while an NPC loot alert is enabled), without sending your Torn API key, player ID, or account data. Like any HTTPS request, those services see your IP address."
                     )
 
                     Text("Selections requested")

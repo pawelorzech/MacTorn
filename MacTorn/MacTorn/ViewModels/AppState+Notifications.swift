@@ -232,4 +232,62 @@ extension AppState {
             summaryLabel: { "\($0.entry.name) (\($0.entry.country.rawValue))" }
         )
     }
+
+    // MARK: - NPC loot advance alerts & background polling
+
+    static let npcLootPollInterval: TimeInterval = 300
+
+    var isNPCLootBackgroundPollingEligible: Bool {
+        npcLoot.isEnabled
+            && alertPreferences.masterEnabled
+            && alertPreferences.hasAnyNPCLootAlertEnabled
+    }
+
+    func syncScheduledNPCLootNotifications() {
+        guard npcLoot.isEnabled else {
+            notifications.cancelNPCLootAlerts()
+            return
+        }
+        notifications.syncScheduledNPCLootNotifications(
+            snapshot: npcLoot.snapshot,
+            serverClock: player.serverClock
+        )
+    }
+
+    /// Background NPC loot polling runs only while app polling is active, NPC loot timers
+    /// are opted in, and at least one NPC loot or Loot Rangers alert is enabled. Turning
+    /// any of these off stops the timer and cancels any in-flight background fetch without
+    /// disturbing an open Attacks tab refresh.
+    func syncNPCLootPolling() {
+        guard pollTimer.isRunning, isNPCLootBackgroundPollingEligible else {
+            let shouldCancel = !isNPCLootBackgroundPollingEligible
+            stopNPCLootPolling(cancelInFlight: shouldCancel)
+            return
+        }
+        guard !npcLootTimer.isRunning else { return }
+        npcLootTimer.start(every: Self.npcLootPollInterval) { [weak self] in
+            self?.refreshNPCLootInBackground()
+        }
+    }
+
+    func stopNPCLootPolling(cancelInFlight: Bool = false) {
+        npcLootTimer.stop()
+        if cancelInFlight {
+            npcLoot.cancelBackgroundPollingFetch()
+        }
+    }
+
+    func refreshNPCLootInBackground() {
+        guard isNPCLootBackgroundPollingEligible else {
+            stopNPCLootPolling(cancelInFlight: true)
+            return
+        }
+        Task { [weak self] in
+            guard let self, self.isNPCLootBackgroundPollingEligible else { return }
+            await self.npcLoot.refreshIfDue(
+                isConnected: self.connectivity.isConnected,
+                origin: .backgroundPolling
+            )
+        }
+    }
 }

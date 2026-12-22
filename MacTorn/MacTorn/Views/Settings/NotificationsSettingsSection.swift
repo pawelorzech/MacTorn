@@ -4,6 +4,7 @@ import SwiftUI
 struct NotificationsSettingsSection: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
+    @Environment(\.openMacTornSettings) private var openSettings
     @Bindable var coordinator: SettingsCoordinator
 
     var body: some View {
@@ -20,6 +21,7 @@ struct NotificationsSettingsSection: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 alertSoundRow(sound: $appState.alertPreferences.sound)
+                bannerActionsGroup(snoozeDuration: $appState.alertPreferences.bannerSnoozeDuration)
 
                 alertGroupHeading("Inbox")
                 SwitchRow(
@@ -91,6 +93,14 @@ struct NotificationsSettingsSection: View {
                     chainSound: $appState.alertPreferences.chainSound
                 )
 
+                alertGroupHeading("NPC loot")
+                npcLootGroup(
+                    level4Enabled: $appState.alertPreferences.npcLootLevel4Enabled,
+                    level5Enabled: $appState.alertPreferences.npcLootLevel5Enabled,
+                    lootRangersEnabled: $appState.alertPreferences.lootRangersEnabled,
+                    leadMinutes: $appState.alertPreferences.npcLootLeadMinutes
+                )
+
                 SettingChoiceRow(
                     title: "Before landing",
                     detail: "Scheduled reminders while flying."
@@ -122,19 +132,7 @@ struct NotificationsSettingsSection: View {
                 }
 
                 ForEach(CompanionStore.Feature.allCases.filter(\.canAlert), id: \.self) { feature in
-                    let isModuleEnabled = appState.companion.enabled.contains(feature)
-                    SwitchRow(
-                        title: feature.title,
-                        detail: isModuleEnabled
-                            ? "Notify on changes."
-                            : "Enable this module in Polling & Modules to receive alerts.",
-                        isOn: Binding(
-                            get: { appState.companion.alerts.contains(feature) },
-                            set: { appState.companion.setAlerts(feature, $0) }
-                        )
-                    )
-                    .disabled(!isModuleEnabled)
-                    .opacity(isModuleEnabled ? 1 : 0.55)
+                    companionAlertRow(for: feature)
                 }
             }
             .disabled(!appState.alertPreferences.masterEnabled)
@@ -206,6 +204,29 @@ struct NotificationsSettingsSection: View {
                 }
                 .disabled(appState.alertPreferences.sound == .none)
             }
+        }
+    }
+
+    private func bannerActionsGroup(
+        snoozeDuration: Binding<BannerSnoozeDuration>
+    ) -> some View {
+        SettingChoiceRow(
+            title: "Banner snooze duration",
+            detail: "Choose Options on a macOS banner to open MacTorn or snooze it."
+        ) {
+            Picker("Banner snooze duration", selection: snoozeDuration) {
+                ForEach(BannerSnoozeDuration.allCases) { duration in
+                    Text(duration.shortTitle)
+                        .accessibilityLabel(duration.displayName)
+                        .tag(duration)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("Banner snooze duration")
+            .accessibilityHint("Choose how long snoozed notification banners wait before reappearing")
+            .uiTestID("uitest.alerts.bannerSnoozeDuration")
         }
     }
 
@@ -378,6 +399,140 @@ struct NotificationsSettingsSection: View {
                 .strokeBorder(Board.hairline, lineWidth: 1)
         }
         .padding(.bottom, Board.Space.xs)
+    }
+
+    private func npcLootGroup(
+        level4Enabled: Binding<Bool>,
+        level5Enabled: Binding<Bool>,
+        lootRangersEnabled: Binding<Bool>,
+        leadMinutes: Binding<Int>
+    ) -> some View {
+        let isFeedEnabled = appState.npcLoot.isEnabled
+        let hasAnyAlert = isFeedEnabled && appState.alertPreferences.hasAnyNPCLootAlertEnabled
+        let selectedLead = appState.alertPreferences.effectiveNPCLootLeadMinutes
+
+        return VStack(alignment: .leading, spacing: 0) {
+            if !isFeedEnabled {
+                Text("Enable NPC loot timers in Modules to fetch community feeds and schedule alerts.")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                SwitchRow(
+                    title: "Loot Level IV",
+                    detail: "Schedule an alert before an NPC reaches Loot Level IV.",
+                    isOn: level4Enabled
+                )
+                .uiTestID("uitest.alerts.npcLootLevel4")
+
+                SwitchRow(
+                    title: "Loot Level V",
+                    detail: "Schedule an alert before an NPC reaches Loot Level V.",
+                    isOn: level5Enabled
+                )
+                .uiTestID("uitest.alerts.npcLootLevel5")
+
+                SwitchRow(
+                    title: "Loot Rangers attacks",
+                    detail: "Schedule an alert before a planned Loot Rangers attack.",
+                    isOn: lootRangersEnabled
+                )
+                .uiTestID("uitest.alerts.lootRangers")
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Alert before")
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+
+                    HStack(spacing: 4) {
+                        ForEach(NPCLootLimits.leadTimeOptions, id: \.self) { minutes in
+                            ToggleChip(
+                                title: "\(minutes)m",
+                                isOn: Binding(
+                                    get: { selectedLead == minutes },
+                                    set: { isSelected in
+                                        if isSelected {
+                                            leadMinutes.wrappedValue = minutes
+                                        }
+                                    }
+                                )
+                            )
+                            .accessibilityLabel("Alert \(minutes) minutes before NPC loot")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("NPC loot alert lead time")
+
+                    Text("Clicking a delivered banner opens the target NPC's attack page in Torn.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 8)
+                .disabled(!hasAnyAlert)
+                .opacity(hasAnyAlert ? 1 : 0.55)
+            }
+            .disabled(!isFeedEnabled)
+            .opacity(isFeedEnabled ? 1 : 0.55)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
+    }
+
+    @ViewBuilder
+    private func companionAlertRow(for feature: CompanionStore.Feature) -> some View {
+        let isModuleEnabled = appState.companion.enabled.contains(feature)
+        let alertBinding = Binding(
+            get: { appState.companion.alerts.contains(feature) },
+            set: { appState.companion.setAlerts(feature, $0) }
+        )
+
+        if isModuleEnabled {
+            SwitchRow(
+                title: feature.title,
+                detail: "Notify on changes.",
+                isOn: alertBinding
+            )
+        } else {
+            BoardRow {
+                HStack(spacing: Board.Space.s) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(feature.title)
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+                        Text("Enable this module in Polling & Modules to receive alerts.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .opacity(0.55)
+
+                    Spacer(minLength: Board.Space.s)
+
+                    Button("Modules") {
+                        openSettings(.modules)
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Open Polling & Modules to enable \(feature.title)")
+
+                    Toggle("", isOn: alertBinding)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                        .accessibilityLabel("\(feature.title) alert")
+                        .disabled(true)
+                        .opacity(0.55)
+                }
+            }
+        }
     }
 
     private func alertGroupHeading(_ title: String) -> some View {
