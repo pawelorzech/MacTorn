@@ -971,7 +971,7 @@ private struct StakeoutRow: View {
 
     var body: some View {
         let tone = target.statusTone
-        let attackStyle: BoardButtonStyle = target.isOkay ? .board(.ready, fillsWidth: false) : .board
+        let attackStyle: BoardButtonStyle = target.status.isOkay ? .board(.ready, fillsWidth: false) : .board
 
         BoardRow {
             VStack(alignment: .leading, spacing: 4) {
@@ -1089,13 +1089,13 @@ private struct StakeoutRow: View {
 
 extension StakeoutTarget {
     var statusTone: Board.Tone {
-        if error != nil || statusState == "Fallen" || statusState == "Federal" {
+        if error != nil || status.state == "Fallen" || status.state == "Federal" {
             return .alert
         }
-        if isOkay {
+        if status.isOkay {
             return .ready
         }
-        if isConfined || isAwayFromTorn {
+        if status.isConfined || status.isAwayFromTorn {
             return .counting
         }
         return .idle
