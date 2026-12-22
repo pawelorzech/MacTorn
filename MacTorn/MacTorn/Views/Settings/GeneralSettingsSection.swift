@@ -19,7 +19,7 @@ struct GeneralSettingsSection: View {
 
             SwitchRow(
                 title: "Next event in the menu bar",
-                detail: "When no travel, hospital, jail or cooldown timer is running, the menu bar shows the soonest Next up event. Off by default.",
+                detail: "When no travel, hospital, jail, chain or cooldown timer is running, the menu bar shows the soonest Next up event. Off by default.",
                 isOn: $preferences.menuBarNextEvent
             )
 
