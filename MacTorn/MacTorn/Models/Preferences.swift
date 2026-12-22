@@ -11,12 +11,13 @@ enum StoredPreference {
     static let npcLootTimersEnabled = "npcLootTimersEnabled"
     static let travelItemCapacity = "travelItemCapacity"
     static let foreignStockWatchRules = "foreignStockWatchRules"
+    static let menuBarActiveChain = "menuBarActiveChain"
     static let menuBarNextEvent = "menuBarNextEvent"
     static let menuBarStyle = "menuBarStyle"
     static let travelFlightMethod = "travelFlightMethod"
 }
 
-/// How much the menu-bar label says when it shows the next Next Action event.
+/// How much the menu-bar label says when it shows an active chain or the next Next Action event.
 enum MenuBarStyle: String, CaseIterable {
     case compact
     case verbose
