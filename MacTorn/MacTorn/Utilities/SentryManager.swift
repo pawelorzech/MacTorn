@@ -82,10 +82,6 @@ enum SentryManager {
         }
     }
 
-    static func applyState(in defaults: UserDefaults = .standard) {
-        applyState(isEnabled: isEnabled(in: defaults))
-    }
-
     private static func start() {
         guard !isStarted else { return }
         isStarted = true
