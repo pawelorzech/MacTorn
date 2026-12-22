@@ -5,6 +5,8 @@ import SwiftUI
 struct TravelView: View {
     @Environment(AppState.self) private var appState
     @Environment(PreferencesStore.self) private var preferences
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var foreignStockUndo = UndoController<RemovedForeignStockWatchRule>()
 
     private var selectedFlightMethod: TornDestination.FlightMethod {
         preferences.travelFlightMethod
@@ -12,7 +14,7 @@ struct TravelView: View {
 
     var body: some View {
         @Bindable var preferences = preferences
-        BoardPage {
+        BoardPage(showsBanner: appState.foreignStocks.isEnabled && foreignStockUndo.pending != nil) {
             ModuleStateView(
                 state: appState.presentationState(for: .travel, hasContent: appState.player.data?.travel != nil),
                 onRetry: appState.refreshNow
@@ -39,7 +41,7 @@ struct TravelView: View {
             }
 
             if appState.foreignStocks.isEnabled {
-                ForeignStockPanel(flightMethod: $preferences.travelFlightMethod)
+                ForeignStockPanel(flightMethod: $preferences.travelFlightMethod, undo: foreignStockUndo)
             }
             // The catalog lookup covers every Torn shop, not only abroad; the live feed adds to it.
             ShopPricesPanel()
@@ -51,6 +53,24 @@ struct TravelView: View {
                 ], columns: 2)
                 .padding(.top, Board.Space.s)
             }
+        } banner: {
+            if appState.foreignStocks.isEnabled {
+                PendingUndoBanner(controller: foreignStockUndo, message: \.message) {
+                    undoRemovedWatchRule()
+                }
+            }
+        }
+        .onDisappear {
+            foreignStockUndo.reset()
+        }
+    }
+
+    private func undoRemovedWatchRule() {
+        foreignStockUndo.undo(
+            reduceMotion: reduceMotion,
+            announcement: { $0.restoreAnnouncement }
+        ) { removed in
+            appState.foreignStocks.restoreWatchRule(removed.rule, at: removed.index)
         }
     }
 
