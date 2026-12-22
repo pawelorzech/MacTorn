@@ -1,6 +1,10 @@
 import Foundation
 
 extension AppState {
+    private static let persistentWidgetCategories: Set<NextActionCategory> = [
+        .refills, .stockBonus, .cityBank, .racing
+    ]
+
     func makeWidgetSnapshot() -> WidgetSnapshot? {
         guard let data = player.data else { return nil }
         func localDate(_ timestamp: Int) -> Date {
@@ -22,7 +26,7 @@ extension AppState {
         let events = NextActionEngine().events(from: next, hidden: hiddenNextActionCategories.union([.chain]))
             .map { WidgetSnapshot.Event(id: $0.id, title: $0.title, symbol: $0.systemImage,
                                         date: localDate($0.fireAt),
-                                        persistsPastDate: $0.category == .refills) }
+                                        persistsPastDate: $0.isReady || Self.persistentWidgetCategories.contains($0.category)) }
         let status: String
         if data.status?.isInHospital == true { status = "Hospital" }
         else if data.status?.isInJail == true { status = "Jail" }
