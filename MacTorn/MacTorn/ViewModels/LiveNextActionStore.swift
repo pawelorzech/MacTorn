@@ -254,9 +254,10 @@ final class LiveNextActionStore: AccountResettable {
         )
         guard nextActionScheduleCacheKey != key else { return }
 
+        // Torn reports rent in whole days, so there is no to-the-second deadline to count down to.
         let events = NextActionEngine().events(
             from: makeNextActionSnapshot(now: localNow),
-            hidden: hiddenNextActionCategories
+            hidden: hiddenNextActionCategories.union([.propertyRent])
         )
         cachedFutureNextEvents = events.compactMap { event in
             event.eta > 0 ? CachedNextEventDeadline(category: event.category, fireAt: event.fireAt) : nil
