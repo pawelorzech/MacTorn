@@ -3277,3 +3277,161 @@ final class LaunchBackgroundServicesTests: XCTestCase {
         XCTAssertFalse(app.stakeoutTimer.isRunning)
     }
 }
+
+// MARK: - Property Rent Expiry Alerts
+
+@MainActor
+final class PropertyRentAlertTests: XCTestCase {
+    private func makeApp(
+        defaults: UserDefaults = .createMockDefaults(),
+        notifier: RecordingNotifier = RecordingNotifier(),
+        clock: TimeSource = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+    ) -> (AppState, RecordingNotifier, UserDefaults) {
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier,
+            hydratePersistedStateSynchronously: true
+        )
+        return (app, notifier, defaults)
+    }
+
+    private func emptyResponse() throws -> TornResponse {
+        try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+    }
+
+    func testAlertPreferencesTolerantDecodingAndLeadDaysValidation() throws {
+        let legacyJSON = Data(#"{"masterEnabled":true,"cityBankReadyEnabled":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacyJSON)
+        XCTAssertTrue(decoded.propertyRentExpiringEnabled)
+        XCTAssertEqual(decoded.propertyRentLeadDays, 3)
+        XCTAssertFalse(decoded.propertyRentIncludeTenants)
+        XCTAssertFalse(decoded.cityBankReadyEnabled)
+
+        let invalidLeadJSON = Data(#"{"propertyRentExpiringEnabled":false,"propertyRentLeadDays":5,"propertyRentIncludeTenants":true}"#.utf8)
+        let normalized = try JSONDecoder().decode(AlertPreferences.self, from: invalidLeadJSON)
+        XCTAssertFalse(normalized.propertyRentExpiringEnabled)
+        XCTAssertEqual(normalized.propertyRentLeadDays, 3)
+        XCTAssertTrue(normalized.propertyRentIncludeTenants)
+
+        let validLeadJSON = Data(#"{"propertyRentLeadDays":7}"#.utf8)
+        let validDecoded = try JSONDecoder().decode(AlertPreferences.self, from: validLeadJSON)
+        XCTAssertEqual(validDecoded.propertyRentLeadDays, 7)
+    }
+
+    func testPropertyRentExpiryAlertFiresOncePerPropertyAndDayAcrossPollsAndRelaunch() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let (app, notifier, _) = makeApp(defaults: defaults)
+        let response = try emptyResponse()
+        let twoDaysLeft = [
+            PropertyInfo(
+                id: 501,
+                propertyType: "Private Island",
+                status: "Rented from Alice",
+                rented: true,
+                rentDaysLeft: 2
+            )
+        ]
+
+        // Poll 1: enters threshold (2 <= 3) -> fires once.
+        app.checkNotifications(newData: response, properties: twoDaysLeft)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .propertyRentExpiring)
+        XCTAssertEqual(notifier.sent[0].identifier, "propertyRent.501")
+        XCTAssertTrue(notifier.sent[0].body.contains("Private Island"))
+        XCTAssertTrue(notifier.sent[0].body.contains("2 days"))
+
+        // Poll 2: repeated fast poll with same rentDaysLeft -> suppressed.
+        app.checkNotifications(newData: response, properties: twoDaysLeft)
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Relaunch with same UserDefaults while still at 2 days left -> still suppressed.
+        let relaunchNotifier = RecordingNotifier()
+        let (relaunchedApp, _, _) = makeApp(defaults: defaults, notifier: relaunchNotifier)
+        relaunchedApp.checkNotifications(newData: response, properties: twoDaysLeft)
+        XCTAssertTrue(relaunchNotifier.sent.isEmpty)
+
+        // Next day: drops to 1 day left -> fires once for new day epoch.
+        let oneDayLeft = [
+            PropertyInfo(
+                id: 501,
+                propertyType: "Private Island",
+                status: "Rented from Alice",
+                rented: true,
+                rentDaysLeft: 1
+            )
+        ]
+        relaunchedApp.checkNotifications(newData: response, properties: oneDayLeft)
+        XCTAssertEqual(relaunchNotifier.sent.count, 1)
+        XCTAssertTrue(relaunchNotifier.sent[0].body.contains("1 day"))
+
+        // Lease renewed above threshold -> clears epoch so next cycle re-alerts at 1 day left.
+        let renewed = [
+            PropertyInfo(
+                id: 501,
+                propertyType: "Private Island",
+                status: "Rented from Alice",
+                rented: true,
+                rentDaysLeft: 30
+            )
+        ]
+        relaunchedApp.checkNotifications(newData: response, properties: renewed)
+        XCTAssertEqual(relaunchNotifier.sent.count, 1)
+
+        relaunchedApp.checkNotifications(newData: response, properties: oneDayLeft)
+        XCTAssertEqual(relaunchNotifier.sent.count, 2)
+    }
+
+    func testPropertyRentExpiryRespectsTenantToggleAndMasterAndFeatureSwitches() throws {
+        let (app, notifier, _) = makeApp()
+        let response = try emptyResponse()
+        let tenantLease = [
+            PropertyInfo(
+                id: 702,
+                propertyType: "Mansion",
+                status: "Owned by you and rented to Bob",
+                rented: true,
+                rentDaysLeft: 2
+            )
+        ]
+
+        // Tenant lease ignored by default.
+        app.checkNotifications(newData: response, properties: tenantLease)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Opting into tenant leases alerts once.
+        app.alertPreferences.propertyRentIncludeTenants = true
+        app.alertPreferences.sound = .glass
+        app.checkNotifications(newData: response, properties: tenantLease)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .propertyRentExpiring)
+        XCTAssertEqual(notifier.sent[0].sound, .glass)
+        XCTAssertTrue(notifier.sent[0].body.contains("Mansion"))
+
+        // Master toggle or feature toggle off suppresses alerts without consuming epochs.
+        let ownLease = [
+            PropertyInfo(
+                id: 703,
+                propertyType: "Private Island",
+                status: "Rented from Carol",
+                rented: true,
+                rentDaysLeft: 1
+            )
+        ]
+        app.alertPreferences.propertyRentExpiringEnabled = false
+        app.checkNotifications(newData: response, properties: ownLease)
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        app.alertPreferences.propertyRentExpiringEnabled = true
+        app.alertPreferences.masterEnabled = false
+        app.checkNotifications(newData: response, properties: ownLease)
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        app.alertPreferences.masterEnabled = true
+        app.checkNotifications(newData: response, properties: ownLease)
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent[1].identifier, "propertyRent.703")
+    }
+}

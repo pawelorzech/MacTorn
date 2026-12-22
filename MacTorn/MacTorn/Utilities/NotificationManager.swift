@@ -38,6 +38,7 @@ enum NotificationType: String, CaseIterable {
     case companyAddiction
     case companyInactiveEmployees
     case companyLowStock
+    case propertyRentExpiring
 
     var url: URL {
         switch self {
@@ -89,6 +90,8 @@ enum NotificationType: String, CaseIterable {
             return TornLink.points
         case .companyAddiction, .companyInactiveEmployees, .companyLowStock:
             return TornLink.company
+        case .propertyRentExpiring:
+            return TornLink.properties
         }
     }
 }

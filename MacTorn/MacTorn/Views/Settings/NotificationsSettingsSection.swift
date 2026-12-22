@@ -78,6 +78,13 @@ struct NotificationsSettingsSection: View {
                     isOn: $appState.alertPreferences.stakeoutEnabled
                 )
 
+                alertGroupHeading("Property rent")
+                propertyRentGroup(
+                    propertyRentExpiringEnabled: $appState.alertPreferences.propertyRentExpiringEnabled,
+                    propertyRentLeadDays: $appState.alertPreferences.propertyRentLeadDays,
+                    propertyRentIncludeTenants: $appState.alertPreferences.propertyRentIncludeTenants
+                )
+
                 alertGroupHeading("Daily refills")
                 dailyRefillsGroup(
                     refillReminderEnabled: $appState.alertPreferences.refillReminderEnabled,
@@ -216,6 +223,68 @@ struct NotificationsSettingsSection: View {
                 .disabled(appState.alertPreferences.sound == .none)
             }
         }
+    }
+
+    private func propertyRentGroup(
+        propertyRentExpiringEnabled: Binding<Bool>,
+        propertyRentLeadDays: Binding<Int>,
+        propertyRentIncludeTenants: Binding<Bool>
+    ) -> some View {
+        let selectedLeadDays = appState.alertPreferences.effectivePropertyRentLeadDays
+
+        return VStack(alignment: .leading, spacing: 0) {
+            SwitchRow(
+                title: "Property rent expiring",
+                detail: "Alert before a rented property lease lapses.",
+                isOn: propertyRentExpiringEnabled
+            )
+            .uiTestID("uitest.alerts.propertyRentExpiring")
+
+            VStack(alignment: .leading, spacing: 0) {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Warn before expiry")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+
+                        HStack(spacing: 4) {
+                            ForEach(AlertPreferences.propertyRentLeadDayOptions, id: \.self) { days in
+                                ToggleChip(
+                                    title: "\(days)d",
+                                    isOn: Binding(
+                                        get: { selectedLeadDays == days },
+                                        set: { isSelected in
+                                            if isSelected {
+                                                propertyRentLeadDays.wrappedValue = days
+                                            }
+                                        }
+                                    )
+                                )
+                                .accessibilityLabel("Warn \(days) \(days == 1 ? "day" : "days") before expiry")
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Property rent warning lead time")
+                    }
+                }
+
+                SwitchRow(
+                    title: "Include rented-out properties",
+                    detail: "Also warn when a tenant lease nears expiry.",
+                    isOn: propertyRentIncludeTenants
+                )
+                .uiTestID("uitest.alerts.propertyRentIncludeTenants")
+            }
+            .disabled(!appState.alertPreferences.propertyRentExpiringEnabled)
+            .opacity(appState.alertPreferences.propertyRentExpiringEnabled ? 1 : 0.55)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
     }
 
     private func bannerActionsGroup(

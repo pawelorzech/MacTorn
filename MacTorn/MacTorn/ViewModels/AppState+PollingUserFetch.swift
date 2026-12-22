@@ -177,7 +177,7 @@ extension AppState {
             player.serverClock = mergedClock
         }
 
-        checkNotifications(newData: decoded, money: payload.money)
+        checkNotifications(newData: decoded, money: payload.money, properties: payload.properties)
         if player.data?.equalsIgnoringTimestamps(decoded) != true {
             player.data = decoded
         }

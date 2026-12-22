@@ -356,6 +356,8 @@ struct ForeignStockFilterQuery: Equatable, Sendable {
     var sort: ForeignStockSort = .profitPerHour
     var watchedOnly: Bool = false
     var watchedRuleIDs: Set<String> = []
+    var fitsTimerWindow: Bool = false
+    var conflictingDestinations: Set<TornDestination> = []
 }
 
 enum ForeignStockCatalog {
@@ -389,6 +391,7 @@ enum ForeignStockCatalog {
             if let country = query.country, entry.country != country { return nil }
             if query.inStockOnly && entry.quantity <= 0 { return nil }
             if query.watchedOnly && !query.watchedRuleIDs.contains(entry.id) { return nil }
+            if query.fitsTimerWindow && query.conflictingDestinations.contains(entry.country) { return nil }
             if query.itemType != .all && classified.itemType != query.itemType { return nil }
 
             if !trimmedSearch.isEmpty {
@@ -458,7 +461,9 @@ enum ForeignStockCatalog {
         inStockOnly: Bool = false,
         sort: ForeignStockSort = .profitPerHour,
         watchedOnly: Bool = false,
-        watchedRuleIDs: Set<String> = []
+        watchedRuleIDs: Set<String> = [],
+        fitsTimerWindow: Bool = false,
+        conflictingDestinations: Set<TornDestination> = []
     ) -> [ForeignStockProfitRow] {
         let classified = classifyEntries(from: snapshot, catalogTypes: catalogTypes)
         let query = ForeignStockFilterQuery(
@@ -470,7 +475,9 @@ enum ForeignStockCatalog {
             inStockOnly: inStockOnly,
             sort: sort,
             watchedOnly: watchedOnly,
-            watchedRuleIDs: watchedRuleIDs
+            watchedRuleIDs: watchedRuleIDs,
+            fitsTimerWindow: fitsTimerWindow,
+            conflictingDestinations: conflictingDestinations
         )
         return rows(
             from: classified,
@@ -497,6 +504,7 @@ enum ForeignStockCatalog {
         return watchRules.filter { rule in
             guard !presentEntryIDs.contains(rule.id) else { return false }
             if let country = query.country, rule.country != country { return false }
+            if query.fitsTimerWindow && query.conflictingDestinations.contains(rule.country) { return false }
             if query.itemType != .all {
                 let itemType = ForeignStockItemType.classify(
                     catalogType: catalogTypes[rule.itemId],
@@ -516,6 +524,31 @@ enum ForeignStockCatalog {
             if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
             return lhs.country.rawValue < rhs.country.rawValue
         }
+    }
+
+    /// True when rows or orphaned watch rules would match `query` with "Fits timer window" off,
+    /// so an empty list can be blamed on timers and not on the search or another filter.
+    static func timerFilterHidesMatches(
+        from snapshot: ForeignStockSnapshot,
+        catalogTypes: [Int: String],
+        watchRules: [ForeignStockWatchRule],
+        query: ForeignStockFilterQuery
+    ) -> Bool {
+        guard query.fitsTimerWindow, !query.conflictingDestinations.isEmpty else { return false }
+        var unfiltered = query
+        unfiltered.fitsTimerWindow = false
+        let matchingRows = rows(
+            from: classifyEntries(from: snapshot, catalogTypes: catalogTypes),
+            catalogPrices: [:],
+            watchlistPrices: [:],
+            query: unfiltered
+        )
+        return !matchingRows.isEmpty || !orphanedWatchRules(
+            from: watchRules,
+            snapshot: snapshot,
+            catalogTypes: catalogTypes,
+            query: unfiltered
+        ).isEmpty
     }
 
     private static func compareOptionalDescending(_ lhs: Int?, _ rhs: Int?) -> Bool {
