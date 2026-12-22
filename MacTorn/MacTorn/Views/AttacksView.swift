@@ -646,7 +646,6 @@ private struct NPCLootBoardContent: View {
                         NPCLootRow(
                             npc: npc,
                             serverClock: serverClock,
-                            evaluationUnix: nowUnix,
                             onAttack: { onAttack(npc.id) }
                         )
                     }
@@ -718,75 +717,58 @@ private struct LootRangersRow: View {
     }
 }
 
-private struct NPCLootRow: View {
+struct NPCLootRow: View {
     let npc: NPCLootEntry
     let serverClock: ServerClock
-    let evaluationUnix: Int
     let onAttack: () -> Void
 
-    var body: some View {
-        if let target = npc.countdownTarget(at: evaluationUnix) {
-            TimelineView(
-                CountdownSchedule(
-                    targetTimestamp: target,
-                    serverClock: serverClock,
-                    precision: .perSecond
-                )
-            ) { context in
-                rowContent(at: max(evaluationUnix, serverClock.serverUnix(context.date)))
+    /// Future local dates (`> now`), sorted ascending, at which this NPC transitions to a new
+    /// loot level (hospital exit -> Level I, or Levels II–V).
+    static func levelTransitionDates(
+        for npc: NPCLootEntry,
+        serverClock: ServerClock,
+        now: Date
+    ) -> [Date] {
+        guard npc.hospOut > 0 else { return [] }
+        var dates: [Date] = []
+        dates.reserveCapacity(5)
+        for level in [NPCLootLevel.level1, .level2, .level3, .level4, .level5] {
+            let ts = npc.levelTimestamp(level)
+            guard ts > 0 else { continue }
+            let date = serverClock.localDate(forServerTimestamp: ts)
+            if date > now {
+                dates.append(date)
             }
-            .transaction { $0.animation = nil }
-        } else {
-            rowContent(at: evaluationUnix)
         }
+        return dates
     }
 
-    private func rowContent(at nowUnix: Int) -> some View {
-        let level = npc.currentLevel(at: nowUnix)
+    /// Full explicit schedule for `NPCLootRow` structural transitions, anchored at `now`.
+    static func levelScheduleDates(
+        for npc: NPCLootEntry,
+        serverClock: ServerClock,
+        now: Date
+    ) -> [Date] {
+        [now] + levelTransitionDates(for: npc, serverClock: serverClock, now: now)
+    }
+
+    var body: some View {
+        let anchorNow = Date()
+        let scheduleDates = Self.levelScheduleDates(
+            for: npc,
+            serverClock: serverClock,
+            now: anchorNow
+        )
+
+        TimelineView(.explicit(scheduleDates)) { context in
+            rowContent(level: npc.currentLevel(at: serverClock.serverUnix(context.date)))
+        }
+        .transaction { $0.animation = nil }
+    }
+
+    private func rowContent(level: NPCLootLevel) -> some View {
         let isReady = level >= .level4
         let isHospital = level == .hospital
-        let level4TS = npc.levelTimestamp(.level4)
-        let level5TS = npc.levelTimestamp(.level5)
-
-        let subtitle: String
-        let subtitleColor: Color
-        let figureText: String
-        let figureColor: Color
-        let spokenState: String
-
-        switch level {
-        case .hospital:
-            let remaining = npc.remainingSeconds(until: npc.hospOut, at: nowUnix)
-            subtitle = "In hospital"
-            subtitleColor = Board.inkSecondary
-            figureText = remaining > 0 ? TornFormatter.clock(remaining) : "Out"
-            figureColor = Board.inkSecondary
-            spokenState = remaining > 0
-                ? "in hospital, releases in \(TornFormatter.spokenDuration(remaining))"
-                : "leaving hospital"
-        case .level1, .level2, .level3:
-            let remainingToIV = npc.remainingSeconds(until: level4TS, at: nowUnix)
-            subtitle = "\(level.displayName) · IV in \(TornFormatter.coarseDuration(remainingToIV))"
-            subtitleColor = Board.inkSecondary
-            figureText = TornFormatter.clock(remainingToIV)
-            figureColor = Board.Tone.counting.ink
-            spokenState = "\(level.displayName), Loot Level IV in \(TornFormatter.spokenDuration(remainingToIV))"
-        case .level4:
-            let remainingToV = npc.remainingSeconds(until: level5TS, at: nowUnix)
-            subtitle = "Loot Level IV · Ready"
-            subtitleColor = Board.Tone.ready.ink
-            figureText = remainingToV > 0 ? "IV · \(TornFormatter.clock(remainingToV))" : "IV"
-            figureColor = Board.Tone.ready.ink
-            spokenState = remainingToV > 0
-                ? "Loot Level IV ready, Level V in \(TornFormatter.spokenDuration(remainingToV))"
-                : "Loot Level IV ready"
-        case .level5:
-            subtitle = "Loot Level V · Max"
-            subtitleColor = Board.Tone.ready.ink
-            figureText = "V"
-            figureColor = Board.Tone.ready.ink
-            spokenState = "Loot Level V maximum"
-        }
 
         return BoardRow {
             HStack(alignment: .center, spacing: Board.Space.s) {
@@ -796,19 +778,12 @@ private struct NPCLootRow: View {
                         .foregroundStyle(Board.ink)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Text(subtitle)
-                        .font(.boardDetail)
-                        .foregroundStyle(subtitleColor)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    subtitleLeaf(for: level)
                 }
 
                 Spacer(minLength: Board.Space.xs)
 
-                Text(figureText)
-                    .font(.figureValue)
-                    .foregroundStyle(figureColor)
-                    .lineLimit(1)
+                figureLeaf(for: level)
 
                 if !isHospital {
                     Button("Attack", action: onAttack)
@@ -818,8 +793,150 @@ private struct NPCLootRow: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(npc.name), \(spokenState)")
+        .accessibilityLabel(containerAccessibilityLabel(for: level))
         .uiTestID("uitest.npcLoot.\(npc.id)")
+    }
+
+    @ViewBuilder
+    private func subtitleLeaf(for level: NPCLootLevel) -> some View {
+        switch level {
+        case .hospital:
+            Text("In hospital")
+                .font(.boardDetail)
+                .foregroundStyle(Board.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .accessibilityHidden(true)
+        case .level1, .level2, .level3:
+            let level4TS = npc.levelTimestamp(.level4)
+            TimelineView(
+                CountdownSchedule(
+                    targetTimestamp: level4TS > 0 ? level4TS : nil,
+                    serverClock: serverClock,
+                    precision: .perMinute
+                )
+            ) { context in
+                let remainingToIV = npc.remainingSeconds(
+                    until: level4TS,
+                    at: serverClock.serverUnix(context.date)
+                )
+                Text("\(level.displayName) · IV in \(TornFormatter.coarseDuration(remainingToIV))")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityHidden(true)
+            }
+            .transaction { $0.animation = nil }
+        case .level4:
+            Text("Loot Level IV · Ready")
+                .font(.boardDetail)
+                .foregroundStyle(Board.Tone.ready.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .accessibilityHidden(true)
+        case .level5:
+            Text("Loot Level V · Max")
+                .font(.boardDetail)
+                .foregroundStyle(Board.Tone.ready.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private func figureLeaf(for level: NPCLootLevel) -> some View {
+        switch level {
+        case .hospital:
+            TimelineView(
+                CountdownSchedule(
+                    targetTimestamp: npc.hospOut > 0 ? npc.hospOut : nil,
+                    serverClock: serverClock,
+                    precision: .perSecond
+                )
+            ) { context in
+                let remaining = npc.remainingSeconds(
+                    until: npc.hospOut,
+                    at: serverClock.serverUnix(context.date)
+                )
+                Text(remaining > 0 ? TornFormatter.clock(remaining) : "Out")
+                    .font(.figureValue)
+                    .foregroundStyle(Board.inkSecondary)
+                    .lineLimit(1)
+                    .accessibilityLabel(
+                        remaining > 0
+                            ? "\(npc.name), in hospital, releases in \(TornFormatter.spokenDuration(remaining))"
+                            : "\(npc.name), leaving hospital"
+                    )
+            }
+            .transaction { $0.animation = nil }
+        case .level1, .level2, .level3:
+            let level4TS = npc.levelTimestamp(.level4)
+            TimelineView(
+                CountdownSchedule(
+                    targetTimestamp: level4TS > 0 ? level4TS : nil,
+                    serverClock: serverClock,
+                    precision: .perSecond
+                )
+            ) { context in
+                let remainingToIV = npc.remainingSeconds(
+                    until: level4TS,
+                    at: serverClock.serverUnix(context.date)
+                )
+                Text(TornFormatter.clock(remainingToIV))
+                    .font(.figureValue)
+                    .foregroundStyle(Board.Tone.counting.ink)
+                    .lineLimit(1)
+                    .accessibilityLabel(
+                        "\(npc.name), \(level.displayName), Loot Level IV in \(TornFormatter.spokenDuration(remainingToIV))"
+                    )
+            }
+            .transaction { $0.animation = nil }
+        case .level4:
+            let level5TS = npc.levelTimestamp(.level5)
+            TimelineView(
+                CountdownSchedule(
+                    targetTimestamp: level5TS > 0 ? level5TS : nil,
+                    serverClock: serverClock,
+                    precision: .perSecond
+                )
+            ) { context in
+                let remainingToV = npc.remainingSeconds(
+                    until: level5TS,
+                    at: serverClock.serverUnix(context.date)
+                )
+                Text(remainingToV > 0 ? "IV · \(TornFormatter.clock(remainingToV))" : "IV")
+                    .font(.figureValue)
+                    .foregroundStyle(Board.Tone.ready.ink)
+                    .lineLimit(1)
+                    .accessibilityLabel(
+                        remainingToV > 0
+                            ? "\(npc.name), Loot Level IV ready, Level V in \(TornFormatter.spokenDuration(remainingToV))"
+                            : "\(npc.name), Loot Level IV ready"
+                    )
+            }
+            .transaction { $0.animation = nil }
+        case .level5:
+            Text("V")
+                .font(.figureValue)
+                .foregroundStyle(Board.Tone.ready.ink)
+                .lineLimit(1)
+                .accessibilityLabel("\(npc.name), Loot Level V maximum")
+        }
+    }
+
+    private func containerAccessibilityLabel(for level: NPCLootLevel) -> String {
+        switch level {
+        case .hospital:
+            return "\(npc.name), in hospital"
+        case .level1, .level2, .level3:
+            return "\(npc.name), \(level.displayName)"
+        case .level4:
+            return "\(npc.name), Loot Level IV ready"
+        case .level5:
+            return "\(npc.name), Loot Level V maximum"
+        }
     }
 }
 
