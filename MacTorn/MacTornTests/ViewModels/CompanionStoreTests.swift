@@ -1254,6 +1254,36 @@ final class CompanionStoreTests: XCTestCase {
                        "background evaluation must leave an unreadable blob intact")
     }
 
+    func testPartlyUnreadableStockPriceAlertsAreBackedUpBeforeAnySave() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix("companion.stockPriceAlerts.v1.") && !$0.contains(".unreadable")
+        })
+        // One rule decodes, one does not (its stockId has the wrong type).
+        let original = Data(#"[{"stockId":2,"priceFalls":215,"isWatched":true},{"stockId":"7","priceFalls":690}]"#.utf8)
+        defaults.set(original, forKey: key)
+
+        store.reset()
+        XCTAssertEqual(store.stockPriceAlerts.keys.sorted(), [2])
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), original,
+                       "the raw bytes must be saved before any save can drop the unreadable rule")
+
+        store.watchStock(stockId: 9, acronym: "SYM", name: "Symbiotic", priceFalls: 100.0)
+        XCTAssertNotEqual(defaults.data(forKey: key), original)
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), original)
+
+        // A later failure in the already reduced list gets its own slot and leaves the first one alone.
+        let reduced = Data(#"[{"stockId":2,"priceFalls":215,"isWatched":true},{"stockId":"9"}]"#.utf8)
+        defaults.set(reduced, forKey: key)
+        store.reset()
+        store.reset()
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), original)
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable.2"), reduced)
+        XCTAssertNil(defaults.data(forKey: "\(key).unreadable.3"), "reloading the same bytes adds no copy")
+    }
+
     func testNoOpStockPriceAlertEditsKeepUnreadableGuardLocked() throws {
         let defaults = UserDefaults.createMockDefaults()
         let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))

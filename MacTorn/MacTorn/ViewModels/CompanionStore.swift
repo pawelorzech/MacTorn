@@ -385,8 +385,12 @@ final class CompanionStore: AccountResettable {
         let key = stockPriceAlertsDefaultsKey(for: accountKey)
         guard let data = defaults.data(forKey: key) else { return [:] }
         guard let decoded = try? JSONDecoder().decode([LossyStockPriceAlertRule].self, from: data) else {
-            defaults.set(data, forKey: "\(key).unreadable")
+            backUpStockPriceAlerts(data, forKey: key, in: defaults)
             return nil
+        }
+        // A single rule that does not decode is dropped here, and the next save would lose it.
+        if decoded.contains(where: { $0.value == nil }) {
+            backUpStockPriceAlerts(data, forKey: key, in: defaults)
         }
         var rules: [Int: StockPriceAlertRule] = [:]
         for entry in decoded {
@@ -394,6 +398,20 @@ final class CompanionStore: AccountResettable {
             rules[rule.stockId] = rule
         }
         return rules
+    }
+
+    /// Copies bytes that could not be fully read to the first free `.unreadable` slot. A backup is
+    /// never overwritten: a later, already reduced list must not replace the one that still has
+    /// every rule.
+    private static func backUpStockPriceAlerts(_ data: Data, forKey key: String, in defaults: UserDefaults) {
+        var slot = "\(key).unreadable"
+        var number = 1
+        while let existing = defaults.data(forKey: slot) {
+            guard existing != data else { return }
+            number += 1
+            slot = "\(key).unreadable.\(number)"
+        }
+        defaults.set(data, forKey: slot)
     }
 
     private func persistStockPriceAlerts() {
