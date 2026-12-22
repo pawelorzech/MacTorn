@@ -213,6 +213,7 @@ final class MenuBarNextEventTests: XCTestCase {
         ]
 
         let defaults = UserDefaults.createMockDefaults()
+        defaults.set(false, forKey: StoredPreference.menuBarActiveChain)
         defaults.set(true, forKey: StoredPreference.menuBarNextEvent)
         let app = AppState(
             session: session,
@@ -346,6 +347,7 @@ final class MenuBarNextEventTests: XCTestCase {
         ]
 
         let defaults = UserDefaults.createMockDefaults()
+        defaults.set(false, forKey: StoredPreference.menuBarActiveChain)
         defaults.set(true, forKey: StoredPreference.menuBarNextEvent)
         let app = AppState(
             session: session,
@@ -405,6 +407,7 @@ final class MenuBarNextEventTests: XCTestCase {
     func testEqualityGuardsSuppressDuplicateWritesWhileRealScheduleMutationsStillRebuild() throws {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
         let app = try makeApp(optedIn: true, clock: clock)
+        app.menuBarActiveChainEnabled = false
         defer { app.liveTimer.stop() }
         app.manageLiveTimer()
 

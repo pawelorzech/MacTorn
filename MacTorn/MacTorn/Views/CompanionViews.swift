@@ -559,6 +559,7 @@ struct StockBonusPanel: View {
 
 struct RecruitingPanel: View {
     @Environment(AppState.self) private var app
+    @Environment(\.openMacTornSettings) private var openSettings
 
     var body: some View {
         if app.companion.enabled.contains(.recruiting) {
@@ -573,7 +574,11 @@ struct RecruitingPanel: View {
                             : app.companion.fetchedAt["user.recruiting"] == nil ? "No recruiting data yet"
                             : "No open slot at \(app.companion.minimumCPR)% pass rate or better",
                         detail: "The minimum pass rate is set in Settings › Polling & Modules."
-                    )
+                    ) {
+                        Button("Modules Settings") { openSettings(.modules) }
+                            .buttonStyle(.boardInline)
+                            .accessibilityLabel("Open Polling & Modules Settings")
+                    }
                 } else {
                     ForEach(app.companion.recruiting.filter { $0.status == "Recruiting" }) { crime in
                         let slots = crime.slots.filter { $0.user == nil && $0.checkpointPassRate >= app.companion.minimumCPR }

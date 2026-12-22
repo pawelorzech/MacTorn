@@ -12,6 +12,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(store.reduceTransparency)
         XCTAssertEqual(store.preferredBrowser, .system)
         XCTAssertEqual(store.boosterCooldownTarget, .boosters)
+        XCTAssertTrue(store.menuBarActiveChain)
         XCTAssertFalse(store.menuBarNextEvent)
         XCTAssertEqual(store.menuBarStyle, .compact)
         XCTAssertEqual(store.travelFlightMethod, .standard)
@@ -29,6 +30,7 @@ final class PreferencesStoreTests: XCTestCase {
         store.reduceTransparency = true
         store.preferredBrowser = .firefox
         store.boosterCooldownTarget = .alcohol
+        store.menuBarActiveChain = false
         store.menuBarNextEvent = true
         store.menuBarStyle = .verbose
         store.travelFlightMethod = .airstrip
@@ -42,6 +44,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.reduceTransparency)
         XCTAssertEqual(reloaded.preferredBrowser, .firefox)
         XCTAssertEqual(reloaded.boosterCooldownTarget, .alcohol)
+        XCTAssertFalse(reloaded.menuBarActiveChain)
         XCTAssertTrue(reloaded.menuBarNextEvent)
         XCTAssertEqual(reloaded.menuBarStyle, .verbose)
         XCTAssertEqual(reloaded.travelFlightMethod, .airstrip)
@@ -144,6 +147,42 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(preferences.menuBarNextEvent)
         XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
         XCTAssertFalse(app.liveTimer.isRunning)
+    }
+
+    func testMenuBarActiveChainToggleWritesOnceAndUpdatesAppStateLiveTimer() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let defaults = WriteCountingUserDefaults(suiteName: "com.mactorn.tests.\(UUID().uuidString)")!
+        let preferences = PreferencesStore(defaults: defaults)
+        let app = AppState(defaults: defaults, preferences: preferences, time: clock)
+        defer { app.liveTimer.stop() }
+        app.alertPreferences.chainExpiringEnabled = false
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+        app.faction.basic = FactionData(
+            chain: FactionChain(current: 42, max: 100, timeout: 1120, cooldown: 0)
+        )
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .activeChain(current: 42, maximum: 100, seconds: 120))
+        XCTAssertTrue(app.liveTimer.isRunning)
+
+        defaults.writeCounts.removeAll()
+
+        // Mutating via PreferencesStore writes UserDefaults once and stops the live timer.
+        preferences.menuBarActiveChain = false
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarActiveChain], 1)
+        XCTAssertFalse(app.menuBarActiveChainEnabled)
+        XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
+        XCTAssertFalse(app.liveTimer.isRunning)
+
+        // Setting the same value again performs zero additional writes.
+        preferences.menuBarActiveChain = false
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarActiveChain], 1)
+
+        // Mutating via AppState pass-through also writes once and restarts the live timer.
+        app.menuBarActiveChainEnabled = true
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarActiveChain], 2)
+        XCTAssertTrue(preferences.menuBarActiveChain)
+        XCTAssertEqual(app.player.menuBarDisplay, .activeChain(current: 42, maximum: 100, seconds: 120))
+        XCTAssertTrue(app.liveTimer.isRunning)
     }
 
     func testBrowserManagerAndSentryManagerRespectInjectedDefaults() {
