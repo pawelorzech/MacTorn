@@ -16,7 +16,12 @@ final class FactionStore: AccountResettable {
     var news: [FactionNews] = []
     /// Opposing Ranked War faction members currently loaded for the inline enemy roster.
     var enemyFactionId: Int?
-    var enemyMembers: [EnemyFactionMember] = []
+    var enemyMembers: [EnemyFactionMember] = [] {
+        didSet {
+            guard enemyMembers != oldValue else { return }
+            rebuildEnemyRosterCaches()
+        }
+    }
     var enemyMembersUpdatedAt: Date?
     var enemyMembersError: String?
     var isLoadingEnemyMembers: Bool = false
@@ -25,8 +30,28 @@ final class FactionStore: AccountResettable {
     var enemyRosterFilter: EnemyRosterFilter = .all
     var enemyRosterSort: EnemyRosterSort = .attackableFirst
     var enemyRosterPollCadence: EnemyRosterPollCadence = .off
+    /// Cached filter counts derived once per `enemyMembers` update.
+    private(set) var enemyRosterFilterCounts: EnemyRosterFilterCounts = .empty
     /// Monotonic counter bumped whenever `basic` (and its live chain) changes.
     @ObservationIgnored private(set) var chainInputsVersion: UInt = 0
+    /// Monotonic counter bumped whenever `enemyMembers` changes.
+    @ObservationIgnored private(set) var enemyMembersVersion: UInt = 0
+    /// Deterministic name tie-break ranks precomputed once per `enemyMembers` update.
+    @ObservationIgnored private(set) var enemyMemberNameRanks: [Int: Int] = [:]
+    /// Sorted, deduplicated positive release timestamps for confined `enemyMembers`.
+    @ObservationIgnored private var enemyMemberExpiryTimestamps: [Int] = []
+    /// Memoized filtered-and-sorted roster slice keyed by inputs and active expiry boundary.
+    @ObservationIgnored private var cachedSortedRosterKey: SortedRosterCacheKey?
+    @ObservationIgnored private(set) var cachedSortedRoster: [EnemyFactionMember] = []
+    /// Number of times `sortedEnemyMembers(at:)` recomputed the sorted projection (diagnostic/test hook).
+    @ObservationIgnored private(set) var sortedRosterComputeCount: Int = 0
+
+    private struct SortedRosterCacheKey: Equatable {
+        let membersVersion: UInt
+        let filter: EnemyRosterFilter
+        let sort: EnemyRosterSort
+        let activeExpiryBoundary: Int?
+    }
 
     var liveChain: Chain? {
         guard let chain = basic?.chain else { return nil }
@@ -36,6 +61,38 @@ final class FactionStore: AccountResettable {
             timeout: chain.timeout,
             cooldown: chain.cooldown
         )
+    }
+
+    /// Returns the filtered and sorted enemy roster at `serverNow`, reusing the cached
+    /// projection in O(1) time when `enemyMembers`, `enemyRosterFilter`, `enemyRosterSort`,
+    /// and the active expiry boundary are unchanged.
+    func sortedEnemyMembers(at serverNow: Date) -> [EnemyFactionMember] {
+        let members = enemyMembers
+        let filter = enemyRosterFilter
+        let sort = enemyRosterSort
+        guard !members.isEmpty else { return [] }
+
+        let key = SortedRosterCacheKey(
+            membersVersion: enemyMembersVersion,
+            filter: filter,
+            sort: sort,
+            activeExpiryBoundary: activeExpiryBoundary(sort: sort, at: serverNow)
+        )
+        if cachedSortedRosterKey == key {
+            return cachedSortedRoster
+        }
+
+        let sorted = EnemyRosterSort.filteredAndSorted(
+            members,
+            filter: filter,
+            sort: sort,
+            nameRanks: enemyMemberNameRanks,
+            at: serverNow
+        )
+        cachedSortedRosterKey = key
+        cachedSortedRoster = sorted
+        sortedRosterComputeCount &+= 1
+        return sorted
     }
 
     func resetForAccountChange() {
@@ -52,6 +109,7 @@ final class FactionStore: AccountResettable {
         enemyRosterFilter = .all
         enemyRosterSort = .attackableFirst
         enemyRosterPollCadence = .off
+        clearEnemyRosterCaches()
     }
 
     func reset() {
@@ -59,6 +117,49 @@ final class FactionStore: AccountResettable {
         wars = []
         news = []
         clearEnemyRoster()
+    }
+
+    private func rebuildEnemyRosterCaches() {
+        enemyMembersVersion &+= 1
+        enemyRosterFilterCounts = EnemyRosterFilterCounts(members: enemyMembers)
+        enemyMemberNameRanks = EnemyRosterSort.nameTieBreakRanks(for: enemyMembers)
+        enemyMemberExpiryTimestamps = Self.confinedExpiryTimestamps(for: enemyMembers)
+        cachedSortedRosterKey = nil
+        cachedSortedRoster = []
+    }
+
+    private func clearEnemyRosterCaches() {
+        enemyRosterFilterCounts = .empty
+        enemyMemberNameRanks = [:]
+        enemyMemberExpiryTimestamps = []
+        cachedSortedRosterKey = nil
+        cachedSortedRoster = []
+    }
+
+    private func activeExpiryBoundary(sort: EnemyRosterSort, at serverNow: Date) -> Int? {
+        guard sort != .level, !enemyMemberExpiryTimestamps.isEmpty else { return nil }
+        let nowUnix = Int(serverNow.timeIntervalSince1970)
+        guard nowUnix >= 0 else { return nil }
+        var low = 0
+        var high = enemyMemberExpiryTimestamps.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if enemyMemberExpiryTimestamps[mid] <= nowUnix {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low < enemyMemberExpiryTimestamps.count ? enemyMemberExpiryTimestamps[low] : nil
+    }
+
+    private static func confinedExpiryTimestamps(for members: [EnemyFactionMember]) -> [Int] {
+        var unique = Set<Int>()
+        for member in members {
+            guard member.isConfined, let until = member.statusUntil, until > 0 else { continue }
+            unique.insert(until)
+        }
+        return unique.sorted()
     }
 
     /// `FactionData`'s decoder forgives missing fields for UI compatibility, so the wire

@@ -198,8 +198,70 @@ final class PreferencesStoreTests: XCTestCase {
         preferences.sentryEnabled = true
         XCTAssertTrue(SentryManager.isEnabled(in: defaults))
 
-        SentryManager.markPromptShown(in: defaults)
-        XCTAssertEqual(defaults.string(forKey: SentryManager.promptShownKey), BuildInfo.appVersion)
+        XCTAssertFalse(SentryManager.hasRecordedPromptDecision(in: defaults))
+        SentryManager.recordPromptDecision(in: defaults)
+        XCTAssertTrue(defaults.bool(forKey: SentryManager.promptDecisionRecordedKey))
+        XCTAssertTrue(SentryManager.hasRecordedPromptDecision(in: defaults))
+    }
+
+    func testSentryLegacyPromptVersionMigratesToLastingDecision() {
+        let defaults = UserDefaults.createMockDefaults()
+        defaults.set("1.0.0", forKey: SentryManager.legacyPromptShownVersionKey)
+
+        XCTAssertFalse(defaults.bool(forKey: SentryManager.promptDecisionRecordedKey))
+        XCTAssertTrue(SentryManager.hasRecordedPromptDecision(in: defaults))
+        XCTAssertTrue(defaults.bool(forKey: SentryManager.promptDecisionRecordedKey))
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: false,
+            hasRecordedDecision: SentryManager.hasRecordedPromptDecision(in: defaults),
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
+
+        let blankDefaults = UserDefaults.createMockDefaults()
+        blankDefaults.set("", forKey: SentryManager.legacyPromptShownVersionKey)
+        XCTAssertFalse(SentryManager.hasRecordedPromptDecision(in: blankDefaults))
+        XCTAssertFalse(blankDefaults.bool(forKey: SentryManager.promptDecisionRecordedKey))
+    }
+
+    func testSettingsCoordinatorSentryOptOutSuppressesFuturePrompts() {
+        let defaults = UserDefaults.createMockDefaults()
+        let preferences = PreferencesStore(defaults: defaults)
+        let appState = AppState(defaults: defaults, preferences: preferences, time: MutableTimeSource())
+        let coordinator = SettingsCoordinator(appState: appState, preferences: preferences)
+
+        XCTAssertFalse(SentryManager.hasRecordedPromptDecision(in: defaults))
+
+        coordinator.sentryEnabled = true
+        XCTAssertTrue(preferences.sentryEnabled)
+        XCTAssertTrue(SentryManager.hasRecordedPromptDecision(in: defaults))
+
+        coordinator.sentryEnabled = false
+        XCTAssertFalse(preferences.sentryEnabled)
+        XCTAssertTrue(SentryManager.hasRecordedPromptDecision(in: defaults))
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: SentryManager.isEnabled(in: defaults),
+            hasRecordedDecision: SentryManager.hasRecordedPromptDecision(in: defaults),
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
+
+        // Direct opt-out also records a lasting decision even when crash reporting is already off.
+        let directDefaults = UserDefaults.createMockDefaults()
+        let directPreferences = PreferencesStore(defaults: directDefaults)
+        let directAppState = AppState(defaults: directDefaults, preferences: directPreferences, time: MutableTimeSource())
+        let directCoordinator = SettingsCoordinator(appState: directAppState, preferences: directPreferences)
+        directCoordinator.sentryEnabled = false
+        XCTAssertTrue(SentryManager.hasRecordedPromptDecision(in: directDefaults))
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: SentryManager.isEnabled(in: directDefaults),
+            hasRecordedDecision: SentryManager.hasRecordedPromptDecision(in: directDefaults),
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
     }
 
     func testTransparencyPolicyEffectiveCombinations() {
