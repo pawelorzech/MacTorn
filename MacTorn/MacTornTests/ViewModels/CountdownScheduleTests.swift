@@ -292,8 +292,10 @@ final class CountdownScheduleTests: XCTestCase {
             StakeoutTarget(
                 id: idx,
                 name: "Target\(idx)",
-                statusState: idx % 2 == 0 ? "Okay" : "Traveling",
-                statusUntil: nil
+                status: TornPlayerStatus(
+                    state: idx % 2 == 0 ? "Okay" : "Traveling",
+                    until: nil
+                )
             )
         }
         // 15th target is in Hospital for 120 seconds.
@@ -301,16 +303,18 @@ final class CountdownScheduleTests: XCTestCase {
             StakeoutTarget(
                 id: 15,
                 name: "HospitalTarget",
-                statusState: "Hospital",
-                statusUntil: nowUnix + 120
+                status: TornPlayerStatus(
+                    state: "Hospital",
+                    until: nowUnix + 120
+                )
             )
         )
 
         var activeTickingRows = 0
         var totalTicksInFirstMinute = 0
         for target in targets {
-            let countdownTarget: Int? = (target.isConfined && (target.statusUntil ?? 0) > 0)
-                ? target.statusUntil
+            let countdownTarget: Int? = (target.status.isConfined && (target.status.until ?? 0) > 0)
+                ? target.status.until
                 : nil
             let schedule = CountdownSchedule(
                 targetTimestamp: countdownTarget,
@@ -343,8 +347,10 @@ final class CountdownScheduleTests: XCTestCase {
                 id: idx,
                 name: "Static\(idx)",
                 level: 60,
-                statusState: idx % 3 == 0 ? "Traveling" : (idx % 5 == 0 ? "Abroad" : "Okay"),
-                statusUntil: nil
+                status: TornPlayerStatus(
+                    state: idx % 3 == 0 ? "Traveling" : (idx % 5 == 0 ? "Abroad" : "Okay"),
+                    until: nil
+                )
             )
         }
         members.append(contentsOf: (86...90).map { idx in
@@ -352,8 +358,10 @@ final class CountdownScheduleTests: XCTestCase {
                 id: idx,
                 name: "Expired\(idx)",
                 level: 70,
-                statusState: "Hospital",
-                statusUntil: nowUnix - 10
+                status: TornPlayerStatus(
+                    state: "Hospital",
+                    until: nowUnix - 10
+                )
             )
         })
         members.append(
@@ -361,8 +369,10 @@ final class CountdownScheduleTests: XCTestCase {
                 id: 91,
                 name: "ShortTimer",
                 level: 75,
-                statusState: "Jail",
-                statusUntil: nowUnix + 15
+                status: TornPlayerStatus(
+                    state: "Jail",
+                    until: nowUnix + 15
+                )
             )
         )
         members.append(contentsOf: (92...100).map { idx in
@@ -370,16 +380,18 @@ final class CountdownScheduleTests: XCTestCase {
                 id: idx,
                 name: "LongTimer\(idx)",
                 level: 80,
-                statusState: "Hospital",
-                statusUntil: nowUnix + 180
+                status: TornPlayerStatus(
+                    state: "Hospital",
+                    until: nowUnix + 180
+                )
             )
         })
 
         var activeTickingRows = 0
         var totalTicksInFirstMinute = 0
         for member in members {
-            let countdownTarget: Int? = (member.isConfined && (member.statusUntil ?? 0) > 0)
-                ? member.statusUntil
+            let countdownTarget: Int? = (member.status.isConfined && (member.status.until ?? 0) > 0)
+                ? member.status.until
                 : nil
             let schedule = CountdownSchedule(
                 targetTimestamp: countdownTarget,

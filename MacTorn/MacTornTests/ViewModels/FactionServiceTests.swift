@@ -294,21 +294,21 @@ final class FactionServiceTests: XCTestCase {
         XCTAssertEqual(members[0].id, 101)
         XCTAssertEqual(members[0].name, "ViperX")
         XCTAssertEqual(members[0].level, 84)
-        XCTAssertTrue(members[0].isOkay)
-        XCTAssertTrue(members[0].isOnline)
+        XCTAssertTrue(members[0].status.isOkay)
+        XCTAssertTrue(members[0].status.isOnline)
         XCTAssertEqual(members[0].statusText(at: now), "Okay · Online")
 
-        XCTAssertTrue(members[1].isInHospital)
-        XCTAssertEqual(members[1].statusUntil, 1_800_000_258)
-        XCTAssertEqual(members[1].releaseTimeRemaining(at: now), 258)
-        XCTAssertTrue(members[1].hasActiveCountdown(at: now))
+        XCTAssertTrue(members[1].status.isInHospital)
+        XCTAssertEqual(members[1].status.until, 1_800_000_258)
+        XCTAssertEqual(members[1].status.releaseTimeRemaining(at: now), 258)
+        XCTAssertTrue(members[1].status.hasActiveCountdown(at: now))
         XCTAssertEqual(members[1].statusText(at: now), "Hospital · 4:18")
 
-        XCTAssertEqual(members[2].statusUntil, 1_800_000_702)
-        XCTAssertEqual(members[2].releaseTimeRemaining(at: now), 702)
+        XCTAssertEqual(members[2].status.until, 1_800_000_702)
+        XCTAssertEqual(members[2].status.releaseTimeRemaining(at: now), 702)
 
-        XCTAssertTrue(members[3].isTraveling)
-        XCTAssertNil(members[3].statusUntil)
+        XCTAssertTrue(members[3].status.isTraveling)
+        XCTAssertNil(members[3].status.until)
         XCTAssertEqual(members[3].statusText(at: now), "Traveling to Japan")
     }
 
@@ -323,11 +323,11 @@ final class FactionServiceTests: XCTestCase {
     func testEnemyRosterFilteringAndSorting() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let members = [
-            EnemyFactionMember(id: 1, name: "Riven", level: 63, statusState: "Traveling", lastActionStatus: "Online"),
-            EnemyFactionMember(id: 2, name: "Draco", level: 91, statusState: "Hospital", statusUntil: 1_800_000_700, lastActionStatus: "Offline"),
-            EnemyFactionMember(id: 3, name: "Kestrel", level: 72, statusState: "Okay", lastActionStatus: "Idle"),
-            EnemyFactionMember(id: 4, name: "Nyx", level: 68, statusState: "Hospital", statusUntil: 1_800_000_258, lastActionStatus: "Offline"),
-            EnemyFactionMember(id: 5, name: "ViperX", level: 84, statusState: "Okay", lastActionStatus: "Online"),
+            EnemyFactionMember(id: 1, name: "Riven", level: 63, status: TornPlayerStatus(state: "Traveling", lastActionStatus: "Online")),
+            EnemyFactionMember(id: 2, name: "Draco", level: 91, status: TornPlayerStatus(state: "Hospital", until: 1_800_000_700, lastActionStatus: "Offline")),
+            EnemyFactionMember(id: 3, name: "Kestrel", level: 72, status: TornPlayerStatus(state: "Okay", lastActionStatus: "Idle")),
+            EnemyFactionMember(id: 4, name: "Nyx", level: 68, status: TornPlayerStatus(state: "Hospital", until: 1_800_000_258, lastActionStatus: "Offline")),
+            EnemyFactionMember(id: 5, name: "ViperX", level: 84, status: TornPlayerStatus(state: "Okay", lastActionStatus: "Online")),
         ]
 
         // Filter counts
@@ -360,13 +360,13 @@ final class FactionServiceTests: XCTestCase {
         }
 
         let members = [
-            EnemyFactionMember(id: 1, name: "A", level: 50, statusState: "Okay", lastActionStatus: "Online"),
-            EnemyFactionMember(id: 2, name: "B", level: 60, statusState: "Okay", lastActionStatus: "Idle"),
-            EnemyFactionMember(id: 3, name: "C", level: 70, statusState: "Hospital", statusUntil: 1_800_000_120, lastActionStatus: "Online"),
-            EnemyFactionMember(id: 4, name: "D", level: 80, statusState: "Hospital", statusUntil: 1_800_000_240, lastActionStatus: "Offline"),
-            EnemyFactionMember(id: 5, name: "E", level: 40, statusState: "Jail", statusUntil: 1_800_000_060, lastActionStatus: "Offline"),
-            EnemyFactionMember(id: 6, name: "F", level: 90, statusState: "Traveling", lastActionStatus: "Online"),
-            EnemyFactionMember(id: 7, name: "G", level: 30, statusState: "Abroad", lastActionStatus: "Offline"),
+            EnemyFactionMember(id: 1, name: "A", level: 50, status: TornPlayerStatus(state: "Okay", lastActionStatus: "Online")),
+            EnemyFactionMember(id: 2, name: "B", level: 60, status: TornPlayerStatus(state: "Okay", lastActionStatus: "Idle")),
+            EnemyFactionMember(id: 3, name: "C", level: 70, status: TornPlayerStatus(state: "Hospital", until: 1_800_000_120, lastActionStatus: "Online")),
+            EnemyFactionMember(id: 4, name: "D", level: 80, status: TornPlayerStatus(state: "Hospital", until: 1_800_000_240, lastActionStatus: "Offline")),
+            EnemyFactionMember(id: 5, name: "E", level: 40, status: TornPlayerStatus(state: "Jail", until: 1_800_000_060, lastActionStatus: "Offline")),
+            EnemyFactionMember(id: 6, name: "F", level: 90, status: TornPlayerStatus(state: "Traveling", lastActionStatus: "Online")),
+            EnemyFactionMember(id: 7, name: "G", level: 30, status: TornPlayerStatus(state: "Abroad", lastActionStatus: "Offline")),
         ]
 
         let counts = EnemyRosterFilterCounts(members: members)
@@ -391,18 +391,18 @@ final class FactionServiceTests: XCTestCase {
 
         let members = [
             // Future confined with duplicate expiry timestamps and unsorted order.
-            EnemyFactionMember(id: 1, name: "Late", level: 80, statusState: "Hospital", statusUntil: nowUnix + 120),
-            EnemyFactionMember(id: 2, name: "SoonA", level: 70, statusState: "Jail", statusUntil: nowUnix + 30),
-            EnemyFactionMember(id: 3, name: "SoonB", level: 90, statusState: "Hospital", statusUntil: nowUnix + 30),
+            EnemyFactionMember(id: 1, name: "Late", level: 80, status: TornPlayerStatus(state: "Hospital", until: nowUnix + 120)),
+            EnemyFactionMember(id: 2, name: "SoonA", level: 70, status: TornPlayerStatus(state: "Jail", until: nowUnix + 30)),
+            EnemyFactionMember(id: 3, name: "SoonB", level: 90, status: TornPlayerStatus(state: "Hospital", until: nowUnix + 30)),
             // Elapsed, zero, negative, and nil confined timestamps must be excluded.
-            EnemyFactionMember(id: 4, name: "AtZero", level: 50, statusState: "Hospital", statusUntil: nowUnix),
-            EnemyFactionMember(id: 5, name: "Past", level: 50, statusState: "Hospital", statusUntil: nowUnix - 10),
-            EnemyFactionMember(id: 6, name: "Zero", level: 50, statusState: "Jail", statusUntil: 0),
-            EnemyFactionMember(id: 7, name: "Negative", level: 50, statusState: "Jail", statusUntil: -5),
-            EnemyFactionMember(id: 8, name: "NoUntil", level: 50, statusState: "Hospital", statusUntil: nil),
-            // Non-confined members with stale future statusUntil must be ignored.
-            EnemyFactionMember(id: 9, name: "OkayStale", level: 60, statusState: "Okay", statusUntil: nowUnix + 45),
-            EnemyFactionMember(id: 10, name: "TravelStale", level: 60, statusState: "Traveling", statusUntil: nowUnix + 60),
+            EnemyFactionMember(id: 4, name: "AtZero", level: 50, status: TornPlayerStatus(state: "Hospital", until: nowUnix)),
+            EnemyFactionMember(id: 5, name: "Past", level: 50, status: TornPlayerStatus(state: "Hospital", until: nowUnix - 10)),
+            EnemyFactionMember(id: 6, name: "Zero", level: 50, status: TornPlayerStatus(state: "Jail", until: 0)),
+            EnemyFactionMember(id: 7, name: "Negative", level: 50, status: TornPlayerStatus(state: "Jail", until: -5)),
+            EnemyFactionMember(id: 8, name: "NoUntil", level: 50, status: TornPlayerStatus(state: "Hospital", until: nil)),
+            // Non-confined members with stale future status.until must be ignored.
+            EnemyFactionMember(id: 9, name: "OkayStale", level: 60, status: TornPlayerStatus(state: "Okay", until: nowUnix + 45)),
+            EnemyFactionMember(id: 10, name: "TravelStale", level: 60, status: TornPlayerStatus(state: "Traveling", until: nowUnix + 60)),
         ]
 
         let expectedSynced = [
@@ -451,9 +451,9 @@ final class FactionServiceTests: XCTestCase {
         let behindNowUnix = behindClock.serverUnix(localNow) // 1_800_000_045
         let skewedMembers = [
             // Already elapsed under skewed server clock (localNow + 40 < behindNowUnix).
-            EnemyFactionMember(id: 11, name: "SkewElapsed", level: 50, statusState: "Hospital", statusUntil: behindNowUnix - 5),
+            EnemyFactionMember(id: 11, name: "SkewElapsed", level: 50, status: TornPlayerStatus(state: "Hospital", until: behindNowUnix - 5)),
             // Expires 15s from now in server time -> localDate = localNow + 15.
-            EnemyFactionMember(id: 12, name: "SkewFuture", level: 50, statusState: "Hospital", statusUntil: behindNowUnix + 15),
+            EnemyFactionMember(id: 12, name: "SkewFuture", level: 50, status: TornPlayerStatus(state: "Hospital", until: behindNowUnix + 15)),
         ]
         XCTAssertEqual(
             EnemyRosterSort.expiryDates(for: skewedMembers, sort: .hospitalTimer, serverClock: behindClock, now: localNow),
@@ -464,7 +464,7 @@ final class FactionServiceTests: XCTestCase {
         let aheadClock = ServerClock(offset: -120)
         let aheadNowUnix = aheadClock.serverUnix(localNow)
         let aheadMembers = [
-            EnemyFactionMember(id: 13, name: "AheadFuture", level: 50, statusState: "Jail", statusUntil: aheadNowUnix + 25),
+            EnemyFactionMember(id: 13, name: "AheadFuture", level: 50, status: TornPlayerStatus(state: "Jail", until: aheadNowUnix + 25)),
         ]
         XCTAssertEqual(
             EnemyRosterSort.expiryDates(for: aheadMembers, sort: .attackableFirst, serverClock: aheadClock, now: localNow),
@@ -486,9 +486,11 @@ final class FactionServiceTests: XCTestCase {
                     id: idx,
                     name: "Enemy\(idx)",
                     level: 50 + (idx % 50),
-                    statusState: idx % 2 == 0 ? "Hospital" : "Jail",
-                    statusUntil: nowUnix + offset,
-                    lastActionStatus: idx % 4 == 0 ? "Online" : "Offline"
+                    status: TornPlayerStatus(
+                        state: idx % 2 == 0 ? "Hospital" : "Jail",
+                        until: nowUnix + offset,
+                        lastActionStatus: idx % 4 == 0 ? "Online" : "Offline"
+                    )
                 )
             } else {
                 let state = idx % 3 == 0 ? "Traveling" : (idx % 5 == 0 ? "Abroad" : "Okay")
@@ -496,9 +498,11 @@ final class FactionServiceTests: XCTestCase {
                     id: idx,
                     name: "Enemy\(idx)",
                     level: 30 + (idx % 70),
-                    statusState: state,
-                    statusUntil: nil,
-                    lastActionStatus: idx % 2 == 0 ? "Online" : "Idle"
+                    status: TornPlayerStatus(
+                        state: state,
+                        until: nil,
+                        lastActionStatus: idx % 2 == 0 ? "Online" : "Idle"
+                    )
                 )
             }
         }
@@ -641,8 +645,10 @@ final class FactionServiceTests: XCTestCase {
             id: 1,
             name: "Nyx",
             level: 68,
-            statusState: "Hospital",
-            statusUntil: 1_799_999_990
+            status: TornPlayerStatus(
+                state: "Hospital",
+                until: 1_799_999_990
+            )
         )
         XCTAssertEqual(expiredHospital.statusText(at: now), "Hospital · Stale")
         XCTAssertEqual(expiredHospital.statusText(at: now, isRefreshing: false), "Hospital · Stale")
@@ -652,8 +658,10 @@ final class FactionServiceTests: XCTestCase {
             id: 2,
             name: "Draco",
             level: 91,
-            statusState: "Jail",
-            statusUntil: 1_800_000_000
+            status: TornPlayerStatus(
+                state: "Jail",
+                until: 1_800_000_000
+            )
         )
         XCTAssertEqual(expiredJail.statusText(at: now, isRefreshing: false), "Jail · Stale")
         XCTAssertEqual(expiredJail.statusText(at: now, isRefreshing: true), "Jail · Refreshing")
@@ -662,8 +670,10 @@ final class FactionServiceTests: XCTestCase {
             id: 3,
             name: "Kestrel",
             level: 72,
-            statusState: "Hospital",
-            statusUntil: nil
+            status: TornPlayerStatus(
+                state: "Hospital",
+                until: nil
+            )
         )
         XCTAssertEqual(noUntilHospital.statusText(at: now), "Hospital · Stale")
         XCTAssertEqual(noUntilHospital.statusText(at: now, isRefreshing: true), "Hospital · Refreshing")
@@ -672,8 +682,10 @@ final class FactionServiceTests: XCTestCase {
             id: 4,
             name: "Riven",
             level: 63,
-            statusState: "Jail",
-            statusUntil: nil
+            status: TornPlayerStatus(
+                state: "Jail",
+                until: nil
+            )
         )
         XCTAssertEqual(noUntilJail.statusText(at: now, isRefreshing: false), "Jail · Stale")
         XCTAssertEqual(noUntilJail.statusText(at: now, isRefreshing: true), "Jail · Refreshing")
@@ -682,8 +694,10 @@ final class FactionServiceTests: XCTestCase {
             id: 5,
             name: "ViperX",
             level: 84,
-            statusState: "Hospital",
-            statusUntil: 1_800_000_125
+            status: TornPlayerStatus(
+                state: "Hospital",
+                until: 1_800_000_125
+            )
         )
         XCTAssertEqual(activeHospital.statusText(at: now, isRefreshing: false), "Hospital · \(TornFormatter.clock(125))")
         XCTAssertEqual(activeHospital.statusText(at: now, isRefreshing: true), "Hospital · \(TornFormatter.clock(125))")
@@ -692,8 +706,10 @@ final class FactionServiceTests: XCTestCase {
             id: 6,
             name: "Sable",
             level: 77,
-            statusState: "Jail",
-            statusUntil: 1_800_000_045
+            status: TornPlayerStatus(
+                state: "Jail",
+                until: 1_800_000_045
+            )
         )
         XCTAssertEqual(activeJail.statusText(at: now, isRefreshing: false), "Jail · \(TornFormatter.clock(45))")
         XCTAssertEqual(activeJail.statusText(at: now, isRefreshing: true), "Jail · \(TornFormatter.clock(45))")
@@ -731,7 +747,7 @@ final class FactionServiceTests: XCTestCase {
 
         func seedRosterControls() {
             store.enemyFactionId = 200
-            store.enemyMembers = [EnemyFactionMember(id: 501, name: "ViperX", level: 84, statusState: "Okay")]
+            store.enemyMembers = [EnemyFactionMember(id: 501, name: "ViperX", level: 84, status: TornPlayerStatus(state: "Okay"))]
             store.enemyMembersUpdatedAt = Date(timeIntervalSince1970: 1_800_000_000)
             store.enemyMembersError = "Temporary failure"
             store.isLoadingEnemyMembers = true
