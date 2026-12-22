@@ -99,6 +99,9 @@
 		AAA00086 /* TornPlayerStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10086 /* TornPlayerStatusTests.swift */; };
 		AAA00087 /* StockPriceAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10087 /* StockPriceAlert.swift */; };
 		AAA00088 /* StockPriceAlertTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10088 /* StockPriceAlertTests.swift */; };
+		AAA000C5 /* CommunityFeedSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C5 /* CommunityFeedSupport.swift */; };
+		AAA000C6 /* CommunityFeedRefreshController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C6 /* CommunityFeedRefreshController.swift */; };
+		AAA000C7 /* CommunityFeedSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C7 /* CommunityFeedSupportTests.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -338,6 +341,9 @@
 		AAA10086 /* TornPlayerStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TornPlayerStatusTests.swift"; sourceTree = "<group>"; };
 		AAA10087 /* StockPriceAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockPriceAlert.swift"; sourceTree = "<group>"; };
 		AAA10088 /* StockPriceAlertTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockPriceAlertTests.swift"; sourceTree = "<group>"; };
+		AAA100C5 /* CommunityFeedSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedSupport.swift"; sourceTree = "<group>"; };
+		AAA100C6 /* CommunityFeedRefreshController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedRefreshController.swift"; sourceTree = "<group>"; };
+		AAA100C7 /* CommunityFeedSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedSupportTests.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -567,6 +573,7 @@
 		AAA30004 /* ViewModels */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C6 /* CommunityFeedRefreshController.swift */,
 				AAA10072 /* StakeoutService.swift */,
 				AAA10073 /* AppState+Stakeouts.swift */,
 				AAA10076 /* PollingSessionCoordinator.swift */,
@@ -696,6 +703,7 @@
 		AAA30008 /* Networking */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C5 /* CommunityFeedSupport.swift */,
 				AAA100C2 /* NPCLootService.swift */,
 				AAA1006D /* ForeignStockService.swift */,
 				AAA10062 /* CompanionEndpoints.swift */,
@@ -810,6 +818,7 @@
 		BBB30004 /* ViewModels */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C7 /* CommunityFeedSupportTests.swift */,
 				AAA10082 /* UndoControllerTests.swift */,
 				AAA10081 /* PollerConcurrencyTests.swift */,
 				AAA10080 /* CountdownScheduleTests.swift */,
@@ -1035,6 +1044,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA000C6 /* CommunityFeedRefreshController.swift in Sources */,
+				AAA000C5 /* CommunityFeedSupport.swift in Sources */,
 				AAA00087 /* StockPriceAlert.swift in Sources */,
 				AAA00085 /* PlayerStatusBadge.swift in Sources */,
 				AAA00084 /* TornPlayerStatus.swift in Sources */,
@@ -1168,6 +1179,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA000C7 /* CommunityFeedSupportTests.swift in Sources */,
 				AAA00088 /* StockPriceAlertTests.swift in Sources */,
 				AAA00086 /* TornPlayerStatusTests.swift in Sources */,
 				AAA00082 /* UndoControllerTests.swift in Sources */,
