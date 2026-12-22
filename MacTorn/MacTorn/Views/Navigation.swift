@@ -85,20 +85,23 @@ enum MacTornCommand: Hashable, Identifiable {
         }
     }
 
+    static func keyEquivalent(forPosition position: Int) -> Character? {
+        if (1...9).contains(position) {
+            return Character(String(position))
+        }
+        if position == 10 {
+            return "0"
+        }
+        return nil
+    }
+
     var keyEquivalent: Character? {
         switch self {
         case .refresh: return "r"
         case .settings: return ","
         case .go(let tab):
             guard let index = AppTab.inNavigationOrder.firstIndex(of: tab) else { return nil }
-            let position = index + 1
-            if (1...9).contains(position) {
-                return Character(String(position))
-            }
-            if position == 10 {
-                return "0"
-            }
-            return nil
+            return Self.keyEquivalent(forPosition: index + 1)
         }
     }
 

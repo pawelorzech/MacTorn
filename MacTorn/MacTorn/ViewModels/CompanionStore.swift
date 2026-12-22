@@ -337,6 +337,24 @@ final class CompanionStore: AccountResettable {
         }
     }
 
+    private static let companyAccessDependentEndpointIDs = [
+        "company.profile",
+        "company.employees",
+        "company.stock",
+    ]
+
+    private func clearCompanyAccessDependentState() {
+        companyProfile = nil
+        companyEmployees = []
+        companyStock = []
+        for id in Self.companyAccessDependentEndpointIDs {
+            errors[id] = nil
+            notAvailable[id] = nil
+            fetchedAt[id] = nil
+        }
+        environment.requester.makeDue(Self.companyAccessDependentEndpointIDs)
+    }
+
     private func refreshCompany(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.company, token: token, resetToken: resetToken) else { return }
         let keyInfo = environment.requester.keyInfo
@@ -350,11 +368,10 @@ final class CompanionStore: AccountResettable {
             async let stockTask: Void = refreshCompanyStock(token: token, resetToken: resetToken)
             _ = await (jobPointsTask, workStatsTask, profileTask, employeesTask, stockTask)
         } else {
-            // Clear stale director errors/data when the active key lacks company access so
-            // non-directors never see spurious company endpoint errors.
-            errors["company.profile"] = nil
-            errors["company.employees"] = nil
-            errors["company.stock"] = nil
+            // Clear stale director data, errors, and freshness when the active key lacks
+            // company access so role loss on the same account never leaves old director
+            // information or notifications visible.
+            clearCompanyAccessDependentState()
             _ = await (jobPointsTask, workStatsTask)
         }
 

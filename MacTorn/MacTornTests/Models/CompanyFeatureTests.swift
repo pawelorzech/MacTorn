@@ -158,13 +158,56 @@ final class CompanyFeatureTests: XCTestCase {
         XCTAssertNil(unemployed.displayPosition)
     }
 
+    func testFastPollDecodesJobLenientlyOnTypeMismatch() throws {
+        let malformedJobJSON = """
+        {
+          "name": "Tester",
+          "player_id": 42,
+          "job": ["unexpected"],
+          "server_time": 1770000000
+        }
+        """
+        let snapshotWithArrayJob = try JSONDecoder().decode(TornResponse.self, from: Data(malformedJobJSON.utf8))
+        XCTAssertEqual(snapshotWithArrayJob.name, "Tester")
+        XCTAssertEqual(snapshotWithArrayJob.playerId, 42)
+        XCTAssertNil(snapshotWithArrayJob.job)
+
+        let mismatchedFieldJSON = """
+        {
+          "name": "Tester",
+          "player_id": 42,
+          "job": {
+            "job": "Employee",
+            "position": "Developer",
+            "company_id": "98765",
+            "company_name": "Apex",
+            "company_type": "35",
+            "rating": "invalid"
+          },
+          "server_time": 1770000000
+        }
+        """
+        let snapshotWithMismatchedFields = try JSONDecoder().decode(TornResponse.self, from: Data(mismatchedFieldJSON.utf8))
+        XCTAssertEqual(snapshotWithMismatchedFields.job?.companyId, 98765)
+        XCTAssertEqual(snapshotWithMismatchedFields.job?.companyType, 35)
+        XCTAssertEqual(snapshotWithMismatchedFields.job?.resolvedCompanyTypeName, "Software Corporation")
+        XCTAssertNil(snapshotWithMismatchedFields.job?.rating)
+    }
+
     // MARK: - Company Models & Reset Schedule
 
     func testJobPointsAndWorkStatsDecoding() throws {
         let v2JP = """
         {
           "jobpoints": {
-            "jobs": { "army": 14 },
+            "jobs": {
+              "army": 14,
+              "casino": 0,
+              "education": 0,
+              "grocer": 0,
+              "law": 0,
+              "medical": 0
+            },
             "companies": [
               { "company": { "id": 35, "name": "Software Corporation" }, "points": 142 }
             ]
@@ -176,21 +219,15 @@ final class CompanyFeatureTests: XCTestCase {
         XCTAssertEqual(decodedV2.points(forCompanyType: 35), 142)
         XCTAssertEqual(decodedV2.points(forCompanyType: nil, companyTypeName: "software corporation"), 142)
 
-        let v1JP = """
+        let statsJSON = """
         {
-          "jobpoints": {
-            "jobs": {},
-            "companies": {
-              "28": { "name": "Oil Rig", "jobpoints": 88 }
-            }
+          "workstats": {
+            "manual_labor": 45210,
+            "intelligence": 1250000,
+            "endurance": 850,
+            "total": 1296060
           }
         }
-        """
-        let decodedV1 = try JSONDecoder().decode(JobPointsResponse.self, from: Data(v1JP.utf8)).jobpoints
-        XCTAssertEqual(decodedV1.points(forCompanyType: 28), 88)
-
-        let statsJSON = """
-        { "workstats": { "manual_labor": 45210, "intelligence": 1250000, "endurance": 850 } }
         """
         let stats = try JSONDecoder().decode(WorkStatsResponse.self, from: Data(statsJSON.utf8)).workstats
         XCTAssertEqual(stats.total, 1_296_060)
@@ -202,52 +239,104 @@ final class CompanyFeatureTests: XCTestCase {
     func testCompanyProfileEmployeesAndStockDecoding() throws {
         let profileJSON = """
         {
-          "company": {
-            "ID": 98765,
+          "profile": {
+            "id": 98765,
             "name": "Apex Logistics",
-            "company_type": 40,
+            "created_at": 1700000000,
+            "days_old": 500,
+            "image": null,
+            "type": { "id": 40, "name": "Logistics Management" },
             "rating": 9,
-            "director": 42,
-            "employees_hired": 8,
-            "employees_capacity": 10,
-            "daily_income": 3200000,
-            "daily_customers": 210,
-            "weekly_income": 22400000,
-            "weekly_customers": 1470,
-            "days_old": 500
+            "director": {
+              "id": 42,
+              "name": "Boss",
+              "status": {
+                "description": "Okay",
+                "details": null,
+                "state": "Okay",
+                "until": null,
+                "color": "green"
+              },
+              "last_action": {
+                "status": "Online",
+                "timestamp": 1770000000,
+                "relative": "1 minute ago"
+              }
+            },
+            "employees": { "hired": 8, "capacity": 10 },
+            "income": { "daily": 3200000, "weekly": 22400000 },
+            "customers": { "daily": 210, "weekly": 1470 },
+            "applications_allowed": true
           }
         }
         """
         let profile = try JSONDecoder().decode(CompanyProfileResponse.self, from: Data(profileJSON.utf8)).company
         XCTAssertEqual(profile.id, 98765)
+        XCTAssertEqual(profile.directorId, 42)
+        XCTAssertEqual(profile.companyType, 40)
         XCTAssertEqual(profile.companyTypeName, "Logistics Management")
+        XCTAssertEqual(profile.employeesHired, 8)
+        XCTAssertEqual(profile.employeesCapacity, 10)
         XCTAssertEqual(profile.dailyIncome, 3_200_000)
+        XCTAssertEqual(profile.weeklyIncome, 22_400_000)
+        XCTAssertEqual(profile.dailyCustomers, 210)
+        XCTAssertEqual(profile.weeklyCustomers, 1_470)
 
         let now = Date(timeIntervalSince1970: 1_770_000_000)
         let threeDaysAgo = Int(now.timeIntervalSince1970) - 3 * 86_400 - 3_600
         let employeesJSON = """
         {
-          "company_employees": {
-            "501": {
+          "employees": [
+            {
+              "id": 501,
               "name": "GhostRider",
-              "position": "Driver",
+              "position": { "id": 12, "name": "Driver" },
               "days_in_company": 40,
+              "status": {
+                "description": "Okay",
+                "details": null,
+                "state": "Okay",
+                "until": null,
+                "color": "green"
+              },
+              "last_action": {
+                "status": "Offline",
+                "timestamp": \(threeDaysAgo),
+                "relative": "3 days ago"
+              },
+              "stats": { "manual_labor": 50000, "intelligence": 40000, "endurance": 60000 },
+              "effectiveness": {
+                "working_stats": 95,
+                "settled_in": 10,
+                "book": 0,
+                "merits": 5,
+                "director_education": 5,
+                "management": 0,
+                "wrong_gender": 0,
+                "addiction": -9,
+                "inactivity": -15,
+                "total": 90
+              },
+              "joined_at": 1766000000,
               "wage": 150000,
-              "effectiveness": { "total": 90, "addiction": -9, "inactivity": -15 },
-              "last_action": { "status": "Offline", "timestamp": \(threeDaysAgo), "relative": "3 days ago" }
+              "value": 0
             }
-          }
+          ]
         }
         """
         let employees = try JSONDecoder().decode(CompanyEmployeesResponse.self, from: Data(employeesJSON.utf8)).employees
         XCTAssertEqual(employees.count, 1)
+        XCTAssertEqual(employees[0].id, 501)
+        XCTAssertEqual(employees[0].position, "Driver")
         XCTAssertEqual(employees[0].addictionMagnitude, 9)
         XCTAssertEqual(employees[0].inactiveDays(at: now), 3)
 
         let stockJSON = """
         {
-          "company_stock": {
-            "Fuel": {
+          "stock": [
+            {
+              "id": 1,
+              "name": "Fuel",
               "cost": 100,
               "rrp": 250,
               "price": 250,
@@ -256,15 +345,45 @@ final class CompanyFeatureTests: XCTestCase {
               "sold_amount": 100,
               "sold_worth": 25000
             }
-          }
+          ]
         }
         """
         let stock = try JSONDecoder().decode(CompanyStockResponse.self, from: Data(stockJSON.utf8)).stock
         XCTAssertEqual(stock.count, 1)
+        XCTAssertEqual(stock[0].name, "Fuel")
         XCTAssertEqual(stock[0].daysRemaining ?? -1, 1.2, accuracy: 0.01)
         XCTAssertEqual(stock[0].healthPercentage, 30)
         XCTAssertTrue(stock[0].isLow(minimumDays: 2))
         XCTAssertFalse(stock[0].isLow(minimumDays: 1))
+    }
+
+    func testCompanyDecodersSurfaceMalformedPayloadsAsErrors() {
+        let legacyProfileJSON = #"{"company":{"ID":98765,"name":"Apex"}}"#
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(CompanyProfileResponse.self, from: Data(legacyProfileJSON.utf8))
+        )
+
+        let stringPositionEmployeeJSON = """
+        {
+          "employees": [
+            {
+              "id": 501,
+              "name": "GhostRider",
+              "position": "Driver",
+              "days_in_company": 40,
+              "last_action": { "status": "Offline", "timestamp": 1770000000, "relative": "1m ago" }
+            }
+          ]
+        }
+        """
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(CompanyEmployeesResponse.self, from: Data(stringPositionEmployeeJSON.utf8))
+        )
+
+        let malformedStockJSON = #"{"company_stock":{"Fuel":{"in_stock":10}}}"#
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(CompanyStockResponse.self, from: Data(malformedStockJSON.utf8))
+        )
     }
 
     func testCompanyResetScheduleCountdownAndCycleKey() {
@@ -355,15 +474,17 @@ final class CompanyFeatureTests: XCTestCase {
         app.companion.reset()
     }
 
+    private static let directorRoutes: [String: String] = [
+        "/v2/user/jobpoints": #"{"jobpoints":{"jobs":{"army":0,"casino":0,"education":0,"grocer":0,"law":0,"medical":0},"companies":[{"company":{"id":35,"name":"Software Corporation"},"points":50}]}}"#,
+        "/v2/user/workstats": #"{"workstats":{"manual_labor":1000,"intelligence":2000,"endurance":3000,"total":6000}}"#,
+        "/v2/company/profile": #"{"profile":{"id":98765,"name":"Apex","created_at":1700000000,"days_old":100,"image":null,"type":{"id":35,"name":"Software Corporation"},"rating":10,"director":{"id":42,"name":"Boss","status":{"description":"Okay","details":null,"state":"Okay","until":null,"color":"green"},"last_action":{"status":"Online","timestamp":1770000000,"relative":"1 minute ago"}},"employees":{"hired":5,"capacity":10},"income":{"daily":1000000,"weekly":7000000},"customers":{"daily":50,"weekly":350},"applications_allowed":true}}"#,
+        "/v2/company/employees": #"{"employees":[{"id":42,"name":"Boss","position":{"id":1,"name":"Director"},"days_in_company":100,"status":{"description":"Okay","details":null,"state":"Okay","until":null,"color":"green"},"last_action":{"status":"Online","timestamp":1770000000,"relative":"1 minute ago"},"stats":{"manual_labor":1000,"intelligence":2000,"endurance":3000},"effectiveness":{"working_stats":100,"settled_in":10,"book":0,"merits":0,"director_education":0,"management":0,"wrong_gender":0,"addiction":-2,"inactivity":0,"total":108},"joined_at":1760000000,"wage":0,"value":0}]}"#,
+        "/v2/company/stock": #"{"stock":[{"id":1,"name":"Servers","cost":100,"rrp":200,"price":200,"in_stock":50,"on_order":0,"sold_amount":50,"sold_worth":10000}]}"#,
+    ]
+
     @MainActor
     func testDirectorFetchesAllFiveCompanyEndpointsAndInvokesCallback() async throws {
-        let session = CompanyRoutedSession(routes: [
-            "/v2/user/jobpoints": #"{"jobpoints":{"jobs":{},"companies":[{"company":{"id":35,"name":"Software Corporation"},"points":50}]}}"#,
-            "/v2/user/workstats": #"{"workstats":{"manual_labor":1000,"intelligence":2000,"endurance":3000}}"#,
-            "/v2/company/profile": #"{"company":{"ID":98765,"name":"Apex","company_type":35,"rating":10,"director":42,"employees_hired":5,"employees_capacity":10,"daily_income":1000000,"daily_customers":50,"weekly_income":7000000,"weekly_customers":350,"days_old":100}}"#,
-            "/v2/company/employees": #"{"company_employees":{"42":{"name":"Boss","position":"Director","days_in_company":100,"wage":0,"effectiveness":{"total":100,"addiction":-2,"inactivity":0}}}}"#,
-            "/v2/company/stock": #"{"company_stock":{"Servers":{"cost":100,"rrp":200,"price":200,"in_stock":50,"on_order":0,"sold_amount":50,"sold_worth":10000}}}"#,
-        ])
+        let session = CompanyRoutedSession(routes: Self.directorRoutes)
 
         let app = makeApp(session: session)
         app.requester.testKeyInfo = try makeKeyInfo(companyAccess: true, companyID: 98765)
@@ -379,6 +500,7 @@ final class CompanyFeatureTests: XCTestCase {
         XCTAssertEqual(app.companion.jobPoints?.points(forCompanyType: 35), 50)
         XCTAssertEqual(app.companion.companyProfile?.name, "Apex")
         XCTAssertEqual(app.companion.companyEmployees.count, 1)
+        XCTAssertEqual(app.companion.companyEmployees[0].position, "Director")
         XCTAssertEqual(app.companion.companyStock.count, 1)
         XCTAssertEqual(callbackCount, 1)
 
@@ -388,6 +510,49 @@ final class CompanyFeatureTests: XCTestCase {
         XCTAssertNil(app.companion.companyProfile)
         XCTAssertTrue(app.companion.companyEmployees.isEmpty)
         XCTAssertTrue(app.companion.companyStock.isEmpty)
+    }
+
+    @MainActor
+    func testLosingCompanyAccessOnSameAccountClearsCachedDirectorDataAndFreshness() async throws {
+        let session = CompanyRoutedSession(routes: Self.directorRoutes)
+        let app = makeApp(session: session)
+        app.requester.testKeyInfo = try makeKeyInfo(companyAccess: true, companyID: 98765)
+        app.companion.setEnabled(.company, true)
+        app.companion.start()
+
+        for task in Array(app.companion.featureTasks.values) {
+            await task.value
+        }
+
+        XCTAssertNotNil(app.companion.companyProfile)
+        XCTAssertEqual(app.companion.companyEmployees.count, 1)
+        XCTAssertEqual(app.companion.companyStock.count, 1)
+        XCTAssertNotNil(app.companion.fetchedAt["company.profile"])
+        XCTAssertNotNil(app.companion.fetchedAt["company.employees"])
+        XCTAssertNotNil(app.companion.fetchedAt["company.stock"])
+
+        // Same account loses company API access (e.g. stepped down as director or key scope downgraded).
+        app.companion.errors["company.profile"] = "Stale error"
+        app.requester.testKeyInfo = try makeKeyInfo(companyAccess: false, companyID: 98765)
+        app.companion.start()
+
+        for task in Array(app.companion.featureTasks.values) {
+            await task.value
+        }
+
+        XCTAssertNil(app.companion.companyProfile)
+        XCTAssertTrue(app.companion.companyEmployees.isEmpty)
+        XCTAssertTrue(app.companion.companyStock.isEmpty)
+        XCTAssertNil(app.companion.fetchedAt["company.profile"])
+        XCTAssertNil(app.companion.fetchedAt["company.employees"])
+        XCTAssertNil(app.companion.fetchedAt["company.stock"])
+        XCTAssertNil(app.companion.errors["company.profile"])
+        XCTAssertNil(app.companion.errors["company.employees"])
+        XCTAssertNil(app.companion.errors["company.stock"])
+        // Personal job/workstats remain available for the same account.
+        XCTAssertNotNil(app.companion.jobPoints)
+        XCTAssertNotNil(app.companion.workStats)
+        app.companion.reset()
     }
 
     // MARK: - Pre-Reset Alerts & Once-Per-Cycle Deduplication
@@ -457,7 +622,9 @@ final class CompanyFeatureTests: XCTestCase {
             [.companyAddiction, .companyInactiveEmployees, .companyLowStock]
         )
         for sent in notifier.sent {
-            XCTAssertEqual(sent.type.tornURL, TornLink.company)
+            XCTAssertEqual(sent.type.url, TornLink.company)
+            XCTAssertEqual(sent.type.categoryGroup, .general)
+            XCTAssertEqual(sent.type.panelTab, .company)
         }
 
         // Second check in same cycle -> deduped

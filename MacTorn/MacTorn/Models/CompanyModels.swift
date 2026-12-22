@@ -108,36 +108,17 @@ struct JobPointsResponse: Decodable, Sendable {
         }
     }
 
-    private struct V1CompanyEntry: Decodable {
-        let name: String?
-        let jobpoints: Int
-    }
-
     init(from decoder: Decoder) throws {
         let root = try decoder.container(keyedBy: RootKeys.self)
         let container = try root.nestedContainer(keyedBy: PayloadKeys.self, forKey: .jobpoints)
-        let jobs = (try? container.decodeIfPresent([String: Int].self, forKey: .jobs)) ?? [:]
-
-        var entries: [CompanyJobPointsEntry] = []
-        if let v2List = try? container.decode([V2CompanyEntry].self, forKey: .companies) {
-            entries = v2List.map {
-                CompanyJobPointsEntry(
-                    companyTypeId: $0.company.id,
-                    companyTypeName: $0.company.name.sanitizedForDisplay(),
-                    points: max(0, $0.points)
-                )
-            }
-        } else if let v1Dict = try? container.decode([String: V1CompanyEntry].self, forKey: .companies) {
-            entries = v1Dict.compactMap { key, value in
-                guard let id = Int(key) else { return nil }
-                let resolvedName = value.name ?? CompanyTypeCatalog.name(for: id) ?? "Company #\(id)"
-                return CompanyJobPointsEntry(
-                    companyTypeId: id,
-                    companyTypeName: resolvedName.sanitizedForDisplay(),
-                    points: max(0, value.jobpoints)
-                )
-            }
-            .sorted { $0.companyTypeId < $1.companyTypeId }
+        let jobs = try container.decodeIfPresent([String: Int].self, forKey: .jobs) ?? [:]
+        let v2List = try container.decode([V2CompanyEntry].self, forKey: .companies)
+        let entries = v2List.map {
+            CompanyJobPointsEntry(
+                companyTypeId: $0.company.id,
+                companyTypeName: $0.company.name.sanitizedForDisplay(),
+                points: max(0, $0.points)
+            )
         }
 
         self.jobpoints = UserJobPoints(jobs: jobs, companies: entries)
@@ -209,6 +190,7 @@ struct CompanyProfile: Equatable, Sendable {
     let id: Int
     let name: String
     let companyType: Int
+    private let rawCompanyTypeName: String?
     let rating: Int
     let directorId: Int
     let employeesHired: Int
@@ -219,8 +201,41 @@ struct CompanyProfile: Equatable, Sendable {
     let weeklyCustomers: Int
     let daysOld: Int
 
+    init(
+        id: Int,
+        name: String,
+        companyType: Int,
+        companyTypeName: String? = nil,
+        rating: Int,
+        directorId: Int,
+        employeesHired: Int,
+        employeesCapacity: Int,
+        dailyIncome: Int,
+        dailyCustomers: Int,
+        weeklyIncome: Int,
+        weeklyCustomers: Int,
+        daysOld: Int
+    ) {
+        self.id = id
+        self.name = name
+        self.companyType = companyType
+        self.rawCompanyTypeName = companyTypeName
+        self.rating = rating
+        self.directorId = directorId
+        self.employeesHired = employeesHired
+        self.employeesCapacity = employeesCapacity
+        self.dailyIncome = dailyIncome
+        self.dailyCustomers = dailyCustomers
+        self.weeklyIncome = weeklyIncome
+        self.weeklyCustomers = weeklyCustomers
+        self.daysOld = daysOld
+    }
+
     var companyTypeName: String? {
-        CompanyTypeCatalog.name(for: companyType)
+        if let rawCompanyTypeName, !rawCompanyTypeName.isEmpty {
+            return rawCompanyTypeName
+        }
+        return CompanyTypeCatalog.name(for: companyType)
     }
 }
 
@@ -228,56 +243,63 @@ struct CompanyProfileResponse: Decodable, Sendable {
     let company: CompanyProfile
 
     private enum RootKeys: String, CodingKey {
-        case company
+        case profile
     }
 
-    private enum ProfileKeys: String, CodingKey {
-        case id
-        case uppercaseID = "ID"
-        case name
-        case companyType = "company_type"
-        case rating
-        case director
-        case employeesHired = "employees_hired"
-        case employeesCapacity = "employees_capacity"
-        case dailyIncome = "daily_income"
-        case dailyCustomers = "daily_customers"
-        case weeklyIncome = "weekly_income"
-        case weeklyCustomers = "weekly_customers"
-        case daysOld = "days_old"
+    private struct RawProfile: Decodable {
+        let id: Int
+        let name: String
+        let daysOld: Int
+        let type: RawType
+        let rating: Int
+        let director: RawDirector
+        let employees: RawEmployees
+        let income: RawMetrics
+        let customers: RawMetrics
+
+        struct RawType: Decodable {
+            let id: Int
+            let name: String
+        }
+
+        struct RawDirector: Decodable {
+            let id: Int
+        }
+
+        struct RawEmployees: Decodable {
+            let hired: Int
+            let capacity: Int
+        }
+
+        struct RawMetrics: Decodable {
+            let daily: Int
+            let weekly: Int
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, type, rating, director, employees, income, customers
+            case daysOld = "days_old"
+        }
     }
 
     init(from decoder: Decoder) throws {
         let root = try decoder.container(keyedBy: RootKeys.self)
-        let c = try root.nestedContainer(keyedBy: ProfileKeys.self, forKey: .company)
-        let id = try c.decodeIfPresent(Int.self, forKey: .id)
-            ?? c.decodeIfPresent(Int.self, forKey: .uppercaseID)
-            ?? 0
-        let rawName = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
-        let companyType = try c.decodeIfPresent(Int.self, forKey: .companyType) ?? 0
-        let rating = max(0, try c.decodeIfPresent(Int.self, forKey: .rating) ?? 0)
-        let director = try c.decodeIfPresent(Int.self, forKey: .director) ?? 0
-        let hired = max(0, try c.decodeIfPresent(Int.self, forKey: .employeesHired) ?? 0)
-        let capacity = max(0, try c.decodeIfPresent(Int.self, forKey: .employeesCapacity) ?? 0)
-        let dailyIncome = max(0, try c.decodeIfPresent(Int.self, forKey: .dailyIncome) ?? 0)
-        let dailyCustomers = max(0, try c.decodeIfPresent(Int.self, forKey: .dailyCustomers) ?? 0)
-        let weeklyIncome = max(0, try c.decodeIfPresent(Int.self, forKey: .weeklyIncome) ?? 0)
-        let weeklyCustomers = max(0, try c.decodeIfPresent(Int.self, forKey: .weeklyCustomers) ?? 0)
-        let daysOld = max(0, try c.decodeIfPresent(Int.self, forKey: .daysOld) ?? 0)
+        let raw = try root.decode(RawProfile.self, forKey: .profile)
 
         self.company = CompanyProfile(
-            id: id,
-            name: rawName.strippedHTMLAndDecodedEntities.sanitizedForDisplay(),
-            companyType: companyType,
-            rating: rating,
-            directorId: director,
-            employeesHired: hired,
-            employeesCapacity: capacity,
-            dailyIncome: dailyIncome,
-            dailyCustomers: dailyCustomers,
-            weeklyIncome: weeklyIncome,
-            weeklyCustomers: weeklyCustomers,
-            daysOld: daysOld
+            id: raw.id,
+            name: raw.name.strippedHTMLAndDecodedEntities.sanitizedForDisplay(),
+            companyType: raw.type.id,
+            companyTypeName: raw.type.name.strippedHTMLAndDecodedEntities.sanitizedForDisplay(),
+            rating: max(0, raw.rating),
+            directorId: raw.director.id,
+            employeesHired: max(0, raw.employees.hired),
+            employeesCapacity: max(0, raw.employees.capacity),
+            dailyIncome: max(0, raw.income.daily),
+            dailyCustomers: max(0, raw.customers.daily),
+            weeklyIncome: max(0, raw.income.weekly),
+            weeklyCustomers: max(0, raw.customers.weekly),
+            daysOld: max(0, raw.daysOld)
         )
     }
 }
@@ -316,18 +338,22 @@ struct CompanyEmployeesResponse: Decodable, Sendable {
     let employees: [CompanyEmployee]
 
     private enum RootKeys: String, CodingKey {
-        case companyEmployees = "company_employees"
         case employees
     }
 
     private struct RawEmployee: Decodable {
-        let id: Int?
-        let name: String?
-        let position: String?
-        let daysInCompany: Int?
+        let id: Int
+        let name: String
+        let position: RawPosition
+        let daysInCompany: Int
         let wage: Int?
         let effectiveness: RawEffectiveness?
-        let lastAction: RawLastAction?
+        let lastAction: RawLastAction
+
+        struct RawPosition: Decodable {
+            let id: Int
+            let name: String
+        }
 
         struct RawEffectiveness: Decodable {
             let total: Int?
@@ -336,9 +362,9 @@ struct CompanyEmployeesResponse: Decodable, Sendable {
         }
 
         struct RawLastAction: Decodable {
-            let status: String?
-            let timestamp: Int?
-            let relative: String?
+            let status: String
+            let timestamp: Int
+            let relative: String
         }
 
         enum CodingKeys: String, CodingKey {
@@ -347,52 +373,35 @@ struct CompanyEmployeesResponse: Decodable, Sendable {
             case lastAction = "last_action"
         }
 
-        func materialize(fallbackID: Int) -> CompanyEmployee {
-            let resolvedID = id ?? fallbackID
-            let resolvedName = (name ?? "Employee #\(resolvedID)")
+        func materialize() -> CompanyEmployee {
+            let resolvedName = name
                 .strippedHTMLAndDecodedEntities
                 .sanitizedForDisplay()
-            let resolvedPosition = (position ?? "Employee")
+            let resolvedPosition = position.name
                 .strippedHTMLAndDecodedEntities
                 .sanitizedForDisplay()
             return CompanyEmployee(
-                id: resolvedID,
+                id: id,
                 name: resolvedName,
                 position: resolvedPosition,
-                daysInCompany: max(0, daysInCompany ?? 0),
+                daysInCompany: max(0, daysInCompany),
                 wage: max(0, wage ?? 0),
                 effectivenessTotal: effectiveness?.total,
                 addictionPenalty: effectiveness?.addiction ?? 0,
                 inactivityPenalty: effectiveness?.inactivity ?? 0,
-                lastActionTimestamp: lastAction?.timestamp,
-                lastActionStatus: lastAction?.status?.sanitizedForDisplay(),
-                lastActionRelative: lastAction?.relative?.sanitizedForDisplay()
+                lastActionTimestamp: lastAction.timestamp,
+                lastActionStatus: lastAction.status.sanitizedForDisplay(),
+                lastActionRelative: lastAction.relative.sanitizedForDisplay()
             )
         }
     }
 
     init(from decoder: Decoder) throws {
         let root = try decoder.container(keyedBy: RootKeys.self)
-        if let dict = try? root.decode([String: RawEmployee].self, forKey: .companyEmployees) {
-            employees = dict.compactMap { key, raw in
-                guard let id = Int(key) else { return nil }
-                return raw.materialize(fallbackID: id)
-            }
+        let list = try root.decode([RawEmployee].self, forKey: .employees)
+        employees = list
+            .map { $0.materialize() }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        } else if let list = try? root.decode([RawEmployee].self, forKey: .employees) {
-            employees = list.enumerated().map { index, raw in
-                raw.materialize(fallbackID: raw.id ?? index + 1)
-            }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        } else if let dict = try? root.decode([String: RawEmployee].self, forKey: .employees) {
-            employees = dict.compactMap { key, raw in
-                guard let id = Int(key) else { return nil }
-                return raw.materialize(fallbackID: id)
-            }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        } else {
-            employees = []
-        }
     }
 }
 
@@ -436,65 +445,48 @@ struct CompanyStockResponse: Decodable, Sendable {
     let stock: [CompanyStockItem]
 
     private enum RootKeys: String, CodingKey {
-        case companyStock = "company_stock"
         case stock
     }
 
     private struct RawStock: Decodable {
-        let name: String?
-        let cost: Int?
-        let rrp: Int?
-        let price: Int?
-        let inStock: Int?
-        let onOrder: Int?
-        let soldAmount: Int?
-        let soldWorth: Int?
+        let id: Int
+        let name: String
+        let cost: Int
+        let rrp: Int
+        let price: Int
+        let inStock: Int
+        let onOrder: Int
+        let soldAmount: Int
+        let soldWorth: Int
 
         enum CodingKeys: String, CodingKey {
-            case name, cost, rrp, price
+            case id, name, cost, rrp, price
             case inStock = "in_stock"
             case onOrder = "on_order"
             case soldAmount = "sold_amount"
             case soldWorth = "sold_worth"
         }
 
-        func materialize(fallbackName: String) -> CompanyStockItem {
-            let resolvedName = (name ?? fallbackName)
-                .strippedHTMLAndDecodedEntities
-                .sanitizedForDisplay()
-            return CompanyStockItem(
-                name: resolvedName,
-                cost: max(0, cost ?? 0),
-                rrp: max(0, rrp ?? 0),
-                price: max(0, price ?? 0),
-                inStock: max(0, inStock ?? 0),
-                onOrder: max(0, onOrder ?? 0),
-                soldAmount: max(0, soldAmount ?? 0),
-                soldWorth: max(0, soldWorth ?? 0)
+        func materialize() -> CompanyStockItem {
+            CompanyStockItem(
+                name: name.strippedHTMLAndDecodedEntities.sanitizedForDisplay(),
+                cost: max(0, cost),
+                rrp: max(0, rrp),
+                price: max(0, price),
+                inStock: max(0, inStock),
+                onOrder: max(0, onOrder),
+                soldAmount: max(0, soldAmount),
+                soldWorth: max(0, soldWorth)
             )
         }
     }
 
     init(from decoder: Decoder) throws {
         let root = try decoder.container(keyedBy: RootKeys.self)
-        if let dict = try? root.decode([String: RawStock].self, forKey: .companyStock) {
-            stock = dict.map { key, raw in
-                raw.materialize(fallbackName: key)
-            }
+        let list = try root.decode([RawStock].self, forKey: .stock)
+        stock = list
+            .map { $0.materialize() }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        } else if let list = try? root.decode([RawStock].self, forKey: .stock) {
-            stock = list.enumerated().map { index, raw in
-                raw.materialize(fallbackName: "Stock #\(index + 1)")
-            }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        } else if let dict = try? root.decode([String: RawStock].self, forKey: .stock) {
-            stock = dict.map { key, raw in
-                raw.materialize(fallbackName: key)
-            }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        } else {
-            stock = []
-        }
     }
 }
 

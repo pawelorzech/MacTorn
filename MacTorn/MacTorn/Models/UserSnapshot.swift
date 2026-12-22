@@ -35,6 +35,55 @@ struct TornResponse: Codable, Equatable {
         case serverTimestamp = "server_time"
         case legacyTimestamp = "timestamp"
     }
+
+    init(
+        name: String?,
+        playerId: Int?,
+        energy: Bar?,
+        nerve: Bar?,
+        life: Bar?,
+        happy: Bar?,
+        cooldowns: Cooldowns?,
+        travel: Travel?,
+        status: Status?,
+        job: UserJob? = nil,
+        events: [String: TornEvent]?,
+        serverTimestamp: Int?,
+        legacyTimestamp: Int?
+    ) {
+        self.name = name
+        self.playerId = playerId
+        self.energy = energy
+        self.nerve = nerve
+        self.life = life
+        self.happy = happy
+        self.cooldowns = cooldowns
+        self.travel = travel
+        self.status = status
+        self.job = job
+        self.events = events
+        self.serverTimestamp = serverTimestamp
+        self.legacyTimestamp = legacyTimestamp
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        playerId = try container.decodeIfPresent(Int.self, forKey: .playerId)
+        energy = try container.decodeIfPresent(Bar.self, forKey: .energy)
+        nerve = try container.decodeIfPresent(Bar.self, forKey: .nerve)
+        life = try container.decodeIfPresent(Bar.self, forKey: .life)
+        happy = try container.decodeIfPresent(Bar.self, forKey: .happy)
+        cooldowns = try container.decodeIfPresent(Cooldowns.self, forKey: .cooldowns)
+        travel = try container.decodeIfPresent(Travel.self, forKey: .travel)
+        status = try container.decodeIfPresent(Status.self, forKey: .status)
+        // Leniently decode `job` so any unexpected shape or type mismatch on the fast poll
+        // cannot fail the entire user snapshot.
+        job = try? container.decodeIfPresent(UserJob.self, forKey: .job)
+        events = try container.decodeIfPresent([String: TornEvent].self, forKey: .events)
+        serverTimestamp = try container.decodeIfPresent(Int.self, forKey: .serverTimestamp)
+        legacyTimestamp = try container.decodeIfPresent(Int.self, forKey: .legacyTimestamp)
+    }
     
     var bars: Bars? {
         guard let energy = energy,
@@ -123,22 +172,34 @@ struct UserJob: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        job = try container.decodeIfPresent(String.self, forKey: .job)
-        position = try container.decodeIfPresent(String.self, forKey: .position)
-        companyId = try container.decodeIfPresent(Int.self, forKey: .companyId) ?? 0
-        companyName = try container.decodeIfPresent(String.self, forKey: .companyName)
+        job = try? container.decodeIfPresent(String.self, forKey: .job)
+        position = try? container.decodeIfPresent(String.self, forKey: .position)
+        if let intId = try? container.decodeIfPresent(Int.self, forKey: .companyId) {
+            companyId = intId
+        } else if let stringId = try? container.decodeIfPresent(String.self, forKey: .companyId),
+                  let parsed = Int(stringId) {
+            companyId = parsed
+        } else {
+            companyId = 0
+        }
+        companyName = try? container.decodeIfPresent(String.self, forKey: .companyName)
         if let intType = try? container.decodeIfPresent(Int.self, forKey: .companyType) {
             companyType = intType
             companyTypeName = CompanyTypeCatalog.name(for: intType)
         } else if let stringType = try? container.decodeIfPresent(String.self, forKey: .companyType) {
-            companyType = nil
-            companyTypeName = stringType
+            if let parsed = Int(stringType) {
+                companyType = parsed
+                companyTypeName = CompanyTypeCatalog.name(for: parsed)
+            } else {
+                companyType = nil
+                companyTypeName = stringType
+            }
         } else {
             companyType = nil
             companyTypeName = nil
         }
-        let decodedRating = try container.decodeIfPresent(Int.self, forKey: .rating)
-            ?? container.decodeIfPresent(Int.self, forKey: .companyRating)
+        let decodedRating = (try? container.decodeIfPresent(Int.self, forKey: .rating))
+            ?? (try? container.decodeIfPresent(Int.self, forKey: .companyRating))
         rating = decodedRating
     }
 

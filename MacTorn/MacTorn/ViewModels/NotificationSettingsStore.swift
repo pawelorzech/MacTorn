@@ -563,19 +563,42 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         let cycleKey = CompanyResetSchedule.cycleKey(for: serverNow)
 
         coordinator.batched {
-            // 1. Employee addiction warning
-            if alertPreferences.companyAddictionAlertEnabled,
-               let penalty = selfAddictionPenalty {
-                let magnitude = abs(min(0, penalty))
-                if magnitude >= alertPreferences.clampedCompanyAddictionThreshold,
-                   coordinator.shouldFireOnce(AlertKey.companyAddiction, epoch: cycleKey) {
-                    sendAlert(
-                        title: "Company Addiction Penalty (-\(magnitude)%)",
-                        body: "Your addiction is lowering company effectiveness before the 18:00 TCT tick. Consider rehabbing before reset.",
-                        type: .companyAddiction,
-                        url: TornLink.company,
-                        identifier: NotificationType.companyAddiction.rawValue
-                    )
+            // 1. Employee addiction warning (checks every employee in the roster when company
+            //    access is available, or falls back to the player's own penalty).
+            if alertPreferences.companyAddictionAlertEnabled {
+                let threshold = alertPreferences.clampedCompanyAddictionThreshold
+                if hasCompanyAccess && !employees.isEmpty {
+                    let addicted = employees
+                        .filter { $0.addictionMagnitude >= threshold }
+                        .sorted { $0.addictionMagnitude > $1.addictionMagnitude }
+                    if !addicted.isEmpty,
+                       coordinator.shouldFireOnce(AlertKey.companyAddiction, epoch: cycleKey) {
+                        let preview = addicted.prefix(3)
+                            .map { "\($0.name) (-\($0.addictionMagnitude))" }
+                            .joined(separator: ", ")
+                        let extra = addicted.count > 3 ? " +\(addicted.count - 3) more" : ""
+                        sendAlert(
+                            title: addicted.count == 1
+                                ? "Employee Addiction Penalty"
+                                : "\(addicted.count) Staff Addiction Warnings",
+                            body: "\(preview)\(extra) before 18:00 TCT reset.",
+                            type: .companyAddiction,
+                            url: TornLink.company,
+                            identifier: NotificationType.companyAddiction.rawValue
+                        )
+                    }
+                } else if let penalty = selfAddictionPenalty {
+                    let magnitude = abs(min(0, penalty))
+                    if magnitude >= threshold,
+                       coordinator.shouldFireOnce(AlertKey.companyAddiction, epoch: cycleKey) {
+                        sendAlert(
+                            title: "Company Addiction Penalty (-\(magnitude))",
+                            body: "Your addiction is lowering company effectiveness before the 18:00 TCT tick. Consider rehabbing before reset.",
+                            type: .companyAddiction,
+                            url: TornLink.company,
+                            identifier: NotificationType.companyAddiction.rawValue
+                        )
+                    }
                 }
             }
 
