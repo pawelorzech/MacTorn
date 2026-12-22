@@ -101,6 +101,13 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.npcLootLeadMinutes != oldValue.npcLootLeadMinutes {
                 onNPCLootAlertPreferencesChanged?()
             }
+            if alertPreferences.propertyRentLeadDays != oldValue.propertyRentLeadDays
+                || alertPreferences.propertyRentIncludeTenants != oldValue.propertyRentIncludeTenants {
+                onPropertyRentAlertPreferencesChanged?()
+            }
+            if !isApplyingHydration && alertPreferences.bannerSnoozeDuration != oldValue.bannerSnoozeDuration {
+                notifier.updateBannerSnoozeDuration(alertPreferences.bannerSnoozeDuration)
+            }
         }
     }
 
@@ -134,6 +141,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onChainAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onForeignStockAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
     private static var scheduledNPCLootKey: String { "npcLootScheduledAlerts" }
     /// Pending NPC loot requests (identifier to dedup key). Persisted because the system keeps
     /// pending notifications across relaunches and they must stay cancellable.
@@ -165,6 +173,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             if let storedAlerts = defaults.decoded(AlertPreferences.self, forKey: Self.alertPreferencesKey) {
                 self.alertPreferences = storedAlerts
             }
+            notifier.updateBannerSnoozeDuration(self.alertPreferences.bannerSnoozeDuration)
             self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
             loadNotificationRules()
             loadTravelNotificationSettings()
@@ -183,6 +192,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         defer { isApplyingHydration = false }
         alertPreferences = storedAlerts
         cachedEnabledChainThresholds = alertPreferences.enabledChainThresholds
+        notifier.updateBannerSnoozeDuration(alertPreferences.bannerSnoozeDuration)
     }
 
     func applyHydratedNotificationRules(
@@ -265,6 +275,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .newMessage: guard alertPreferences.newMessagesEnabled else { return }
         case .newEvent: guard alertPreferences.newEventsEnabled else { return }
         case .refillReminder: guard alertPreferences.refillReminderEnabled else { return }
+        case .propertyRentExpiring: guard alertPreferences.propertyRentExpiringEnabled else { return }
         default: break
         }
         notifier.send(
@@ -296,6 +307,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     func checkNotifications(
         newData: TornResponse,
         money: MoneyData? = nil,
+        properties: [PropertyInfo]? = nil,
         previousTravel: Travel?,
         serverClock: ServerClock
     ) {
@@ -303,6 +315,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             evaluateNotifications(
                 newData: newData,
                 money: money,
+                properties: properties,
                 previousTravel: previousTravel,
                 serverClock: serverClock
             )
@@ -312,6 +325,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     private func evaluateNotifications(
         newData: TornResponse,
         money: MoneyData?,
+        properties: [PropertyInfo]?,
         previousTravel: Travel?,
         serverClock: ServerClock
     ) {
@@ -362,6 +376,55 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 type: .cityBankReady
             )
         }
+
+        if let properties {
+            checkPropertyRentNotifications(properties)
+        }
+    }
+
+    // MARK: - Property rent expiry
+
+    /// Evaluates expiring property leases against the configured lead-time threshold and tenant
+    /// opt-in, firing once per `(property.id, rentDaysLeft)` via `shouldFireOnce`. Clears the
+    /// remembered epoch once a lease leaves the warning window (e.g. renewed above threshold) so
+    /// the next lease cycle alerts cleanly.
+    func checkPropertyRentNotifications(_ properties: [PropertyInfo]) {
+        guard alertPreferences.masterEnabled, alertPreferences.propertyRentExpiringEnabled else { return }
+        let leadDays = alertPreferences.effectivePropertyRentLeadDays
+        let includeTenants = alertPreferences.propertyRentIncludeTenants
+
+        coordinator.batched {
+            for property in properties {
+                let alertKey = AlertKey.propertyRentExpiring(property.id)
+                guard property.isEligibleForRentAlert(leadDays: leadDays, includeTenants: includeTenants),
+                      let daysLeft = property.rentDaysLeft else {
+                    coordinator.forgetEpoch(forKey: alertKey)
+                    continue
+                }
+                guard coordinator.shouldFireOnce(alertKey, epoch: "\(daysLeft)") else { continue }
+                let banner = Self.propertyRentBanner(for: property, daysLeft: daysLeft)
+                sendAlert(
+                    title: banner.title,
+                    body: banner.body,
+                    type: .propertyRentExpiring,
+                    identifier: "propertyRent.\(property.id)"
+                )
+            }
+        }
+    }
+
+    static func propertyRentBanner(for property: PropertyInfo, daysLeft: Int) -> (title: String, body: String) {
+        let dayText = daysLeft == 1 ? "1 day" : "\(daysLeft) days"
+        if property.leaseRole == .rentedToTenant {
+            return (
+                title: "Tenant lease expiring",
+                body: "\(property.displayPropertyType) tenant lease ends in \(dayText). Click to open Properties."
+            )
+        }
+        return (
+            title: "Property rent expiring",
+            body: "\(property.displayPropertyType) rent ends in \(dayText). Click to open Properties."
+        )
     }
 
     // MARK: - Unread messages & events (v2 /user?selections=notifications)

@@ -482,6 +482,7 @@ enum AlertKey {
     static func stakeoutOnline(_ playerID: Int) -> String { "stakeout.online.\(playerID)" }
     static func npcLoot(npcID: Int, level: Int) -> String { "npcLoot.\(npcID).level\(level)" }
     static let lootRangers = "npcLoot.lootRangers"
+    static func propertyRentExpiring(_ propertyID: Int) -> String { "propertyRent.expiring.\(propertyID)" }
 
     /// Cooldowns run for many hours, so a ready edge stays news far longer than a bar's.
     static func isCooldown(_ key: String) -> Bool { key.hasPrefix(cooldownPrefix) }

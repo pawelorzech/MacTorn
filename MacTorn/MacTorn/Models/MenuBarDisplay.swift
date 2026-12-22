@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the menu bar label should render at any given moment.
-/// Priority: traveling > hospital > jail > soonest cooldown > next event (opt-in) > fallback icon.
+/// Priority: traveling > hospital > jail > active chain (opt-out) > soonest cooldown > next event (opt-in) > fallback icon.
 ///
 /// The cases carry meaning (destination name, cooldown kind), not presentation; the flag/emoji
 /// glyphs are derived at render time so VoiceOver can speak the name instead of the glyphs.
@@ -10,6 +10,7 @@ enum MenuBarDisplay: Equatable {
     case hospitalAbroad(destination: String?, seconds: Int)
     case hospitalAtHome(seconds: Int)
     case jail(seconds: Int)
+    case activeChain(current: Int, maximum: Int, seconds: Int)
     case cooldown(kind: CooldownKind, seconds: Int)
     /// The soonest Next Action event, shown only when nothing above is active and the user turned it on.
     case nextEvent(category: NextActionCategory, seconds: Int)
@@ -28,6 +29,10 @@ enum MenuBarDisplay: Equatable {
             return "In hospital, \(Self.spokenDuration(seconds)) remaining"
         case .jail(let seconds):
             return "In jail, \(Self.spokenDuration(seconds)) remaining"
+        case .activeChain(let current, let maximum, let seconds):
+            let urgency = ChainUrgency(remaining: seconds)
+            let hits = maximum > 0 ? "\(current)/\(maximum)" : "\(current)"
+            return "Chain \(hits), \(urgency.spokenDescription), \(TornFormatter.spokenDuration(seconds, cadence: .urgent)) remaining"
         case .cooldown(let kind, let seconds):
             return "\(kind.displayName) cooldown, \(Self.spokenDuration(seconds)) remaining"
         case .nextEvent(let category, let seconds):

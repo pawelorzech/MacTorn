@@ -11,12 +11,13 @@ enum StoredPreference {
     static let npcLootTimersEnabled = "npcLootTimersEnabled"
     static let travelItemCapacity = "travelItemCapacity"
     static let foreignStockWatchRules = "foreignStockWatchRules"
+    static let menuBarActiveChain = "menuBarActiveChain"
     static let menuBarNextEvent = "menuBarNextEvent"
     static let menuBarStyle = "menuBarStyle"
     static let travelFlightMethod = "travelFlightMethod"
 }
 
-/// How much the menu-bar label says when it shows the next Next Action event.
+/// How much the menu-bar label says when it shows an active chain or the next Next Action event.
 enum MenuBarStyle: String, CaseIterable {
     case compact
     case verbose
@@ -216,9 +217,23 @@ extension ChainAlertSetting {
     }
 }
 
+enum BannerSnoozeDuration: Int, CaseIterable, Codable, Identifiable, Sendable {
+    case fiveMinutes = 5
+    case tenMinutes = 10
+    case fifteenMinutes = 15
+
+    var id: Int { rawValue }
+    var minutes: Int { rawValue }
+    var timeInterval: TimeInterval { TimeInterval(rawValue * 60) }
+    var shortTitle: String { "\(rawValue)m" }
+    var displayName: String { "\(rawValue) min" }
+    var actionTitle: String { "Snooze \(rawValue) min" }
+}
+
 struct AlertPreferences: Codable, Equatable, Sendable {
     var masterEnabled: Bool = true
     var sound: NotificationSound = .default
+    var bannerSnoozeDuration: BannerSnoozeDuration = .fiveMinutes
     var drugReadyEnabled: Bool = true
     var medicalReadyEnabled: Bool = true
     var boosterReadyEnabled: Bool = true
@@ -238,6 +253,21 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var stakeoutEnabled: Bool = true
     static let refillReminderHourRange: ClosedRange<Int> = 16...23
     static let defaultRefillReminderHourTCT: Int = 22
+    static let propertyRentLeadDayOptions: [Int] = [1, 3, 7]
+    static let defaultPropertyRentLeadDays: Int = 3
+
+    var propertyRentExpiringEnabled: Bool = true
+    var propertyRentLeadDays: Int = AlertPreferences.defaultPropertyRentLeadDays
+    var propertyRentIncludeTenants: Bool = false
+
+    /// Validated property rent warning threshold in days (1, 3, or 7).
+    var effectivePropertyRentLeadDays: Int {
+        Self.validatedPropertyRentLeadDays(propertyRentLeadDays)
+    }
+
+    static func validatedPropertyRentLeadDays(_ days: Int) -> Int {
+        propertyRentLeadDayOptions.contains(days) ? days : defaultPropertyRentLeadDays
+    }
 
     var newMessagesEnabled: Bool = true
     var newEventsEnabled: Bool = true
@@ -298,6 +328,8 @@ extension AlertPreferences {
         // to `.default` instead of throwing and discarding all other alert toggles.
         let rawSound = try container.decodeIfPresent(String.self, forKey: .sound)
         sound = rawSound.flatMap(NotificationSound.init(rawValue:)) ?? .default
+        let rawSnoozeMinutes = try container.decodeIfPresent(Int.self, forKey: .bannerSnoozeDuration)
+        bannerSnoozeDuration = rawSnoozeMinutes.flatMap(BannerSnoozeDuration.init(rawValue:)) ?? .fiveMinutes
         drugReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .drugReadyEnabled) ?? true
         medicalReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .medicalReadyEnabled) ?? true
         boosterReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .boosterReadyEnabled) ?? true
@@ -333,6 +365,11 @@ extension AlertPreferences {
         let decodedRefillHour = try container.decodeIfPresent(Int.self, forKey: .refillReminderHourTCT)
             ?? Self.defaultRefillReminderHourTCT
         refillReminderHourTCT = Self.clampRefillReminderHourTCT(decodedRefillHour)
+        propertyRentExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .propertyRentExpiringEnabled) ?? true
+        let rawPropertyRentLeadDays = try container.decodeIfPresent(Int.self, forKey: .propertyRentLeadDays)
+            ?? Self.defaultPropertyRentLeadDays
+        propertyRentLeadDays = Self.validatedPropertyRentLeadDays(rawPropertyRentLeadDays)
+        propertyRentIncludeTenants = try container.decodeIfPresent(Bool.self, forKey: .propertyRentIncludeTenants) ?? false
     }
 }
 
