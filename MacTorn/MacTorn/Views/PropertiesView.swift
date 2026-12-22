@@ -4,6 +4,7 @@ import SwiftUI
 /// property with the one thing that needs watching, the rent running out.
 struct PropertiesView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.openMacTornSettings) private var openSettings
 
     var body: some View {
         BoardPage {
@@ -24,7 +25,11 @@ struct PropertiesView: View {
                     BoardEmptyState(
                         title: "Property data unavailable",
                         detail: "Check the status line above, or whether your API key can read properties."
-                    )
+                    ) {
+                        Button("Account Settings") { openSettings(.account) }
+                            .buttonStyle(.boardInline)
+                            .accessibilityLabel("Open Account Settings")
+                    }
                 }
             } else {
                 BoardSection("Your properties") {

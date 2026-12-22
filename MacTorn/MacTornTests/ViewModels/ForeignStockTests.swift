@@ -2034,6 +2034,122 @@ final class ForeignStockTests: XCTestCase {
             "Jaguar Plushie (\(TornDestination.mexico.rawValue)), Camel Plushie (\(TornDestination.uae.rawValue)), Xanax (\(TornDestination.southAfrica.rawValue)) +1 more"
         )
     }
+
+    // MARK: - Watch Rule Undo & VoiceOver Announcements
+
+    func testRemovedForeignStockWatchRuleFormatsMessageAndAnnouncements() {
+        let rule = ForeignStockWatchRule(
+            country: .mexico,
+            itemId: 258,
+            itemName: "Jaguar Plushie",
+            minimumQuantity: 25,
+            enabled: true
+        )
+        let pending = RemovedForeignStockWatchRule(rule: rule, index: 2)
+
+        XCTAssertEqual(pending.message, "Jaguar Plushie (Mexico) watch removed")
+        XCTAssertEqual(pending.scheduleAnnouncement, "Jaguar Plushie (Mexico) watch removed. Undo available.")
+        XCTAssertEqual(pending.restoreAnnouncement, "Jaguar Plushie (Mexico) watch restored.")
+    }
+
+    func testUndoControllerSchedulesAndRestoresForeignStockWatchRuleWithAnnouncements() {
+        let store = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        let first = store.addWatchRule(
+            country: .mexico, itemId: 258, itemName: "Jaguar Plushie", minimumQuantity: 10, enabled: true
+        )
+        let second = store.addWatchRule(
+            country: .southAfrica, itemId: 206, itemName: "Xanax", minimumQuantity: 50, enabled: true
+        )
+        let third = store.addWatchRule(
+            country: .uae, itemId: 384, itemName: "Camel Plushie", minimumQuantity: 20, enabled: false
+        )
+
+        var announcements: [String] = []
+        let undo = UndoController<RemovedForeignStockWatchRule>(window: .seconds(60)) { message in
+            announcements.append(message)
+        }
+
+        let pending = RemovedForeignStockWatchRule(rule: second, index: 1)
+        undo.schedule(
+            pending,
+            reduceMotion: true,
+            announcement: pending.scheduleAnnouncement
+        ) {
+            store.removeWatchRule(id: second.id)
+        }
+
+        XCTAssertEqual(undo.pending, pending)
+        XCTAssertEqual(store.watchRules, [first, third])
+        XCTAssertEqual(announcements, [
+            "Xanax (South Africa) watch removed. Undo available."
+        ])
+
+        undo.undo(
+            reduceMotion: true,
+            announcement: { $0.restoreAnnouncement }
+        ) { removed in
+            store.restoreWatchRule(removed.rule, at: removed.index)
+        }
+
+        XCTAssertNil(undo.pending)
+        XCTAssertEqual(store.watchRules, [first, second, third])
+        XCTAssertEqual(announcements, [
+            "Xanax (South Africa) watch removed. Undo available.",
+            "Xanax (South Africa) watch restored."
+        ])
+    }
+
+    func testUndoControllerSecondRemovalReplacesPendingAndResetClearsWithoutAnnouncement() {
+        let store = ForeignStockStore(
+            session: ForeignStockMockSession(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource()
+        )
+        let first = store.addWatchRule(
+            country: .mexico, itemId: 258, itemName: "Jaguar Plushie", minimumQuantity: 10, enabled: true
+        )
+        let second = store.addWatchRule(
+            country: .uae, itemId: 384, itemName: "Camel Plushie", minimumQuantity: 20, enabled: true
+        )
+
+        var announcements: [String] = []
+        let undo = UndoController<RemovedForeignStockWatchRule>(window: .seconds(60)) { message in
+            announcements.append(message)
+        }
+
+        let firstPending = RemovedForeignStockWatchRule(rule: first, index: 0)
+        undo.schedule(
+            firstPending,
+            reduceMotion: true,
+            announcement: firstPending.scheduleAnnouncement
+        ) {
+            store.removeWatchRule(id: first.id)
+        }
+
+        let secondPending = RemovedForeignStockWatchRule(rule: second, index: 0)
+        undo.schedule(
+            secondPending,
+            reduceMotion: true,
+            announcement: secondPending.scheduleAnnouncement
+        ) {
+            store.removeWatchRule(id: second.id)
+        }
+
+        XCTAssertEqual(undo.pending, secondPending)
+        XCTAssertTrue(store.watchRules.isEmpty)
+        XCTAssertEqual(announcements, [
+            "Jaguar Plushie (Mexico) watch removed. Undo available.",
+            "Camel Plushie (UAE) watch removed. Undo available."
+        ])
+
+        undo.reset()
+        XCTAssertNil(undo.pending)
+        XCTAssertEqual(announcements.count, 2)
+    }
 }
 
 private actor ComputationRecorder {
