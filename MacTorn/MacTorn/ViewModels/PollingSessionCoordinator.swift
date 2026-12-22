@@ -278,6 +278,10 @@ final class PollingSessionCoordinator: AccountResettable {
             return
         }
 
+        if !accountSession.apiKey.isEmpty, connectivity.isConnected {
+            refreshKeyInfoIfNeeded()
+        }
+
         guard onFetchData?(false) == true else { return }
         lastManualRefreshAt = time.now
         lastManualRefreshGeneration = identity.generation
@@ -441,7 +445,9 @@ final class PollingSessionCoordinator: AccountResettable {
     }
 
     private var keyInfoIsFresh: Bool {
-        guard requester.keyInfo != nil, let loadedAt = requester.keyInfoLoadedAt else { return false }
+        guard requester.keyInfo != nil,
+              !requester.isKeyInfoFromCache,
+              let loadedAt = requester.keyInfoLoadedAt else { return false }
         let age = time.now.timeIntervalSince(loadedAt)
         return age >= 0 && age < Self.keyInfoMaxAge
     }

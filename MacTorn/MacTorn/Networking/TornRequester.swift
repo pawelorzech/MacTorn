@@ -96,6 +96,9 @@ final class TornRequester: AccountResettable {
     /// everything rather than guessing.
     private(set) var keyInfo: TornKeyInfo?
     @ObservationIgnored private(set) var keyInfoLoadedAt: Date?
+    /// True when `keyInfo` was restored from `UserDefaults` and has not yet been
+    /// refreshed from `/v2/key/info` during the current session.
+    @ObservationIgnored private(set) var isKeyInfoFromCache: Bool = false
     @ObservationIgnored private var inFlightTokens: [String: UUID] = [:]
     @ObservationIgnored private var inFlightCells: [String: EndpointInFlightCell] = [:]
 
@@ -139,6 +142,7 @@ final class TornRequester: AccountResettable {
         health.reset()
         keyInfo = nil
         keyInfoLoadedAt = nil
+        isKeyInfoFromCache = false
         lastAttempt.removeAll()
         inFlightTokens.removeAll()
         for cell in inFlightCells.values where cell.isInFlight {
@@ -168,11 +172,26 @@ final class TornRequester: AccountResettable {
         }
         keyInfo = persisted.info
         keyInfoLoadedAt = persisted.loadedAt
+        isKeyInfoFromCache = true
+    }
+
+    /// Removes persisted key-info cache entries from `UserDefaults`.
+    /// When `activeAPIKey` is provided, preserves only the entry matching that key;
+    /// otherwise removes all `tornKeyInfoCache.*` entries (e.g., on sign-out).
+    func removePersistedKeyInfo(keeping activeAPIKey: String? = nil) {
+        guard let defaults else { return }
+        let keptCacheKey = activeAPIKey.flatMap(Self.keyInfoCacheKey(for:))
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Self.keyInfoCachePrefix) {
+            if key != keptCacheKey {
+                defaults.removeObject(forKey: key)
+            }
+        }
     }
 
     func adopt(_ info: TornKeyInfo, at loadedAt: Date) {
         keyInfo = info
         keyInfoLoadedAt = loadedAt
+        isKeyInfoFromCache = false
         if let defaults,
            let cacheKey = Self.keyInfoCacheKey(for: account.apiKey),
            let encoded = try? JSONEncoder().encode(PersistedKeyInfo(info: info, loadedAt: loadedAt)) {
@@ -184,6 +203,7 @@ final class TornRequester: AccountResettable {
     func forgetKeyInfo() {
         keyInfo = nil
         keyInfoLoadedAt = nil
+        isKeyInfoFromCache = false
         if let defaults, let cacheKey = Self.keyInfoCacheKey(for: account.apiKey) {
             defaults.removeObject(forKey: cacheKey)
         }

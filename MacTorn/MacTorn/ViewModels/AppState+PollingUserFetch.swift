@@ -79,12 +79,6 @@ extension AppState {
         let identity = request.identity
         logger.info("Starting data fetch from: \(tornRedactedURL(request.url))")
 
-        // Trigger due reference catalogs immediately once capabilities are known rather than
-        // waiting for user.fast and secondary endpoints to settle.
-        if requester.keyInfo != nil {
-            triggerReferenceDataFetchIfNeeded()
-        }
-
         accountSession.startTask(.userSnapshot) {
             let startTime = Date()
             var loadingCleared = false
@@ -105,179 +99,89 @@ extension AppState {
             }
             defer { scheduleLoadingClear() }
 
-            // Launch independent secondary endpoints concurrently with `user.fast` so due
-            // requests share a single network round trip. Results are applied only after
-            // `user.fast` settles so `player.serverClock` is updated first and account-wide
-            // errors discard in-flight secondary results.
-            let factionTask = Task { @MainActor in await self.loadFactionBasicPayload() }
-            let userV2Task = Task { @MainActor in await self.loadUserV2Data() }
-            let rankedWarsTask = Task { @MainActor in await self.loadFactionRankedWars() }
-            let factionNewsTask = Task { @MainActor in await self.loadFactionNews() }
-            let activityTask = Task { @MainActor in await self.loadActivityData() }
-            let virusTask = Task { @MainActor in await self.loadVirusIfNeeded() }
-            let racingTask = Task { @MainActor in await self.loadRacingIfNeeded() }
-
-            let cancelSecondaryTasks: @Sendable () -> Void = {
-                factionTask.cancel()
-                userV2Task.cancel()
-                rankedWarsTask.cancel()
-                factionNewsTask.cancel()
-                activityTask.cancel()
-                virusTask.cancel()
-                racingTask.cancel()
+            // The Mac↔Torn offset is `server_time - receivedAt`, so receipt is stamped the instant the
+            // transport returns, before the off-actor decode; decode time would otherwise be booked as clock skew.
+            var receivedAt = self.time.now
+            let requested = TornEndpointRegistry.endpoint(id: "user.fast")?.selections ?? []
+            let granted = self.requester.keyInfo?.selections.user
+            let result = await self.requester.send(request) { (url) async throws -> TornServiceResult<UserSnapshotPayload> in
+                let response = try await self.userSnapshotService.load(url)
+                receivedAt = self.time.now
+                guard response.statusCode == 200 else {
+                    if response.statusCode != 0, let error = tornAPIError(inNon200Body: response.data) {
+                        return .apiError(error, responseBytes: response.data.count)
+                    }
+                    return .httpError(statusCode: response.statusCode, responseBytes: response.data.count)
+                }
+                return await self.userSnapshotService.parseSnapshot(
+                    data: response.data, requestedSelections: requested, grantedSelections: granted
+                )
             }
 
-            await withTaskCancellationHandler {
-                // The Mac↔Torn offset is `server_time - receivedAt`, so receipt is stamped the instant the
-                // transport returns, before the off-actor decode; decode time would otherwise be booked as clock skew.
-                var receivedAt = self.time.now
-                let requested = TornEndpointRegistry.endpoint(id: "user.fast")?.selections ?? []
-                let granted = self.requester.keyInfo?.selections.user
-                let result = await self.requester.send(request) { (url) async throws -> TornServiceResult<UserSnapshotPayload> in
-                    let response = try await self.userSnapshotService.load(url)
-                    receivedAt = self.time.now
-                    guard response.statusCode == 200 else {
-                        if response.statusCode != 0, let error = tornAPIError(inNon200Body: response.data) {
-                            return .apiError(error, responseBytes: response.data.count)
-                        }
-                        return .httpError(statusCode: response.statusCode, responseBytes: response.data.count)
-                    }
-                    return await self.userSnapshotService.parseSnapshot(
-                        data: response.data, requestedSelections: requested, grantedSelections: granted
-                    )
-                }
+            // Scope `isLoading` to the `user.fast` lifecycle so slow secondary endpoints
+            // never extend the refresh spinner.
+            scheduleLoadingClear()
 
-                // Scope `isLoading` to the `user.fast` lifecycle so slow secondary endpoints
-                // never extend the refresh spinner.
-                scheduleLoadingClear()
-
-                switch result {
-                case .loaded(let payload):
-                    self.publishSnapshot(payload, receivedAt: receivedAt)
-                case .failed(.malformed):
-                    self.errorMsg = TornAPIError.malformedResponse(detail: "").userMessage
-                    self.logger.error("Data error: Failed to decode user data")
-                case .failed(.api(let error)):
-                    // Account-wide errors already set the message through `handleAccountError`.
-                    if !error.isAccountWide { self.errorMsg = error.userMessage }
-                    cancelSecondaryTasks()
-                    return
-                case .failed(.http(let status)):
-                    // Transport 403/404 come from the edge, not the key; the last good
-                    // snapshot stays on screen.
-                    self.errorMsg = TornAPIError.httpStatusMessage(status)
-                    self.logger.error("HTTP Error: \(status)")
-                    cancelSecondaryTasks()
-                    return
-                case .failed(.transport(let mapped)):
-                    if mapped?.classification == .offline,
-                       self.lastManualRefreshGeneration == identity.generation,
-                       self.pollSequence == myPollSequence {
-                        // NWPath can stay "online" briefly after the transport failed. Reopen
-                        // the debounce only for the latest poll of this account.
-                        self.lastManualRefreshAt = nil
-                        self.lastManualRefreshGeneration = nil
-                    }
-                    self.errorMsg = mapped?.userMessage ?? "Network request failed. Please try again."
-                    cancelSecondaryTasks()
-                    return
-                case .nothingToServe, .skipped, .superseded:
-                    cancelSecondaryTasks()
-                    return
+            switch result {
+            case .loaded(let payload):
+                self.publishSnapshot(payload, receivedAt: receivedAt)
+            case .failed(.malformed):
+                self.errorMsg = TornAPIError.malformedResponse(detail: "").userMessage
+                self.logger.error("Data error: Failed to decode user data")
+            case .failed(.api(let error)):
+                // Account-wide errors already set the message through `handleAccountError`.
+                if !error.isAccountWide { self.errorMsg = error.userMessage }
+                return
+            case .failed(.http(let status)):
+                // Transport 403/404 come from the edge, not the key; the last good
+                // snapshot stays on screen.
+                self.errorMsg = TornAPIError.httpStatusMessage(status)
+                self.logger.error("HTTP Error: \(status)")
+                return
+            case .failed(.transport(let mapped)):
+                if mapped?.classification == .offline,
+                   self.lastManualRefreshGeneration == identity.generation,
+                   self.pollSequence == myPollSequence {
+                    // NWPath can stay "online" briefly after the transport failed. Reopen
+                    // the debounce only for the latest poll of this account.
+                    self.lastManualRefreshAt = nil
+                    self.lastManualRefreshGeneration = nil
                 }
-
-                guard !Task.isCancelled,
-                      self.accountSession.isCurrent(identity),
-                      !self.accountSession.isHalted else {
-                    cancelSecondaryTasks()
-                    return
-                }
-
-                if self.requester.keyInfo == nil, case .loaded = result {
-                    self.triggerReferenceDataFetchIfNeeded()
-                }
-
-                // The snapshot above already refreshed the live timer. The secondary reads below share
-                // one rebuild once they have all landed.
-                self.liveNextAction.beginLiveTimerBatch()
-                defer {
-                    self.liveNextAction.endLiveTimerBatch(
-                        flush: !Task.isCancelled && self.accountSession.isCurrent(identity) && !self.accountSession.isHalted
-                    )
-                }
-                async let applyFaction: Void = self.awaitAndApplyFaction(factionTask, identity: identity)
-                async let applyUserV2: Void = self.awaitAndApplyUserV2(userV2Task, identity: identity)
-                async let applyRankedWars: Void = self.awaitAndApplyRankedWars(rankedWarsTask, identity: identity)
-                async let applyFactionNews: Void = self.awaitAndApplyFactionNews(factionNewsTask, identity: identity)
-                async let applyActivity: Void = self.awaitAndApplyActivity(activityTask, identity: identity)
-                async let applyVirus: Void = self.awaitAndApplyVirus(virusTask, identity: identity)
-                async let applyRacing: Void = self.awaitAndApplyRacing(racingTask, identity: identity)
-                _ = await (applyFaction, applyUserV2, applyRankedWars, applyFactionNews, applyActivity, applyVirus, applyRacing)
-            } onCancel: {
-                cancelSecondaryTasks()
+                self.errorMsg = mapped?.userMessage ?? "Network request failed. Please try again."
+                return
+            case .nothingToServe, .skipped, .superseded:
+                return
             }
+
+            guard !Task.isCancelled,
+                  self.accountSession.isCurrent(identity),
+                  !self.accountSession.isHalted else {
+                return
+            }
+
+            // Trigger due reference catalogs immediately once `user.fast` loads so they overlap
+            // with the secondary wave instead of waiting for secondary endpoints to settle.
+            if case .loaded = result {
+                self.triggerReferenceDataFetchIfNeeded()
+            }
+
+            // The snapshot above already refreshed the live timer. The secondary reads below share
+            // one rebuild once they have all landed.
+            self.liveNextAction.beginLiveTimerBatch()
+            defer {
+                self.liveNextAction.endLiveTimerBatch(
+                    flush: !Task.isCancelled && self.accountSession.isCurrent(identity) && !self.accountSession.isHalted
+                )
+            }
+            async let faction: Void = self.fetchFactionData()
+            async let userV2: Void = self.fetchUserV2Data()
+            async let factionV2: Void = self.fetchFactionV2Data()
+            async let activity: Void = self.fetchActivityData()
+            async let virusRead: Void = self.fetchVirusIfNeeded()
+            async let racingRead: Void = self.fetchRacingIfNeeded()
+            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead)
         }
         return true
-    }
-
-    private func canPublishSecondary(for identity: AccountIdentity) -> Bool {
-        !Task.isCancelled && accountSession.isCurrent(identity) && !accountSession.isHalted
-    }
-
-    private func awaitAndApplyFaction(
-        _ task: Task<(payload: FactionData, fetchedAt: Date)?, Never>,
-        identity: AccountIdentity
-    ) async {
-        guard let fetched = await task.value, canPublishSecondary(for: identity) else { return }
-        applyFactionData(fetched.payload, fetchedAt: fetched.fetchedAt)
-    }
-
-    private func awaitAndApplyUserV2(
-        _ task: Task<UserV2Payload?, Never>,
-        identity: AccountIdentity
-    ) async {
-        guard let payload = await task.value, canPublishSecondary(for: identity) else { return }
-        applyLoadedUserV2Data(payload)
-    }
-
-    private func awaitAndApplyRankedWars(
-        _ task: Task<[RankedWar]?, Never>,
-        identity: AccountIdentity
-    ) async {
-        guard let wars = await task.value, canPublishSecondary(for: identity) else { return }
-        applyFactionRankedWars(wars)
-    }
-
-    private func awaitAndApplyFactionNews(
-        _ task: Task<[FactionNews]?, Never>,
-        identity: AccountIdentity
-    ) async {
-        guard let news = await task.value, canPublishSecondary(for: identity) else { return }
-        applyFactionNews(news)
-    }
-
-    private func awaitAndApplyActivity(
-        _ task: Task<UserActivityPayload?, Never>,
-        identity: AccountIdentity
-    ) async {
-        guard let payload = await task.value, canPublishSecondary(for: identity) else { return }
-        applyActivityData(payload)
-    }
-
-    private func awaitAndApplyVirus(
-        _ task: Task<TornFetch<VirusProgramming?>, Never>,
-        identity: AccountIdentity
-    ) async {
-        guard case .loaded(let value) = await task.value, canPublishSecondary(for: identity) else { return }
-        applyVirusStatus(value)
-    }
-
-    private func awaitAndApplyRacing(
-        _ task: Task<RacingStatus?, Never>,
-        identity: AccountIdentity
-    ) async {
-        guard let value = await task.value, canPublishSecondary(for: identity) else { return }
-        applyRacingStatus(value)
     }
 
     /// `receivedAt` anchors the Mac↔Torn offset and becomes `lastFetchTime`, so the two
@@ -354,12 +258,10 @@ extension AppState {
 
     // MARK: - Slower user sources
 
-    private func loadActivityData() async -> UserActivityPayload? {
-        guard requester.isDue("user.activity") else { return nil }
-        return await requester.fetchDecodable("user.activity", as: UserActivityPayload.self).value
-    }
-
-    private func applyActivityData(_ payload: UserActivityPayload) {
+    private func fetchActivityData() async {
+        guard requester.isDue("user.activity"),
+              let payload = await requester.fetchDecodable("user.activity", as: UserActivityPayload.self).value
+        else { return }
         if let events = payload.events, player.activityEvents != events { player.activityEvents = events }
         if let attacks = payload.recentAttacks, player.recentAttacks != attacks { player.recentAttacks = attacks }
     }
@@ -367,13 +269,11 @@ extension AppState {
     /// Writing a virus takes days and Torn answers with an absolute finish time, so the
     /// endpoint is only re-read once a known virus has finished, or after the registry's
     /// half-hour floor when none is known.
-    private func loadVirusIfNeeded() async -> TornFetch<VirusProgramming?> {
-        if let virus = player.virus, !virus.isReady(at: serverNow) { return .skipped(nil) }
-        guard requester.isDue("user.virus") else { return .skipped(nil) }
-        return await requester.fetch("user.virus", decode: UserSnapshotService.decodeVirus)
-    }
-
-    private func applyVirusStatus(_ value: VirusProgramming?) {
+    func fetchVirusIfNeeded() async {
+        if let virus = player.virus, !virus.isReady(at: serverNow) { return }
+        guard requester.isDue("user.virus"),
+              case .loaded(let value) = await requester.fetch("user.virus", decode: UserSnapshotService.decodeVirus)
+        else { return }
         let wasProgramming = player.virus
         if player.virus != value {
             player.virus = value
@@ -390,20 +290,15 @@ extension AppState {
         }
     }
 
-    func fetchVirusIfNeeded() async {
-        guard case .loaded(let value) = await loadVirusIfNeeded() else { return }
-        applyVirusStatus(value)
-    }
-
     /// Reads `/v2/user/races` at most every 120s while idle or waiting for an open race,
     /// skips while a known active race still has time remaining, and re-reads immediately
     /// once a known finish timestamp has passed.
-    private func loadRacingIfNeeded() async -> RacingStatus? {
+    func fetchRacingIfNeeded() async {
         let current = player.racing
         var forceAfterFinish = false
         if let active = current?.activeRace, let finishesAt = active.finishesAt, finishesAt > 0 {
             if !active.hasFinished(at: serverNow) {
-                return nil
+                return
             }
             let epoch = "\(active.id):\(finishesAt)"
             if player.lastRacingFinishPolledEpoch != epoch {
@@ -414,12 +309,7 @@ extension AppState {
         }
         guard forceAfterFinish || requester.isDue("user.races"),
               case .loaded(let value) = await requester.fetch("user.races", decode: UserSnapshotService.decodeRacingStatus)
-        else { return nil }
-        return value
-    }
-
-    func fetchRacingIfNeeded() async {
-        guard let value = await loadRacingIfNeeded() else { return }
+        else { return }
         applyRacingStatus(value)
     }
 
@@ -465,17 +355,14 @@ extension AppState {
         }
     }
 
-    private func loadUserV2Data() async -> UserV2Payload? {
-        guard let endpoint = TornEndpointRegistry.endpoint(id: "user.v2") else { return nil }
+    private func fetchUserV2Data() async {
+        guard let endpoint = TornEndpointRegistry.endpoint(id: "user.v2") else { return }
         let requested = Set(endpoint.resolvedSelections(granted: requester.keyInfo?.grantedNames(for: endpoint)))
-        return await requester.fetchDecodable(
+        guard let payload = await requester.fetchDecodable(
             "user.v2",
             as: UserV2Payload.self,
             makeDecoder: UserSnapshotService.makeUserV2Decoder(requested: requested)
-        ).value
-    }
-
-    private func applyLoadedUserV2Data(_ payload: UserV2Payload) {
+        ).value else { return }
         applyUserV2Payload(payload)
         if !payload.malformedSelections.isEmpty {
             requester.record("user.v2", .error, since: Date(), bytes: 0, errorClass: .malformedResponse)

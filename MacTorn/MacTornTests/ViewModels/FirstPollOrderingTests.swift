@@ -171,12 +171,12 @@ final class FirstPollOrderingTests: XCTestCase {
         XCTAssertNil(TornRequester.keyInfoCacheKey(for: "   "))
     }
 
-    func testPersistedKeyInfoRestoresOnCredentialHydrationAndSkipsBlockingKeyInfo() async throws {
+    func testPersistedKeyInfoRestoresOnCredentialHydrationSkipsBlockingAndRefreshesInBackground() async throws {
         let defaults = UserDefaults.createMockDefaults()
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
         let apiKey = "persisted-\(UUID().uuidString)"
 
-        // First launch: learn and persist key capabilities.
+        // First launch: learn and persist key capabilities (player not yet in a faction).
         let warmApp = AppState(
             session: FirstPollRoutingSession(holdKeyInfo: false),
             connectivity: ControllableConnectivity(connected: true),
@@ -184,16 +184,18 @@ final class FirstPollOrderingTests: XCTestCase {
             time: clock
         )
         warmApp.apiKey = apiKey
-        warmApp.requester.adopt(TornKeyInfo.testFixture(), at: clock.now)
+        warmApp.requester.adopt(TornKeyInfo.testFixture(factionID: nil), at: clock.now)
 
         let cacheKey = try XCTUnwrap(TornRequester.keyInfoCacheKey(for: apiKey))
         XCTAssertNotNil(defaults.data(forKey: cacheKey), "adopt must persist keyInfo")
         XCTAssertFalse(cacheKey.contains(apiKey), "cache key must not embed raw API key")
         XCTAssertFalse(cacheKey.contains("42"), "cache key must not embed TornKeyInfo.User.id")
 
-        // Second launch: async credential hydration restores cached capabilities and launches
-        // user.fast, secondary endpoints, and reference catalogs without waiting on key.info.
-        let session = FirstPollRoutingSession(holdKeyInfo: false)
+        // Second launch shortly after (age < 1 hour): player has since joined faction 555.
+        // Restored cache must allow user.fast immediately without blocking AND trigger a
+        // non-blocking background /v2/key/info refresh on launch.
+        clock.advance(10)
+        let session = FirstPollRoutingSession(holdKeyInfo: true, keyInfoFactionID: 555)
         let accountSession = AccountSessionStore(
             defaults: defaults,
             credentialStore: InMemoryAPIKeyStore(apiKey),
@@ -206,22 +208,114 @@ final class FirstPollOrderingTests: XCTestCase {
             time: clock,
             accountSession: accountSession
         )
-        defer { coldApp.stopPolling() }
+        defer { session.releaseKeyInfo(); coldApp.stopPolling() }
 
         XCTAssertNil(coldApp.requester.keyInfo, "before hydration, keyInfo is not yet restored")
         await coldApp.hydrateCredentialsIfNeeded()
 
-        XCTAssertEqual(coldApp.requester.keyInfo, TornKeyInfo.testFixture())
-        XCTAssertEqual(coldApp.requester.keyInfoLoadedAt, clock.now)
+        XCTAssertEqual(coldApp.requester.keyInfo, TornKeyInfo.testFixture(factionID: nil))
+        XCTAssertTrue(coldApp.requester.isKeyInfoFromCache, "restored capabilities must be marked from cache")
 
-        let polled = await eventually {
-            session.userPolls() >= 1
-                && session.requestedPaths().contains("/faction")
-                && session.requestedPaths().contains("/torn")
+        let proceededAndRefreshed = await eventually {
+            session.userPolls() >= 1 && session.requestedPaths().contains("/v2/key/info")
         }
-        XCTAssertTrue(polled, "returning launch must dispatch user, secondary, and reference fetches")
-        XCTAssertEqual(session.requestedPaths().filter { $0 == "/v2/key/info" }.count, 0,
-                       "fresh cached capabilities must not trigger /v2/key/info on cold launch")
+        XCTAssertTrue(
+            proceededAndRefreshed,
+            "returning launch must proceed immediately with user.fast while refreshing /v2/key/info in the background even when cache is fresh"
+        )
+
+        session.releaseKeyInfo()
+        let pickedUpFaction = await eventually {
+            coldApp.requester.keyInfo?.user.factionId == 555 && !coldApp.requester.isKeyInfoFromCache
+        }
+        XCTAssertTrue(pickedUpFaction, "background refresh must adopt updated faction membership")
+
+        // Once refreshed this session, subsequent polls within 1 hour do not re-fetch /v2/key/info.
+        clock.advance(60)
+        coldApp.refreshNow()
+        let secondPoll = await eventually { session.userPolls() >= 2 }
+        XCTAssertTrue(secondPoll)
+        XCTAssertEqual(
+            session.requestedPaths().filter { $0 == "/v2/key/info" }.count,
+            1,
+            "once refreshed during the session, /v2/key/info stays fresh for 1 hour"
+        )
+    }
+
+    func testKeySwitchAndSignOutRemoveOldPersistedKeyInfoAndRefreshInBackground() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let keyA = "switch-a-\(UUID().uuidString)"
+        let keyB = "switch-b-\(UUID().uuidString)"
+
+        // Seed persisted capabilities for both keyA and keyB.
+        let seedA = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock
+        )
+        seedA.apiKey = keyA
+        seedA.requester.adopt(TornKeyInfo.testFixture(factionID: 100), at: clock.now)
+
+        let seedB = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock
+        )
+        seedB.apiKey = keyB
+        seedB.requester.adopt(TornKeyInfo.testFixture(factionID: nil), at: clock.now)
+        // Re-seed keyA so both entries exist before switching from keyA -> keyB.
+        seedA.requester.adopt(TornKeyInfo.testFixture(factionID: 100), at: clock.now)
+
+        let cacheKeyA = try XCTUnwrap(TornRequester.keyInfoCacheKey(for: keyA))
+        let cacheKeyB = try XCTUnwrap(TornRequester.keyInfoCacheKey(for: keyB))
+        XCTAssertNotNil(defaults.data(forKey: cacheKeyA))
+        XCTAssertNotNil(defaults.data(forKey: cacheKeyB))
+
+        let session = FirstPollRoutingSession(holdKeyInfo: true, keyInfoFactionID: 777)
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: defaults,
+            time: clock,
+            accountSession: AccountSessionStore(
+                defaults: defaults,
+                credentialStore: InMemoryAPIKeyStore(keyA),
+                hydrateSynchronously: true
+            )
+        )
+        defer { session.releaseKeyInfo(); app.stopPolling() }
+
+        // Switching from keyA to keyB must remove keyA's persisted entry and restore keyB as cached.
+        let switched = await app.updateAPIKey(keyB)
+        XCTAssertTrue(switched)
+        XCTAssertNil(defaults.data(forKey: cacheKeyA), "old key entry must be removed from UserDefaults on key change")
+        XCTAssertEqual(app.requester.keyInfo, TornKeyInfo.testFixture(factionID: nil))
+        XCTAssertTrue(app.requester.isKeyInfoFromCache)
+
+        app.startPolling()
+        let switchedPollAndRefresh = await eventually {
+            session.userPolls() >= 1 && session.requestedPaths().contains("/v2/key/info")
+        }
+        XCTAssertTrue(
+            switchedPollAndRefresh,
+            "key switch with restored cache must proceed with user.fast while refreshing /v2/key/info in the background"
+        )
+
+        session.releaseKeyInfo()
+        let updated = await eventually {
+            app.requester.keyInfo?.user.factionId == 777 && !app.requester.isKeyInfoFromCache
+        }
+        XCTAssertTrue(updated)
+
+        // Signing out must remove all persisted tornKeyInfoCache.* entries from UserDefaults.
+        let signedOut = await app.updateAPIKey("")
+        XCTAssertTrue(signedOut)
+        XCTAssertNil(defaults.data(forKey: cacheKeyB), "sign-out must remove persisted keyInfo entry")
+        let remainingCacheKeys = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("tornKeyInfoCache.") }
+        XCTAssertTrue(remainingCacheKeys.isEmpty, "no tornKeyInfoCache.* entries may remain after sign-out: \(remainingCacheKeys)")
     }
 
     func testStalePersistedKeyInfoSkipsBlockingWaitAndRefreshesInBackground() async {
@@ -333,9 +427,13 @@ private final class FirstPollRoutingSession: NetworkSession, @unchecked Sendable
     private var urls: [URL] = []
     private var held: [CheckedContinuation<Void, Never>] = []
     private var holding: Bool
+    private let keyInfoFactionID: Int?
 
     /// With `holdKeyInfo`, `/key/info` stays unanswered until `releaseKeyInfo()`.
-    init(holdKeyInfo: Bool) { holding = holdKeyInfo }
+    init(holdKeyInfo: Bool, keyInfoFactionID: Int? = nil) {
+        holding = holdKeyInfo
+        self.keyInfoFactionID = keyInfoFactionID
+    }
 
     func requestedURLs() -> [URL] { lock.withLock { urls } }
     func requestedPaths() -> [String] { requestedURLs().map(\.path) }
@@ -369,9 +467,11 @@ private final class FirstPollRoutingSession: NetworkSession, @unchecked Sendable
         if url.path == "/v2/key/info" {
             json = [
                 "info": [
-                    "access": ["level": 4, "type": "Full Access", "faction": false,
+                    "access": ["level": 4, "type": "Full Access", "faction": keyInfoFactionID != nil,
                                "company": false],
-                    "user": ["id": 42, "faction_id": NSNull(), "company_id": NSNull()],
+                    "user": ["id": 42,
+                             "faction_id": keyInfoFactionID.map { $0 as Any } ?? NSNull(),
+                             "company_id": NSNull()],
                     "selections": [
                         "user": ["basic", "bars", "cooldowns", "travel", "profile",
                                  "money", "battlestats", "properties", "stocks",

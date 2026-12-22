@@ -389,8 +389,8 @@ final class PollerConcurrencyTests: XCTestCase {
 
     // MARK: - Parallel Poll Stages (`fetchData`)
 
-    func testColdLaunchWithCachedKeyInfoDispatchesUserSecondaryAndReferenceConcurrentlyBeforeUserFastFinishes() async throws {
-        let session = ControlledPollWaveSession(holdUserFast: true)
+    func testColdLaunchWithCachedKeyInfoRunsUserFastBeforeSecondaryAndOverlapsSecondaryWithReference() async throws {
+        let session = ControlledPollWaveSession(holdUserFast: true, holdPaths: ["/v2/faction/news"])
         let defaults = UserDefaults.createMockDefaults()
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
         let apiKey = "wave-\(UUID().uuidString)"
@@ -424,13 +424,27 @@ final class PollerConcurrencyTests: XCTestCase {
 
         await app.hydrateCredentialsIfNeeded()
 
-        // While user.fast is still suspended in the mock transport, due secondary endpoints
-        // and reference catalogs MUST already have started concurrently. This regression test
-        // fails if fetchData reverts to awaiting user.fast before starting secondary requests.
-        let waveStarted = await eventually(timeout: 3) {
+        // Wave 1: user.fast and background /v2/key/info start immediately; secondary endpoints
+        // and reference catalogs must NOT start until user.fast settles.
+        let firstWaveStarted = await eventually(timeout: 3) {
             let paths = session.snapshotStartedPaths()
-            return paths.contains("/user#fast")
-                && paths.contains("/faction")
+            return paths.contains("/user#fast") && paths.contains("/v2/key/info")
+        }
+        XCTAssertTrue(firstWaveStarted, "user.fast and background key.info must start on returning cold launch")
+        await settle(milliseconds: 50)
+        let beforeUserFastSettles = Set(session.snapshotStartedPaths())
+        XCTAssertEqual(
+            beforeUserFastSettles,
+            ["/user#fast", "/v2/key/info"],
+            "secondary endpoints and reference catalogs must not start before user.fast settles"
+        )
+
+        // Release user.fast while keeping faction.news held: Wave 2 must launch all due
+        // secondary endpoints AND reference catalogs concurrently before faction.news finishes.
+        await session.releaseUserFast()
+        let secondWaveStarted = await eventually(timeout: 3) {
+            let paths = session.snapshotStartedPaths()
+            return paths.contains("/faction")
                 && paths.contains("/v2/user")
                 && paths.contains("/v2/faction/rankedwars")
                 && paths.contains("/v2/faction/news")
@@ -441,12 +455,8 @@ final class PollerConcurrencyTests: XCTestCase {
                 && paths.contains("/v2/torn/items")
         }
         XCTAssertTrue(
-            waveStarted,
-            "user.fast, due secondary endpoints, and reference catalogs must all start before user.fast completes; started: \(session.snapshotStartedPaths())"
-        )
-        XCTAssertFalse(
-            session.snapshotStartedPaths().contains("/v2/key/info"),
-            "cached key capabilities must skip /v2/key/info on cold launch"
+            secondWaveStarted,
+            "secondary endpoints and reference catalogs must overlap after user.fast loads; started: \(session.snapshotStartedPaths())"
         )
 
         await session.releaseAll()
@@ -489,29 +499,66 @@ final class PollerConcurrencyTests: XCTestCase {
         XCTAssertTrue(newsLoaded, "faction.news should still publish once released")
     }
 
-    func testAccountWideErrorOnUserFastCancelsAndDiscardsInFlightSecondaryResults() async throws {
-        let session = ControlledPollWaveSession(
-            holdUserFast: false,
-            userFastStatusCode: 200,
-            userFastOverrideBody: try TornAPIFixtures.toData(TornAPIFixtures.tornErrorInvalidKey)
-        )
-        let app = makeApp(session)
-        app.requester.testKeyInfo = TornKeyInfo.testFixture(factionID: 100)
-        defer {
-            Task { await session.releaseAll() }
-            app.stopPolling()
+    func testUserFastFailureNeverStartsSecondaryEndpointsOrConsumesIntervalsOrRaceFinishLatch() async throws {
+        // Case 1: Permanent key error (code 2) on user.fast.
+        do {
+            let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+            let session = ControlledPollWaveSession(
+                holdUserFast: false,
+                userFastStatusCode: 200,
+                userFastOverrideBody: try TornAPIFixtures.toData(TornAPIFixtures.tornErrorInvalidKey)
+            )
+            let app = makeApp(session, time: clock)
+            app.requester.testKeyInfo = TornKeyInfo.testFixture(factionID: 100)
+            app.player.racing = RacingStatus(
+                activeRace: ActiveRace(id: 10, title: "Parkland", finishesAt: 1_699_999_900)
+            )
+            defer {
+                Task { await session.releaseAll() }
+                app.stopPolling()
+            }
+
+            XCTAssertTrue(app.fetchData())
+            let halted = await eventually(timeout: 2) { app.keyHalted }
+            XCTAssertTrue(halted, "code 2 on user.fast must halt the account")
+            await settle(milliseconds: 100)
+
+            XCTAssertEqual(session.snapshotStartedPaths(), ["/user#fast"],
+                           "failed user.fast must not send any secondary or reference requests")
+            XCTAssertTrue(app.requester.isDue("user.virus"), "virus interval must not be spent on failed user.fast")
+            XCTAssertNil(app.player.lastRacingFinishPolledEpoch, "race-finish poll must not be marked done")
+            XCTAssertNil(app.player.data)
+            XCTAssertNil(app.faction.basic)
         }
 
-        XCTAssertTrue(app.fetchData())
-        let halted = await eventually(timeout: 2) { app.keyHalted }
-        XCTAssertTrue(halted, "code 2 on user.fast must halt the account")
-        await settle(milliseconds: 200)
+        // Case 2: Transient HTTP 500 error on user.fast preserves secondary intervals and race-finish latch.
+        do {
+            let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+            let session = ControlledPollWaveSession(
+                holdUserFast: false,
+                userFastStatusCode: 500,
+                userFastOverrideBody: Data("Internal Server Error".utf8)
+            )
+            let app = makeApp(session, time: clock)
+            app.requester.testKeyInfo = TornKeyInfo.testFixture(factionID: 100)
+            app.player.racing = RacingStatus(
+                activeRace: ActiveRace(id: 10, title: "Parkland", finishesAt: 1_699_999_900)
+            )
+            defer {
+                Task { await session.releaseAll() }
+                app.stopPolling()
+            }
 
-        XCTAssertNil(app.player.data, "halted account must not publish user data")
-        XCTAssertNil(app.faction.basic, "halted account must discard in-flight faction.basic")
-        XCTAssertTrue(app.faction.wars.isEmpty, "halted account must discard in-flight faction.rankedwars")
-        XCTAssertTrue(app.faction.news.isEmpty, "halted account must discard in-flight faction.news")
-        XCTAssertNil(app.player.organizedCrime, "halted account must discard in-flight user.v2")
+            XCTAssertTrue(app.fetchData())
+            let errored = await eventually(timeout: 2) { app.errorMsg != nil }
+            XCTAssertTrue(errored)
+            await settle(milliseconds: 100)
+
+            XCTAssertEqual(session.snapshotStartedPaths(), ["/user#fast"],
+                           "HTTP 500 on user.fast must not send any secondary or reference requests")
+            XCTAssertTrue(app.requester.isDue("user.virus"), "virus 30-min interval must remain due after failed user.fast")
+            XCTAssertNil(app.player.lastRacingFinishPolledEpoch, "race-finish poll must remain unconsumed after failed user.fast")
+        }
     }
 
     func testDeterministic200msMockTransportTimingBenchmark() async throws {
@@ -545,8 +592,9 @@ final class PollerConcurrencyTests: XCTestCase {
         )
         defer { app.stopPolling() }
 
-        // 1. Returning cold launch: user.fast, due secondary endpoints, and reference catalogs
-        // all complete in 1 parallel wave (~200ms) instead of 4 serial stages (~800ms).
+        // 1. Returning cold launch: wave 1 runs user.fast + background key.info (~200ms) and
+        // wave 2 runs all 6 secondary endpoints + 2 reference catalogs in parallel (~200ms),
+        // completing in ~400ms instead of 4 serial stages (~800ms).
         let coldStart = ContinuousClock.now
         await app.hydrateCredentialsIfNeeded()
         let coldHydrated = await eventually(timeout: 3) {
@@ -561,8 +609,8 @@ final class PollerConcurrencyTests: XCTestCase {
         XCTAssertTrue(coldHydrated)
         XCTAssertLessThan(
             coldElapsed,
-            .milliseconds(500),
-            "returning cold launch with 200ms per-endpoint latency should hydrate in ~1 wave (~200ms), not 4 serial waves (~800ms); elapsed: \(coldElapsed)"
+            .milliseconds(650),
+            "returning cold launch with 200ms per-endpoint latency should hydrate in ~2 waves (~400ms), not 4 serial waves (~800ms); elapsed: \(coldElapsed)"
         )
 
         // 2. Manual refresh with a slow secondary endpoint: isLoading clears bounded by the
@@ -588,7 +636,7 @@ private final class ControlledPollWaveSession: NetworkSession, @unchecked Sendab
     private var startedPaths: [String] = []
     private var holdUserFast: Bool
     private var holdPaths: Set<String>
-    private var heldContinuations: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private var heldContinuations: [UUID: (key: String, continuation: CheckedContinuation<Void, Never>)] = [:]
     private let latency: Duration
     private let userFastStatusCode: Int
     private let userFastOverrideBody: Data?
@@ -615,12 +663,23 @@ private final class ControlledPollWaveSession: NetworkSession, @unchecked Sendab
         lock.withLock { holdPaths = paths }
     }
 
+    func releaseUserFast() async {
+        let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            holdUserFast = false
+            let ids = heldContinuations.compactMap { $0.value.key == "/user#fast" ? $0.key : nil }
+            return ids.compactMap { heldContinuations.removeValue(forKey: $0)?.continuation }
+        }
+        for continuation in pending {
+            continuation.resume()
+        }
+    }
+
     func releaseAll() async {
         let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
             holdUserFast = false
             holdPaths.removeAll()
             defer { heldContinuations.removeAll() }
-            return Array(heldContinuations.values)
+            return heldContinuations.values.map(\.continuation)
         }
         for continuation in pending {
             continuation.resume()
@@ -650,7 +709,7 @@ private final class ControlledPollWaveSession: NetworkSession, @unchecked Sendab
                         if Task.isCancelled { return true }
                         let stillHeld = (key == "/user#fast" && holdUserFast) || holdPaths.contains(key) || holdPaths.contains(url.path)
                         if stillHeld {
-                            heldContinuations[requestID] = continuation
+                            heldContinuations[requestID] = (key, continuation)
                             return false
                         }
                         return true
@@ -658,7 +717,7 @@ private final class ControlledPollWaveSession: NetworkSession, @unchecked Sendab
                     if resumeNow { continuation.resume() }
                 }
             } onCancel: {
-                let continuation = self.lock.withLock { self.heldContinuations.removeValue(forKey: requestID) }
+                let continuation = self.lock.withLock { self.heldContinuations.removeValue(forKey: requestID)?.continuation }
                 continuation?.resume()
             }
             try Task.checkCancellation()
@@ -671,6 +730,28 @@ private final class ControlledPollWaveSession: NetworkSession, @unchecked Sendab
         let body: Data
         let statusCode: Int
         switch key {
+        case "/v2/key/info":
+            statusCode = 200
+            body = try TornAPIFixtures.toData([
+                "info": [
+                    "access": ["level": 4, "type": "Full Access", "faction": true, "company": false],
+                    "user": ["id": 42, "faction_id": 100, "company_id": NSNull()],
+                    "selections": [
+                        "user": ["basic", "bars", "cooldowns", "travel", "profile", "money",
+                                 "battlestats", "properties", "stocks", "organizedcrime",
+                                 "refills", "education", "bounties", "notifications",
+                                 "events", "attacks"],
+                        "faction": ["basic", "chain"],
+                        "market": ["itemmarket"],
+                        "property": [],
+                        "torn": ["stocks", "items"],
+                        "racing": [],
+                        "forum": [],
+                        "key": ["info"],
+                        "company": [],
+                    ],
+                ],
+            ])
         case "/user#fast":
             statusCode = userFastStatusCode
             body = try userFastOverrideBody ?? TornAPIFixtures.toData(TornAPIFixtures.validFullResponse())
