@@ -203,7 +203,18 @@ class AppState {
     // MARK: - App-level UI State
     var widgetStore: WidgetSnapshotStore?
     @ObservationIgnored var widgetPublicationTask: Task<Void, Never>?
-    @ObservationIgnored var reloadWidgetTimelines: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    @ObservationIgnored var lastPublishedWidgetSnapshot: WidgetSnapshot?
+    @ObservationIgnored var widgetPublicationGeneration: UInt = 0
+    @ObservationIgnored var widgetPublicationPending = false
+    @ObservationIgnored var widgetPublicationBatchDepth = 0
+    @ObservationIgnored var writeWidgetSnapshotToStore: @Sendable (WidgetSnapshotStore, WidgetSnapshot) throws -> Void = { store, snapshot in
+        try store.write(snapshot)
+    }
+    @ObservationIgnored var reloadWidgetTimelines: () -> Void = {
+        Task.detached(priority: .utility) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
     @ObservationIgnored private var hasStartedLaunchServices = false
     @ObservationIgnored var backgroundServicesTask: Task<Void, Never>?
     var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults {

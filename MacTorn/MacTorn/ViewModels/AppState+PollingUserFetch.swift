@@ -145,9 +145,10 @@ extension AppState {
                 return
             }
 
-            // The snapshot above already refreshed the live timer. The secondary reads below share
-            // one rebuild once they have all landed.
+            // The snapshot above already refreshed the live timer and widget state. The secondary
+            // reads below share one rebuild and at most one widget check once they have all landed.
             self.liveNextAction.beginLiveTimerBatch()
+            self.beginWidgetPublicationBatch()
             async let faction: Void = self.fetchFactionData()
             async let userV2: Void = self.fetchUserV2Data()
             async let factionV2: Void = self.fetchFactionV2Data()
@@ -155,7 +156,9 @@ extension AppState {
             async let virusRead: Void = self.fetchVirusIfNeeded()
             async let racingRead: Void = self.fetchRacingIfNeeded()
             _ = await (faction, userV2, factionV2, activity, virusRead, racingRead)
-            self.liveNextAction.endLiveTimerBatch(flush: self.accountSession.isCurrent(identity))
+            let stillCurrent = self.accountSession.isCurrent(identity)
+            self.liveNextAction.endLiveTimerBatch(flush: stillCurrent)
+            self.endWidgetPublicationBatch(flush: stillCurrent)
 
             guard !Task.isCancelled, self.accountSession.isCurrent(identity) else { return }
             if case .loaded = result { self.triggerReferenceDataFetchIfNeeded() }

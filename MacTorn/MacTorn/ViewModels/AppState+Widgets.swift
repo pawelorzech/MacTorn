@@ -34,27 +34,97 @@ extension AppState {
             arrival: next.travelArrivalAt.map(localDate), events: events)
     }
 
-    func publishWidgets() {
-        guard widgetStore != nil, player.data != nil, widgetPublicationTask == nil else { return }
-        // Batch a burst of endpoint completions without waiting for slower siblings.
-        widgetPublicationTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(100)) }
-            catch { return }
-            guard !Task.isCancelled, let self else { return }
-            self.widgetPublicationTask = nil
-            self.writeWidgetSnapshot()
+    func beginWidgetPublicationBatch() {
+        widgetPublicationBatchDepth += 1
+    }
+
+    func endWidgetPublicationBatch(flush: Bool = true) {
+        guard widgetPublicationBatchDepth > 0 else { return }
+        widgetPublicationBatchDepth -= 1
+        guard widgetPublicationBatchDepth == 0 else { return }
+        let shouldFlush = widgetPublicationPending && flush
+        widgetPublicationPending = false
+        if shouldFlush {
+            publishWidgets()
         }
     }
 
-    private func writeWidgetSnapshot() {
+    func publishWidgets() {
+        guard widgetStore != nil, player.data != nil else { return }
+        if widgetPublicationBatchDepth > 0 || widgetPublicationTask != nil {
+            widgetPublicationPending = true
+            return
+        }
+        let generation = widgetPublicationGeneration
+        // Batch a burst of endpoint completions without waiting for slower siblings.
+        widgetPublicationTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch {
+                if let self, self.widgetPublicationGeneration == generation {
+                    self.widgetPublicationTask = nil
+                }
+                return
+            }
+            guard let self, self.widgetPublicationGeneration == generation else { return }
+            guard !Task.isCancelled else {
+                self.widgetPublicationTask = nil
+                return
+            }
+            self.widgetPublicationPending = false
+            await self.writeWidgetSnapshot(generation: generation)
+            guard self.widgetPublicationGeneration == generation else { return }
+            self.widgetPublicationTask = nil
+            guard !Task.isCancelled else { return }
+            if self.widgetPublicationPending {
+                self.widgetPublicationPending = false
+                self.publishWidgets()
+            }
+        }
+    }
+
+    private func shouldPublishWidgetSnapshot(_ snapshot: WidgetSnapshot) -> Bool {
+        guard let lastPublished = lastPublishedWidgetSnapshot else { return true }
+        if !snapshot.hasSameContent(as: lastPublished) { return true }
+        return snapshot.updatedAt.timeIntervalSince(lastPublished.updatedAt) >= WidgetSnapshot.freshnessHeartbeat
+    }
+
+    private func writeWidgetSnapshot(generation: UInt) async {
         guard let widgetStore, let snapshot = makeWidgetSnapshot() else { return }
+        guard shouldPublishWidgetSnapshot(snapshot) else { return }
+        let writer = writeWidgetSnapshotToStore
+        let detachedWrite = Task.detached(priority: .utility) {
+            try Task.checkCancellation()
+            try writer(widgetStore, snapshot)
+        }
         do {
-            try widgetStore.write(snapshot)
-            reloadWidgetTimelines()
-        } catch { logger.error("Could not save widget display data") }
+            try await withTaskCancellationHandler {
+                try await detachedWrite.value
+            } onCancel: {
+                detachedWrite.cancel()
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, widgetPublicationGeneration == generation else { return }
+            logger.error("Could not save widget display data")
+            return
+        }
+        guard !Task.isCancelled, widgetPublicationGeneration == generation else {
+            if lastPublishedWidgetSnapshot == nil, self.widgetStore?.directory == widgetStore.directory {
+                await Task.detached(priority: .utility) {
+                    try? widgetStore.clear()
+                }.value
+            }
+            return
+        }
+        lastPublishedWidgetSnapshot = snapshot
+        reloadWidgetTimelines()
     }
 
     func clearWidgets() {
+        widgetPublicationGeneration &+= 1
+        lastPublishedWidgetSnapshot = nil
+        widgetPublicationPending = false
         widgetPublicationTask?.cancel()
         widgetPublicationTask = nil
         guard let widgetStore else { return }
