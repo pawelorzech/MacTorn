@@ -4,6 +4,7 @@ import SwiftUI
 /// active war, what happened lately, and the armoury.
 struct FactionView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.openMacTornSettings) private var openSettings
 
     var body: some View {
         BoardPage {
@@ -97,7 +98,11 @@ struct FactionView: View {
                 BoardEmptyState(
                     title: "No faction data",
                     detail: "You may not be in a faction, or your API key has no faction access."
-                )
+                ) {
+                    Button("Account Settings") { openSettings(.account) }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Open Account Settings")
+                }
             }
         }
     }
