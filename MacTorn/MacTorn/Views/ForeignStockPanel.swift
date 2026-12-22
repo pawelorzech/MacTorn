@@ -8,6 +8,7 @@ struct ForeignStockPanel: View {
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var flightMethod: TornDestination.FlightMethod
+    let undo: UndoController<RemovedForeignStockWatchRule>
 
     @State private var selectedCountry: TornDestination?
     @State private var search = ""
@@ -19,7 +20,6 @@ struct ForeignStockPanel: View {
     @State private var showFilters = false
     @State private var expandedWatchRuleID: String?
     @State private var coordinator = ForeignStockRowCoordinator()
-    @State private var undo = UndoController<RemovedForeignStockWatchRule>()
 
     private struct TimerConflictState {
         let hasActiveDeadlines: Bool
@@ -99,10 +99,6 @@ struct ForeignStockPanel: View {
         let conflictState = timerConflictState
         BoardSection(title: "Foreign stocks", trailing: { freshnessControl }) {
             statusNotices
-            PendingUndoBanner(controller: undo, message: \.message) {
-                undoRemovedWatchRule()
-            }
-            .padding(.top, undo.pending == nil ? 0 : Board.Space.s)
             controls(hasActiveDeadlines: conflictState.hasActiveDeadlines)
             contentBody(conflictState: conflictState)
         }
@@ -767,20 +763,16 @@ struct ForeignStockPanel: View {
             return
         }
         let removed = app.foreignStocks.watchRules[index]
+        let pending = RemovedForeignStockWatchRule(rule: removed, index: index)
         undo.schedule(
-            RemovedForeignStockWatchRule(rule: removed, index: index),
-            reduceMotion: reduceMotion
+            pending,
+            reduceMotion: reduceMotion,
+            announcement: pending.scheduleAnnouncement
         ) {
             app.foreignStocks.removeWatchRule(id: removed.id)
             if expandedWatchRuleID == removed.id {
                 expandedWatchRuleID = nil
             }
-        }
-    }
-
-    private func undoRemovedWatchRule() {
-        undo.undo(reduceMotion: reduceMotion) { removed in
-            app.foreignStocks.restoreWatchRule(removed.rule, at: removed.index)
         }
     }
 
@@ -883,12 +875,20 @@ struct ForeignStockPanel: View {
     }
 }
 
-private struct RemovedForeignStockWatchRule: Equatable {
+struct RemovedForeignStockWatchRule: Equatable {
     let rule: ForeignStockWatchRule
     let index: Int
 
     var message: String {
         "\(rule.itemName) (\(rule.country.rawValue)) watch removed"
+    }
+
+    var scheduleAnnouncement: String {
+        "\(message). Undo available."
+    }
+
+    var restoreAnnouncement: String {
+        "\(rule.itemName) (\(rule.country.rawValue)) watch restored."
     }
 }
 

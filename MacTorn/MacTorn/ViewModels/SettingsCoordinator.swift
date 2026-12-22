@@ -187,6 +187,11 @@ final class SettingsCoordinator {
         set { appState.foreignStocks.setEnabled(newValue) }
     }
 
+    var npcLootTimersEnabled: Bool {
+        get { appState.npcLoot.isEnabled }
+        set { appState.npcLoot.setEnabled(newValue) }
+    }
+
     var sentryEnabled: Bool {
         get { preferences.sentryEnabled }
         set {

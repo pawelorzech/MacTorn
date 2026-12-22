@@ -153,6 +153,11 @@ or corrupted artifact; it does not replace Apple notarization.
   session replay, default PII, network breadcrumbs, and failed-request capture remain
   disabled; URLs are redacted before an event can be sent.
 - Update checks contact GitHub Releases, but do not include Torn account data.
+- Optional community feeds are **off by default** in **Settings › Modules** and make zero
+  requests until enabled. When enabled, **Live foreign stocks** contacts `yata.yt` and
+  `prombot.co.uk`, and **NPC loot timers** contacts `api.lzpt.io` (Loot Rangers) with
+  fallback to `yata.yt`. Requests are plain HTTPS `GET`s carrying no Torn API key, player
+  ID, or account data (the feed providers still see your IP address).
 
 See [SECURITY.md](SECURITY.md) for the supported-version policy, threat model summary,
 and private vulnerability-reporting channel.
@@ -196,9 +201,16 @@ Notifications are separately opt-in, per module:
 - **Travel:** a catalog shop-price lookup by item name or country (compared with catalog or
   last-known watchlist prices), plus an optional **Live foreign stocks** feed in
   **Settings › Modules** (off by default) that fetches public stock counts from community
-  feeds (YATA, Prometheus) with travel capacity profit estimates. While a restock alert is
-  enabled, MacTorn refreshes the public feeds about every 5 minutes in the background. No Torn
-  API key, player ID, or account data is sent to third-party stock providers.
+  feeds (`yata.yt`, `prombot.co.uk`) with travel capacity profit estimates. While a restock
+  alert is enabled, MacTorn refreshes the public feeds about every 5 minutes in the
+  background. No Torn API key, player ID, or account data is sent to third-party stock
+  providers.
+- **Attacks:** an optional **NPC loot timers** feed in **Settings › Modules** (off by
+  default) that fetches public NPC loot level countdowns and Loot Rangers attack schedules
+  from `api.lzpt.io` (Loot Rangers) with fallback to `yata.yt`. While an NPC loot or Loot
+  Rangers alert is enabled, MacTorn refreshes the public feeds about every 5 minutes in the
+  background. No Torn API key, player ID, or account data is sent to third-party loot
+  providers.
 
 Modules preserve the last successful data with its checked time and error message on
 failures. Account changes discard responses and alert baselines. Initial loads do not

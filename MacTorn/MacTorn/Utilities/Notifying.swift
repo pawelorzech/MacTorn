@@ -11,12 +11,15 @@ protocol Notifying: AnyObject {
     func requestPermission() async
     func authorizationStatusDescription() async -> String
     func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound, identifier: String?)
-    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, sound: NotificationSound)
+    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, url: URL?, sound: NotificationSound)
     func cancelPending(identifiers: [String])
     func play(_ sound: NotificationSound)
+    func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration)
 }
 
 extension Notifying {
+    func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) {}
+
     func send(title: String, body: String, type: NotificationType, url: URL? = nil) {
         send(title: title, body: body, type: type, url: url, sound: .default, identifier: nil)
     }
@@ -29,8 +32,12 @@ extension Notifying {
         send(title: title, body: body, type: type, url: url, sound: sound, identifier: nil)
     }
 
+    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, sound: NotificationSound) {
+        schedule(title: title, body: body, type: type, at: date, identifier: identifier, url: nil, sound: sound)
+    }
+
     func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String) {
-        schedule(title: title, body: body, type: type, at: date, identifier: identifier, sound: .default)
+        schedule(title: title, body: body, type: type, at: date, identifier: identifier, url: nil, sound: .default)
     }
 }
 
@@ -40,7 +47,7 @@ final class SilentNotifier: Notifying {
     func requestPermission() async {}
     func authorizationStatusDescription() async -> String { "not requested" }
     func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound, identifier: String?) {}
-    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, sound: NotificationSound) {}
+    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, url: URL?, sound: NotificationSound) {}
     func cancelPending(identifiers: [String]) {}
     func play(_ sound: NotificationSound) {}
 }

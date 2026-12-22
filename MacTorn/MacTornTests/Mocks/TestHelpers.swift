@@ -150,13 +150,25 @@ final class RecordingNotifier: Notifying {
         }
     }
 
+    struct Scheduled: Equatable {
+        let title: String
+        let body: String
+        let type: NotificationType
+        let date: Date
+        let identifier: String
+        let url: URL?
+        let sound: NotificationSound
+    }
+
     var authorizationStatus: String = "not requested"
     private(set) var permissionRequestCount = 0
     private(set) var sent: [Sent] = []
     private(set) var scheduled: [String] = []
+    private(set) var scheduledEntries: [Scheduled] = []
     private(set) var scheduledSounds: [NotificationSound] = []
     private(set) var cancelled: [[String]] = []
     private(set) var sounds: [NotificationSound] = []
+    private(set) var updatedSnoozeDurations: [BannerSnoozeDuration] = []
 
     nonisolated init() {}
 
@@ -165,12 +177,22 @@ final class RecordingNotifier: Notifying {
     func send(title: String, body: String, type: NotificationType, url: URL?, sound: NotificationSound, identifier: String?) {
         sent.append(Sent(title: title, body: body, type: type, url: url, sound: sound, identifier: identifier))
     }
-    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, sound: NotificationSound) {
+    func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, url: URL?, sound: NotificationSound) {
         scheduled.append(identifier)
+        scheduledEntries.append(Scheduled(
+            title: title,
+            body: body,
+            type: type,
+            date: date,
+            identifier: identifier,
+            url: url,
+            sound: sound
+        ))
         scheduledSounds.append(sound)
     }
     func cancelPending(identifiers: [String]) { cancelled.append(identifiers) }
     func play(_ sound: NotificationSound) { sounds.append(sound) }
+    func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) { updatedSnoozeDurations.append(duration) }
 }
 
 /// The selections a v2 user URL asks for, as the app's request would carry them.

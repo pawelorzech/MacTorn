@@ -10,6 +10,10 @@ import Observation
 final class PreferencesStore {
     @ObservationIgnored let defaults: UserDefaults
 
+    /// Invoked whenever `menuBarActiveChain` changes so `AppState` can immediately update
+    /// its live countdown timer without mirroring the preference in a second stored property.
+    @ObservationIgnored var onMenuBarActiveChainChanged: ((Bool) -> Void)?
+
     /// Invoked whenever `menuBarNextEvent` changes so `AppState` can immediately update
     /// its live countdown timer without mirroring the preference in a second stored property.
     @ObservationIgnored var onMenuBarNextEventChanged: ((Bool) -> Void)?
@@ -39,6 +43,14 @@ final class PreferencesStore {
         didSet {
             guard boosterCooldownTarget != oldValue else { return }
             defaults.set(boosterCooldownTarget.rawValue, forKey: StoredPreference.boosterCooldownTarget)
+        }
+    }
+
+    var menuBarActiveChain: Bool {
+        didSet {
+            guard menuBarActiveChain != oldValue else { return }
+            defaults.set(menuBarActiveChain, forKey: StoredPreference.menuBarActiveChain)
+            onMenuBarActiveChainChanged?(menuBarActiveChain)
         }
     }
 
@@ -78,6 +90,13 @@ final class PreferencesStore {
         }
     }
 
+    var npcLootTimersEnabled: Bool {
+        didSet {
+            guard npcLootTimersEnabled != oldValue else { return }
+            defaults.set(npcLootTimersEnabled, forKey: StoredPreference.npcLootTimersEnabled)
+        }
+    }
+
     var travelItemCapacity: Int {
         didSet {
             let clamped = ForeignStockLimits.clampedCapacity(travelItemCapacity)
@@ -100,6 +119,11 @@ final class PreferencesStore {
         )
         self.boosterCooldownTarget = defaults.string(forKey: StoredPreference.boosterCooldownTarget)
             .flatMap(BoosterCooldownTarget.init(rawValue:)) ?? .boosters
+        if defaults.object(forKey: StoredPreference.menuBarActiveChain) != nil {
+            self.menuBarActiveChain = defaults.bool(forKey: StoredPreference.menuBarActiveChain)
+        } else {
+            self.menuBarActiveChain = true
+        }
         self.menuBarNextEvent = defaults.bool(forKey: StoredPreference.menuBarNextEvent)
         self.menuBarStyle = defaults.string(forKey: StoredPreference.menuBarStyle)
             .flatMap(MenuBarStyle.init(rawValue:)) ?? .compact
@@ -107,6 +131,7 @@ final class PreferencesStore {
             .flatMap(TornDestination.FlightMethod.init(rawValue:)) ?? .standard
         self.sentryEnabled = defaults.bool(forKey: SentryManager.enabledKey)
         self.liveForeignStocksEnabled = defaults.bool(forKey: StoredPreference.liveForeignStocksEnabled)
+        self.npcLootTimersEnabled = defaults.bool(forKey: StoredPreference.npcLootTimersEnabled)
 
         if let storedCapacity = defaults.object(forKey: StoredPreference.travelItemCapacity) as? Int {
             self.travelItemCapacity = ForeignStockLimits.clampedCapacity(storedCapacity)

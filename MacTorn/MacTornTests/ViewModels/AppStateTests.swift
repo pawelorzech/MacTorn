@@ -1686,6 +1686,7 @@ final class MenuBarAccessibilityTests: XCTestCase {
             .hospitalAbroad(destination: "Mexico", seconds: 600),
             .hospitalAtHome(seconds: 300),
             .jail(seconds: 90),
+            .activeChain(current: 420, maximum: 500, seconds: 102),
             .cooldown(kind: .medical, seconds: 60),
             .nextEvent(category: .energy, seconds: 245),
             .fallbackIcon
