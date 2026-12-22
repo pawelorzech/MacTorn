@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// One-time prompt asking the user to opt into anonymous crash reporting.
-/// Shown after upgrading to a version that ships crash reporting (Sentry SDK -> self-hosted GlitchTip). Default stays OFF
+/// Shown once after live Torn data loads if the user has not yet made a choice. Default stays OFF
 /// regardless; the prompt just makes the toggle discoverable.
 struct SentryOptInPromptView: View {
     @Environment(PreferencesStore.self) private var preferences
@@ -21,10 +21,17 @@ struct SentryOptInPromptView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text("Never sent: API key, player name, in-game data.")
-                .font(.boardDetail)
-                .foregroundStyle(Board.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Never sent: API key, player name, in-game data.")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(SentryManager.privacyDisclosureSummary)
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             HStack(spacing: 6) {
                 Button("Keep off") {
@@ -53,7 +60,7 @@ struct SentryOptInPromptView: View {
     }
 
     private func dismiss() {
-        SentryManager.markPromptShown(in: preferences.defaults)
+        SentryManager.recordPromptDecision(in: preferences.defaults)
         isPresented = false
     }
 }

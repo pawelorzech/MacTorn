@@ -33,7 +33,7 @@ struct PrivacySettingsSection: View {
                     )
                     SettingsDisclosureLine(
                         "exclamationmark.shield",
-                        "Crash reporting is **opt-in** and off by default; no Torn data is sent. Reports go to a GlitchTip server the developer runs himself in Germany (EU); it stores no IP address and deletes reports after 30 days."
+                        "Crash reporting is **opt-in** and off by default; no Torn data is sent. \(SentryManager.privacyDisclosureSummary)"
                     )
                     SettingsDisclosureLine(
                         "globe",
