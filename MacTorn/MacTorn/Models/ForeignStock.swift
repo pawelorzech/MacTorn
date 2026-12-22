@@ -14,7 +14,7 @@ enum ForeignStockLimits {
     static let maxQuantity = 1_000_000
     static let maxPrice = 10_000_000_000
     /// 2100-01-01T00:00:00Z — upper bound so absurd timestamps cannot overflow date math.
-    static let maxTimestamp = 4_102_444_800
+    static let maxTimestamp = CommunityFeedSupport.maxTimestamp
     static let minCapacity = 1
     static let maxCapacity = 35
     static let defaultCapacity = 10
@@ -53,8 +53,7 @@ enum ForeignStockLimits {
     }
 
     static func validatedTimestamp(_ raw: Int) -> Int {
-        guard raw > 0, raw <= maxTimestamp else { return 0 }
-        return raw
+        CommunityFeedSupport.validatedTimestamp(raw)
     }
 }
 
