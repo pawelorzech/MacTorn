@@ -830,6 +830,267 @@ final class FactionServiceTests: XCTestCase {
         XCTAssertNil(store.liveChain)
     }
 
+    func testFactionStoreMemoizedRosterMatchesBaselineAcrossFiltersSortsExpiriesAndResets() {
+        let store = FactionStore()
+        let baseUnix = 1_800_000_000
+        let members = [
+            EnemyFactionMember(id: 40, name: "Shadow", level: 75, statusState: "Okay", lastActionStatus: "Online"),
+            EnemyFactionMember(id: 12, name: "shadow", level: 75, statusState: "Okay", lastActionStatus: "Online"),
+            EnemyFactionMember(id: 18, name: "Alpha", level: 75, statusState: "Okay", lastActionStatus: "Online"),
+            EnemyFactionMember(id: 19, name: "alpha", level: 75, statusState: "Okay", lastActionStatus: "Idle"),
+            EnemyFactionMember(id: 21, name: "Bravó", level: 75, statusState: "Hospital", statusUntil: baseUnix + 30, lastActionStatus: "Online"),
+            EnemyFactionMember(id: 22, name: "bravo", level: 75, statusState: "Hospital", statusUntil: baseUnix + 30, lastActionStatus: "Offline"),
+            EnemyFactionMember(id: 23, name: "Cobalt", level: 90, statusState: "Jail", statusUntil: baseUnix + 90, lastActionStatus: "Offline"),
+            EnemyFactionMember(id: 24, name: "Delta", level: 60, statusState: "Hospital", statusUntil: baseUnix - 10, lastActionStatus: "Offline"),
+            EnemyFactionMember(id: 25, name: "Echo", level: 85, statusState: "Hospital", statusUntil: nil, lastActionStatus: "Online"),
+            EnemyFactionMember(id: 26, name: "Foxtrot", level: 85, statusState: "Traveling", lastActionStatus: "Online"),
+            EnemyFactionMember(id: 27, name: "Golf", level: 75, statusState: "Abroad", lastActionStatus: "Offline"),
+        ]
+
+        store.enemyFactionId = 200
+        store.enemyMembers = members
+
+        XCTAssertEqual(store.enemyRosterFilterCounts, EnemyRosterFilterCounts(members: members))
+        XCTAssertEqual(store.enemyMemberNameRanks.count, members.count)
+
+        let timestamps: [Date] = [
+            Date(timeIntervalSince1970: Double(baseUnix)),
+            Date(timeIntervalSince1970: Double(baseUnix + 29)),
+            Date(timeIntervalSince1970: Double(baseUnix + 30)),
+            Date(timeIntervalSince1970: Double(baseUnix + 89)),
+            Date(timeIntervalSince1970: Double(baseUnix + 90)),
+            Date(timeIntervalSince1970: Double(baseUnix + 120)),
+        ]
+
+        for now in timestamps {
+            for filter in EnemyRosterFilter.allCases {
+                for sort in EnemyRosterSort.allCases {
+                    store.enemyRosterFilter = filter
+                    store.enemyRosterSort = sort
+
+                    let baseline = EnemyRosterSort.filteredAndSorted(
+                        members,
+                        filter: filter,
+                        sort: sort,
+                        at: now
+                    )
+                    let preRanked = EnemyRosterSort.filteredAndSorted(
+                        members,
+                        filter: filter,
+                        sort: sort,
+                        nameRanks: store.enemyMemberNameRanks,
+                        at: now
+                    )
+                    let memoized = store.sortedEnemyMembers(at: now)
+
+                    XCTAssertEqual(preRanked, baseline, "Pre-ranked sort diverged for filter=\(filter) sort=\(sort)")
+                    XCTAssertEqual(memoized, baseline, "Memoized store sort diverged for filter=\(filter) sort=\(sort)")
+                }
+            }
+        }
+
+        // clearEnemyRoster() clears all derived caches.
+        store.clearEnemyRoster()
+        XCTAssertEqual(store.enemyRosterFilterCounts, .empty)
+        XCTAssertTrue(store.enemyMemberNameRanks.isEmpty)
+        XCTAssertTrue(store.cachedSortedRoster.isEmpty)
+        XCTAssertTrue(store.sortedEnemyMembers(at: timestamps[0]).isEmpty)
+
+        // Reload and verify resetForAccountChange() / reset() also clear all caches.
+        store.enemyFactionId = 200
+        store.enemyMembers = members
+        _ = store.sortedEnemyMembers(at: timestamps[0])
+        XCTAssertFalse(store.cachedSortedRoster.isEmpty)
+
+        store.resetForAccountChange()
+        XCTAssertEqual(store.enemyRosterFilterCounts, .empty)
+        XCTAssertTrue(store.enemyMemberNameRanks.isEmpty)
+        XCTAssertTrue(store.cachedSortedRoster.isEmpty)
+        XCTAssertTrue(store.sortedEnemyMembers(at: timestamps[0]).isEmpty)
+    }
+
+    func testFactionStoreMemoizedRosterSkipsRecomputationOnUnchangedInputsAndInvalidatesOnBoundaries() {
+        let store = FactionStore()
+        let clock = ServerClock.synchronized
+        let localNow = Date(timeIntervalSince1970: 1_800_000_000)
+        let nowUnix = clock.serverUnix(localNow)
+
+        let members = [
+            EnemyFactionMember(id: 1, name: "Late", level: 80, statusState: "Hospital", statusUntil: nowUnix + 90),
+            EnemyFactionMember(id: 2, name: "Soon", level: 70, statusState: "Jail", statusUntil: nowUnix + 30),
+            EnemyFactionMember(id: 3, name: "Ready", level: 60, statusState: "Okay", lastActionStatus: "Online"),
+        ]
+        store.enemyFactionId = 200
+        store.enemyMembers = members
+        store.enemyRosterFilter = .all
+        store.enemyRosterSort = .hospitalTimer
+
+        XCTAssertEqual(store.sortedRosterComputeCount, 0)
+
+        let boundaries = EnemyRosterSort.expiryDates(
+            for: members,
+            sort: .hospitalTimer,
+            serverClock: clock,
+            now: localNow
+        )
+        XCTAssertEqual(boundaries.count, 2)
+
+        // Initial read computes once; repeated reads before first boundary hit cache.
+        let initial = store.sortedEnemyMembers(at: clock.serverNow(localNow))
+        XCTAssertEqual(store.sortedRosterComputeCount, 1)
+        XCTAssertEqual(store.sortedEnemyMembers(at: clock.serverNow(localNow)), initial)
+        XCTAssertEqual(store.sortedEnemyMembers(at: clock.serverNow(localNow.addingTimeInterval(15))), initial)
+        XCTAssertEqual(store.sortedEnemyMembers(at: clock.serverNow(localNow.addingTimeInterval(29))), initial)
+        XCTAssertEqual(store.sortedRosterComputeCount, 1, "Unchanged inputs before expiry boundary must not recompute")
+
+        // Crossing first expiry boundary invalidates and re-sorts deterministically.
+        let atFirst = clock.serverNow(boundaries[0])
+        let afterFirst = store.sortedEnemyMembers(at: atFirst)
+        XCTAssertEqual(store.sortedRosterComputeCount, 2)
+        XCTAssertEqual(
+            afterFirst,
+            EnemyRosterSort.filteredAndSorted(members, filter: .all, sort: .hospitalTimer, at: atFirst)
+        )
+        XCTAssertEqual(store.sortedEnemyMembers(at: clock.serverNow(localNow.addingTimeInterval(60))), afterFirst)
+        XCTAssertEqual(store.sortedRosterComputeCount, 2)
+
+        // Crossing final expiry boundary invalidates once; subsequent times hit cache.
+        let atSecond = clock.serverNow(boundaries[1])
+        let afterSecond = store.sortedEnemyMembers(at: atSecond)
+        XCTAssertEqual(store.sortedRosterComputeCount, 3)
+        XCTAssertEqual(
+            afterSecond,
+            EnemyRosterSort.filteredAndSorted(members, filter: .all, sort: .hospitalTimer, at: atSecond)
+        )
+        XCTAssertEqual(store.sortedEnemyMembers(at: clock.serverNow(localNow.addingTimeInterval(300))), afterSecond)
+        XCTAssertEqual(store.sortedRosterComputeCount, 3)
+
+        // Filter change invalidates cache.
+        store.enemyRosterFilter = .hospital
+        _ = store.sortedEnemyMembers(at: atSecond)
+        XCTAssertEqual(store.sortedRosterComputeCount, 4)
+        _ = store.sortedEnemyMembers(at: atSecond)
+        XCTAssertEqual(store.sortedRosterComputeCount, 4)
+
+        // .level sort ignores expiry boundaries completely.
+        store.enemyRosterFilter = .all
+        store.enemyRosterSort = .level
+        let byLevel = store.sortedEnemyMembers(at: clock.serverNow(localNow))
+        XCTAssertEqual(store.sortedRosterComputeCount, 5)
+        XCTAssertEqual(store.sortedEnemyMembers(at: atFirst), byLevel)
+        XCTAssertEqual(store.sortedEnemyMembers(at: atSecond), byLevel)
+        XCTAssertEqual(store.sortedRosterComputeCount, 5)
+
+        // Assigning an identical member list preserves version and cache.
+        let versionBefore = store.enemyMembersVersion
+        store.enemyMembers = members
+        XCTAssertEqual(store.enemyMembersVersion, versionBefore)
+        XCTAssertEqual(store.sortedEnemyMembers(at: clock.serverNow(localNow)), byLevel)
+        XCTAssertEqual(store.sortedRosterComputeCount, 5)
+
+        // Assigning an updated member list bumps version, updates counts, and invalidates cache.
+        store.enemyMembers = members + [
+            EnemyFactionMember(id: 4, name: "Newcomer", level: 95, statusState: "Okay", lastActionStatus: "Online")
+        ]
+        XCTAssertEqual(store.enemyMembersVersion, versionBefore &+ 1)
+        XCTAssertEqual(store.enemyRosterFilterCounts.all, 4)
+        XCTAssertEqual(store.enemyRosterFilterCounts.okay, 2)
+        let updated = store.sortedEnemyMembers(at: clock.serverNow(localNow))
+        XCTAssertEqual(store.sortedRosterComputeCount, 6)
+        XCTAssertEqual(updated.first?.id, 4)
+    }
+
+    func testEnemyRoster100MemberMemoizedRedrawBenchmarkAndParity() {
+        let baseUnix = 1_800_000_000
+        let now = Date(timeIntervalSince1970: Double(baseUnix))
+        let expiryOffsets = [15, 30, 60, 120, 300]
+
+        let members: [EnemyFactionMember] = (1...100).map { idx in
+            let level = 50 + (idx % 10)
+            let name = idx % 2 == 0 ? "enemy_\(100 - idx)" : "Enemy_\(100 - idx)"
+            if idx <= 40 {
+                let offset = expiryOffsets[(idx - 1) % expiryOffsets.count]
+                return EnemyFactionMember(
+                    id: idx,
+                    name: name,
+                    level: level,
+                    statusState: idx % 3 == 0 ? "Jail" : "Hospital",
+                    statusUntil: baseUnix + offset,
+                    lastActionStatus: idx % 4 == 0 ? "Online" : "Offline"
+                )
+            } else if idx <= 80 {
+                return EnemyFactionMember(
+                    id: idx,
+                    name: name,
+                    level: level,
+                    statusState: "Okay",
+                    statusUntil: nil,
+                    lastActionStatus: idx % 3 == 0 ? "Online" : (idx % 3 == 1 ? "Idle" : "Offline")
+                )
+            } else {
+                return EnemyFactionMember(
+                    id: idx,
+                    name: name,
+                    level: level,
+                    statusState: idx % 2 == 0 ? "Traveling" : "Abroad",
+                    statusUntil: nil,
+                    lastActionStatus: "Offline"
+                )
+            }
+        }
+
+        let store = FactionStore()
+        store.enemyFactionId = 200
+        store.enemyMembers = members
+
+        // Verify parity across all filter and sort combinations on the 100-member roster.
+        for filter in EnemyRosterFilter.allCases {
+            for sort in EnemyRosterSort.allCases {
+                store.enemyRosterFilter = filter
+                store.enemyRosterSort = sort
+                let expected = EnemyRosterSort.filteredAndSorted(members, filter: filter, sort: sort, at: now)
+                XCTAssertEqual(store.sortedEnemyMembers(at: now), expected)
+            }
+        }
+
+        // Benchmark 500 repeated redraws (counts + filtered/sorted projection) on 100 members.
+        let iterations = 500
+        let clock = ContinuousClock()
+
+        var baselineChecksum = 0
+        let baselineDuration = clock.measure {
+            for _ in 0..<iterations {
+                let counts = EnemyRosterFilterCounts(members: members)
+                let rows = EnemyRosterSort.filteredAndSorted(members, filter: .all, sort: .attackableFirst, at: now)
+                baselineChecksum &+= counts.all &+ rows.count &+ (rows.first?.id ?? 0)
+            }
+        }
+
+        // Fresh store so the single warm-up sort is included in the memoized measurement.
+        let memoStore = FactionStore()
+        memoStore.enemyFactionId = 200
+        memoStore.enemyMembers = members
+        memoStore.enemyRosterFilter = .all
+        memoStore.enemyRosterSort = .attackableFirst
+
+        var memoizedChecksum = 0
+        let memoizedDuration = clock.measure {
+            for _ in 0..<iterations {
+                let counts = memoStore.enemyRosterFilterCounts
+                let rows = memoStore.sortedEnemyMembers(at: now)
+                memoizedChecksum &+= counts.all &+ rows.count &+ (rows.first?.id ?? 0)
+            }
+        }
+
+        XCTAssertEqual(memoizedChecksum, baselineChecksum)
+        XCTAssertEqual(memoStore.sortedRosterComputeCount, 1)
+        XCTAssertLessThan(
+            memoizedDuration,
+            baselineDuration,
+            "Memoized 100-member roster redraws (\(memoizedDuration)) should be faster than uncached baseline (\(baselineDuration))"
+        )
+    }
+
     private func makeService() -> (FactionStore, MockNetworkSession) {
         (FactionStore(), MockNetworkSession())
     }
