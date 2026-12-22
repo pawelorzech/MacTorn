@@ -64,21 +64,21 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(recorder.writeCount, 1)
         XCTAssertEqual(app.widgetStore?.read()?.updatedAt, Date(timeIntervalSince1970: 1000))
 
-        // Unchanged snapshots inside the 150s freshness heartbeat skip disk writes and reloads.
-        app.player.lastFetchTime = Date(timeIntervalSince1970: 1100)
+        // Unchanged snapshots inside the 90s freshness heartbeat skip disk writes and reloads.
+        app.player.lastFetchTime = Date(timeIntervalSince1970: 1050)
         app.publishWidgets()
         await app.widgetPublicationTask?.value
         XCTAssertEqual(reloads, 1, "Unchanged snapshot within freshnessHeartbeat must skip reload")
         XCTAssertEqual(recorder.writeCount, 1, "Unchanged snapshot within freshnessHeartbeat must skip disk write")
         XCTAssertEqual(app.widgetStore?.read()?.updatedAt, Date(timeIntervalSince1970: 1000))
 
-        app.player.lastFetchTime = Date(timeIntervalSince1970: 1149)
+        app.player.lastFetchTime = Date(timeIntervalSince1970: 1089)
         app.publishWidgets()
         await app.widgetPublicationTask?.value
         XCTAssertEqual(reloads, 1)
         XCTAssertEqual(recorder.writeCount, 1)
 
-        // Once the 150s freshness heartbeat elapses, unchanged snapshots publish a fresh updatedAt.
+        // Once the 90s freshness heartbeat elapses, unchanged snapshots publish a fresh updatedAt.
         app.player.lastFetchTime = Date(timeIntervalSince1970: 1000 + WidgetSnapshot.freshnessHeartbeat)
         app.publishWidgets()
         await app.widgetPublicationTask?.value
@@ -165,6 +165,50 @@ final class WidgetSnapshotTests: XCTestCase {
         )))
     }
 
+    func testReadyEventDoesNotDefeatUnchangedContentGate() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let app = AppState(defaults: .createMockDefaults(), time: clock)
+        app.widgetStore = WidgetSnapshotStore(directory: directory)
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+        app.player.refills = Refills(energy: false, nerve: true, token: true)
+        app.player.lastFetchTime = clock.now
+        var reloads = 0
+        app.reloadWidgetTimelines = { reloads += 1 }
+        app.publishWidgets()
+        await app.widgetPublicationTask?.value
+
+        clock.set(Date(timeIntervalSince1970: 1_700_000_015))
+        app.player.lastFetchTime = clock.now
+        app.publishWidgets()
+        await app.widgetPublicationTask?.value
+
+        XCTAssertEqual(reloads, 1, "A ready refill must not look like new content on every poll")
+        let stored = try XCTUnwrap(app.widgetStore?.read())
+        XCTAssertEqual(stored.events.map(\.date), [.distantPast], "The fixed date must survive the file")
+        XCTAssertEqual(stored.upcoming(at: clock.now).map(\.id), [NextActionCategory.refills.rawValue])
+    }
+
+    func testUnchangedSnapshotIsRewrittenOnEveryTwoMinutePoll() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let app = AppState(defaults: .createMockDefaults())
+        app.widgetStore = WidgetSnapshotStore(directory: directory)
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+        app.reloadWidgetTimelines = {}
+
+        // The slowest timer may also fire up to 12s early.
+        for timestamp: TimeInterval in [1000, 1108, 1228] {
+            app.player.lastFetchTime = Date(timeIntervalSince1970: timestamp)
+            app.publishWidgets()
+            await app.widgetPublicationTask?.value
+            XCTAssertEqual(app.widgetStore?.read()?.updatedAt, app.player.lastFetchTime)
+        }
+    }
+
     func testContentChangePublishesImmediatelyWithinHeartbeat() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -189,7 +233,7 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(reloads, 1)
         XCTAssertEqual(recorder.writeCount, 1)
 
-        // 15 seconds later, energy changes -> must publish immediately without waiting for 150s heartbeat.
+        // 15 seconds later, energy changes -> must publish immediately without waiting for the 90s heartbeat.
         app.player.lastFetchTime = Date(timeIntervalSince1970: 1015)
         app.player.data = try JSONDecoder().decode(
             TornResponse.self,
@@ -323,7 +367,7 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertNil(app.lastPublishedWidgetSnapshot, "Stale in-flight write must not repopulate lastPublishedWidgetSnapshot")
         XCTAssertNil(app.widgetStore?.read(), "Stale in-flight write must not leave snapshot data on disk after reset")
         XCTAssertNil(app.widgetPublicationTask)
-        XCTAssertEqual(reloads, 1, "Stale in-flight write must not reload widgets after reset")
+        XCTAssertEqual(reloads, 2, "Removing the late write must reload widgets again")
     }
 
     func testPublishDuringInFlightWriteSchedulesFollowUpFlush() async throws {
@@ -376,7 +420,7 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(stored.updatedAt, Date(timeIntervalSince1970: 1015))
     }
 
-    func testSimulatedFiveMinuteIdlePollingDropsFlushesToTwoWithZeroMainActorWrites() async throws {
+    func testSimulatedFiveMinuteIdlePollingDropsFlushesToFourWithZeroMainActorWrites() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -423,11 +467,11 @@ final class WidgetSnapshotTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(recorder.writeCount, 2, "5 minutes of idle 15s polling should write only initially and at the 150s heartbeat")
-        XCTAssertEqual(reloads, 2)
+        XCTAssertEqual(recorder.writeCount, 4, "5 minutes of idle 15s polling should write at 0s, 90s, 180s and 270s")
+        XCTAssertEqual(reloads, 4)
         XCTAssertEqual(recorder.mainThreadWriteCount, 0, "Zero widget disk writes should occur on @MainActor")
-        XCTAssertEqual(recorder.offMainThreadWriteCount, 2)
-        XCTAssertEqual(app.widgetStore?.read()?.updatedAt, Date(timeIntervalSince1970: baseTimestamp + WidgetSnapshot.freshnessHeartbeat))
+        XCTAssertEqual(recorder.offMainThreadWriteCount, 4)
+        XCTAssertEqual(app.widgetStore?.read()?.updatedAt, Date(timeIntervalSince1970: baseTimestamp + 3 * WidgetSnapshot.freshnessHeartbeat))
     }
 
     func testAccountResetCancelsQueuedWidgetWrite() async throws {

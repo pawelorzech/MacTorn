@@ -31,7 +31,19 @@ extension AppState {
         return WidgetSnapshot(updatedAt: player.lastFetchTime, meters: meters, status: status,
             destination: data.travel?.destination,
             departure: data.travel?.departed.flatMap { $0 > 0 ? localDate($0) : nil },
-            arrival: next.travelArrivalAt.map(localDate), events: events)
+            arrival: next.travelArrivalAt.map(localDate), events: pinningReadyDates(events, from: next))
+    }
+
+    /// A ready event fires "now", so its date would differ on every publication and defeat the
+    /// unchanged-content gate. Any past date reads as "Ready" in the widget, so use a fixed one.
+    private func pinningReadyDates(_ events: [WidgetSnapshot.Event],
+                                   from next: NextActionSnapshot) -> [WidgetSnapshot.Event] {
+        let ready = Set(NextActionEngine().events(from: next).filter(\.isReady).map(\.id))
+        return events.map { event in
+            guard ready.contains(event.id) else { return event }
+            return WidgetSnapshot.Event(id: event.id, title: event.title, symbol: event.symbol,
+                                        date: .distantPast, persistsPastDate: event.persistsPastDate)
+        }
     }
 
     func beginWidgetPublicationBatch() {
@@ -114,6 +126,8 @@ extension AppState {
                 await Task.detached(priority: .utility) {
                     try? widgetStore.clear()
                 }.value
+                // The widget may have read the late write since the reload in `clearWidgets`.
+                reloadWidgetTimelines()
             }
             return
         }

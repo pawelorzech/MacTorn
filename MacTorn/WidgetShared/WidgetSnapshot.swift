@@ -65,9 +65,10 @@ struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     /// After this long without a fresh snapshot the widget says its data is old.
     static let staleAfter: TimeInterval = 300
-    /// Minimum interval before republishing an unchanged snapshot so widgets stay fresh
-    /// well before `staleAfter`, even at the 120-second maximum polling interval.
-    static let freshnessHeartbeat: TimeInterval = staleAfter / 2
+    /// Minimum interval before republishing an unchanged snapshot. Below the 120-second maximum
+    /// polling interval, so that setting writes on every poll and one failed poll still leaves the
+    /// widget younger than `staleAfter`.
+    static let freshnessHeartbeat: TimeInterval = 90
 
     func hasSameContent(as other: WidgetSnapshot) -> Bool {
         meters == other.meters &&
