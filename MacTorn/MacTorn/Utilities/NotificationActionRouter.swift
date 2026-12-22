@@ -25,6 +25,9 @@ enum NotificationUserInfoKey {
     static let customURL = "customURL"
     static let secondaryURL = "secondaryURL"
     static let panelURL = "panelURL"
+    /// Set on banners whose sound setting is not "None". Named sounds play through
+    /// `NSSound` and leave `content.sound` nil, which a snoozed reminder cannot replay.
+    static let audible = "audible"
 }
 
 /// Data needed to schedule a one-shot snooze reminder without mutating deduplication latches.
@@ -163,6 +166,16 @@ enum NotificationActionRouter {
         })
     }
 
+    /// `setNotificationCategories` replaces the whole set, so categories that are not
+    /// ours are carried over.
+    static func merging(
+        _ own: Set<UNNotificationCategory>,
+        into existing: Set<UNNotificationCategory>
+    ) -> Set<UNNotificationCategory> {
+        let ownIdentifiers = Set(own.map(\.identifier))
+        return own.union(existing.filter { !ownIdentifiers.contains($0.identifier) })
+    }
+
     /// Routes a `UNNotificationResponse` payload to a concrete action.
     static func route(
         actionIdentifier: String,
@@ -235,7 +248,8 @@ enum NotificationActionRouter {
         content.body = payload.body
         content.categoryIdentifier = payload.categoryIdentifier
         content.userInfo = payload.userInfo
-        content.sound = sound
+        let audible = payload.userInfo[NotificationUserInfoKey.audible] as? Bool == true
+        content.sound = sound ?? (audible ? .default : nil)
 
         let trigger = UNTimeIntervalNotificationTrigger(
             timeInterval: max(1, duration.timeInterval),
