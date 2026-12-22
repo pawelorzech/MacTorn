@@ -385,6 +385,7 @@ final class CompanionStore: AccountResettable {
         let key = stockPriceAlertsDefaultsKey(for: accountKey)
         guard let data = defaults.data(forKey: key) else { return [:] }
         guard let decoded = try? JSONDecoder().decode([LossyStockPriceAlertRule].self, from: data) else {
+            defaults.set(data, forKey: "\(key).unreadable")
             return nil
         }
         var rules: [Int: StockPriceAlertRule] = [:]
@@ -396,7 +397,7 @@ final class CompanionStore: AccountResettable {
     }
 
     private func persistStockPriceAlerts() {
-        // Never overwrite a blob that could not be read.
+        // Never overwrite an unreadable blob during background saves; explicit user edits clear the guard first.
         guard !stockPriceAlertsUnreadable else { return }
         let key = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
         let sorted = stockPriceAlerts.values.sorted { $0.stockId < $1.stockId }
@@ -407,6 +408,11 @@ final class CompanionStore: AccountResettable {
         if let data = try? JSONEncoder().encode(sorted) {
             defaults.set(data, forKey: key)
         }
+    }
+
+    private func persistStockPriceAlertsAfterUserEdit() {
+        stockPriceAlertsUnreadable = false
+        persistStockPriceAlerts()
     }
 
     func stockPriceAlertRule(for stockId: Int) -> StockPriceAlertRule? {
@@ -467,11 +473,12 @@ final class CompanionStore: AccountResettable {
         }
 
         if !updated.hasAnyTarget && !updated.isWatched {
+            guard existing != nil else { return }
             stockPriceAlerts.removeValue(forKey: stockId)
         } else {
             stockPriceAlerts[stockId] = updated
         }
-        persistStockPriceAlerts()
+        persistStockPriceAlertsAfterUserEdit()
     }
 
     /// Clears buy-below and sell-above targets for a stock, removing the rule unless it is watched.
@@ -488,7 +495,7 @@ final class CompanionStore: AccountResettable {
         } else {
             stockPriceAlerts.removeValue(forKey: stockId)
         }
-        persistStockPriceAlerts()
+        persistStockPriceAlertsAfterUserEdit()
     }
 
     /// Adds an unowned stock to the Watched stocks list with optional buy-below / sell-above targets.
@@ -513,7 +520,7 @@ final class CompanionStore: AccountResettable {
     /// Removes a stock from the Watched stocks list and clears its unowned alert rule.
     func unwatchStock(stockId: Int) {
         guard stockPriceAlerts.removeValue(forKey: stockId) != nil else { return }
-        persistStockPriceAlerts()
+        persistStockPriceAlertsAfterUserEdit()
     }
 
     /// Searches loaded `stockReferences` by acronym or name, prioritizing acronym prefix matches.
