@@ -1,11 +1,11 @@
 import SwiftUI
 
 /// Only display data crosses the process boundary. Never persist the API key here.
-struct WidgetSnapshot: Codable, Equatable {
-    struct Meter: Codable, Equatable, Identifiable {
+struct WidgetSnapshot: Codable, Equatable, Sendable {
+    struct Meter: Codable, Equatable, Identifiable, Sendable {
         /// The four player bars, in display order. The raw value is the name written into
         /// the snapshot, so files from older builds (which stored only `name`) still map.
-        enum Kind: String, CaseIterable {
+        enum Kind: String, CaseIterable, Sendable {
             case energy = "Energy"
             case nerve = "Nerve"
             case happy = "Happy"
@@ -47,12 +47,13 @@ struct WidgetSnapshot: Codable, Equatable {
             self.init(name: kind.name, current: current, maximum: maximum)
         }
     }
-    struct Event: Codable, Equatable, Identifiable {
+    struct Event: Codable, Equatable, Identifiable, Sendable {
         let id: String
         let title: String
         let symbol: String
         let date: Date
-        /// Stays in the list after `date` has passed (a ready refill is still worth showing).
+        /// Stays in the list after `date` has passed so ready-now actionable events
+        /// (refills, stock bonuses, matured City Bank investments, finished races) remain visible.
         var persistsPastDate = false
     }
     let updatedAt: Date
@@ -65,6 +66,19 @@ struct WidgetSnapshot: Codable, Equatable {
 
     /// After this long without a fresh snapshot the widget says its data is old.
     static let staleAfter: TimeInterval = 300
+    /// Minimum interval before republishing an unchanged snapshot. Below the 120-second maximum
+    /// polling interval, so that setting writes on every poll and one failed poll still leaves the
+    /// widget younger than `staleAfter`.
+    static let freshnessHeartbeat: TimeInterval = 90
+
+    func hasSameContent(as other: WidgetSnapshot) -> Bool {
+        meters == other.meters &&
+        status == other.status &&
+        destination == other.destination &&
+        departure == other.departure &&
+        arrival == other.arrival &&
+        events == other.events
+    }
 
     func isStale(at now: Date) -> Bool { now.timeIntervalSince(updatedAt) > Self.staleAfter }
     func upcoming(at now: Date) -> [Event] {
@@ -96,7 +110,7 @@ extension WidgetSnapshot.Event {
     }
 }
 
-struct WidgetSnapshotStore {
+struct WidgetSnapshotStore: Sendable {
     static var groupID: String? {
         guard Bundle.main.object(forInfoDictionaryKey: "MacTornWidgetEntitlementsSuffix") as? String == ".widgets",
               let value = Bundle.main.object(forInfoDictionaryKey: "MacTornWidgetGroup") as? String,

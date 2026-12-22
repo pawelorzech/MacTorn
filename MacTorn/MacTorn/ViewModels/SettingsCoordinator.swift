@@ -196,6 +196,7 @@ final class SettingsCoordinator {
         get { preferences.sentryEnabled }
         set {
             preferences.sentryEnabled = newValue
+            SentryManager.recordPromptDecision(in: preferences.defaults)
             SentryManager.applyState(isEnabled: newValue)
         }
     }

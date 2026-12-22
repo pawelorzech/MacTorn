@@ -65,15 +65,13 @@ enum NPCLootFeedParser {
 
             let name = NPCLootLimits.sanitizedName(dict["name"] as? String, fallbackID: npcID)
             let inNextAttack = parseBool(dict["next"]) ?? true
-            let clear = CommunityFeedSupport.parseInt(dict["clear"]).map(NPCLootLimits.validatedTimestamp) ?? 0
 
             if seenIDs.insert(npcID).inserted {
                 npcs.append(NPCLootEntry(
                     id: npcID,
                     name: name,
                     hospOut: hospOut,
-                    inNextAttack: inNextAttack,
-                    clear: clear
+                    inNextAttack: inNextAttack
                 ))
             }
         }
@@ -137,8 +135,7 @@ enum NPCLootFeedParser {
                     id: npcID,
                     name: name,
                     hospOut: hospOut,
-                    inNextAttack: false,
-                    clear: 0
+                    inNextAttack: false
                 ))
             }
         }

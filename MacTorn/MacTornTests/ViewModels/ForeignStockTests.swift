@@ -2035,6 +2035,141 @@ final class ForeignStockTests: XCTestCase {
         )
     }
 
+    // MARK: - Fits Timer Window Filter
+
+    func testFitsTimerWindowFiltersOutConflictingDestinationsAndPreservesAllWhenDisabled() throws {
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        // sampleYATAPayload contains Mexico (2 items: 258, 260), UAE (384), South Africa (206).
+        // Under airstrip: Mexico RT = 34m, UAE RT = 360m, South Africa RT = 394m.
+        let now = 1_700_000_000
+        var timerSnapshot = NextActionSnapshot(now: now)
+        timerSnapshot.drugReadyAt = now + 60 * 60 // 60m: Mexico fits, UAE & South Africa conflict
+
+        let conflicting = TravelConflictEvaluator.conflictingDestinations(
+            method: .airstrip,
+            snapshot: timerSnapshot
+        )
+        XCTAssertFalse(conflicting.contains(.mexico))
+        XCTAssertTrue(conflicting.contains(.uae))
+        XCTAssertTrue(conflicting.contains(.southAfrica))
+
+        let catalogPrices = [258: 20_000, 260: 3_000, 384: 64_000, 206: 830_000]
+        let catalogTypes = [258: "Plushie", 260: "Flower", 384: "Plushie", 206: "Drug"]
+
+        let filtered = ForeignStockCatalog.rows(
+            from: snapshot,
+            catalogPrices: catalogPrices,
+            watchlistPrices: [:],
+            catalogTypes: catalogTypes,
+            capacity: 10,
+            flightMethod: .airstrip,
+            fitsTimerWindow: true,
+            conflictingDestinations: conflicting
+        )
+        XCTAssertEqual(Set(filtered.map(\.entry.country)), [.mexico])
+        XCTAssertEqual(Set(filtered.map(\.entry.itemId)), [258, 260])
+
+        // Disabled preserves all rows even when conflictingDestinations is populated
+        let unfiltered = ForeignStockCatalog.rows(
+            from: snapshot,
+            catalogPrices: catalogPrices,
+            watchlistPrices: [:],
+            catalogTypes: catalogTypes,
+            capacity: 10,
+            flightMethod: .airstrip,
+            fitsTimerWindow: false,
+            conflictingDestinations: conflicting
+        )
+        XCTAssertEqual(unfiltered.count, 4)
+        XCTAssertEqual(Set(unfiltered.map(\.entry.country)), [.mexico, .uae, .southAfrica])
+    }
+
+    func testFitsTimerWindowWithNoDeadlinesPreservesAllRowsAndCoordinatorAppliesFilter() async throws {
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        let catalogLookups = ItemCatalogLookups(
+            prices: [258: 20_000, 260: 3_000, 384: 64_000, 206: 830_000],
+            types: [258: "Plushie", 260: "Flower", 384: "Plushie", 206: "Drug"]
+        )
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero)
+
+        // No active deadlines -> empty conflictingDestinations -> all 4 rows preserved
+        let noDeadlinesQuery = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .standard,
+            fitsTimerWindow: true,
+            conflictingDestinations: []
+        )
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            query: noDeadlinesQuery,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertEqual(coordinator.rows.count, 4)
+
+        // Deadline in 10m conflicts with every destination -> 0 rows and orphaned rules filtered
+        let orphanedMexico = ForeignStockWatchRule(country: .mexico, itemId: 999, itemName: "Orphan Mexico")
+        let orphanedJapan = ForeignStockWatchRule(country: .japan, itemId: 998, itemName: "Orphan Japan")
+        let allConflictingQuery = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .airstrip,
+            watchedOnly: true,
+            watchedRuleIDs: [orphanedMexico.id, orphanedJapan.id],
+            fitsTimerWindow: true,
+            conflictingDestinations: Set(TornDestination.allCases)
+        )
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            watchRules: [orphanedMexico, orphanedJapan],
+            query: allConflictingQuery,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
+    }
+
+    func testTimerFilterIsBlamedOnlyWhenItActuallyHidesMatches() throws {
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        var query = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .standard,
+            fitsTimerWindow: true,
+            conflictingDestinations: Set(TornDestination.allCases)
+        )
+        func hidesMatches(_ watchRules: [ForeignStockWatchRule] = []) -> Bool {
+            ForeignStockCatalog.timerFilterHidesMatches(
+                from: snapshot, catalogTypes: [:], watchRules: watchRules, query: query
+            )
+        }
+
+        XCTAssertTrue(hidesMatches())
+
+        // A search that matches nothing is empty because of the search, not the timers.
+        query.search = "no such item"
+        XCTAssertFalse(hidesMatches())
+
+        // An orphaned watch rule is a match the timer filter hides too.
+        let orphan = ForeignStockWatchRule(country: .japan, itemId: 998, itemName: "Orphan Japan")
+        query.search = "Orphan"
+        query.watchedOnly = true
+        query.watchedRuleIDs = [orphan.id]
+        XCTAssertTrue(hidesMatches([orphan]))
+
+        query.fitsTimerWindow = false
+        XCTAssertFalse(hidesMatches([orphan]))
+    }
+
     // MARK: - Watch Rule Undo & VoiceOver Announcements
 
     func testRemovedForeignStockWatchRuleFormatsMessageAndAnnouncements() {

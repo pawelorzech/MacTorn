@@ -628,25 +628,30 @@ struct WarfarePanel: View {
                 BoardNotice(tone: .counting, message: error)
             }
             if let rows = app.companion.warfare[category] {
-                if rows.isEmpty { BoardEmptyState(title: "No records") }
-                ForEach(rows) { row in
-                    BoardRow(verticalPadding: 7) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(row.title)
-                                    .font(.boardStrong)
-                                    .foregroundStyle(Board.ink)
-                                Spacer(minLength: Board.Space.s)
-                                if row.timestamp > 0 {
-                                    Text(Date(timeIntervalSince1970: Double(row.timestamp)), style: .date)
-                                        .font(.boardDetail)
+                if rows.isEmpty {
+                    BoardEmptyState(title: "No records")
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows) { row in
+                            BoardRow(verticalPadding: 7) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(alignment: .firstTextBaseline) {
+                                        Text(row.title)
+                                            .font(.boardStrong)
+                                            .foregroundStyle(Board.ink)
+                                        Spacer(minLength: Board.Space.s)
+                                        if row.timestamp > 0 {
+                                            Text(Date(timeIntervalSince1970: Double(row.timestamp)), style: .date)
+                                                .font(.boardDetail)
+                                                .foregroundStyle(Board.inkSecondary)
+                                        }
+                                    }
+                                    Text(row.detail)
+                                        .font(.boardCaption)
                                         .foregroundStyle(Board.inkSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
-                            Text(row.detail)
-                                .font(.boardCaption)
-                                .foregroundStyle(Board.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }

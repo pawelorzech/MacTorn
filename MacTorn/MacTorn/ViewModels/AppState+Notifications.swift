@@ -1,10 +1,11 @@
 import Foundation
 
 extension AppState {
-    func checkNotifications(newData: TornResponse, money: MoneyData? = nil) {
+    func checkNotifications(newData: TornResponse, money: MoneyData? = nil, properties: [PropertyInfo]? = nil) {
         notifications.checkNotifications(
             newData: newData,
             money: money,
+            properties: properties,
             previousTravel: player.previousTravel,
             serverClock: player.serverClock
         )
