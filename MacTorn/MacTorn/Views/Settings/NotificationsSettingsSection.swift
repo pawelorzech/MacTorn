@@ -21,6 +21,7 @@ struct NotificationsSettingsSection: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 alertSoundRow(sound: $appState.alertPreferences.sound)
+                bannerActionsGroup(snoozeDuration: $appState.alertPreferences.bannerSnoozeDuration)
 
                 alertGroupHeading("Inbox")
                 SwitchRow(
@@ -203,6 +204,29 @@ struct NotificationsSettingsSection: View {
                 }
                 .disabled(appState.alertPreferences.sound == .none)
             }
+        }
+    }
+
+    private func bannerActionsGroup(
+        snoozeDuration: Binding<BannerSnoozeDuration>
+    ) -> some View {
+        SettingChoiceRow(
+            title: "Banner snooze duration",
+            detail: "Choose Options on a macOS banner to open MacTorn or snooze it."
+        ) {
+            Picker("Banner snooze duration", selection: snoozeDuration) {
+                ForEach(BannerSnoozeDuration.allCases) { duration in
+                    Text(duration.shortTitle)
+                        .accessibilityLabel(duration.displayName)
+                        .tag(duration)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("Banner snooze duration")
+            .accessibilityHint("Choose how long snoozed notification banners wait before reappearing")
+            .uiTestID("uitest.alerts.bannerSnoozeDuration")
         }
     }
 

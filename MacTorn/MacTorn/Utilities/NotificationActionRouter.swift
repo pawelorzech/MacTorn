@@ -1,0 +1,284 @@
+import Foundation
+import UserNotifications
+
+/// Logical grouping of `NotificationType` cases used to organize macOS banner actions.
+enum NotificationCategoryGroup: String, CaseIterable, Sendable {
+    case stakeout
+    case combat
+    case cooldown
+    case travel
+    case market
+    case inbox
+    case general
+}
+
+/// Stable action identifiers registered on every `UNNotificationCategory`.
+enum NotificationActionIdentifier {
+    static let primary = "com.mactorn.action.primary"
+    static let secondary = "com.mactorn.action.secondary"
+    static let openPanel = "com.mactorn.action.openPanel"
+    static let snooze = "com.mactorn.action.snooze"
+}
+
+/// Keys stored in `UNNotificationContent.userInfo` for banner action routing.
+enum NotificationUserInfoKey {
+    static let customURL = "customURL"
+    static let secondaryURL = "secondaryURL"
+    static let panelURL = "panelURL"
+    /// Set on banners whose sound setting is not "None". Named sounds play through
+    /// `NSSound` and leave `content.sound` nil, which a snoozed reminder cannot replay.
+    static let audible = "audible"
+}
+
+/// Data needed to schedule a one-shot snooze reminder without mutating deduplication latches.
+struct NotificationSnoozePayload: Equatable {
+    let requestIdentifier: String
+    let title: String
+    let body: String
+    let categoryIdentifier: String
+    let userInfo: [AnyHashable: Any]
+
+    static func == (lhs: NotificationSnoozePayload, rhs: NotificationSnoozePayload) -> Bool {
+        lhs.requestIdentifier == rhs.requestIdentifier
+            && lhs.title == rhs.title
+            && lhs.body == rhs.body
+            && lhs.categoryIdentifier == rhs.categoryIdentifier
+            && NSDictionary(dictionary: lhs.userInfo).isEqual(to: rhs.userInfo)
+    }
+}
+
+/// Pure routing decision produced when a user interacts with a macOS notification banner.
+enum NotificationActionRoute: Equatable {
+    case openBrowser(URL)
+    case openPanel(URL)
+    case snooze(NotificationSnoozePayload)
+    case ignore
+}
+
+extension NotificationType {
+    /// Category group this notification belongs to.
+    var categoryGroup: NotificationCategoryGroup {
+        switch self {
+        case .stakeout:
+            return .stakeout
+        case .chainExpiring, .bountyOnMe, .released, .life, .npcLoot, .lootRangers:
+            return .combat
+        case .drugReady, .medicalReady, .boosterReady,
+             .energy, .nerve, .happy,
+             .virusReady, .educationComplete,
+             .raceFinished, .racingIdle, .refillReminder:
+            return .cooldown
+        case .landed, .travelApproaching, .foreignStockRestock:
+            return .travel
+        case .priceAlert, .stockBonus, .stockPriceAlert, .tradeChanged, .cityBankReady:
+            return .market
+        case .newMessage, .newEvent, .forumNewPosts, .factionNewThread:
+            return .inbox
+        case .ocReady, .ocOpportunity:
+            return .general
+        }
+    }
+
+    /// MacTorn panel tab opened by the banner's panel action.
+    var panelTab: AppTab {
+        switch self {
+        case .stakeout, .priceAlert:
+            return .watchlist
+        case .bountyOnMe, .npcLoot, .lootRangers:
+            return .attacks
+        case .chainExpiring, .ocReady, .ocOpportunity:
+            return .faction
+        case .landed, .travelApproaching, .foreignStockRestock:
+            return .travel
+        case .stockBonus, .stockPriceAlert:
+            return .stocks
+        case .tradeChanged, .cityBankReady:
+            return .money
+        case .forumNewPosts, .factionNewThread:
+            return .forums
+        case .drugReady, .medicalReady, .boosterReady,
+             .released, .energy, .nerve, .happy, .life,
+             .virusReady, .educationComplete,
+             .newMessage, .newEvent,
+             .raceFinished, .racingIdle, .refillReminder:
+            return .status
+        }
+    }
+
+    /// Deep link opening `panelTab` in MacTorn via `MacTornApp.onOpenURL`.
+    var panelURL: URL {
+        NotificationActionRouter.panelURL(for: panelTab)
+    }
+
+    /// Title of the primary Torn action shown in the banner's Options menu.
+    var primaryActionTitle: String {
+        switch categoryGroup {
+        case .stakeout:
+            return "Attack in Torn"
+        case .combat, .cooldown, .travel, .market, .inbox, .general:
+            return "Open in Torn"
+        }
+    }
+
+    /// Title of the MacTorn panel action shown in the banner's Options menu.
+    var panelActionTitle: String {
+        "Open \(panelTab.rawValue)"
+    }
+}
+
+/// Pure builder for per-category `UNNotificationCategory` sets, banner action routing,
+/// and one-shot snooze requests. Kept side-effect-free so unit tests verify every path
+/// without touching `UNUserNotificationCenter`.
+enum NotificationActionRouter {
+    static let fallbackPanelURL = URL(string: "mactorn://status")!
+    private static let snoozePrefix = "snooze."
+
+    static func panelURL(for tab: AppTab) -> URL {
+        URL(string: "mactorn://\(tab.rawValue.lowercased())") ?? fallbackPanelURL
+    }
+
+    /// Builds `UNNotificationCategory` entries covering every `NotificationType` case.
+    static func categories(
+        snoozeDuration: BannerSnoozeDuration = .fiveMinutes
+    ) -> Set<UNNotificationCategory> {
+        Set(NotificationType.allCases.map { type in
+            let primaryAction = UNNotificationAction(
+                identifier: NotificationActionIdentifier.primary,
+                title: type.primaryActionTitle,
+                options: []
+            )
+            let panelAction = UNNotificationAction(
+                identifier: NotificationActionIdentifier.openPanel,
+                title: type.panelActionTitle,
+                options: [.foreground]
+            )
+            let snoozeAction = UNNotificationAction(
+                identifier: NotificationActionIdentifier.snooze,
+                title: snoozeDuration.actionTitle,
+                options: []
+            )
+            return UNNotificationCategory(
+                identifier: type.rawValue,
+                actions: [primaryAction, panelAction, snoozeAction],
+                intentIdentifiers: [],
+                options: []
+            )
+        })
+    }
+
+    /// `setNotificationCategories` replaces the whole set, so categories that are not
+    /// ours are carried over.
+    static func merging(
+        _ own: Set<UNNotificationCategory>,
+        into existing: Set<UNNotificationCategory>
+    ) -> Set<UNNotificationCategory> {
+        let ownIdentifiers = Set(own.map(\.identifier))
+        return own.union(existing.filter { !ownIdentifiers.contains($0.identifier) })
+    }
+
+    /// Routes a `UNNotificationResponse` payload to a concrete action.
+    static func route(
+        actionIdentifier: String,
+        categoryIdentifier: String,
+        requestIdentifier: String,
+        title: String,
+        body: String,
+        userInfo: [AnyHashable: Any]
+    ) -> NotificationActionRoute {
+        let type = NotificationType(rawValue: categoryIdentifier)
+
+        switch actionIdentifier {
+        case UNNotificationDefaultActionIdentifier, NotificationActionIdentifier.primary:
+            if let url = validWebURL(from: userInfo[NotificationUserInfoKey.customURL]) ?? type?.url {
+                return .openBrowser(url)
+            }
+            return .ignore
+
+        case NotificationActionIdentifier.secondary:
+            if let url = validWebURL(from: userInfo[NotificationUserInfoKey.secondaryURL])
+                ?? validWebURL(from: userInfo[NotificationUserInfoKey.customURL])
+                ?? type?.url {
+                return .openBrowser(url)
+            }
+            return .ignore
+
+        case NotificationActionIdentifier.openPanel:
+            let panelURL = validPanelURL(from: userInfo[NotificationUserInfoKey.panelURL])
+                ?? type?.panelURL
+                ?? fallbackPanelURL
+            return .openPanel(panelURL)
+
+        case NotificationActionIdentifier.snooze:
+            let payload = NotificationSnoozePayload(
+                requestIdentifier: snoozeIdentifier(for: requestIdentifier),
+                title: title,
+                body: body,
+                categoryIdentifier: categoryIdentifier,
+                userInfo: userInfo
+            )
+            return .snooze(payload)
+
+        case UNNotificationDismissActionIdentifier:
+            return .ignore
+
+        default:
+            return .ignore
+        }
+    }
+
+    /// Deterministic snooze request identifier that replaces any prior pending snooze
+    /// for the same notification instead of stacking duplicates.
+    static func snoozeIdentifier(for originalIdentifier: String) -> String {
+        let trimmed = originalIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "\(snoozePrefix)default"
+        }
+        return trimmed.hasPrefix(snoozePrefix) ? trimmed : "\(snoozePrefix)\(trimmed)"
+    }
+
+    /// Builds a one-shot `UNTimeIntervalNotificationTrigger` request preserving the original
+    /// banner's title, body, category, and `userInfo`.
+    static func makeSnoozeRequest(
+        from payload: NotificationSnoozePayload,
+        duration: BannerSnoozeDuration,
+        sound: UNNotificationSound?
+    ) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = payload.title
+        content.body = payload.body
+        content.categoryIdentifier = payload.categoryIdentifier
+        content.userInfo = payload.userInfo
+        let audible = payload.userInfo[NotificationUserInfoKey.audible] as? Bool == true
+        content.sound = sound ?? (audible ? .default : nil)
+
+        let trigger = UNTimeIntervalNotificationTrigger(
+            timeInterval: max(1, duration.timeInterval),
+            repeats: false
+        )
+        return UNNotificationRequest(
+            identifier: payload.requestIdentifier,
+            content: content,
+            trigger: trigger
+        )
+    }
+
+    private static func validWebURL(from raw: Any?) -> URL? {
+        guard let string = raw as? String,
+              let url = URL(string: string),
+              BrowserManager.isWebURL(url) else {
+            return nil
+        }
+        return url
+    }
+
+    private static func validPanelURL(from raw: Any?) -> URL? {
+        guard let string = raw as? String,
+              let url = URL(string: string),
+              url.scheme?.lowercased() == "mactorn",
+              let host = url.host,
+              let tab = AppTab(route: host) else {
+            return nil
+        }
+        return panelURL(for: tab)
+    }
+}
