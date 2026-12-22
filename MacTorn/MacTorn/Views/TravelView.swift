@@ -5,6 +5,8 @@ import SwiftUI
 struct TravelView: View {
     @Environment(AppState.self) private var appState
     @Environment(PreferencesStore.self) private var preferences
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var foreignStockUndo = UndoController<RemovedForeignStockWatchRule>()
 
     private var selectedFlightMethod: TornDestination.FlightMethod {
         preferences.travelFlightMethod
@@ -12,7 +14,7 @@ struct TravelView: View {
 
     var body: some View {
         @Bindable var preferences = preferences
-        BoardPage {
+        BoardPage(showsBanner: appState.foreignStocks.isEnabled && foreignStockUndo.pending != nil) {
             ModuleStateView(
                 state: appState.presentationState(for: .travel, hasContent: appState.player.data?.travel != nil),
                 onRetry: appState.refreshNow
@@ -39,7 +41,7 @@ struct TravelView: View {
             }
 
             if appState.foreignStocks.isEnabled {
-                ForeignStockPanel(flightMethod: $preferences.travelFlightMethod)
+                ForeignStockPanel(flightMethod: $preferences.travelFlightMethod, undo: foreignStockUndo)
             }
             // The catalog lookup covers every Torn shop, not only abroad; the live feed adds to it.
             ShopPricesPanel()
@@ -51,6 +53,24 @@ struct TravelView: View {
                 ], columns: 2)
                 .padding(.top, Board.Space.s)
             }
+        } banner: {
+            if appState.foreignStocks.isEnabled {
+                PendingUndoBanner(controller: foreignStockUndo, message: \.message) {
+                    undoRemovedWatchRule()
+                }
+            }
+        }
+        .onDisappear {
+            foreignStockUndo.reset()
+        }
+    }
+
+    private func undoRemovedWatchRule() {
+        foreignStockUndo.undo(
+            reduceMotion: reduceMotion,
+            announcement: { $0.restoreAnnouncement }
+        ) { removed in
+            appState.foreignStocks.restoreWatchRule(removed.rule, at: removed.index)
         }
     }
 
@@ -80,6 +100,13 @@ struct TravelView: View {
 
     private var flightTimesSection: some View {
         @Bindable var preferences = preferences
+        let snapshot = appState.makeNextActionSnapshot(now: appState.time.now)
+        let conflictsByDestination = TravelConflictEvaluator.summariesByDestination(
+            method: selectedFlightMethod,
+            snapshot: snapshot,
+            hidden: appState.hiddenNextActionCategories
+        )
+
         return BoardSection(title: "Flight times", trailing: {
             Picker("Estimate method", selection: $preferences.travelFlightMethod) {
                 ForEach(TornDestination.FlightMethod.allCases, id: \.self) { method in
@@ -93,17 +120,27 @@ struct TravelView: View {
             .help("Airstrip estimates require both the Airstrip upgrade and a hired pilot.")
         }) {
             ForEach(TornDestination.allCases) { destination in
+                let conflict = conflictsByDestination[destination]
                 Button {
                     BrowserManager.shared.open(TornLink.travelAgency)
                 } label: {
                     BoardRow(verticalPadding: 6) {
-                        HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                        HStack(alignment: conflict == nil ? .firstTextBaseline : .center, spacing: Board.Space.s) {
                             Text(destination.flag)
                                 .font(.boardBody)
                                 .accessibilityHidden(true)
-                            Text(destination.rawValue)
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(destination.rawValue)
+                                    .font(.boardBody)
+                                    .foregroundStyle(Board.ink)
+                                if let conflict {
+                                    Text(conflict.inlineLabel)
+                                        .font(.boardDetail)
+                                        .foregroundStyle(conflict.severity.boardTone.ink)
+                                        .monospacedDigit()
+                                        .lineLimit(1)
+                                }
+                            }
                             Spacer(minLength: Board.Space.s)
                             Text(destination.flightTimeFormatted(method: selectedFlightMethod))
                                 .font(.figureValue)
@@ -113,7 +150,7 @@ struct TravelView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(destination.rawValue), about \(destination.flightTimeFormatted(method: selectedFlightMethod))")
+                .accessibilityLabel(destinationAccessibilityLabel(for: destination, conflict: conflict))
                 .accessibilityHint("Estimated with \(selectedFlightMethod.rawValue.lowercased()) travel. Opens the travel agency.")
             }
 
@@ -125,12 +162,31 @@ struct TravelView: View {
         }
     }
 
+    private func destinationAccessibilityLabel(
+        for destination: TornDestination,
+        conflict: TravelConflictSummary?
+    ) -> String {
+        let base = "\(destination.rawValue), about \(destination.flightTimeFormatted(method: selectedFlightMethod))"
+        guard let conflict else { return base }
+        return "\(base). \(conflict.spokenSummary)"
+    }
+
     private var estimateNote: String {
         let base = "Torn's base times; a real flight can differ by ±\(TornDestination.estimateVariancePercent)%. "
+            + "Timer conflicts compare active bars, cooldowns, and OC against base round-trip times. "
             + "A flight in progress counts down from Torn's own arrival time."
         return selectedFlightMethod == .airstrip
             ? "Airstrip times need the Private Island Airstrip upgrade and a hired pilot. " + base
             : base
+    }
+}
+
+extension TravelTimerConflict.Severity {
+    var boardTone: Board.Tone {
+        switch self {
+        case .bar: return .counting
+        case .urgent: return .alert
+        }
     }
 }
 

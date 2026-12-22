@@ -14,9 +14,12 @@ protocol Notifying: AnyObject {
     func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, url: URL?, sound: NotificationSound)
     func cancelPending(identifiers: [String])
     func play(_ sound: NotificationSound)
+    func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration)
 }
 
 extension Notifying {
+    func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) {}
+
     func send(title: String, body: String, type: NotificationType, url: URL? = nil) {
         send(title: title, body: body, type: type, url: url, sound: .default, identifier: nil)
     }

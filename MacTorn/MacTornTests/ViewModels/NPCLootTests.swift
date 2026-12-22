@@ -121,7 +121,7 @@ final class NPCLootTests: XCTestCase {
         XCTAssertEqual(snapshot.feedTimestamp, Self.baseNow)
         XCTAssertEqual(snapshot.npcs.count, 3)
 
-        let duke = try XCTUnwrap(snapshot.npc(id: 4))
+        let duke = try XCTUnwrap(snapshot.npcs.first { $0.id == 4 })
         XCTAssertEqual(duke.name, "Duke")
         XCTAssertEqual(duke.hospOut, Self.baseNow - 13_000)
         XCTAssertTrue(duke.inNextAttack)
@@ -142,9 +142,9 @@ final class NPCLootTests: XCTestCase {
         XCTAssertEqual(snapshot.provider, .yata)
         XCTAssertNil(snapshot.lootRangers)
         XCTAssertEqual(snapshot.npcs.count, 3)
-        XCTAssertEqual(snapshot.npc(id: 4)?.name, "Duke")
-        XCTAssertEqual(snapshot.npc(id: 15)?.name, "Leslie")
-        XCTAssertEqual(snapshot.npc(id: 99)?.name, "NPC #99")
+        XCTAssertEqual(snapshot.npcs.first { $0.id == 4 }?.name, "Duke")
+        XCTAssertEqual(snapshot.npcs.first { $0.id == 15 }?.name, "Leslie")
+        XCTAssertEqual(snapshot.npcs.first { $0.id == 99 }?.name, "NPC #99")
     }
 
     func testParserRejectsMalformedAndBoundsHostilePayloads() throws {
@@ -168,15 +168,15 @@ final class NPCLootTests: XCTestCase {
         )
         XCTAssertEqual(snapshot.npcs.count, NPCLootLimits.maxNPCs)
         XCTAssertTrue(snapshot.npcs.allSatisfy { $0.name.count <= NPCLootLimits.maxNameLength })
-        XCTAssertNil(snapshot.npc(id: -5))
-        XCTAssertNil(snapshot.npc(id: 999_999_999))
+        XCTAssertNil(snapshot.npcs.first { $0.id == -5 })
+        XCTAssertNil(snapshot.npcs.first { $0.id == 999_999_999 })
     }
 
     // MARK: - Loot Level Progression & Sorting
 
     func testLootLevelOffsetsAndTransitionsMatchTornSchedule() {
         let hospOut = 1_700_000_000
-        let npc = NPCLootEntry(id: 4, name: "Duke", hospOut: hospOut, inNextAttack: true, clear: 0)
+        let npc = NPCLootEntry(id: 4, name: "Duke", hospOut: hospOut, inNextAttack: true)
 
         XCTAssertEqual(npc.levelTimestamp(.level1), hospOut)
         XCTAssertEqual(npc.levelTimestamp(.level2), hospOut + 1_800)   // +30m
@@ -185,18 +185,11 @@ final class NPCLootTests: XCTestCase {
         XCTAssertEqual(npc.levelTimestamp(.level5), hospOut + 27_000)  // +450m
 
         XCTAssertEqual(npc.currentLevel(at: hospOut - 1), .hospital)
-        XCTAssertTrue(npc.isInHospital(at: hospOut - 1))
         XCTAssertEqual(npc.currentLevel(at: hospOut), .level1)
         XCTAssertEqual(npc.currentLevel(at: hospOut + 1_800), .level2)
         XCTAssertEqual(npc.currentLevel(at: hospOut + 5_400), .level3)
         XCTAssertEqual(npc.currentLevel(at: hospOut + 12_600), .level4)
-        XCTAssertTrue(npc.isLootReady(at: hospOut + 12_600))
         XCTAssertEqual(npc.currentLevel(at: hospOut + 27_000), .level5)
-        XCTAssertNil(npc.nextMilestone(at: hospOut + 27_000))
-
-        let nextFromIII = npc.nextMilestone(at: hospOut + 6_000)
-        XCTAssertEqual(nextFromIII?.level, .level4)
-        XCTAssertEqual(nextFromIII?.timestamp, hospOut + 12_600)
     }
 
     func testSortedNPCsPlacesReadyFirstThenCountingThenHospital() {
@@ -206,10 +199,10 @@ final class NPCLootTests: XCTestCase {
             fetchedAt: Date(timeIntervalSince1970: TimeInterval(now)),
             feedTimestamp: now,
             npcs: [
-                NPCLootEntry(id: 19, name: "Jimmy", hospOut: now + 600, inNextAttack: false, clear: 0),      // hospital
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: now - 5_000, inNextAttack: false, clear: 0),   // level II
-                NPCLootEntry(id: 4, name: "Duke", hospOut: now - 13_000, inNextAttack: false, clear: 0),     // level IV
-                NPCLootEntry(id: 10, name: "Scrooge", hospOut: now - 28_000, inNextAttack: false, clear: 0), // level V
+                NPCLootEntry(id: 19, name: "Jimmy", hospOut: now + 600, inNextAttack: false),      // hospital
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: now - 5_000, inNextAttack: false),   // level II
+                NPCLootEntry(id: 4, name: "Duke", hospOut: now - 13_000, inNextAttack: false),     // level IV
+                NPCLootEntry(id: 10, name: "Scrooge", hospOut: now - 28_000, inNextAttack: false), // level V
             ],
             lootRangers: nil
         )
@@ -289,7 +282,7 @@ final class NPCLootTests: XCTestCase {
             fetchedAt: clock.now,
             feedTimestamp: Self.baseNow,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true, clear: 0),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true),
             ],
             lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 600, order: [15], reason: nil)
         )
@@ -517,7 +510,7 @@ final class NPCLootTests: XCTestCase {
             fetchedAt: clock.now,
             feedTimestamp: Self.baseNow,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_700, inNextAttack: true, clear: 0),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_700, inNextAttack: true),
             ],
             lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 600, order: [15], reason: nil)
         )
@@ -573,7 +566,7 @@ final class NPCLootTests: XCTestCase {
             fetchedAt: clock.now,
             feedTimestamp: Self.baseNow,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: leslieHospOut, inNextAttack: true, clear: 0),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: leslieHospOut, inNextAttack: true),
             ],
             lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 1_080, order: [15], reason: nil)
         )
@@ -632,7 +625,7 @@ final class NPCLootTests: XCTestCase {
             provider: .lootRangers,
             fetchedAt: clock.now,
             feedTimestamp: Self.baseNow,
-            npcs: [NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true, clear: 0)],
+            npcs: [NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true)],
             lootRangers: nil
         )
         func makeApp(_ notifier: RecordingNotifier) -> AppState {

@@ -21,7 +21,7 @@ struct PrivacySettingsSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     SettingsDisclosureLine(
                         "key.fill",
-                        "Requires a Torn key with at least **\(TornEndpointRegistry.requiredAccessLevel.label)** for every feature. Lower access still works, and unavailable modules are shown after Test Connection."
+                        "Requires a Torn key with at least **\(TornEndpointRegistry.requiredAccessLevel.label)** for every feature. Lower access still works, and unavailable modules are shown after Connect or Re-test Key."
                     )
                     SettingsDisclosureLine(
                         "lock.fill",
@@ -33,7 +33,7 @@ struct PrivacySettingsSection: View {
                     )
                     SettingsDisclosureLine(
                         "exclamationmark.shield",
-                        "Crash reporting is **opt-in** and off by default; no Torn data is sent. Reports go to a GlitchTip server the developer runs himself in Germany (EU); it stores no IP address and deletes reports after 30 days."
+                        "Crash reporting is **opt-in** and off by default; no Torn data is sent. \(SentryManager.privacyDisclosureSummary)"
                     )
                     SettingsDisclosureLine(
                         "globe",

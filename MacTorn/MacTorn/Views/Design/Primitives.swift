@@ -380,9 +380,10 @@ extension BoardNotice where Action == EmptyView {
 }
 
 /// "Nothing here" said plainly, with what to do about it when there is something to do.
-struct BoardEmptyState: View {
+struct BoardEmptyState<Action: View>: View {
     let title: String
     var detail: String? = nil
+    @ViewBuilder var action: () -> Action
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -395,8 +396,18 @@ struct BoardEmptyState: View {
                     .foregroundStyle(Board.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if Action.self != EmptyView.self {
+                action()
+                    .padding(.top, Board.Space.xs)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, Board.Space.m)
+    }
+}
+
+extension BoardEmptyState where Action == EmptyView {
+    init(title: String, detail: String? = nil) {
+        self.init(title: title, detail: detail, action: { EmptyView() })
     }
 }

@@ -75,4 +75,9 @@ final class TornLinkTests: XCTestCase {
     func testRefillReminderNotificationLink_matchesPointsBuilding() {
         XCTAssertEqual(NotificationType.refillReminder.url, TornLink.points)
     }
+
+    func testPropertyRentNotificationLink_matchesPropertiesPage() {
+        XCTAssertEqual(TornLink.properties.absoluteString, "https://www.torn.com/properties.php")
+        XCTAssertEqual(NotificationType.propertyRentExpiring.url, TornLink.properties)
+    }
 }
