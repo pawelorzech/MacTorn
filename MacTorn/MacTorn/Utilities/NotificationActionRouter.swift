@@ -74,7 +74,7 @@ extension NotificationType {
             return .market
         case .newMessage, .newEvent, .forumNewPosts, .factionNewThread:
             return .inbox
-        case .ocReady, .ocOpportunity:
+        case .ocReady, .ocOpportunity, .propertyRentExpiring:
             return .general
         }
     }
@@ -94,6 +94,8 @@ extension NotificationType {
             return .stocks
         case .tradeChanged, .cityBankReady:
             return .money
+        case .propertyRentExpiring:
+            return .properties
         case .forumNewPosts, .factionNewThread:
             return .forums
         case .drugReady, .medicalReady, .boosterReady,

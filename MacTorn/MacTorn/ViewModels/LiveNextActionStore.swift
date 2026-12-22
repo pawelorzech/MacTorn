@@ -248,13 +248,16 @@ final class LiveNextActionStore: AccountResettable {
             playerInputsVersion: player.nextActionInputsVersion,
             factionInputsVersion: faction.chainInputsVersion,
             hiddenCategoriesVersion: hiddenNextActionCategoriesVersion,
-            npcLootVersion: npcLootVersionProvider()
+            npcLootVersion: npcLootVersionProvider(),
+            propertyRentLeadDays: notifications.alertPreferences.effectivePropertyRentLeadDays,
+            propertyRentIncludeTenants: notifications.alertPreferences.propertyRentIncludeTenants
         )
         guard nextActionScheduleCacheKey != key else { return }
 
+        // Torn reports rent in whole days, so there is no to-the-second deadline to count down to.
         let events = NextActionEngine().events(
             from: makeNextActionSnapshot(now: localNow),
-            hidden: hiddenNextActionCategories
+            hidden: hiddenNextActionCategories.union([.propertyRent])
         )
         cachedFutureNextEvents = events.compactMap { event in
             event.eta > 0 ? CachedNextEventDeadline(category: event.category, fireAt: event.fireAt) : nil
@@ -344,7 +347,29 @@ final class LiveNextActionStore: AccountResettable {
             snapshot.npcLootAt = lootAction.fireAt
             snapshot.npcLootTitle = lootAction.title
         }
+        if let soonestLease = soonestExpiringPropertyLease(from: player.propertiesData),
+           let daysLeft = soonestLease.rentDaysLeft {
+            snapshot.propertyRentEndsAt = nowUnix + (daysLeft * 86_400)
+            snapshot.propertyRentTitle = "Property rent · \(soonestLease.displayPropertyType)"
+        }
         return snapshot
+    }
+
+    private func soonestExpiringPropertyLease(from properties: [PropertyInfo]?) -> PropertyInfo? {
+        guard let properties else { return nil }
+        let leadDays = notifications.alertPreferences.effectivePropertyRentLeadDays
+        let includeTenants = notifications.alertPreferences.propertyRentIncludeTenants
+        return properties
+            .filter { $0.isEligibleForRentAlert(leadDays: leadDays, includeTenants: includeTenants) }
+            .min { lhs, rhs in
+                let lhsDays = lhs.rentDaysLeft ?? Int.max
+                let rhsDays = rhs.rentDaysLeft ?? Int.max
+                if lhsDays != rhsDays { return lhsDays < rhsDays }
+                let lhsOwn = lhs.leaseRole == .rentedByPlayer
+                let rhsOwn = rhs.leaseRole == .rentedByPlayer
+                if lhsOwn != rhsOwn { return lhsOwn }
+                return lhs.id < rhs.id
+            }
     }
 
     func cityBankMaturesAt() -> Int? {

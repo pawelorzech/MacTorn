@@ -426,7 +426,7 @@ private struct RawUserSnapshotEnvelope: Decodable {
             let rented = try? prop.nestedContainer(keyedBy: RentedKeys.self, forKey: .rented)
             results.append(
                 PropertyInfo(
-                    id: (try? prop.decode(Int.self, forKey: .propertyId)) ?? 0,
+                    id: (try? prop.decode(Int.self, forKey: .propertyId)) ?? Int(key.stringValue) ?? 0,
                     propertyType: (try? prop.decode(String.self, forKey: .property)) ?? "",
                     status: (try? prop.decode(String.self, forKey: .status)) ?? "",
                     cost: (try? prop.decode(Int.self, forKey: .cost)) ?? 0,
