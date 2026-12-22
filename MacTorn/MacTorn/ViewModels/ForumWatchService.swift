@@ -147,6 +147,14 @@ final class ForumWatchService {
         saveConfig()
     }
 
+    enum CategoryCommitResult: Equatable, Sendable {
+        case saved(Int)
+        case cleared
+        case invalid(String)
+    }
+
+    static let invalidCategoryMessage = "Enter a positive category ID or Torn forum URL containing f=<id>."
+
     /// A different category is a different set of threads; the old seen-ids would mark
     /// every thread in the new one as already known.
     func setCategory(_ categoryID: Int?) {
@@ -154,6 +162,37 @@ final class ForumWatchService {
         config.factionForumCategoryId = categoryID
         config.forgetSeenThreads()
         saveConfig()
+    }
+
+    /// Returns true when the edited draft differs from the stored `factionForumCategoryId`.
+    /// An empty draft matches `nil`; any non-empty unparseable draft differs so explicit
+    /// commit stays enabled and surfaces inline validation.
+    func hasUnsavedCategoryInput(_ input: String) -> Bool {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let storedID = config.factionForumCategoryId
+        if trimmed.isEmpty {
+            return storedID != nil
+        }
+        guard let parsed = parseCategoryInput(trimmed) else {
+            return true
+        }
+        return parsed != storedID
+    }
+
+    /// Validates and persists a category draft on explicit commit.
+    /// Empty input clears the watched category; invalid input leaves config untouched.
+    @discardableResult
+    func commitCategoryInput(_ input: String) -> CategoryCommitResult {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            setCategory(nil)
+            return .cleared
+        }
+        guard let parsed = parseCategoryInput(trimmed) else {
+            return .invalid(Self.invalidCategoryMessage)
+        }
+        setCategory(parsed)
+        return .saved(parsed)
     }
 
     func parseThreadInput(_ input: String) -> Int? {
