@@ -115,11 +115,6 @@ enum StockTargetPriceInput {
         return .valid(signed)
     }
 
-    static func value(from input: String) -> Double? {
-        guard case .valid(let price) = parse(input) else { return nil }
-        return price
-    }
-
     static func errorMessage(for input: String, fieldName: String = "Price") -> String? {
         switch parse(input) {
         case .valid, .empty:

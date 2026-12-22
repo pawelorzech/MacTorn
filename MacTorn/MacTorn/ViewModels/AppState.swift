@@ -49,7 +49,6 @@ class AppState {
         notifications.resetDeduplicationForAPIKeyChange()
         if newValue.isEmpty {
             stopPolling()
-            stopForumPolling()
             stopStakeoutPolling()
             stopEnemyRosterPolling()
         }
@@ -182,6 +181,10 @@ class AppState {
     }
 
     // MARK: - Live Next Action Facade
+    var menuBarActiveChainEnabled: Bool {
+        get { liveNextAction.menuBarActiveChainEnabled }
+        set { liveNextAction.menuBarActiveChainEnabled = newValue }
+    }
     var menuBarNextEventEnabled: Bool {
         get { liveNextAction.menuBarNextEventEnabled }
         set { liveNextAction.menuBarNextEventEnabled = newValue }
@@ -203,7 +206,18 @@ class AppState {
     // MARK: - App-level UI State
     var widgetStore: WidgetSnapshotStore?
     @ObservationIgnored var widgetPublicationTask: Task<Void, Never>?
-    @ObservationIgnored var reloadWidgetTimelines: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    @ObservationIgnored var lastPublishedWidgetSnapshot: WidgetSnapshot?
+    @ObservationIgnored var widgetPublicationGeneration: UInt = 0
+    @ObservationIgnored var widgetPublicationPending = false
+    @ObservationIgnored var widgetPublicationBatchDepth = 0
+    @ObservationIgnored var writeWidgetSnapshotToStore: @Sendable (WidgetSnapshotStore, WidgetSnapshot) throws -> Void = { store, snapshot in
+        try store.write(snapshot)
+    }
+    @ObservationIgnored var reloadWidgetTimelines: () -> Void = {
+        Task.detached(priority: .utility) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
     @ObservationIgnored private var hasStartedLaunchServices = false
     @ObservationIgnored var backgroundServicesTask: Task<Void, Never>?
     var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults {
@@ -426,6 +440,11 @@ class AppState {
                 self.refreshNPCLootInBackground()
             }
         }
+        notificationStore.onPropertyRentAlertPreferencesChanged = { [weak self] in
+            guard let self else { return }
+            self.scheduleLiveTimerUpdate()
+            self.publishWidgets()
+        }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
         }
@@ -474,6 +493,9 @@ class AppState {
         }
         referenceCatalog.loadItemCatalogFromCache()
 
+        resolvedPreferences.onMenuBarActiveChainChanged = { [weak self] _ in
+            self?.manageLiveTimer()
+        }
         resolvedPreferences.onMenuBarNextEventChanged = { [weak self] _ in
             self?.manageLiveTimer()
         }

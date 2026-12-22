@@ -4,6 +4,7 @@ import SwiftUI
 /// active war, what happened lately, and the armoury.
 struct FactionView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.openMacTornSettings) private var openSettings
 
     var body: some View {
         BoardPage {
@@ -97,7 +98,11 @@ struct FactionView: View {
                 BoardEmptyState(
                     title: "No faction data",
                     detail: "You may not be in a faction, or your API key has no faction access."
-                )
+                ) {
+                    Button("Account Settings") { openSettings(.account) }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Open Account Settings")
+                }
             }
         }
     }
@@ -481,8 +486,14 @@ private struct EnemyRosterSection: View {
         .accessibilityLabel("Enemy roster polling cadence: \(pollCadence.label)")
     }
 
+    private var filterCounts: EnemyRosterFilterCounts {
+        appState.faction.enemyFactionId == opponent.id
+            ? appState.faction.enemyRosterFilterCounts
+            : .empty
+    }
+
     private var filterChipsRow: some View {
-        let counts = EnemyRosterFilterCounts(members: members)
+        let counts = filterCounts
         return HStack(spacing: 4) {
             ForEach(EnemyRosterFilter.allCases) { filter in
                 let count = counts.count(for: filter)
@@ -579,12 +590,9 @@ private struct EnemyRosterSection: View {
 
     @ViewBuilder
     private func rosterRows(at now: Date) -> some View {
-        let visible = EnemyRosterSort.filteredAndSorted(
-            members,
-            filter: selectedFilter,
-            sort: selectedSort,
-            at: now
-        )
+        let visible = appState.faction.enemyFactionId == opponent.id
+            ? appState.faction.sortedEnemyMembers(at: now)
+            : []
         if visible.isEmpty {
             BoardEmptyState(
                 title: "No \(selectedFilter.accessibilityTitle.lowercased()) enemies",
@@ -593,16 +601,18 @@ private struct EnemyRosterSection: View {
         } else {
             let watchedIDs = appState.stakeouts.watchedPlayerIDs
             let serverClock = appState.player.serverClock
-            ForEach(visible) { member in
-                EnemyMemberRow(
-                    member: member,
-                    serverClock: serverClock,
-                    isRefreshing: isRefreshing,
-                    isStakedOut: watchedIDs.contains(member.id),
-                    onProfile: { openTorn(TornLink.profile(member.id)) },
-                    onAttack: { openTorn(TornLink.attack(member.id)) },
-                    onStakeOut: { stakeOutEnemy(member) }
-                )
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(visible) { member in
+                    EnemyMemberRow(
+                        member: member,
+                        serverClock: serverClock,
+                        isRefreshing: isRefreshing,
+                        isStakedOut: watchedIDs.contains(member.id),
+                        onProfile: { openTorn(TornLink.profile(member.id)) },
+                        onAttack: { openTorn(TornLink.attack(member.id)) },
+                        onStakeOut: { stakeOutEnemy(member) }
+                    )
+                }
             }
         }
     }
