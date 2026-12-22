@@ -49,7 +49,6 @@ class AppState {
         notifications.resetDeduplicationForAPIKeyChange()
         if newValue.isEmpty {
             stopPolling()
-            stopForumPolling()
             stopStakeoutPolling()
             stopEnemyRosterPolling()
         }
