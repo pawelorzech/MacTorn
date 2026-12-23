@@ -793,6 +793,29 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         defaults.setEncoded(travelNotificationSettings, forKey: Self.travelSettingsKey)
     }
 
+    @discardableResult
+    func replaceSettings(
+        rules: [NotificationRule],
+        travelSettings: [TravelNotificationSetting],
+        alertPreferences newAlertPreferences: AlertPreferences
+    ) -> Bool {
+        let encoder = JSONEncoder()
+        guard let rulesData = try? encoder.encode(rules),
+              let travelData = try? encoder.encode(travelSettings),
+              let alertsData = try? encoder.encode(newAlertPreferences) else {
+            return false
+        }
+        notificationRules = rules
+        travelNotificationSettings = travelSettings
+        alertPreferences = newAlertPreferences
+        cachedEnabledChainThresholds = newAlertPreferences.enabledChainThresholds
+        defaults.set(rulesData, forKey: Self.notificationRulesKey)
+        defaults.set(travelData, forKey: Self.travelSettingsKey)
+        defaults.set(alertsData, forKey: Self.alertPreferencesKey)
+        notifier.updateBannerSnoozeDuration(newAlertPreferences.bannerSnoozeDuration)
+        return true
+    }
+
     func updateTravelNotificationSetting(_ setting: TravelNotificationSetting, travel: Travel?, serverClock: ServerClock) {
         if let index = travelNotificationSettings.firstIndex(where: { $0.id == setting.id }) {
             travelNotificationSettings[index] = setting

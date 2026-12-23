@@ -10,7 +10,19 @@ final class SettingsCoordinator {
     @ObservationIgnored let appState: AppState
     @ObservationIgnored let preferences: PreferencesStore
     @ObservationIgnored private let availableBrowsersLoader: () async -> [PreferredBrowser]
+    @ObservationIgnored private let backupFilePanel: any SettingsBackupFilePanelHandling
     @ObservationIgnored private var hasLoadedGeneralSystemState = false
+
+    struct BackupNotice: Equatable, Sendable {
+        enum Kind: Equatable, Sendable {
+            case success
+            case error
+        }
+
+        let kind: Kind
+        let message: String
+        let detail: String?
+    }
 
     let launchAtLogin: LaunchAtLoginManager
 
@@ -32,6 +44,8 @@ final class SettingsCoordinator {
     private(set) var pendingLimitedKey: String?
     private(set) var availableBrowsers: [PreferredBrowser]
     private(set) var notificationAuthStatus: String?
+    private(set) var pendingBackupImport: SettingsBackupImportPreview?
+    private(set) var backupNotice: BackupNotice?
 
     var isAwaitingLimitedKeyConfirmation: Bool {
         guard let pendingLimitedKey else { return false }
@@ -44,12 +58,14 @@ final class SettingsCoordinator {
         launchAtLogin: LaunchAtLoginManager? = nil,
         availableBrowsersLoader: @escaping () async -> [PreferredBrowser] = {
             await PreferredBrowser.loadAvailableBrowsers()
-        }
+        },
+        backupFilePanel: any SettingsBackupFilePanelHandling = NativeSettingsBackupFilePanel()
     ) {
         self.appState = appState
         self.preferences = preferences
         self.launchAtLogin = launchAtLogin ?? LaunchAtLoginManager()
         self.availableBrowsersLoader = availableBrowsersLoader
+        self.backupFilePanel = backupFilePanel
         self.inputKey = appState.apiKey
         self.availableBrowsers = PreferredBrowser.initialBrowsers(
             storedValue: preferences.preferredBrowser.rawValue
@@ -260,5 +276,115 @@ final class SettingsCoordinator {
 
     func dismissLaunchAtLoginError() {
         launchAtLogin.errorMessage = nil
+    }
+
+    // MARK: - Backup & Restore
+
+    func exportSettings(now: Date = Date()) {
+        let suggestedName = SettingsBackupService.defaultExportFilename(at: now)
+        guard let destinationURL = backupFilePanel.selectExportURL(suggestedFileName: suggestedName) else {
+            return
+        }
+        do {
+            let snapshot = SettingsBackupService.captureSnapshot(from: appState, now: now)
+            let data = try SettingsBackupService.encode(snapshot)
+            try SettingsBackupService.writeBackupData(data, to: destinationURL)
+            backupNotice = BackupNotice(
+                kind: .success,
+                message: "Saved \(snapshot.summary.categoriesCount) settings categories to \(destinationURL.lastPathComponent).",
+                detail: "Your Torn API key in Keychain was not exported."
+            )
+        } catch let error as SettingsBackupError {
+            backupNotice = BackupNotice(
+                kind: .error,
+                message: error.localizedDescription,
+                detail: nil
+            )
+        } catch {
+            backupNotice = BackupNotice(
+                kind: .error,
+                message: "Could not export settings.",
+                detail: error.localizedDescription
+            )
+        }
+    }
+
+    func chooseBackupFileForImport() {
+        guard let sourceURL = backupFilePanel.selectImportURL() else {
+            return
+        }
+        do {
+            let data = try SettingsBackupService.readBackupData(from: sourceURL)
+            prepareImport(from: data, fileName: sourceURL.lastPathComponent)
+        } catch let error as SettingsBackupError {
+            pendingBackupImport = nil
+            backupNotice = BackupNotice(
+                kind: .error,
+                message: error.localizedDescription,
+                detail: "Your current settings were not changed."
+            )
+        } catch {
+            pendingBackupImport = nil
+            backupNotice = BackupNotice(
+                kind: .error,
+                message: "Could not read backup file.",
+                detail: "Your current settings were not changed."
+            )
+        }
+    }
+
+    func prepareImport(from data: Data, fileName: String) {
+        do {
+            let preview = try SettingsBackupService.validateAndDecode(data: data, fileName: fileName)
+            pendingBackupImport = preview
+            backupNotice = nil
+        } catch let error as SettingsBackupError {
+            pendingBackupImport = nil
+            backupNotice = BackupNotice(
+                kind: .error,
+                message: error.localizedDescription,
+                detail: "Your current settings were not changed."
+            )
+        } catch {
+            pendingBackupImport = nil
+            backupNotice = BackupNotice(
+                kind: .error,
+                message: "Could not validate backup file.",
+                detail: "Your current settings were not changed."
+            )
+        }
+    }
+
+    func cancelPendingBackupImport() {
+        pendingBackupImport = nil
+    }
+
+    func confirmPendingBackupImport(
+        writeStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil
+    ) {
+        guard let preview = pendingBackupImport else { return }
+        do {
+            try SettingsBackupService.apply(preview.snapshot, to: appState, writeStepHook: writeStepHook)
+            pendingBackupImport = nil
+            backupNotice = BackupNotice(
+                kind: .success,
+                message: "Restored \(preview.summary.categoriesCount) settings categories from \(preview.fileName).",
+                detail: "Your Torn API key in Keychain was preserved."
+            )
+        } catch let error as SettingsBackupError {
+            pendingBackupImport = nil
+            backupNotice = BackupNotice(
+                kind: .error,
+                message: error.localizedDescription,
+                detail: "Your previous settings remain intact."
+            )
+        } catch {
+            pendingBackupImport = nil
+            backupNotice = BackupNotice(
+                kind: .error,
+                message: "Could not restore settings.",
+                detail: "Your previous settings remain intact."
+            )
+        }
     }
 }

@@ -140,6 +140,17 @@ final class ForeignStockStore {
         watchRulesStorage.save(watchRules, to: preferences.defaults)
     }
 
+    @discardableResult
+    func replaceWatchRules(_ newRules: [ForeignStockWatchRule]) -> Bool {
+        let deduplicated = ForeignStockWatchRule.deduplicated(newRules)
+        guard (try? JSONEncoder().encode(deduplicated)) != nil else { return false }
+        watchRulesStorage.userEdited()
+        watchRules = deduplicated
+        saveWatchRules()
+        onWatchStateChanged?()
+        return true
+    }
+
     func watchRule(id: String) -> ForeignStockWatchRule? {
         watchRulesByID[id]
     }

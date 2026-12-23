@@ -166,6 +166,28 @@ final class StakeoutService {
         }
     }
 
+    @discardableResult
+    func replaceAll(targets newTargets: [StakeoutTarget], config newConfig: StakeoutConfig) -> Bool {
+        let boundedTargets = Array(newTargets.prefix(StakeoutConfig.maxTargets))
+        var validatedConfig = newConfig
+        if !StakeoutConfig.pollingIntervals.contains(validatedConfig.pollingIntervalSeconds) {
+            validatedConfig.pollingIntervalSeconds = StakeoutConfig.defaultPollingInterval
+        }
+        guard (try? JSONEncoder().encode(boundedTargets)) != nil,
+              let configData = try? configEncoder.encode(validatedConfig) else {
+            return false
+        }
+        allowPersistenceAfterUserEdit()
+        targets = boundedTargets
+        config = validatedConfig
+        storedTargets.save(targets, to: defaults)
+        targetsDirty = false
+        defaults.set(configData, forKey: Self.configKey)
+        lastPersistedConfig = validatedConfig
+        onTargetsChanged()
+        return true
+    }
+
     private func allowPersistenceAfterUserEdit() {
         targetsHydrationGeneration &+= 1
         storedTargets.userEdited()

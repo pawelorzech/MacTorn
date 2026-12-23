@@ -216,6 +216,59 @@ final class CompanionStore: AccountResettable {
         forgetAlertBaseline(feature)
     }
 
+    @discardableResult
+    func replaceBackupSettings(
+        enabled newEnabled: Set<Feature>,
+        alerts newAlerts: Set<Feature>,
+        minimumCPR newMinimumCPR: Int,
+        stockPriceAlerts newStockAlerts: [StockPriceAlertRule]
+    ) -> Bool {
+        let clampedCPR = min(100, max(0, newMinimumCPR))
+        var mappedAlerts: [Int: StockPriceAlertRule] = [:]
+        for rule in newStockAlerts {
+            guard rule.stockId > 0, rule.hasAnyTarget || rule.isWatched else { continue }
+            mappedAlerts[rule.stockId] = rule
+        }
+        let sortedAlerts = mappedAlerts.values.sorted { $0.stockId < $1.stockId }
+        let encodedAlertsData: Data?
+        if sortedAlerts.isEmpty {
+            encodedAlertsData = nil
+        } else {
+            guard let data = try? JSONEncoder().encode(sortedAlerts) else {
+                return false
+            }
+            encodedAlertsData = data
+        }
+
+        let changedEnabled = enabled.symmetricDifference(newEnabled)
+        enabled = newEnabled
+        defaults.set(enabled.map(\.rawValue).sorted(), forKey: "companion.enabled")
+        for feature in changedEnabled {
+            invalidate(feature)
+            forgetAlertBaseline(feature)
+        }
+
+        let changedAlerts = alerts.symmetricDifference(newAlerts)
+        alerts = newAlerts
+        defaults.set(alerts.map(\.rawValue).sorted(), forKey: "companion.alerts")
+        for feature in changedAlerts {
+            forgetAlertBaseline(feature)
+        }
+
+        minimumCPR = clampedCPR
+
+        // Remap stock price alerts strictly to the active player account's scoped key.
+        stockPriceAlertsUnreadable = false
+        stockPriceAlerts = mappedAlerts
+        let activeKey = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
+        if let encodedAlertsData {
+            defaults.set(encodedAlertsData, forKey: activeKey)
+        } else {
+            defaults.removeObject(forKey: activeKey)
+        }
+        return true
+    }
+
     private func forgetAlertBaseline(_ feature: Feature) {
         guard let key = feature.alertKey else { return }
         environment.alertDispatcher.forgetBaseline(forKey: key)

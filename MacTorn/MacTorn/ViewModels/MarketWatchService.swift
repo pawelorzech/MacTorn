@@ -105,6 +105,15 @@ final class MarketWatchService {
         stored.save(items, to: defaults)
     }
 
+    @discardableResult
+    func replaceItems(_ newItems: [WatchlistItem]) -> Bool {
+        guard (try? JSONEncoder().encode(newItems)) != nil else { return false }
+        allowPersistenceAfterUserEdit()
+        items = newItems
+        stored.save(items, to: defaults)
+        return true
+    }
+
     private func allowPersistenceAfterUserEdit() {
         hydrationGeneration &+= 1
         stored.userEdited()
@@ -112,7 +121,7 @@ final class MarketWatchService {
 
     /// Upper bound for Torn item ids. Exposed so the UI can tell the user *why* an id
     /// was rejected instead of guessing; see `AppState.WatchlistAddOutcome`.
-    static let maximumItemID = 100_000
+    nonisolated static let maximumItemID = 100_000
 
     func add(itemID: Int, name: String, priceThreshold: Int? = nil) -> Bool {
         guard itemID > 0, itemID < Self.maximumItemID else { return false }

@@ -129,6 +129,26 @@ final class ForumWatchService {
         }
     }
 
+    @discardableResult
+    func replaceAll(threads newThreads: [WatchedThread], config newConfig: ForumWatchConfig) -> Bool {
+        var validatedConfig = newConfig
+        if !ForumWatchConfig.pollingIntervals.contains(validatedConfig.pollingIntervalSeconds) {
+            validatedConfig.pollingIntervalSeconds = ForumWatchConfig.defaultPollingInterval
+        }
+        guard (try? JSONEncoder().encode(newThreads)) != nil,
+              let configData = try? configEncoder.encode(validatedConfig) else {
+            return false
+        }
+        allowPersistenceAfterUserEdit()
+        threads = newThreads
+        config = validatedConfig
+        storedThreads.save(threads, to: defaults)
+        threadsDirty = false
+        defaults.set(configData, forKey: Self.configKey)
+        lastPersistedConfig = validatedConfig
+        return true
+    }
+
     private func allowPersistenceAfterUserEdit() {
         threadsHydrationGeneration &+= 1
         storedThreads.userEdited()

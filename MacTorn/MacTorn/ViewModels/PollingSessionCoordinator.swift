@@ -10,7 +10,7 @@ import os.log
 final class PollingSessionCoordinator: AccountResettable {
     private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "PollingSession")
 
-    static let refreshIntervals = [15, 30, 60, 120]
+    nonisolated static let refreshIntervals = [15, 30, 60, 120]
     static let manualRefreshMinInterval: TimeInterval = 3
     static let keyInfoMaxAge: TimeInterval = 3_600
     static let priceAlertPollInterval: TimeInterval = 300
