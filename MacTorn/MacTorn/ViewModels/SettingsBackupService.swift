@@ -549,6 +549,8 @@ enum SettingsBackupService {
             }
 
             // 8. CompanionStore (stock price alerts remapped to the active account)
+            // Defer notification baseline invalidation until all nine writes succeed so a failure
+            // at step 9 (.quickLinks) never erases established NotificationCoordinator epochs.
             failedStep = .companion
             try writeStepHook?(.companion)
             let savedCompanion = appState.companion.captureBackupState()
@@ -560,7 +562,8 @@ enum SettingsBackupService {
                 alerts: prepared.companionAlerts,
                 minimumCPR: prepared.companionMinimumCPR,
                 stockPriceAlerts: prepared.companionStockPriceAlerts,
-                encodedStockAlertsData: prepared.companionStockPriceAlertsData
+                encodedStockAlertsData: prepared.companionStockPriceAlertsData,
+                deferInvalidation: true
             ) else {
                 throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.companion.displayName)
             }
@@ -579,6 +582,10 @@ enum SettingsBackupService {
                 throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.quickLinks.displayName)
             }
 
+            appState.companion.commitBackupInvalidation(
+                previousEnabled: savedCompanion.enabled,
+                previousAlerts: savedCompanion.alerts
+            )
             resyncRuntimeState(for: appState)
             Self.logger.info("Applied settings backup (schema v\(sanitized.schemaVersion))")
         } catch let applyError {

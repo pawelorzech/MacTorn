@@ -539,6 +539,75 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertTrue(appState.companion.stockPriceAlerts.isEmpty)
     }
 
+    func testLateFailedImportPreservesCompanionNotificationBaselines() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let (appState, _, _) = makeAppState(apiKey: "TEST_BASELINE_KEY", defaults: defaults)
+        appState.companion.setEnabled(.recruiting, true)
+        appState.companion.setAlerts(.recruiting, true)
+        appState.companion.setEnabled(.trades, true)
+        appState.companion.setAlerts(.trades, true)
+
+        // Seed persistent recruiting and trade notification baselines in NotificationCoordinator.
+        XCTAssertEqual(appState.companion.newlyAvailable(["101:P1"], feature: .recruiting), [])
+        XCTAssertEqual(appState.companion.newlyAvailable(["101:P1"], feature: .recruiting), [])
+        XCTAssertEqual(appState.companion.newlyAvailable(["trade-1"], feature: .trades), [])
+        XCTAssertEqual(appState.companion.newlyAvailable(["trade-1"], feature: .trades), [])
+
+        let incoming = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: Date(),
+            appVersion: "2.4.0",
+            companion: CompanionBackup(
+                enabledFeatures: [],
+                alertFeatures: [],
+                minimumCPR: 50,
+                stockPriceAlerts: []
+            )
+        )
+
+        // Fail at step 9 (.quickLinks) right after step 8 (.companion) has written its settings.
+        var didThrow = false
+        do {
+            try await SettingsBackupService.apply(incoming, to: appState, writeStepHook: { step in
+                if step == .quickLinks {
+                    throw SettingsBackupError.persistenceFailed("late failure after companion")
+                }
+            })
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+
+        // Companion toggles are restored and previously seeded NotificationCoordinator epochs remain intact.
+        XCTAssertEqual(appState.companion.enabled, [.recruiting, .trades])
+        XCTAssertEqual(appState.companion.alerts, [.recruiting, .trades])
+        XCTAssertEqual(
+            appState.companion.newlyAvailable(["101:P1", "101:P2"], feature: .recruiting),
+            ["101:P2"],
+            "A rolled-back import must not erase the recruiting alert baseline"
+        )
+        XCTAssertEqual(
+            appState.companion.newlyAvailable(["trade-1", "trade-2"], feature: .trades),
+            ["trade-2"],
+            "A rolled-back import must not erase the trade alert baseline"
+        )
+
+        // When the same import succeeds, deferred invalidation clears the changed feature baselines on commit.
+        try await SettingsBackupService.apply(incoming, to: appState)
+        XCTAssertEqual(appState.companion.enabled, [])
+        XCTAssertEqual(appState.companion.alerts, [])
+        XCTAssertEqual(
+            appState.companion.newlyAvailable(["101:P1", "101:P2", "101:P3"], feature: .recruiting),
+            [],
+            "A committed import that changes alert preferences should forget the old baseline so the next read re-seeds"
+        )
+        XCTAssertEqual(
+            appState.companion.newlyAvailable(["trade-1", "trade-2", "trade-3"], feature: .trades),
+            [],
+            "A committed import that changes trade alert preferences should forget the old baseline so the next read re-seeds"
+        )
+    }
+
     func testRollbackFailureIsReportedHonestlyWithoutClaimingSettingsIntact() async throws {
         let (appState, _, _) = makeAppState(apiKey: "TEST_ROLLBACK_ERR")
         appState.preferences.appearanceMode = .light

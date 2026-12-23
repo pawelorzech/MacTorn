@@ -249,25 +249,20 @@ final class CompanionStore: AccountResettable {
         alerts newAlerts: Set<Feature>,
         minimumCPR newMinimumCPR: Int,
         stockPriceAlerts mappedAlerts: [Int: StockPriceAlertRule],
-        encodedStockAlertsData: Data?
+        encodedStockAlertsData: Data?,
+        deferInvalidation: Bool = false
     ) -> Bool {
+        let previousEnabled = enabled
+        let previousAlerts = alerts
         let clampedCPR = min(100, max(0, newMinimumCPR))
-        let changedEnabled = enabled.symmetricDifference(newEnabled)
+
         enabled = newEnabled
         let enabledValues = enabled.map(\.rawValue).sorted()
         defaults.set(enabledValues, forKey: "companion.enabled")
-        for feature in changedEnabled {
-            invalidate(feature)
-            forgetAlertBaseline(feature)
-        }
 
-        let changedAlerts = alerts.symmetricDifference(newAlerts)
         alerts = newAlerts
         let alertValues = alerts.map(\.rawValue).sorted()
         defaults.set(alertValues, forKey: "companion.alerts")
-        for feature in changedAlerts {
-            forgetAlertBaseline(feature)
-        }
 
         minimumCPR = clampedCPR
 
@@ -285,24 +280,37 @@ final class CompanionStore: AccountResettable {
         let verifiedAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: "companion.alerts"), alertValues)
         let verifiedCPR = defaults.integer(forKey: "companion.minimumCPR") == clampedCPR
         let verifiedStockAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: activeKey), encodedStockAlertsData)
-        return verifiedEnabled && verifiedAlerts && verifiedCPR && verifiedStockAlerts
+        let verified = verifiedEnabled && verifiedAlerts && verifiedCPR && verifiedStockAlerts
+
+        if verified && !deferInvalidation {
+            commitBackupInvalidation(previousEnabled: previousEnabled, previousAlerts: previousAlerts)
+        }
+
+        return verified
+    }
+
+    /// Invalidates in-flight companion fetches and clears persisted notification baselines for
+    /// features whose `enabled` or `alerts` membership changed. Called by `SettingsBackupService`
+    /// only after all nine backup write steps succeed so a rolled-back import never erases
+    /// established `NotificationCoordinator` epochs.
+    func commitBackupInvalidation(
+        previousEnabled: Set<Feature>,
+        previousAlerts: Set<Feature>
+    ) {
+        let changedEnabled = previousEnabled.symmetricDifference(enabled)
+        let changedAlerts = previousAlerts.symmetricDifference(alerts)
+        for feature in changedEnabled {
+            invalidate(feature)
+        }
+        for feature in changedEnabled.union(changedAlerts) {
+            forgetAlertBaseline(feature)
+        }
     }
 
     @discardableResult
     func restoreBackupState(_ state: BackupState) -> Bool {
-        let changedEnabled = enabled.symmetricDifference(state.enabled)
         enabled = state.enabled
-        for feature in changedEnabled {
-            invalidate(feature)
-            forgetAlertBaseline(feature)
-        }
-
-        let changedAlerts = alerts.symmetricDifference(state.alerts)
         alerts = state.alerts
-        for feature in changedAlerts {
-            forgetAlertBaseline(feature)
-        }
-
         minimumCPR = state.minimumCPR
         stockPriceAlertsUnreadable = state.stockPriceAlertsUnreadable
         stockPriceAlerts = state.stockPriceAlerts
