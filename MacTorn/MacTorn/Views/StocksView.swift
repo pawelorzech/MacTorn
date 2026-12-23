@@ -448,6 +448,7 @@ struct StocksView: View {
         let name = reference?.name ?? metadata?.name ?? rule.name ?? ""
         let livePrice = reference?.market.price ?? metadata?.currentPrice
         let priceText = livePrice.map { "\(TornFormatter.formatStockPrice($0))/sh" } ?? "Unavailable"
+        let plan = reference.flatMap { StockBenefitBlockPlan.computeUnowned(reference: $0, livePrice: livePrice) }
         let isExpanded = expandedStockId == rule.stockId
 
         return VStack(spacing: 0) {
@@ -455,8 +456,8 @@ struct StocksView: View {
                 toggleExpanded(rule.stockId)
             } label: {
                 BoardRow {
-                    HStack(alignment: .center, spacing: Board.Space.m) {
-                        VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .top, spacing: Board.Space.m) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(acronym)
                                     .font(.boardStrong)
@@ -468,25 +469,49 @@ struct StocksView: View {
                                         .lineLimit(1)
                                 }
                             }
-                            Text(rule.watchedDetailSummary)
+
+                            Spacer(minLength: Board.Space.s)
+
+                            Text(priceText)
+                                .font(.figureValue)
+                                .foregroundStyle(Board.ink)
+                                .lineLimit(1)
+                        }
+
+                        Text(rule.watchedDetailSummary)
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if let plan {
+                            Text(plan.watchedBlockOneSummary)
                                 .font(.boardDetail)
                                 .foregroundStyle(Board.inkSecondary)
                                 .monospacedDigit()
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
-                        Spacer(minLength: Board.Space.s)
-
-                        Text(priceText)
-                            .font(.figureValue)
-                            .foregroundStyle(Board.ink)
-                            .lineLimit(1)
+                        if let reference {
+                            Text("Bonus: \(reference.bonus.description)")
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .contentShape(Rectangle())
                 }
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(acronym) \(name), \(rule.watchedDetailSummary), current price \(priceText)")
+            .accessibilityLabel(watchedAccessibilityLabel(
+                acronym: acronym,
+                name: name,
+                detailSummary: rule.watchedDetailSummary,
+                priceText: priceText,
+                plan: plan,
+                bonusDescription: reference?.bonus.description
+            ))
             .accessibilityHint(isExpanded ? "Collapse price alert editor" : "Expand to edit price alerts or remove")
 
             if isExpanded {
@@ -516,6 +541,25 @@ struct StocksView: View {
                 )
             }
         }
+    }
+
+    private func watchedAccessibilityLabel(
+        acronym: String,
+        name: String,
+        detailSummary: String,
+        priceText: String,
+        plan: StockBenefitBlockPlan?,
+        bonusDescription: String?
+    ) -> String {
+        let title = name.isEmpty ? acronym : "\(acronym) \(name)"
+        var parts = [title, detailSummary, "current price \(priceText)"]
+        if let plan {
+            parts.append(plan.watchedAccessibilitySummary)
+        }
+        if let bonusDescription {
+            parts.append("Bonus: \(bonusDescription)")
+        }
+        return parts.joined(separator: ", ")
     }
 
     // MARK: - Picker Helpers
