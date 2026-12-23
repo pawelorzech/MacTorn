@@ -266,7 +266,8 @@ class AppState {
          userSnapshotService: UserSnapshotServicing? = nil,
          notifier: Notifying = SilentNotifier(),
          hydratePersistedStateSynchronously: Bool = false,
-         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil) {
+         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil,
+         itemCatalogCacheURL: URL? = nil) {
         let resolvedDefaults = preferences?.defaults ?? defaults
         let resolvedPreferences = preferences ?? PreferencesStore(defaults: resolvedDefaults)
         let resolvedConnectivity = connectivity ?? NetworkMonitor.shared
@@ -286,7 +287,8 @@ class AppState {
             defaults: resolvedDefaults,
             time: time,
             requester: tornRequester,
-            accountSession: resolvedAccountSession
+            accountSession: resolvedAccountSession,
+            itemCatalogCacheURL: itemCatalogCacheURL
         )
         let pollingStore = PollingSessionCoordinator(
             defaults: resolvedDefaults,
