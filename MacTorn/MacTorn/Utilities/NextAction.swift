@@ -60,6 +60,78 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    /// Canonical Torn destination URL for this timer category.
+    /// `.booster` follows the user's `BoosterCooldownTarget` preference to match `readyActions`.
+    func destinationURL(boosterTarget: BoosterCooldownTarget = .boosters) -> URL {
+        switch self {
+        case .energy: return TornLink.gym
+        case .nerve: return TornLink.crimes
+        case .happy: return TornLink.gym
+        case .life: return TornLink.hospital
+        case .drug: return TornLink.drugItems
+        case .medical: return TornLink.medicalItems
+        case .booster: return boosterTarget.itemsURL
+        case .travel: return TornLink.travelAgency
+        case .hospital: return TornLink.hospital
+        case .jail: return TornLink.jail
+        case .education: return TornLink.education
+        case .organizedCrime: return TornLink.factionCrimes
+        case .chain: return TornLink.factionWars
+        case .refills: return TornLink.points
+        case .virus: return TornLink.crimes
+        case .stockBonus: return TornLink.stocks
+        case .cityBank: return TornLink.bank
+        case .racing: return TornLink.racing
+        case .npcLoot: return TornLink.hospital
+        case .propertyRent: return TornLink.properties
+        }
+    }
+
+    /// Short destination label used in the Command Palette (e.g. "Open Gym", "Open Items").
+    var destinationLabel: String {
+        switch self {
+        case .energy, .happy: return "Open Gym"
+        case .nerve, .virus: return "Open Crimes"
+        case .life, .hospital, .npcLoot: return "Open Hospital"
+        case .drug, .medical, .booster: return "Open Items"
+        case .travel: return "Open Travel"
+        case .jail: return "Open Jail"
+        case .education: return "Open Education"
+        case .organizedCrime: return "Open Faction Crimes"
+        case .chain: return "Open Faction Wars"
+        case .refills: return "Open Points"
+        case .stockBonus: return "Open Stocks"
+        case .cityBank: return "Open City Bank"
+        case .racing: return "Open Racing"
+        case .propertyRent: return "Open Properties"
+        }
+    }
+
+    /// Category-specific VoiceOver hint describing where activating the row navigates.
+    func accessibilityActionHint(boosterTarget: BoosterCooldownTarget = .boosters) -> String {
+        switch self {
+        case .energy, .happy: return "Opens Torn Gym in your browser"
+        case .nerve, .virus: return "Opens Torn Crimes in your browser"
+        case .life, .hospital, .npcLoot: return "Opens Torn Hospital in your browser"
+        case .drug: return "Opens Torn Drugs in your browser"
+        case .medical: return "Opens Torn Medical Items in your browser"
+        case .booster:
+            return boosterTarget == .alcohol
+                ? "Opens Torn Alcohol Items in your browser"
+                : "Opens Torn Boosters in your browser"
+        case .travel: return "Opens Torn Travel Agency in your browser"
+        case .jail: return "Opens Torn Jail in your browser"
+        case .education: return "Opens Torn Education in your browser"
+        case .organizedCrime: return "Opens Torn Faction Crimes in your browser"
+        case .chain: return "Opens Torn Faction Wars in your browser"
+        case .refills: return "Opens Torn Points Building in your browser"
+        case .stockBonus: return "Opens Torn Stock Market in your browser"
+        case .cityBank: return "Opens Torn City Bank in your browser"
+        case .racing: return "Opens Torn Racing in your browser"
+        case .propertyRent: return "Opens Torn Properties in your browser"
+        }
+    }
+
     /// Stable ordering for tie-breaks when two events share a fire time.
     var order: Int { Self.orderIndex[self] ?? 0 }
 

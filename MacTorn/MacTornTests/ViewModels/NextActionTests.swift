@@ -541,4 +541,62 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         let activeTicksInMinute = activeEntries.filter { $0 > now && $0 < oneMinuteLater }
         XCTAssertEqual(activeTicksInMinute.count, 0, "Outer board must not tick at 1Hz during active countdowns or faction chains")
     }
+
+    // MARK: - Destination URL & VoiceOver Hint Mapping (All 20 Categories)
+
+    func testAllTwentyNextActionCategoriesMapToCanonicalTornURLs() {
+        XCTAssertEqual(NextActionCategory.allCases.count, 20)
+
+        let expected: [NextActionCategory: URL] = [
+            .energy: TornLink.gym,
+            .nerve: TornLink.crimes,
+            .happy: TornLink.gym,
+            .life: TornLink.hospital,
+            .drug: TornLink.drugItems,
+            .medical: TornLink.medicalItems,
+            .booster: TornLink.boosterItems,
+            .travel: TornLink.travelAgency,
+            .hospital: TornLink.hospital,
+            .jail: TornLink.jail,
+            .education: TornLink.education,
+            .organizedCrime: TornLink.factionCrimes,
+            .chain: TornLink.factionWars,
+            .refills: TornLink.points,
+            .virus: TornLink.crimes,
+            .stockBonus: TornLink.stocks,
+            .cityBank: TornLink.bank,
+            .racing: TornLink.racing,
+            .npcLoot: TornLink.hospital,
+            .propertyRent: TornLink.properties,
+        ]
+
+        XCTAssertEqual(Set(expected.keys), Set(NextActionCategory.allCases))
+
+        for category in NextActionCategory.allCases {
+            let url = category.destinationURL()
+            XCTAssertEqual(url, expected[category], "Unexpected destination URL for \(category.rawValue)")
+            XCTAssertTrue(BrowserManager.isWebURL(url), "Destination URL for \(category.rawValue) must be a valid web URL")
+            XCTAssertFalse(category.destinationLabel.isEmpty, "Destination label must be non-empty for \(category.rawValue)")
+            XCTAssertFalse(category.accessibilityActionHint().isEmpty, "VoiceOver hint must be non-empty for \(category.rawValue)")
+        }
+    }
+
+    func testBoosterDestinationRespectsBoosterCooldownTargetPreference() {
+        XCTAssertEqual(
+            NextActionCategory.booster.destinationURL(boosterTarget: .boosters),
+            TornLink.boosterItems
+        )
+        XCTAssertEqual(
+            NextActionCategory.booster.destinationURL(boosterTarget: .alcohol),
+            TornLink.alcoholItems
+        )
+        XCTAssertEqual(
+            NextActionCategory.booster.accessibilityActionHint(boosterTarget: .boosters),
+            "Opens Torn Boosters in your browser"
+        )
+        XCTAssertEqual(
+            NextActionCategory.booster.accessibilityActionHint(boosterTarget: .alcohol),
+            "Opens Torn Alcohol Items in your browser"
+        )
+    }
 }

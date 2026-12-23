@@ -192,6 +192,7 @@ struct NextUpSection: View {
                                 ),
                                 staticProgress: staticProgress(for: event),
                                 travelBounds: travelBounds(for: event),
+                                boosterTarget: preferences.boosterCooldownTarget,
                                 anchorDate: now
                             )
                             .uiTestID(ready.isEmpty && chain == nil && index == 0 ? "uitest.nextAction" : "nextUp.\(event.id)")
@@ -417,7 +418,11 @@ private struct NextUpRow: View {
     let detail: String?
     let staticProgress: Double?
     let travelBounds: (arrival: Int, departure: Int)?
+    let boosterTarget: BoosterCooldownTarget
     let anchorDate: Date
+
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         let initialRemaining = max(0, event.fireAt - serverClock.serverUnix(anchorDate))
@@ -445,39 +450,37 @@ private struct NextUpRow: View {
             title: event.title,
             detail: detail,
             value: value,
-            progress: progress(for: remaining)
+            progress: progress(for: remaining),
+            showsDisclosure: true,
+            isHighlighted: isHovered || isFocused
         )
-        if let destinationURL {
-            Button {
-                BrowserManager.shared.open(destinationURL)
-            } label: {
-                row.contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityLabel(for: remaining))
-            .accessibilityHint(accessibilityActionHint)
-        } else {
+        Button {
+            BrowserManager.shared.open(destinationURL)
+        } label: {
             row
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(accessibilityLabel(for: remaining))
+                .overlay {
+                    if isFocused {
+                        RoundedRectangle(cornerRadius: Board.Radius.small)
+                            .strokeBorder(Board.accent, lineWidth: 1)
+                    }
+                }
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .focused($isFocused)
+        .onHover { isHovered = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel(for: remaining))
+        .accessibilityHint(accessibilityActionHint)
+        .accessibilityAddTraits(.isButton)
     }
 
-    private var destinationURL: URL? {
-        switch event.category {
-        case .racing: return TornLink.racing
-        case .propertyRent: return TornLink.properties
-        default: return nil
-        }
+    private var destinationURL: URL {
+        event.category.destinationURL(boosterTarget: boosterTarget)
     }
 
     private var accessibilityActionHint: String {
-        switch event.category {
-        case .racing: return "Opens Torn Racing in your browser"
-        case .propertyRent: return "Opens Torn Properties in your browser"
-        default: return "Opens Torn in your browser"
-        }
+        event.category.accessibilityActionHint(boosterTarget: boosterTarget)
     }
 
     private func formattedValue(for remaining: Int) -> String {

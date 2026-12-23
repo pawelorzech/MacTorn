@@ -173,6 +173,10 @@ struct CountdownRow: View {
     let value: String
     /// 0…1 when the row can honestly say how far along it is; `nil` otherwise.
     var progress: Double? = nil
+    /// Draws a subtle trailing chevron for interactive rows that open Torn.
+    var showsDisclosure: Bool = false
+    /// Subtle opaque hover/focus highlight for interactive rows.
+    var isHighlighted: Bool = false
 
     private var valueColor: Color {
         switch tone {
@@ -202,9 +206,17 @@ struct CountdownRow: View {
                     .foregroundStyle(valueColor)
                     .lineLimit(1)
                     .fixedSize()
+                if showsDisclosure {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isHighlighted ? Board.ink : Board.inkSecondary)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.leading, 13)
+            .padding(.trailing, showsDisclosure ? 4 : 0)
             .padding(.vertical, 8)
+            .background(isHighlighted ? Board.well : Color.clear, in: RoundedRectangle(cornerRadius: Board.Radius.small))
             .overlay(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(tone.fill)
