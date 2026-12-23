@@ -515,6 +515,7 @@ struct StockBonusPanel: View {
                     rule: rule,
                     currentPrice: price,
                     onSave: { falls, reaches in
+                        undo.invalidate(forStockId: stock.id)
                         app.companion.setStockPriceAlert(
                             stockId: stock.id,
                             acronym: acronym,

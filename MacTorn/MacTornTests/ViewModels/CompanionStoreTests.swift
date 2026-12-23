@@ -1420,7 +1420,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(announcements, ["TCT removed from watched stocks. Undo available."])
 
         undo.undo(reduceMotion: true, announcement: { $0.restoreAnnouncement }) { restored in
-            store.restoreStockPriceAlertRule(restored.previousRule)
+            store.restoreStockPriceAlertRule(restored.previousRule, expecting: restored.undoExpectation)
         }
         XCTAssertEqual(store.stockPriceAlertRule(for: 2), rule)
         XCTAssertNil(undo.pending)
@@ -1428,6 +1428,248 @@ final class CompanionStoreTests: XCTestCase {
             "TCT removed from watched stocks. Undo available.",
             "TCT restored to watched stocks.",
         ])
+    }
+
+    func testCommitWatchedStockRejectsRemoveSelectUndoSubmitWithoutOverwritingTargets() {
+        let (store, _) = makeIsolatedStore()
+        let triggeredAt = Date(timeIntervalSince1970: 1_700_001_000)
+        let original = StockPriceAlertRule(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 210.0,
+            priceReaches: 250.0,
+            isEnabled: true,
+            isWatched: true,
+            fallsTriggered: true,
+            reachesTriggered: false,
+            lastTriggeredFallsAt: triggeredAt,
+            lastTriggeredReachesAt: nil
+        )
+        store.restoreStockPriceAlertRule(original)
+
+        let undo = UndoController<PendingStockAlertUndo>(window: .seconds(60)) { _ in }
+        let pending = PendingStockAlertUndo.watchRemoved(label: "TCT", previousRule: original)
+
+        // 1. Remove watched stock with configured targets -> Undo banner appears.
+        undo.schedule(pending, reduceMotion: true, announcement: pending.scheduleAnnouncement) {
+            store.unwatchStock(stockId: original.stockId)
+        }
+        XCTAssertNil(store.stockPriceAlertRule(for: 2))
+
+        // 2. Player opens add panel and selects TCT (stockId 2).
+        let selectedStockId = 2
+
+        // 3. Player clicks the still-visible Undo banner -> original targets are restored.
+        undo.undo(reduceMotion: true, announcement: { $0.restoreAnnouncement }) { restored in
+            store.restoreStockPriceAlertRule(restored.previousRule, expecting: restored.undoExpectation)
+        }
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), original)
+
+        // 4. Player clicks "Watch stock" with blank targets -> rejected as alreadyWatched, targets preserved.
+        let outcome = store.commitWatchedStock(
+            stockId: selectedStockId,
+            acronym: "TCT",
+            name: "Torn City Times",
+            buyBelow: "",
+            sellAbove: ""
+        )
+        XCTAssertEqual(outcome, .alreadyWatched)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), original)
+    }
+
+    func testCommitWatchedStockRejectsStockThatBecameOwnedBeforeSubmit() {
+        let (store, _) = makeIsolatedStore()
+        let ownedAlert = StockPriceAlertRule(
+            stockId: 7,
+            acronym: "FHG",
+            name: "Feathery Hotels Group",
+            priceFalls: 650.0,
+            priceReaches: nil,
+            isWatched: false
+        )
+        store.restoreStockPriceAlertRule(ownedAlert)
+
+        // Holdings refresh makes stock 7 owned before delayed Watch stock commit.
+        store.stocks = [
+            StockV2(
+                id: 7,
+                shares: 2_000_000,
+                bonus: .init(available: false, increment: 1, progress: 3, frequency: 7),
+                transactions: []
+            )
+        ]
+
+        let outcome = store.commitWatchedStock(
+            stockId: 7,
+            acronym: "FHG",
+            name: "Feathery Hotels Group",
+            buyBelow: "",
+            sellAbove: ""
+        )
+        XCTAssertEqual(outcome, .alreadyOwned)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 7), ownedAlert)
+
+        // Invalid target input returns .invalidPrice without mutating store.
+        let invalidOutcome = store.commitWatchedStock(
+            stockId: 9,
+            acronym: "SYS",
+            name: "Syscore MFG",
+            buyBelow: "abc",
+            sellAbove: ""
+        )
+        if case .invalidPrice = invalidOutcome {
+            // expected
+        } else {
+            XCTFail("Expected .invalidPrice for non-numeric buyBelow input")
+        }
+        XCTAssertNil(store.stockPriceAlertRule(for: 9))
+
+        // Eligible unowned stock with valid targets succeeds.
+        let watchedOutcome = store.commitWatchedStock(
+            stockId: 9,
+            acronym: "SYS",
+            name: "Syscore MFG",
+            buyBelow: "500.00",
+            sellAbove: "600.00"
+        )
+        XCTAssertEqual(watchedOutcome, .watched)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 9)?.priceFalls, 500.0)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 9)?.priceReaches, 600.0)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 9)?.isWatched, true)
+    }
+
+    func testStaleUndoDoesNotOverwriteNewerTargetsAfterClearAndEdit() {
+        let (store, _) = makeIsolatedStore()
+        let triggeredAt = Date(timeIntervalSince1970: 1_700_002_000)
+        let originalWatched = StockPriceAlertRule(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 210.0,
+            priceReaches: 250.0,
+            isWatched: true,
+            fallsTriggered: true,
+            lastTriggeredFallsAt: triggeredAt
+        )
+        store.restoreStockPriceAlertRule(originalWatched)
+
+        let undo = UndoController<PendingStockAlertUndo>(window: .seconds(60)) { _ in }
+        let watchedPending = PendingStockAlertUndo.targetsCleared(label: "TCT", previousRule: originalWatched)
+        undo.schedule(watchedPending, reduceMotion: true, announcement: watchedPending.scheduleAnnouncement) {
+            store.clearStockPriceTargets(stockId: 2)
+        }
+        XCTAssertEqual(undo.pending, watchedPending)
+
+        // Saving a different stock must NOT invalidate the pending undo for stock 2.
+        undo.invalidate(forStockId: 99)
+        XCTAssertEqual(undo.pending, watchedPending)
+
+        // Player immediately expands TCT and saves a new target.
+        store.setStockPriceAlert(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 195.0,
+            priceReaches: nil,
+            isWatched: true
+        )
+        let newerWatched = store.stockPriceAlertRule(for: 2)
+
+        // Store-level guard refuses stale restore even if invoked directly.
+        let restoredWatched = store.restoreStockPriceAlertRule(
+            watchedPending.previousRule,
+            expecting: watchedPending.undoExpectation
+        )
+        XCTAssertFalse(restoredWatched)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), newerWatched)
+
+        // Controller invalidation dismisses the banner for stock 2.
+        undo.invalidate(forStockId: 2)
+        XCTAssertNil(undo.pending)
+
+        // Owned holding: clear targets -> save new target -> stale restore is rejected.
+        let originalOwned = StockPriceAlertRule(
+            stockId: 7,
+            acronym: "FHG",
+            name: "Feathery Hotels Group",
+            priceFalls: 690.0,
+            priceReaches: 750.0,
+            isWatched: false,
+            reachesTriggered: true,
+            lastTriggeredReachesAt: triggeredAt
+        )
+        store.restoreStockPriceAlertRule(originalOwned)
+        let ownedPending = PendingStockAlertUndo.targetsCleared(label: "FHG", previousRule: originalOwned)
+        undo.schedule(ownedPending, reduceMotion: true, announcement: ownedPending.scheduleAnnouncement) {
+            store.clearStockPriceTargets(stockId: 7)
+        }
+        XCTAssertNil(store.stockPriceAlertRule(for: 7))
+
+        store.setStockPriceAlert(
+            stockId: 7,
+            acronym: "FHG",
+            name: "Feathery Hotels Group",
+            priceFalls: nil,
+            priceReaches: 800.0
+        )
+        let newerOwned = store.stockPriceAlertRule(for: 7)
+
+        let restoredOwned = store.restoreStockPriceAlertRule(
+            ownedPending.previousRule,
+            expecting: ownedPending.undoExpectation
+        )
+        XCTAssertFalse(restoredOwned)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 7), newerOwned)
+
+        undo.invalidate(forStockId: 7)
+        XCTAssertNil(undo.pending)
+    }
+
+    func testStaleUndoDoesNotOverwriteReaddedWatchedStockAfterRemove() {
+        let (store, _) = makeIsolatedStore()
+        let original = StockPriceAlertRule(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 210.0,
+            priceReaches: 250.0,
+            isWatched: true,
+            fallsTriggered: true
+        )
+        store.restoreStockPriceAlertRule(original)
+
+        let undo = UndoController<PendingStockAlertUndo>(window: .seconds(60)) { _ in }
+        let pending = PendingStockAlertUndo.watchRemoved(label: "TCT", previousRule: original)
+        undo.schedule(pending, reduceMotion: true, announcement: pending.scheduleAnnouncement) {
+            store.unwatchStock(stockId: 2)
+        }
+        XCTAssertNil(store.stockPriceAlertRule(for: 2))
+
+        // Player re-adds the same watched stock with a new target before the undo banner expires.
+        let outcome = store.commitWatchedStock(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            buyBelow: "190.00",
+            sellAbove: ""
+        )
+        XCTAssertEqual(outcome, .watched)
+        let readded = store.stockPriceAlertRule(for: 2)
+        XCTAssertEqual(readded?.priceFalls, 190.0)
+        XCTAssertNil(readded?.priceReaches)
+
+        // Store-level guard refuses stale restore even if invoked directly.
+        let didRestore = store.restoreStockPriceAlertRule(
+            pending.previousRule,
+            expecting: pending.undoExpectation
+        )
+        XCTAssertFalse(didRestore)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), readded)
+
+        // Controller invalidation dismisses the banner for stock 2.
+        undo.invalidate(forStockId: 2)
+        XCTAssertNil(undo.pending)
     }
 }
 

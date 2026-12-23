@@ -510,6 +510,48 @@ final class CompanionStore: AccountResettable {
         )
     }
 
+    /// Validates that `stockId` is still eligible to be added as a watched unowned stock
+    /// (not currently owned and not already watched) and that optional target inputs are valid,
+    /// then saves the watched stock rule. Returns a non-`.watched` outcome without modifying
+    /// existing rules when the stock became owned or watched before commit.
+    @discardableResult
+    func commitWatchedStock(
+        stockId: Int,
+        acronym: String?,
+        name: String?,
+        buyBelow: String,
+        sellAbove: String,
+        ownedStockIDs: Set<Int>? = nil
+    ) -> WatchStockCommitResult {
+        guard stockId > 0 else {
+            return .invalidPrice("Select a valid stock to watch.")
+        }
+        let currentOwned = ownedStockIDs ?? Set(stocks.map(\.id))
+        if currentOwned.contains(stockId) {
+            return .alreadyOwned
+        }
+        if stockPriceAlerts[stockId]?.isWatched == true {
+            return .alreadyWatched
+        }
+        switch StockTargetPriceInput.validatePair(
+            buyBelow: buyBelow,
+            sellAbove: sellAbove,
+            requireAtLeastOne: false
+        ) {
+        case .success(let pair):
+            watchStock(
+                stockId: stockId,
+                acronym: acronym,
+                name: name,
+                priceFalls: pair.priceFalls,
+                priceReaches: pair.priceReaches
+            )
+            return .watched
+        case .failure(let error):
+            return .invalidPrice(error.message)
+        }
+    }
+
     /// Removes a stock from the Watched stocks list and clears its unowned alert rule.
     func unwatchStock(stockId: Int) {
         guard stockPriceAlerts.removeValue(forKey: stockId) != nil else { return }
@@ -518,14 +560,32 @@ final class CompanionStore: AccountResettable {
 
     /// Restores a previously cleared or removed stock price alert rule verbatim,
     /// preserving target prices, watched flag, and trigger state for Undo.
-    func restoreStockPriceAlertRule(_ rule: StockPriceAlertRule) {
-        guard rule.stockId > 0 else { return }
+    ///
+    /// When `expectedState` is provided, restoration is skipped and returns `false` if the
+    /// current rule for `rule.stockId` no longer matches the expected post-clear / post-remove
+    /// state (preventing a stale Undo from overwriting a newer edit or re-added watch).
+    @discardableResult
+    func restoreStockPriceAlertRule(
+        _ rule: StockPriceAlertRule,
+        expecting expectedState: StockPriceAlertUndoExpectation? = nil
+    ) -> Bool {
+        guard rule.stockId > 0 else { return false }
+        if let expectedState {
+            let current = stockPriceAlerts[rule.stockId]
+            switch expectedState {
+            case .removed:
+                guard current == nil else { return false }
+            case .watchedWithoutTargets:
+                guard let current, current.isWatched, !current.hasAnyTarget else { return false }
+            }
+        }
         if !rule.hasAnyTarget && !rule.isWatched {
             stockPriceAlerts.removeValue(forKey: rule.stockId)
         } else {
             stockPriceAlerts[rule.stockId] = rule
         }
         persistStockPriceAlerts()
+        return true
     }
 
     /// Searches loaded `stockReferences` by acronym or name, prioritizing acronym prefix matches.

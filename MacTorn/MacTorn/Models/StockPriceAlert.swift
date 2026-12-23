@@ -210,6 +210,23 @@ struct StockTargetValidationError: Error, Equatable, Sendable {
     let message: String
 }
 
+/// Outcome of committing a selected stock in the two-step add-watched-stock flow.
+enum WatchStockCommitResult: Equatable, Sendable {
+    case watched
+    case alreadyOwned
+    case alreadyWatched
+    case invalidPrice(String)
+}
+
+/// Expected post-mutation state of a stock price alert rule before an Undo restoration
+/// is allowed to write back the captured rule.
+enum StockPriceAlertUndoExpectation: Equatable, Sendable {
+    /// Expects no rule to exist for `stockId` (after `unwatchStock` or clearing an owned holding's targets).
+    case removed
+    /// Expects a watched rule with no configured targets (after `clearStockPriceTargets` on a watched stock).
+    case watchedWithoutTargets
+}
+
 // MARK: - Stock Price Alert Rule & Evaluation
 
 enum StockPriceAlertDirection: String, Codable, Equatable, Sendable {

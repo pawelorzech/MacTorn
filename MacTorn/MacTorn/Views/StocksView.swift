@@ -67,6 +67,28 @@ enum PendingStockAlertUndo: Equatable {
             return rule
         }
     }
+
+    var stockId: Int {
+        previousRule.stockId
+    }
+
+    var undoExpectation: StockPriceAlertUndoExpectation {
+        switch self {
+        case .targetsCleared(_, let rule):
+            return rule.isWatched ? .watchedWithoutTargets : .removed
+        case .watchRemoved:
+            return .removed
+        }
+    }
+}
+
+extension UndoController where Pending == PendingStockAlertUndo {
+    /// Dismisses a pending undo banner when the same stock is edited or re-added,
+    /// preventing a stale Undo from overwriting the newer alert rule.
+    func invalidate(forStockId stockId: Int) {
+        guard pending?.stockId == stockId else { return }
+        reset()
+    }
 }
 
 /// Row of percentage preset chips (`-5%`, `-10%`, `-15%` or `+5%`, `+10%`, `+15%`) that
@@ -197,6 +219,7 @@ struct StockPriceAlertEditor: View {
                     onClear()
                 }
                 .buttonStyle(.boardInline)
+                .disabled(rule?.hasAnyTarget != true)
 
                 Spacer(minLength: 0)
 
@@ -547,6 +570,12 @@ struct StocksView: View {
                         watchAddError = nil
                     }
 
+                if let watchAddError {
+                    BoardNotice(tone: .alert, message: watchAddError)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Watch stock error: \(watchAddError)")
+                }
+
                 let candidates = pickerCandidates
                 if !candidates.isEmpty {
                     VStack(spacing: 0) {
@@ -659,6 +688,7 @@ struct StocksView: View {
                     currentPrice: livePrice,
                     showsRemoveWatch: true,
                     onSave: { falls, reaches in
+                        undo.invalidate(forStockId: rule.stockId)
                         appState.companion.setStockPriceAlert(
                             stockId: rule.stockId,
                             acronym: acronym,
@@ -715,19 +745,16 @@ struct StocksView: View {
     }
 
     private func addWatchedStock(_ entry: StockPickerEntry) {
-        switch StockTargetPriceInput.validatePair(
+        switch appState.companion.commitWatchedStock(
+            stockId: entry.id,
+            acronym: entry.acronym,
+            name: entry.name,
             buyBelow: watchBuyBelowText,
             sellAbove: watchSellAboveText,
-            requireAtLeastOne: false
+            ownedStockIDs: ownedStockIDs
         ) {
-        case .success(let pair):
-            appState.companion.watchStock(
-                stockId: entry.id,
-                acronym: entry.acronym,
-                name: entry.name,
-                priceFalls: pair.priceFalls,
-                priceReaches: pair.priceReaches
-            )
+        case .watched:
+            undo.invalidate(forStockId: entry.id)
             selectedWatchStock = nil
             watchSearchQuery = ""
             watchBuyBelowText = ""
@@ -736,8 +763,22 @@ struct StocksView: View {
             withAnimation(reduceMotion ? nil : .default) {
                 showAddWatch = false
             }
-        case .failure(let error):
-            watchAddError = error.message
+        case .alreadyOwned:
+            withAnimation(reduceMotion ? nil : .default) {
+                selectedWatchStock = nil
+            }
+            watchBuyBelowText = ""
+            watchSellAboveText = ""
+            watchAddError = "\(entry.acronym) is now in your holdings. Set its price alerts under Holdings above."
+        case .alreadyWatched:
+            withAnimation(reduceMotion ? nil : .default) {
+                selectedWatchStock = nil
+            }
+            watchBuyBelowText = ""
+            watchSellAboveText = ""
+            watchAddError = "\(entry.acronym) is already in Watched stocks. Edit its targets from the list below."
+        case .invalidPrice(let message):
+            watchAddError = message
         }
     }
 
@@ -765,8 +806,15 @@ struct StocksView: View {
     }
 
     private func undoPending() {
-        undo.undo(reduceMotion: reduceMotion, announcement: { $0.restoreAnnouncement }) { pending in
-            appState.companion.restoreStockPriceAlertRule(pending.previousRule)
+        var didRestore = false
+        undo.undo(
+            reduceMotion: reduceMotion,
+            announcement: { didRestore ? $0.restoreAnnouncement : "" }
+        ) { pending in
+            didRestore = appState.companion.restoreStockPriceAlertRule(
+                pending.previousRule,
+                expecting: pending.undoExpectation
+            )
         }
     }
 
