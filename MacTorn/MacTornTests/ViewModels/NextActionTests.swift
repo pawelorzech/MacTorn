@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import XCTest
 @testable import MacTorn
@@ -540,5 +541,127 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         let activeEntries = Array(ExplicitTimelineSchedule(activeCountdownDates).entries(from: now, mode: .normal))
         let activeTicksInMinute = activeEntries.filter { $0 > now && $0 < oneMinuteLater }
         XCTAssertEqual(activeTicksInMinute.count, 0, "Outer board must not tick at 1Hz during active countdowns or faction chains")
+    }
+
+    // MARK: - Narrow Travel Conflict Snapshot
+
+    @MainActor
+    func testMakeTravelConflictSnapshotMatchesMakeNextActionSnapshotForAllSixTravelTimers() throws {
+        let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
+        defer { appState.stopPolling() }
+
+        let fetchTime = Date(timeIntervalSince1970: 1_700_000_000)
+        // Include clock skew so serverClock alignment is verified too.
+        appState.player.serverClock = ServerClock(anchor: 1_700_000_060, localNow: fetchTime)
+        appState.player.lastFetchTime = fetchTime
+        let nowUnix = appState.player.serverClock.serverUnix(fetchTime)
+
+        let barsDict: [String: Any] = [
+            "energy": ["current": 100, "maximum": 150, "fulltime": 1_800],
+            "nerve": ["current": 40, "maximum": 60, "fulltime": 2_400],
+            "life": ["current": 500, "maximum": 1_000, "fulltime": 900],
+            "happy": ["current": 4_000, "maximum": 5_000, "fulltime": 600],
+        ]
+        let jsonData = try JSONSerialization.data(withJSONObject: barsDict)
+        appState.player.data = try JSONDecoder().decode(TornResponse.self, from: jsonData)
+        appState.player.cooldownEnds = CooldownEnds(
+            drugEndsAt: nowUnix + 3_600,
+            boosterEndsAt: nowUnix + 7_200,
+            medicalEndsAt: nowUnix + 1_200
+        )
+        appState.player.organizedCrime = OrganizedCrime2(id: 42, name: "Stage Fright", readyAt: nowUnix + 5_400)
+
+        // Populate unrelated Next Action inputs that makeTravelConflictSnapshot must omit.
+        appState.player.education = EducationStatus(current: CurrentEducation(id: 1, until: nowUnix + 1_500))
+        appState.player.refills = Refills(energy: false, nerve: true, token: true)
+        appState.player.virus = VirusProgramming(itemID: 1, name: "Trojan", until: nowUnix + 2_000)
+        appState.player.moneyData = MoneyData(cityBankAmount: 1_000_000, cityBankTimeLeft: 900)
+        appState.player.racing = RacingStatus(activeRace: ActiveRace(id: 7, title: "Mudpit", finishesAt: nowUnix + 800))
+
+        let full = appState.makeNextActionSnapshot(now: fetchTime)
+        let narrow = appState.makeTravelConflictSnapshot(now: fetchTime)
+
+        XCTAssertEqual(narrow.now, full.now)
+        XCTAssertEqual(narrow.energyFullAt, full.energyFullAt)
+        XCTAssertEqual(narrow.nerveFullAt, full.nerveFullAt)
+        XCTAssertEqual(narrow.drugReadyAt, full.drugReadyAt)
+        XCTAssertEqual(narrow.medicalReadyAt, full.medicalReadyAt)
+        XCTAssertEqual(narrow.boosterReadyAt, full.boosterReadyAt)
+        XCTAssertEqual(narrow.ocReadyAt, full.ocReadyAt)
+
+        XCTAssertEqual(
+            TravelConflictEvaluator.activeDeadlines(in: narrow),
+            TravelConflictEvaluator.activeDeadlines(in: full)
+        )
+        XCTAssertEqual(
+            TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: narrow),
+            TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: full)
+        )
+
+        // Unrelated fields are intentionally left unset on the narrow snapshot.
+        XCTAssertNil(narrow.happyFullAt)
+        XCTAssertNil(narrow.lifeFullAt)
+        XCTAssertNil(narrow.educationEndsAt)
+        XCTAssertFalse(narrow.refillsAvailable)
+        XCTAssertNil(narrow.virusFinishesAt)
+        XCTAssertNil(narrow.cityBankMaturesAt)
+        XCTAssertNil(narrow.raceFinishesAt)
+    }
+
+    @MainActor
+    func testMakeTravelConflictSnapshotDoesNotObserveUnrelatedStoreMutations() {
+        let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
+        defer { appState.stopPolling() }
+
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+
+        let unrelatedChanges = NextActionObservationCounter()
+        withObservationTracking {
+            _ = appState.makeTravelConflictSnapshot(now: now)
+        } onChange: {
+            unrelatedChanges.increment()
+        }
+
+        // Mutate unrelated @Observable inputs that makeNextActionSnapshot reads.
+        appState.player.education = EducationStatus(current: CurrentEducation(id: 1, until: nowUnix + 3_600))
+        appState.player.refills = Refills(energy: false, nerve: true, token: true)
+        appState.player.virus = VirusProgramming(itemID: 1, name: "Trojan", until: nowUnix + 7_200)
+        appState.player.moneyData = MoneyData(cityBankAmount: 500_000, cityBankTimeLeft: 1_200)
+        appState.player.racing = RacingStatus(activeRace: ActiveRace(id: 3, title: "Sprint", finishesAt: nowUnix + 900))
+        appState.player.propertiesData = []
+        appState.notifications.alertPreferences.propertyRentLeadDays = 5
+        XCTAssertEqual(
+            unrelatedChanges.count,
+            0,
+            "Unrelated store mutations must not invalidate makeTravelConflictSnapshot observers"
+        )
+
+        // Mutating one of the 6 tracked travel timers must invalidate the observer.
+        appState.player.cooldownEnds = CooldownEnds(drugEndsAt: nowUnix + 1_800, boosterEndsAt: 0, medicalEndsAt: 0)
+        XCTAssertEqual(unrelatedChanges.count, 1)
+
+        // Verify Organized Crime changes also invalidate the observer.
+        let ocChanges = NextActionObservationCounter()
+        withObservationTracking {
+            _ = appState.makeTravelConflictSnapshot(now: now)
+        } onChange: {
+            ocChanges.increment()
+        }
+        appState.player.organizedCrime = OrganizedCrime2(id: 9, name: "OC", readyAt: nowUnix + 3_600)
+        XCTAssertEqual(ocChanges.count, 1)
+    }
+}
+
+private final class NextActionObservationCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = 0
+
+    func increment() {
+        lock.withLock { storage += 1 }
+    }
+
+    var count: Int {
+        lock.withLock { storage }
     }
 }
