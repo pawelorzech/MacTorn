@@ -22,8 +22,8 @@ struct StatusView: View {
     }
 
     var body: some View {
-        let _ = recordBodyEvaluation()
         BoardPage {
+            let _ = recordBodyEvaluation()
             TabModuleStateView(
                 tab: .status,
                 hasContent: appState.player.data != nil,

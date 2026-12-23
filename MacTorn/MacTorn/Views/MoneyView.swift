@@ -22,8 +22,8 @@ struct MoneyView: View {
     }
 
     var body: some View {
-        let _ = recordBodyEvaluation()
         BoardPage {
+            let _ = recordBodyEvaluation()
             TabModuleStateView(
                 tab: .money,
                 hasContent: appState.player.moneyData != nil,

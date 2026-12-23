@@ -28,9 +28,9 @@ struct TravelView: View {
     }
 
     var body: some View {
-        let _ = recordBodyEvaluation()
         @Bindable var preferences = preferences
         BoardPage(showsBanner: appState.foreignStocks.isEnabled && foreignStockUndo.pending != nil) {
+            let _ = recordBodyEvaluation()
             TabModuleStateView(
                 tab: .travel,
                 hasContent: appState.player.data?.travel != nil,

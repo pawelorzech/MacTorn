@@ -22,8 +22,8 @@ struct PropertiesView: View {
     }
 
     var body: some View {
-        let _ = recordBodyEvaluation()
         BoardPage {
+            let _ = recordBodyEvaluation()
             TabModuleStateView(
                 tab: .properties,
                 hasContent: appState.player.propertiesData != nil,

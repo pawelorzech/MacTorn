@@ -26,8 +26,8 @@ struct AttacksView: View {
     }
 
     var body: some View {
-        let _ = recordBodyEvaluation()
         BoardPage(showsBanner: undo.pending != nil) {
+            let _ = recordBodyEvaluation()
             TabModuleStateView(
                 tab: .attacks,
                 hasContent: appState.player.battleStats != nil

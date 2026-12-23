@@ -22,8 +22,8 @@ struct FactionView: View {
     }
 
     var body: some View {
-        let _ = recordBodyEvaluation()
         BoardPage {
+            let _ = recordBodyEvaluation()
             TabModuleStateView(
                 tab: .faction,
                 hasContent: appState.factionData != nil

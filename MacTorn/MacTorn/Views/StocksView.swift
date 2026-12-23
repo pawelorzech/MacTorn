@@ -189,8 +189,8 @@ struct StocksView: View {
     }
 
     var body: some View {
-        let _ = recordBodyEvaluation()
         BoardPage {
+            let _ = recordBodyEvaluation()
             TabModuleStateView(
                 tab: .stocks,
                 hasContent: !appState.player.stocksData.isEmpty,

@@ -72,6 +72,19 @@ struct ModuleStateView: View {
     }
 }
 
+#if DEBUG
+private struct TabModuleStateEvaluationHandlerKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (ModulePresentationState, String?) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var tabModuleStateEvaluationHandler: (@MainActor (ModulePresentationState, String?) -> Void)? {
+        get { self[TabModuleStateEvaluationHandlerKey.self] }
+        set { self[TabModuleStateEvaluationHandlerKey.self] = newValue }
+    }
+}
+#endif
+
 /// Scoped leaf view that reads `AppState.presentationState(for:hasContent:)` (and optional
 /// global `errorMsg`) inside its own body so routine `EndpointHealthCell` updates on
 /// background polls only re-evaluate this banner instead of the full parent tab view tree.
@@ -84,6 +97,7 @@ struct TabModuleStateView: View {
     @Environment(AppState.self) private var appState
 
     #if DEBUG
+    @Environment(\.tabModuleStateEvaluationHandler) private var environmentBodyEvaluation
     private let onBodyEvaluation: (@MainActor (ModulePresentationState, String?) -> Void)?
 
     init(
@@ -105,6 +119,7 @@ struct TabModuleStateView: View {
     private func recordBodyEvaluation(state: ModulePresentationState, detail: String?) {
         #if DEBUG
         onBodyEvaluation?(state, detail)
+        environmentBodyEvaluation?(state, detail)
         #endif
     }
 

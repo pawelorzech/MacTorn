@@ -104,14 +104,14 @@ final class ModuleStateObservationTests: XCTestCase {
 
     #if DEBUG
 
-    // MARK: - Hosted SwiftUI root-body isolation across all seven primary tabs
+    // MARK: - Hosted SwiftUI BoardPage content isolation across all seven primary tabs
 
-    func testSteadyStatePollTriggersZeroRootBodyInvalidationsAcrossAllPrimaryTabs() throws {
+    func testSteadyStatePollTriggersZeroContentInvalidationsAcrossAllPrimaryTabs() throws {
         let tabs: [(name: String, makeView: (@escaping @MainActor () -> Void) -> AnyView, triggerObservedMutation: @MainActor (AppState) -> Void)] = [
             (
                 "StatusView",
                 { onEval in AnyView(StatusView(onBodyEvaluation: onEval)) },
-                { app in app.player.unreadMessages = 3 }
+                { app in app.player.unreadMessages += 1 }
             ),
             (
                 "TravelView",
@@ -155,10 +155,14 @@ final class ModuleStateObservationTests: XCTestCase {
             defer { app.stopPolling() }
 
             let navigation = AppNavigationState()
-            var bodyEvaluations = 0
+            var contentEvaluations = 0
+            var bannerEvaluations = 0
             let view = entry.makeView {
-                bodyEvaluations += 1
+                contentEvaluations += 1
             }
+            .environment(\.tabModuleStateEvaluationHandler, { _, _ in
+                bannerEvaluations += 1
+            })
             .macTornRoot(app, navigation: navigation)
 
             let (window, host) = hostInOffscreenWindow(view)
@@ -167,8 +171,18 @@ final class ModuleStateObservationTests: XCTestCase {
             flushLayout(host)
             app.stopPolling()
 
-            let baseline = bodyEvaluations
-            XCTAssertGreaterThanOrEqual(baseline, 1, "\(entry.name).body must evaluate during initial layout")
+            let contentBaseline = contentEvaluations
+            let bannerBaseline = bannerEvaluations
+            XCTAssertGreaterThanOrEqual(
+                contentBaseline,
+                1,
+                "\(entry.name) BoardPage content must evaluate during initial layout"
+            )
+            XCTAssertGreaterThanOrEqual(
+                bannerBaseline,
+                1,
+                "\(entry.name) TabModuleStateView leaf must evaluate during initial layout"
+            )
 
             // Simulate a full steady-state background poll cycle with unchanged player data.
             try simulateSteadyStatePollCycle(app: app, clock: clock)
@@ -180,21 +194,56 @@ final class ModuleStateObservationTests: XCTestCase {
             flushLayout(host)
 
             XCTAssertEqual(
-                bodyEvaluations,
-                baseline,
-                "\(entry.name).body must record zero invalidations during a steady-state poll cycle"
+                contentEvaluations,
+                contentBaseline,
+                "\(entry.name) BoardPage content must record zero invalidations during a steady-state poll cycle"
+            )
+            XCTAssertGreaterThan(
+                bannerEvaluations,
+                bannerBaseline,
+                "\(entry.name) TabModuleStateView leaf must still re-evaluate on steady-state endpoint health updates"
             )
 
-            // Sanity check: mutating a property the tab genuinely observes still re-evaluates its body.
+            // Sanity check: mutating a property read in BoardPage's content closure still re-evaluates it.
             entry.triggerObservedMutation(app)
             flushLayout(host)
 
             XCTAssertGreaterThan(
-                bodyEvaluations,
-                baseline,
-                "\(entry.name).body must still re-evaluate when its own observed content changes"
+                contentEvaluations,
+                contentBaseline,
+                "\(entry.name) BoardPage content must still re-evaluate when its own observed content changes"
             )
         }
+    }
+
+    func testInlineBannerInsideBoardPageInvalidatesContentOnSteadyStatePoll() throws {
+        let clock = MutableTimeSource()
+        let app = try makeSteadyStateApp(clock: clock)
+        defer { app.stopPolling() }
+
+        var contentEvaluations = 0
+        let control = InlineBannerBoardPageControl {
+            contentEvaluations += 1
+        }
+        .macTornRoot(app, navigation: AppNavigationState())
+
+        let (window, host) = hostInOffscreenWindow(control)
+        defer { window.close() }
+
+        flushLayout(host)
+        app.stopPolling()
+
+        let baseline = contentEvaluations
+        XCTAssertGreaterThanOrEqual(baseline, 1)
+
+        try simulateSteadyStatePollCycle(app: app, clock: clock)
+        flushLayout(host)
+
+        XCTAssertGreaterThan(
+            contentEvaluations,
+            baseline,
+            "Pre-refactor inline presentationState reads inside BoardPage content must invalidate the content scope on steady-state polls"
+        )
     }
 
     // MARK: - Hosted leaf banner transitions
@@ -385,6 +434,23 @@ final class ModuleStateObservationTests: XCTestCase {
 }
 
 #if DEBUG
+private struct InlineBannerBoardPageControl: View {
+    @Environment(AppState.self) private var appState
+    let onContentEvaluation: @MainActor () -> Void
+
+    var body: some View {
+        BoardPage {
+            let _ = onContentEvaluation()
+            ModuleStateView(
+                state: appState.presentationState(for: .status, hasContent: appState.player.data != nil),
+                onRetry: appState.refreshNow,
+                detail: appState.errorMsg
+            )
+            Text(appState.player.data?.name ?? "")
+        }
+    }
+}
+
 private struct IsolatedParentContainer: View {
     @Environment(AppState.self) private var appState
     let onParentEvaluation: @MainActor () -> Void
