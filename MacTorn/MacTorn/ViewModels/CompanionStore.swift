@@ -516,6 +516,18 @@ final class CompanionStore: AccountResettable {
         persistStockPriceAlerts()
     }
 
+    /// Restores a previously cleared or removed stock price alert rule verbatim,
+    /// preserving target prices, watched flag, and trigger state for Undo.
+    func restoreStockPriceAlertRule(_ rule: StockPriceAlertRule) {
+        guard rule.stockId > 0 else { return }
+        if !rule.hasAnyTarget && !rule.isWatched {
+            stockPriceAlerts.removeValue(forKey: rule.stockId)
+        } else {
+            stockPriceAlerts[rule.stockId] = rule
+        }
+        persistStockPriceAlerts()
+    }
+
     /// Searches loaded `stockReferences` by acronym or name, prioritizing acronym prefix matches.
     func searchStockReferences(
         query: String,

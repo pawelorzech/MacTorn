@@ -182,6 +182,23 @@ enum StockTargetPriceInput {
         return .success((priceFalls, priceReaches))
     }
 
+    /// Computes a percentage-adjusted target price from `currentPrice` (e.g. `percentDelta: -5`
+    /// for -5% or `+10` for +10%), rounded to 2 decimal places. Returns `nil` when `currentPrice`
+    /// is non-positive/non-finite, `percentDelta` is `0` or `<= -100`, or the rounded result is
+    /// `<= 0` or exceeds `maximumPrice`.
+    static func presetPrice(from currentPrice: Double, percentDelta: Int) -> Double? {
+        guard currentPrice.isFinite, currentPrice > 0, percentDelta != 0, percentDelta > -100 else {
+            return nil
+        }
+        let multiplier = 1.0 + (Double(percentDelta) / 100.0)
+        guard multiplier.isFinite, multiplier > 0 else { return nil }
+        let raw = currentPrice * multiplier
+        guard raw.isFinite, raw > 0 else { return nil }
+        let rounded = (raw * 100.0).rounded() / 100.0
+        guard rounded.isFinite, rounded > 0, rounded <= maximumPrice else { return nil }
+        return rounded
+    }
+
     /// Formats a persisted target price for prefilling a text field (e.g. "690.00").
     static func formatForEditor(_ price: Double?) -> String {
         guard let price, price.isFinite, price > 0 else { return "" }

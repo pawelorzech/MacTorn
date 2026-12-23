@@ -345,6 +345,7 @@ struct TradesPanel: View {
 struct StockBonusPanel: View {
     @Environment(AppState.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let undo: UndoController<PendingStockAlertUndo>
     @State private var expandedStockId: Int?
 
     private func money(_ value: Double) -> String {
@@ -512,6 +513,7 @@ struct StockBonusPanel: View {
                 StockPriceAlertEditor(
                     stockId: stock.id,
                     rule: rule,
+                    currentPrice: price,
                     onSave: { falls, reaches in
                         app.companion.setStockPriceAlert(
                             stockId: stock.id,
@@ -525,7 +527,7 @@ struct StockBonusPanel: View {
                         }
                     },
                     onClear: {
-                        app.companion.clearStockPriceTargets(stockId: stock.id)
+                        clearTargetsWithUndo(stockId: stock.id, label: acronym ?? name)
                         withAnimation(reduceMotion ? nil : .default) {
                             expandedStockId = nil
                         }
@@ -551,6 +553,20 @@ struct StockBonusPanel: View {
                 .monospacedDigit()
                 .foregroundStyle(Board.inkSecondary)
                 .accessibilityLabel("Bonus progress \(stock.bonus.progress) of \(stock.bonus.frequency) days, \(stock.bonus.increment) blocks")
+        }
+    }
+
+    private func clearTargetsWithUndo(stockId: Int, label: String) {
+        guard let existing = app.companion.stockPriceAlertRule(for: stockId), existing.hasAnyTarget else {
+            return
+        }
+        let pending = PendingStockAlertUndo.targetsCleared(label: label, previousRule: existing)
+        undo.schedule(
+            pending,
+            reduceMotion: reduceMotion,
+            announcement: pending.scheduleAnnouncement
+        ) {
+            app.companion.clearStockPriceTargets(stockId: stockId)
         }
     }
 }

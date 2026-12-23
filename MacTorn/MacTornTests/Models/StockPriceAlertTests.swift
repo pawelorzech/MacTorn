@@ -96,6 +96,51 @@ final class StockPriceAlertTests: XCTestCase {
         }
     }
 
+    func testPresetPriceComputesRoundedBuyAndSellTargets() throws {
+        // Exact & 2-decimal rounded negative presets
+        let minus5 = try XCTUnwrap(StockTargetPriceInput.presetPrice(from: 684.20, percentDelta: -5))
+        XCTAssertEqual(minus5, 649.99, accuracy: 0.0001)
+        XCTAssertEqual(StockTargetPriceInput.formatForEditor(minus5), "649.99")
+
+        let minus10 = try XCTUnwrap(StockTargetPriceInput.presetPrice(from: 684.20, percentDelta: -10))
+        XCTAssertEqual(minus10, 615.78, accuracy: 0.0001)
+
+        let minus15 = try XCTUnwrap(StockTargetPriceInput.presetPrice(from: 684.20, percentDelta: -15))
+        XCTAssertEqual(minus15, 581.57, accuracy: 0.0001)
+
+        // Positive presets with fractional rounding
+        let plus5 = try XCTUnwrap(StockTargetPriceInput.presetPrice(from: 100.01, percentDelta: 5))
+        XCTAssertEqual(plus5, 105.01, accuracy: 0.0001)
+
+        let plus10 = try XCTUnwrap(StockTargetPriceInput.presetPrice(from: 700.0, percentDelta: 10))
+        XCTAssertEqual(plus10, 770.0, accuracy: 0.0001)
+
+        let plus15 = try XCTUnwrap(StockTargetPriceInput.presetPrice(from: 221.40, percentDelta: 15))
+        XCTAssertEqual(plus15, 254.61, accuracy: 0.0001)
+
+        // Downward preset from maximumPrice stays within bounds
+        let maxDown = try XCTUnwrap(StockTargetPriceInput.presetPrice(from: StockTargetPriceInput.maximumPrice, percentDelta: -5))
+        XCTAssertEqual(maxDown, 950_000_000_000.0, accuracy: 0.01)
+    }
+
+    func testPresetPriceRejectsInvalidBoundsAndNonFiniteInputs() {
+        // Non-positive or non-finite current prices
+        XCTAssertNil(StockTargetPriceInput.presetPrice(from: 0, percentDelta: -5))
+        XCTAssertNil(StockTargetPriceInput.presetPrice(from: -100, percentDelta: 5))
+        XCTAssertNil(StockTargetPriceInput.presetPrice(from: .nan, percentDelta: -5))
+        XCTAssertNil(StockTargetPriceInput.presetPrice(from: .infinity, percentDelta: -5))
+        XCTAssertNil(StockTargetPriceInput.presetPrice(from: -.infinity, percentDelta: 5))
+
+        // Invalid percentage deltas
+        XCTAssertNil(StockTargetPriceInput.presetPrice(from: 100, percentDelta: 0))
+        XCTAssertNil(StockTargetPriceInput.presetPrice(from: 100, percentDelta: -100))
+        XCTAssertNil(StockTargetPriceInput.presetPrice(from: 100, percentDelta: -150))
+
+        // Rounded result falls to 0 or exceeds maximumPrice
+        XCTAssertNil(StockTargetPriceInput.presetPrice(from: 0.001, percentDelta: -5))
+        XCTAssertNil(StockTargetPriceInput.presetPrice(from: StockTargetPriceInput.maximumPrice, percentDelta: 5))
+    }
+
     // MARK: - StockPriceAlertRule State Machine
 
     func testRuleTriggersOncePerCrossingAndRearmsAfterMovingBack() {

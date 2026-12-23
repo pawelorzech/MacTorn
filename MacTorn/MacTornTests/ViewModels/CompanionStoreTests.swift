@@ -1322,6 +1322,113 @@ final class CompanionStoreTests: XCTestCase {
         let allUnowned = store.searchStockReferences(query: "", excluding: [1], limit: 6)
         XCTAssertEqual(allUnowned.map(\.acronym), ["TCT", "WLT"])
     }
+
+    func testRestoreStockPriceAlertRuleRestoresTargetsWatchedFlagAndTriggerState() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let env = MockCompanionEnvironment(defaults: defaults)
+        let store = CompanionStore(defaults: defaults, environment: env)
+
+        let triggeredAt = Date(timeIntervalSince1970: 1_700_000_500)
+        let originalWatched = StockPriceAlertRule(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 210.25,
+            priceReaches: 245.50,
+            isEnabled: true,
+            isWatched: true,
+            fallsTriggered: true,
+            reachesTriggered: false,
+            lastTriggeredFallsAt: triggeredAt,
+            lastTriggeredReachesAt: nil
+        )
+        let originalOwned = StockPriceAlertRule(
+            stockId: 7,
+            acronym: "FHG",
+            name: "Feathery Hotels Group",
+            priceFalls: 650.0,
+            priceReaches: 750.0,
+            isEnabled: true,
+            isWatched: false,
+            fallsTriggered: false,
+            reachesTriggered: true,
+            lastTriggeredFallsAt: nil,
+            lastTriggeredReachesAt: triggeredAt
+        )
+
+        store.restoreStockPriceAlertRule(originalWatched)
+        store.restoreStockPriceAlertRule(originalOwned)
+
+        // Clearing targets on a watched stock strips targets and trigger flags; restore recovers them verbatim.
+        store.clearStockPriceTargets(stockId: 2)
+        XCTAssertNil(store.stockPriceAlertRule(for: 2)?.priceFalls)
+        XCTAssertNil(store.stockPriceAlertRule(for: 2)?.priceReaches)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2)?.isWatched, true)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2)?.fallsTriggered, false)
+
+        store.restoreStockPriceAlertRule(originalWatched)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), originalWatched)
+
+        // Unwatching removes the rule completely; restore brings back the full rule and persists it.
+        store.unwatchStock(stockId: 2)
+        XCTAssertNil(store.stockPriceAlertRule(for: 2))
+
+        store.restoreStockPriceAlertRule(originalWatched)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), originalWatched)
+
+        // Clearing targets on an owned stock deletes the rule; restore recovers targets and trigger flags.
+        store.clearStockPriceTargets(stockId: 7)
+        XCTAssertNil(store.stockPriceAlertRule(for: 7))
+
+        store.restoreStockPriceAlertRule(originalOwned)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 7), originalOwned)
+
+        // Reloading from UserDefaults confirms persistence of restored rules.
+        let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 2), originalWatched)
+        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 7), originalOwned)
+
+        // Invalid stockId is ignored safely.
+        store.restoreStockPriceAlertRule(StockPriceAlertRule(stockId: 0, priceFalls: 100.0, isWatched: true))
+        XCTAssertNil(store.stockPriceAlertRule(for: 0))
+    }
+
+    func testUndoControllerSchedulesAndRestoresStockPriceAlertRuleWithAnnouncements() {
+        let (store, _) = makeIsolatedStore()
+        let rule = StockPriceAlertRule(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 210.0,
+            priceReaches: 250.0,
+            isWatched: true,
+            fallsTriggered: true
+        )
+        store.restoreStockPriceAlertRule(rule)
+
+        var announcements: [String] = []
+        let undo = UndoController<PendingStockAlertUndo>(window: .seconds(60)) { message in
+            announcements.append(message)
+        }
+
+        let pending = PendingStockAlertUndo.watchRemoved(label: "TCT", previousRule: rule)
+        undo.schedule(pending, reduceMotion: true, announcement: pending.scheduleAnnouncement) {
+            store.unwatchStock(stockId: rule.stockId)
+        }
+        XCTAssertNil(store.stockPriceAlertRule(for: 2))
+        XCTAssertEqual(undo.pending, pending)
+        XCTAssertEqual(announcements, ["TCT removed from watched stocks. Undo available."])
+
+        undo.undo(reduceMotion: true, announcement: { $0.restoreAnnouncement }) { restored in
+            store.restoreStockPriceAlertRule(restored.previousRule)
+        }
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), rule)
+        XCTAssertNil(undo.pending)
+        XCTAssertEqual(announcements, [
+            "TCT removed from watched stocks. Undo available.",
+            "TCT restored to watched stocks.",
+        ])
+    }
 }
 
 @MainActor

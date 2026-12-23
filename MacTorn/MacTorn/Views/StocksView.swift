@@ -34,10 +34,73 @@ struct StockAlertBadge: View {
     }
 }
 
+/// The destructive stock price alert actions that can be undone via `PendingUndoBanner`.
+enum PendingStockAlertUndo: Equatable {
+    case targetsCleared(label: String, previousRule: StockPriceAlertRule)
+    case watchRemoved(label: String, previousRule: StockPriceAlertRule)
+
+    var message: String {
+        switch self {
+        case .targetsCleared(let label, _):
+            return "\(label) price alerts cleared"
+        case .watchRemoved(let label, _):
+            return "\(label) removed from watched stocks"
+        }
+    }
+
+    var scheduleAnnouncement: String {
+        "\(message). Undo available."
+    }
+
+    var restoreAnnouncement: String {
+        switch self {
+        case .targetsCleared(let label, _):
+            return "\(label) price alerts restored."
+        case .watchRemoved(let label, _):
+            return "\(label) restored to watched stocks."
+        }
+    }
+
+    var previousRule: StockPriceAlertRule {
+        switch self {
+        case .targetsCleared(_, let rule), .watchRemoved(_, let rule):
+            return rule
+        }
+    }
+}
+
+/// Row of percentage preset chips (`-5%`, `-10%`, `-15%` or `+5%`, `+10%`, `+15%`) that
+/// populate a target price field from the live share price.
+private struct StockTargetPresetRow: View {
+    let currentPrice: Double
+    let deltas: [Int]
+    let onSelect: (Double) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(deltas, id: \.self) { delta in
+                if let preset = StockTargetPriceInput.presetPrice(from: currentPrice, percentDelta: delta) {
+                    let sign = delta > 0 ? "+" : ""
+                    let directionWord = delta > 0 ? "above" : "below"
+                    let fieldWord = delta > 0 ? "sell above" : "buy below"
+                    Button("\(sign)\(delta)%") {
+                        onSelect(preset)
+                    }
+                    .buttonStyle(.boardFill)
+                    .accessibilityLabel(
+                        "Set \(fieldWord) target to \(abs(delta)) percent \(directionWord) current price, \(TornFormatter.formatStockPrice(preset))"
+                    )
+                }
+            }
+        }
+    }
+}
+
 /// Recessed inline editor for configuring buy-below and sell-above price targets on a stock row.
 struct StockPriceAlertEditor: View {
     let stockId: Int
     let rule: StockPriceAlertRule?
+    var currentPrice: Double? = nil
     var showsRemoveWatch: Bool = false
     let onSave: (Double?, Double?) -> Void
     let onClear: () -> Void
@@ -50,6 +113,7 @@ struct StockPriceAlertEditor: View {
     init(
         stockId: Int,
         rule: StockPriceAlertRule?,
+        currentPrice: Double? = nil,
         showsRemoveWatch: Bool = false,
         onSave: @escaping (Double?, Double?) -> Void,
         onClear: @escaping () -> Void,
@@ -57,6 +121,7 @@ struct StockPriceAlertEditor: View {
     ) {
         self.stockId = stockId
         self.rule = rule
+        self.currentPrice = currentPrice
         self.showsRemoveWatch = showsRemoveWatch
         self.onSave = onSave
         self.onClear = onClear
@@ -68,10 +133,16 @@ struct StockPriceAlertEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Board.Space.s) {
             HStack(alignment: .top, spacing: Board.Space.s) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Buy below ($)")
                         .font(.boardDetail)
                         .foregroundStyle(Board.inkSecondary)
+                    if let price = currentPrice, price.isFinite, price > 0 {
+                        StockTargetPresetRow(currentPrice: price, deltas: [-5, -10, -15]) { preset in
+                            buyBelowText = StockTargetPriceInput.formatForEditor(preset)
+                            validationError = nil
+                        }
+                    }
                     TextField("e.g. 690.00", text: $buyBelowText)
                         .textFieldStyle(.board)
                         .monospacedDigit()
@@ -84,10 +155,16 @@ struct StockPriceAlertEditor: View {
                         }
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Sell above ($)")
                         .font(.boardDetail)
                         .foregroundStyle(Board.inkSecondary)
+                    if let price = currentPrice, price.isFinite, price > 0 {
+                        StockTargetPresetRow(currentPrice: price, deltas: [5, 10, 15]) { preset in
+                            sellAboveText = StockTargetPriceInput.formatForEditor(preset)
+                            validationError = nil
+                        }
+                    }
                     TextField("e.g. 750.00", text: $sellAboveText)
                         .textFieldStyle(.board)
                         .monospacedDigit()
@@ -169,12 +246,14 @@ struct StocksView: View {
     @State private var expandedStockId: Int?
     @State private var showAddWatch = false
     @State private var watchSearchQuery = ""
+    @State private var selectedWatchStock: StockPickerEntry?
     @State private var watchBuyBelowText = ""
     @State private var watchSellAboveText = ""
     @State private var watchAddError: String?
+    @State private var undo = UndoController<PendingStockAlertUndo>()
 
     var body: some View {
-        BoardPage {
+        BoardPage(showsBanner: appState.companion.enabled.contains(.stocks) && undo.pending != nil) {
             ModuleStateView(
                 state: appState.presentationState(for: .stocks, hasContent: !appState.player.stocksData.isEmpty),
                 onRetry: appState.refreshNow
@@ -185,7 +264,7 @@ struct StocksView: View {
                 holdings
             }
 
-            StockBonusPanel()
+            StockBonusPanel(undo: undo)
 
             if appState.companion.enabled.contains(.stocks) {
                 watchedStocksSection
@@ -193,8 +272,15 @@ struct StocksView: View {
                 BoardSection("Price alerts") {
                     BoardEmptyState(
                         title: "Price alerts are off",
-                        detail: "Turn on Stocks in Settings › Modules to watch stocks and set price targets."
-                    )
+                        detail: "Turn on Stocks to watch unowned stocks and set buy-below or sell-above price targets."
+                    ) {
+                        Button("Turn on Stocks") {
+                            appState.companion.setEnabled(.stocks, true)
+                            appState.companion.start()
+                        }
+                        .buttonStyle(.boardPrimary)
+                        .accessibilityLabel("Turn on Stocks module")
+                    }
                 }
             }
 
@@ -202,8 +288,17 @@ struct StocksView: View {
                 TornLinks(links: [TornLinks.Link(title: "Stock market", url: TornLink.stocks)], columns: 2)
                     .padding(.top, Board.Space.s)
             }
+        } banner: {
+            if appState.companion.enabled.contains(.stocks) {
+                PendingUndoBanner(controller: undo, message: \.message) {
+                    undoPending()
+                }
+            }
         }
         .accessibilityIdentifier("account.stocks")
+        .onDisappear {
+            undo.reset()
+        }
     }
 
     // MARK: - Holdings (Basic Mode)
@@ -325,6 +420,9 @@ struct StocksView: View {
                 withAnimation(reduceMotion ? nil : .default) {
                     showAddWatch.toggle()
                     if !showAddWatch {
+                        selectedWatchStock = nil
+                        watchBuyBelowText = ""
+                        watchSellAboveText = ""
                         watchAddError = nil
                     }
                 }
@@ -349,89 +447,154 @@ struct StocksView: View {
 
     private var addWatchedStockPanel: some View {
         VStack(alignment: .leading, spacing: Board.Space.s) {
-            TextField("Search acronym or name", text: $watchSearchQuery)
-                .textFieldStyle(.board)
-                .accessibilityLabel("Search Torn stocks by acronym or name")
-                .onChange(of: watchSearchQuery) { _, _ in
-                    watchAddError = nil
-                }
+            if let selected = selectedWatchStock {
+                let livePrice = appState.companion.stockReferenceByID[selected.id]?.market.price
+                    ?? appState.stocksMetadata[selected.id]?.currentPrice
+                    ?? selected.price
 
-            HStack(alignment: .top, spacing: Board.Space.s) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Buy below ($)")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-                    TextField("Optional", text: $watchBuyBelowText)
-                        .textFieldStyle(.board)
-                        .monospacedDigit()
-                        .accessibilityLabel("Optional buy below target price")
-                        .onChange(of: watchBuyBelowText) { _, _ in
+                HStack(alignment: .center, spacing: Board.Space.s) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(selected.acronym)
+                                .font(.boardStrong)
+                                .foregroundStyle(Board.ink)
+                            Text(selected.name)
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.inkSecondary)
+                                .lineLimit(1)
+                        }
+                        Text("\(TornFormatter.formatStockPrice(livePrice))/sh")
+                            .font(.boardDetail)
+                            .monospacedDigit()
+                            .foregroundStyle(Board.inkSecondary)
+                    }
+
+                    Spacer(minLength: Board.Space.s)
+
+                    Button("Change") {
+                        withAnimation(reduceMotion ? nil : .default) {
+                            selectedWatchStock = nil
+                            watchBuyBelowText = ""
+                            watchSellAboveText = ""
                             watchAddError = nil
                         }
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Change selected stock")
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Sell above ($)")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-                    TextField("Optional", text: $watchSellAboveText)
-                        .textFieldStyle(.board)
-                        .monospacedDigit()
-                        .accessibilityLabel("Optional sell above target price")
-                        .onChange(of: watchSellAboveText) { _, _ in
-                            watchAddError = nil
-                        }
-                }
-            }
-
-            if let watchAddError {
-                BoardNotice(tone: .alert, message: watchAddError)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Watch stock error: \(watchAddError)")
-            }
-
-            let candidates = pickerCandidates
-            if !candidates.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(candidates) { entry in
-                        Button {
-                            addWatchedStock(entry)
-                        } label: {
-                            BoardRow(verticalPadding: 6) {
-                                HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
-                                    Text(entry.acronym)
-                                        .font(.boardStrong)
-                                        .foregroundStyle(Board.ink)
-                                    Text(entry.name)
-                                        .font(.boardCaption)
-                                        .foregroundStyle(Board.inkSecondary)
-                                        .lineLimit(1)
-                                    Spacer(minLength: Board.Space.s)
-                                    Text("\(TornFormatter.formatStockPrice(entry.price))/sh")
-                                        .font(.boardDetail)
-                                        .monospacedDigit()
-                                        .foregroundStyle(Board.ink)
-                                }
+                HStack(alignment: .top, spacing: Board.Space.s) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Buy below ($)")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                        if livePrice.isFinite, livePrice > 0 {
+                            StockTargetPresetRow(currentPrice: livePrice, deltas: [-5, -10, -15]) { preset in
+                                watchBuyBelowText = StockTargetPriceInput.formatForEditor(preset)
+                                watchAddError = nil
                             }
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Watch \(entry.acronym) \(entry.name) at \(TornFormatter.formatStockPrice(entry.price)) per share")
+                        TextField("Optional", text: $watchBuyBelowText)
+                            .textFieldStyle(.board)
+                            .monospacedDigit()
+                            .accessibilityLabel("Optional buy below target price")
+                            .onChange(of: watchBuyBelowText) { _, _ in
+                                watchAddError = nil
+                            }
+                            .onSubmit {
+                                addWatchedStock(selected)
+                            }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Sell above ($)")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                        if livePrice.isFinite, livePrice > 0 {
+                            StockTargetPresetRow(currentPrice: livePrice, deltas: [5, 10, 15]) { preset in
+                                watchSellAboveText = StockTargetPriceInput.formatForEditor(preset)
+                                watchAddError = nil
+                            }
+                        }
+                        TextField("Optional", text: $watchSellAboveText)
+                            .textFieldStyle(.board)
+                            .monospacedDigit()
+                            .accessibilityLabel("Optional sell above target price")
+                            .onChange(of: watchSellAboveText) { _, _ in
+                                watchAddError = nil
+                            }
+                            .onSubmit {
+                                addWatchedStock(selected)
+                            }
                     }
                 }
-            } else if !hasStockCatalog {
-                Text("Stock catalog will appear after the next refresh.")
-                    .font(.boardCaption)
-                    .foregroundStyle(Board.inkSecondary)
-                    .padding(.vertical, Board.Space.xs)
+
+                if let watchAddError {
+                    BoardNotice(tone: .alert, message: watchAddError)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Watch stock error: \(watchAddError)")
+                }
+
+                Button("Watch stock") {
+                    addWatchedStock(selected)
+                }
+                .buttonStyle(.boardPrimary)
             } else {
-                let trimmed = watchSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-                Text(trimmed.isEmpty
-                     ? "All available stocks are already owned or watched."
-                     : "No stock matches \u{201C}\(trimmed)\u{201D}.")
-                    .font(.boardCaption)
-                    .foregroundStyle(Board.inkSecondary)
-                    .padding(.vertical, Board.Space.xs)
+                TextField("Search acronym or name", text: $watchSearchQuery)
+                    .textFieldStyle(.board)
+                    .accessibilityLabel("Search Torn stocks by acronym or name")
+                    .onChange(of: watchSearchQuery) { _, _ in
+                        watchAddError = nil
+                    }
+
+                let candidates = pickerCandidates
+                if !candidates.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(candidates) { entry in
+                            Button {
+                                withAnimation(reduceMotion ? nil : .default) {
+                                    selectedWatchStock = entry
+                                    watchBuyBelowText = ""
+                                    watchSellAboveText = ""
+                                    watchAddError = nil
+                                }
+                            } label: {
+                                BoardRow(verticalPadding: 6) {
+                                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                                        Text(entry.acronym)
+                                            .font(.boardStrong)
+                                            .foregroundStyle(Board.ink)
+                                        Text(entry.name)
+                                            .font(.boardCaption)
+                                            .foregroundStyle(Board.inkSecondary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: Board.Space.s)
+                                        Text("\(TornFormatter.formatStockPrice(entry.price))/sh")
+                                            .font(.boardDetail)
+                                            .monospacedDigit()
+                                            .foregroundStyle(Board.ink)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Select \(entry.acronym) \(entry.name) at \(TornFormatter.formatStockPrice(entry.price)) per share")
+                        }
+                    }
+                } else if !hasStockCatalog {
+                    Text("Stock catalog will appear after the next refresh.")
+                        .font(.boardCaption)
+                        .foregroundStyle(Board.inkSecondary)
+                        .padding(.vertical, Board.Space.xs)
+                } else {
+                    let trimmed = watchSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Text(trimmed.isEmpty
+                         ? "All available stocks are already owned or watched."
+                         : "No stock matches \u{201C}\(trimmed)\u{201D}.")
+                        .font(.boardCaption)
+                        .foregroundStyle(Board.inkSecondary)
+                        .padding(.vertical, Board.Space.xs)
+                }
             }
         }
         .padding(.top, Board.Space.s)
@@ -493,6 +656,7 @@ struct StocksView: View {
                 StockPriceAlertEditor(
                     stockId: rule.stockId,
                     rule: rule,
+                    currentPrice: livePrice,
                     showsRemoveWatch: true,
                     onSave: { falls, reaches in
                         appState.companion.setStockPriceAlert(
@@ -506,11 +670,11 @@ struct StocksView: View {
                         toggleExpanded(rule.stockId)
                     },
                     onClear: {
-                        appState.companion.clearStockPriceTargets(stockId: rule.stockId)
+                        clearWatchedTargetsWithUndo(rule, label: acronym)
                         toggleExpanded(rule.stockId)
                     },
                     onRemoveWatch: {
-                        appState.companion.unwatchStock(stockId: rule.stockId)
+                        removeWatchedStockWithUndo(rule, label: acronym)
                         expandedStockId = nil
                     }
                 )
@@ -564,6 +728,7 @@ struct StocksView: View {
                 priceFalls: pair.priceFalls,
                 priceReaches: pair.priceReaches
             )
+            selectedWatchStock = nil
             watchSearchQuery = ""
             watchBuyBelowText = ""
             watchSellAboveText = ""
@@ -573,6 +738,35 @@ struct StocksView: View {
             }
         case .failure(let error):
             watchAddError = error.message
+        }
+    }
+
+    private func clearWatchedTargetsWithUndo(_ rule: StockPriceAlertRule, label: String) {
+        guard rule.hasAnyTarget else { return }
+        let pending = PendingStockAlertUndo.targetsCleared(label: label, previousRule: rule)
+        undo.schedule(
+            pending,
+            reduceMotion: reduceMotion,
+            announcement: pending.scheduleAnnouncement
+        ) {
+            appState.companion.clearStockPriceTargets(stockId: rule.stockId)
+        }
+    }
+
+    private func removeWatchedStockWithUndo(_ rule: StockPriceAlertRule, label: String) {
+        let pending = PendingStockAlertUndo.watchRemoved(label: label, previousRule: rule)
+        undo.schedule(
+            pending,
+            reduceMotion: reduceMotion,
+            announcement: pending.scheduleAnnouncement
+        ) {
+            appState.companion.unwatchStock(stockId: rule.stockId)
+        }
+    }
+
+    private func undoPending() {
+        undo.undo(reduceMotion: reduceMotion, announcement: { $0.restoreAnnouncement }) { pending in
+            appState.companion.restoreStockPriceAlertRule(pending.previousRule)
         }
     }
 
