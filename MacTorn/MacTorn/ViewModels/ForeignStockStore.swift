@@ -79,6 +79,7 @@ final class ForeignStockStore {
         self.preferences = preferences
         self.coordinator = CommunityFeedRefreshCoordinator(
             time: time,
+            providers: providers,
             backoffLadder: Self.failureBackoffLadder,
             messages: CommunityFeedRefreshMessages(
                 offlineWithoutSnapshot: "No internet connection. Reconnect to load live foreign stocks.",

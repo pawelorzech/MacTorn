@@ -180,11 +180,12 @@ final class CommunityFeedTransport<
             }
         }
 
+        let uniqueProviders = Set(providers)
         let overallRetryAfter: TimeInterval?
-        if providerRetryAfter.count == providers.count {
+        if uniqueProviders.allSatisfy({ providerRetryAfter[$0] != nil }) {
             overallRetryAfter = providerRetryAfter.values.min()
         } else {
-            overallRetryAfter = providerRetryAfter.values.max()
+            overallRetryAfter = nil
         }
 
         let providerNames = providers.map(\.displayName).joined(separator: ", ")

@@ -37,6 +37,7 @@ final class CommunityFeedRefreshCoordinator<
     static var failureBackoffLadder: [TimeInterval] { CommunityFeedRefreshPolicy.failureBackoffLadder }
 
     @ObservationIgnored private let time: TimeSource
+    @ObservationIgnored private let providers: [Provider]
     @ObservationIgnored private let messages: CommunityFeedRefreshMessages
     @ObservationIgnored private let isEnabledProvider: @MainActor () -> Bool
     @ObservationIgnored private let fetch: FetchHandler
@@ -65,12 +66,14 @@ final class CommunityFeedRefreshCoordinator<
 
     init(
         time: TimeSource = SystemTimeSource(),
+        providers: [Provider] = [],
         backoffLadder: [TimeInterval] = CommunityFeedRefreshPolicy.failureBackoffLadder,
         messages: CommunityFeedRefreshMessages,
         isEnabled: @escaping @MainActor () -> Bool,
         fetch: @escaping FetchHandler
     ) {
         self.time = time
+        self.providers = providers
         self.backoff = RetryBackoff(ladder: backoffLadder)
         self.messages = messages
         self.isEnabledProvider = isEnabled
@@ -157,6 +160,32 @@ final class CommunityFeedRefreshCoordinator<
         }
     }
 
+    /// Returns a global `Retry-After` floor only when every configured provider is
+    /// currently gated by an active cooldown (including previously skipped providers),
+    /// using the earliest time any provider becomes eligible again. When at least one
+    /// provider is ungated, returns `nil` so the normal failure ladder retries it.
+    private func globalRetryAfterFloor(
+        reportedRetryAfter: TimeInterval?,
+        at now: Date
+    ) -> TimeInterval? {
+        providerRetryAfter = providerRetryAfter.filter { $0.value > now }
+        guard !providers.isEmpty else { return reportedRetryAfter }
+
+        var earliestEligibleAt: Date?
+        for provider in providers {
+            guard let gatedUntil = providerRetryAfter[provider], gatedUntil > now else {
+                return nil
+            }
+            if let existing = earliestEligibleAt {
+                earliestEligibleAt = min(existing, gatedUntil)
+            } else {
+                earliestEligibleAt = gatedUntil
+            }
+        }
+        guard let earliestEligibleAt else { return nil }
+        return earliestEligibleAt.timeIntervalSince(now)
+    }
+
     private func startAndAwaitFetch(origin: FetchOrigin) async {
         let task = startFetchTask(origin: origin)
         await task?.value
@@ -192,7 +221,11 @@ final class CommunityFeedRefreshCoordinator<
                 loadedSnapshot = newSnapshot
             case .failed(let message, let retryAfter, let providerDelays):
                 self.recordProviderRetryAfter(providerDelays, at: completedAt)
-                self.backoff.fail(at: completedAt, minimumDelay: retryAfter)
+                let globalRetryAfter = self.globalRetryAfterFloor(
+                    reportedRetryAfter: retryAfter,
+                    at: completedAt
+                )
+                self.backoff.fail(at: completedAt, minimumDelay: globalRetryAfter)
                 self.nextAllowedAttemptAt = self.backoff.retryAfter
                 if self.snapshot != nil {
                     self.statusNotice = "\(message) \(self.messages.cachedSnapshotSuffix)"

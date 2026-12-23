@@ -455,6 +455,135 @@ final class ForeignStockTests: XCTestCase {
         ])
     }
 
+    func testPartialRateLimitWithFallback500RetriesFallbackAt120sWithoutContactingRateLimitedProvider() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = ForeignStockMockSession()
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            statusCode: 429,
+            headers: ["Retry-After": "3600"],
+            body: Data()
+        )
+        session.setResponse(
+            for: ForeignStockProvider.prometheus.hostLabel,
+            statusCode: 500,
+            body: Data()
+        )
+
+        // Direct service outcome must not impose a global Retry-After when an ungated fallback failed.
+        let service = ForeignStockService(session: session)
+        let directOutcome = await service.fetchLatest(now: clock.now)
+        guard case .failed(_, let directRetryAfter, let directProviderDelays) = directOutcome else {
+            return XCTFail("Expected failure when YATA returns 429 and Prometheus returns 500")
+        }
+        XCTAssertNil(directRetryAfter)
+        XCTAssertEqual(directProviderDelays, [.yata: 3_600])
+
+        // Through the store, YATA's 3600s Retry-After must not block Prometheus from retrying at 120s.
+        let storeSession = ForeignStockMockSession()
+        storeSession.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            statusCode: 429,
+            headers: ["Retry-After": "3600"],
+            body: Data()
+        )
+        storeSession.setResponse(
+            for: ForeignStockProvider.prometheus.hostLabel,
+            statusCode: 500,
+            body: Data()
+        )
+
+        let store = ForeignStockStore(session: storeSession, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
+
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 1)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 120)
+        XCTAssertEqual(storeSession.requests.map { $0.url?.host }, [
+            ForeignStockProvider.yata.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+        ])
+
+        // At +60s, the normal 120s failure ladder still prevents retry.
+        clock.advance(60)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(storeSession.requests.count, 2)
+
+        // At +120s, Prometheus recovers and is retried without contacting rate-limited YATA.
+        clock.advance(60)
+        storeSession.setResponse(
+            for: ForeignStockProvider.prometheus.hostLabel,
+            statusCode: 200,
+            body: Self.samplePrometheusPayload
+        )
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.snapshot?.provider, .prometheus)
+        XCTAssertEqual(store.consecutiveFailures, 0)
+        XCTAssertEqual(store.statusNotice, "YATA rate-limited; showing Prometheus.")
+        XCTAssertEqual(storeSession.requests.map { $0.url?.host }, [
+            ForeignStockProvider.yata.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+        ])
+    }
+
+    func testAllProvidersGatedAcrossAttemptsWaitsForEarliestEligibleProvider() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = ForeignStockMockSession()
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            statusCode: 429,
+            headers: ["Retry-After": "300"],
+            body: Data()
+        )
+        session.setResponse(
+            for: ForeignStockProvider.prometheus.hostLabel,
+            statusCode: 200,
+            body: Self.samplePrometheusPayload
+        )
+
+        let store = ForeignStockStore(session: session, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
+
+        // t=0: YATA is gated until t+300; Prometheus succeeds.
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.snapshot?.provider, .prometheus)
+
+        // t=100: YATA is skipped (200s remaining); Prometheus returns 429 with Retry-After: 500 (until t+600).
+        // Both providers are now gated, so the store must wait for YATA's earlier eligibility at t+300 (200s).
+        clock.advance(100)
+        session.setResponse(
+            for: ForeignStockProvider.prometheus.hostLabel,
+            statusCode: 429,
+            headers: ["Retry-After": "500"],
+            body: Data()
+        )
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 200)
+        XCTAssertEqual(session.requests.map { $0.url?.host }, [
+            ForeignStockProvider.yata.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+        ])
+
+        // At t=300 (200s later), YATA is eligible again while Prometheus remains gated until t+600.
+        clock.advance(200)
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            statusCode: 200,
+            body: Self.sampleYATAPayload
+        )
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.snapshot?.provider, .yata)
+        XCTAssertEqual(store.consecutiveFailures, 0)
+        XCTAssertEqual(session.requests.map { $0.url?.host }, [
+            ForeignStockProvider.yata.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+            ForeignStockProvider.yata.hostLabel,
+        ])
+    }
+
     func testCancelAndBackgroundCancelInvalidateInFlightTasksViaGenerationTokens() async {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
         let session = ForeignStockMockSession()
