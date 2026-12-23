@@ -105,13 +105,37 @@ final class MarketWatchService {
         stored.save(items, to: defaults)
     }
 
+    struct BackupState {
+        let items: [WatchlistItem]
+        let persistedList: PersistedList<WatchlistItem>.BackupState
+    }
+
+    func captureBackupState() -> BackupState {
+        BackupState(
+            items: items,
+            persistedList: stored.captureBackupState(from: defaults)
+        )
+    }
+
     @discardableResult
-    func replaceItems(_ newItems: [WatchlistItem]) -> Bool {
-        guard (try? JSONEncoder().encode(newItems)) != nil else { return false }
+    func applyPreEncodedItems(_ newItems: [WatchlistItem], encodedData: Data) -> Bool {
         allowPersistenceAfterUserEdit()
         items = newItems
-        stored.save(items, to: defaults)
-        return true
+        return stored.writePreEncoded(encodedData, elements: newItems, to: defaults)
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        isApplyingHydration = true
+        items = state.items
+        isApplyingHydration = false
+        return stored.restoreBackupState(state.persistedList, to: defaults)
+    }
+
+    @discardableResult
+    func replaceItems(_ newItems: [WatchlistItem]) -> Bool {
+        guard let encoded = try? JSONEncoder().encode(newItems) else { return false }
+        return applyPreEncodedItems(newItems, encodedData: encoded)
     }
 
     private func allowPersistenceAfterUserEdit() {

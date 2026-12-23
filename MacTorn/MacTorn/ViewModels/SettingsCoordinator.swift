@@ -46,6 +46,13 @@ final class SettingsCoordinator {
     private(set) var notificationAuthStatus: String?
     private(set) var pendingBackupImport: SettingsBackupImportPreview?
     private(set) var backupNotice: BackupNotice?
+    private(set) var isBackupOperationInFlight = false
+
+    var isBackupControlsDisabled: Bool {
+        appState.isHydratingPersistedState
+            || appState.accountSession.isHydratingCredentials
+            || isBackupOperationInFlight
+    }
 
     var isAwaitingLimitedKeyConfirmation: Bool {
         guard let pendingLimitedKey else { return false }
@@ -280,13 +287,20 @@ final class SettingsCoordinator {
 
     // MARK: - Backup & Restore
 
-    func exportSettings(now: Date = Date()) {
+    func exportSettings(now: Date = Date()) async {
+        guard !isBackupOperationInFlight else { return }
+        isBackupOperationInFlight = true
+        defer { isBackupOperationInFlight = false }
+
+        await appState.waitForHydration()
+        guard !Task.isCancelled else { return }
+
         let suggestedName = SettingsBackupService.defaultExportFilename(at: now)
         guard let destinationURL = backupFilePanel.selectExportURL(suggestedFileName: suggestedName) else {
             return
         }
         do {
-            let snapshot = SettingsBackupService.captureSnapshot(from: appState, now: now)
+            let snapshot = await SettingsBackupService.captureSnapshot(from: appState, now: now)
             let data = try SettingsBackupService.encode(snapshot)
             try SettingsBackupService.writeBackupData(data, to: destinationURL)
             backupNotice = BackupNotice(
@@ -310,6 +324,7 @@ final class SettingsCoordinator {
     }
 
     func chooseBackupFileForImport() {
+        guard !isBackupControlsDisabled else { return }
         guard let sourceURL = backupFilePanel.selectImportURL() else {
             return
         }
@@ -356,15 +371,28 @@ final class SettingsCoordinator {
     }
 
     func cancelPendingBackupImport() {
+        guard !isBackupOperationInFlight else { return }
         pendingBackupImport = nil
     }
 
     func confirmPendingBackupImport(
-        writeStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil
-    ) {
-        guard let preview = pendingBackupImport else { return }
+        writeStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil,
+        rollbackStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil
+    ) async {
+        guard !isBackupOperationInFlight, let preview = pendingBackupImport else { return }
+        isBackupOperationInFlight = true
+        defer { isBackupOperationInFlight = false }
+
+        await appState.waitForHydration()
+        guard !Task.isCancelled else { return }
+
         do {
-            try SettingsBackupService.apply(preview.snapshot, to: appState, writeStepHook: writeStepHook)
+            try await SettingsBackupService.apply(
+                preview.snapshot,
+                to: appState,
+                writeStepHook: writeStepHook,
+                rollbackStepHook: rollbackStepHook
+            )
             pendingBackupImport = nil
             backupNotice = BackupNotice(
                 kind: .success,
@@ -373,10 +401,16 @@ final class SettingsCoordinator {
             )
         } catch let error as SettingsBackupError {
             pendingBackupImport = nil
+            let detail: String
+            if case .rollbackFailed = error {
+                detail = "Some settings may be partially updated. Please review your settings."
+            } else {
+                detail = "Your previous settings remain intact."
+            }
             backupNotice = BackupNotice(
                 kind: .error,
                 message: error.localizedDescription,
-                detail: "Your previous settings remain intact."
+                detail: detail
             )
         } catch {
             pendingBackupImport = nil

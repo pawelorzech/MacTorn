@@ -17,15 +17,17 @@ struct BackupRestoreSettingsSection: View {
 
             HStack(spacing: 8) {
                 Button("Export Settings…") {
-                    coordinator.exportSettings()
+                    Task { await coordinator.exportSettings() }
                 }
                 .buttonStyle(.boardFill)
+                .disabled(coordinator.isBackupControlsDisabled)
                 .uiTestID("uitest.backup.export")
 
                 Button("Import Settings…") {
                     coordinator.chooseBackupFileForImport()
                 }
                 .buttonStyle(.boardFill)
+                .disabled(coordinator.isBackupControlsDisabled)
                 .uiTestID("uitest.backup.import")
             }
 
@@ -100,12 +102,14 @@ struct BackupRestoreSettingsSection: View {
                     coordinator.cancelPendingBackupImport()
                 }
                 .buttonStyle(.boardFill)
+                .disabled(coordinator.isBackupOperationInFlight)
                 .uiTestID("uitest.backup.cancelImport")
 
                 Button("Replace Settings") {
-                    coordinator.confirmPendingBackupImport()
+                    Task { await coordinator.confirmPendingBackupImport() }
                 }
                 .buttonStyle(BoardButtonStyle(kind: .primary, fillsWidth: true))
+                .disabled(coordinator.isBackupControlsDisabled)
                 .uiTestID("uitest.backup.confirmImport")
             }
             .padding(.top, 2)

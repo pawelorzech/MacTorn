@@ -110,6 +110,24 @@ final class PollingSessionCoordinator: AccountResettable {
         }
     }
 
+    struct BackupState {
+        let refreshInterval: Int
+        let rawEntry: UserDefaultsBackupEntry
+    }
+
+    func captureBackupState() -> BackupState {
+        BackupState(
+            refreshInterval: refreshInterval,
+            rawEntry: defaults.captureBackupEntry(forKey: "refreshInterval")
+        )
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        refreshInterval = state.refreshInterval
+        return defaults.restoreBackupEntry(state.rawEntry)
+    }
+
     private var canTalkToTorn: Bool {
         accountSession.canTalkToTorn(using: connectivity)
     }

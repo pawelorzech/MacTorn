@@ -19,9 +19,45 @@ final class SettingsBackupTests: XCTestCase {
         }
     }
 
+    private final class BackupHydrationGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<StartupHydrationPayload, Never>?
+        private var pendingPayload: StartupHydrationPayload?
+
+        func wait() async -> StartupHydrationPayload {
+            await withCheckedContinuation { continuation in
+                let immediate: StartupHydrationPayload? = lock.withLock {
+                    if let pendingPayload {
+                        self.pendingPayload = nil
+                        return pendingPayload
+                    }
+                    self.continuation = continuation
+                    return nil
+                }
+                if let immediate {
+                    continuation.resume(returning: immediate)
+                }
+            }
+        }
+
+        func resume(returning payload: StartupHydrationPayload) {
+            let cont: CheckedContinuation<StartupHydrationPayload, Never>? = lock.withLock {
+                if let continuation {
+                    self.continuation = nil
+                    return continuation
+                }
+                pendingPayload = payload
+                return nil
+            }
+            cont?.resume(returning: payload)
+        }
+    }
+
     private func makeAppState(
         apiKey: String = "TEST_KEY_DEFAULT",
-        defaults: UserDefaults? = nil
+        defaults: UserDefaults? = nil,
+        hydratePersistedStateSynchronously: Bool = true,
+        startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil
     ) -> (AppState, UserDefaults, InMemoryAPIKeyStore) {
         let resolvedDefaults = defaults ?? UserDefaults.createMockDefaults()
         let preferences = PreferencesStore(defaults: resolvedDefaults)
@@ -42,7 +78,8 @@ final class SettingsBackupTests: XCTestCase {
             time: MutableTimeSource(),
             accountSession: account,
             notifier: notifier,
-            hydratePersistedStateSynchronously: true
+            hydratePersistedStateSynchronously: hydratePersistedStateSynchronously,
+            startupHydrationDecoder: startupHydrationDecoder
         )
         return (appState, resolvedDefaults, keyStore)
     }
@@ -145,14 +182,14 @@ final class SettingsBackupTests: XCTestCase {
 
     // MARK: - Round-trip & Keychain exclusion
 
-    func testRoundTripAcrossAllStoresAndExcludesAPIKey() throws {
+    func testRoundTripAcrossAllStoresAndExcludesAPIKey() async throws {
         let sourceKey = "TEST_SOURCE_KEY"
         let destKey = "TEST_DEST_KEY"
         let (sourceState, _, _) = makeAppState(apiKey: sourceKey)
         populateAllStores(on: sourceState)
 
         let exportDate = Date(timeIntervalSince1970: 1_797_955_200)
-        let snapshot = SettingsBackupService.captureSnapshot(
+        let snapshot = await SettingsBackupService.captureSnapshot(
             from: sourceState,
             now: exportDate,
             appVersion: "2.4.0"
@@ -181,7 +218,7 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(preview.summary.stockPriceAlertCount, 1)
         XCTAssertEqual(preview.summary.quickLinksCount, 2)
 
-        try SettingsBackupService.apply(preview.snapshot, to: destState)
+        try await SettingsBackupService.apply(preview.snapshot, to: destState)
 
         // Keychain API key must remain untouched.
         XCTAssertEqual(destState.apiKey, destKey)
@@ -382,7 +419,7 @@ final class SettingsBackupTests: XCTestCase {
 
     // MARK: - Atomic Rollback on Failure
 
-    func testRollbackRestoresPreImportStateWhenStoreWriteFails() throws {
+    func testRollbackRestoresPreImportStateWhenStoreWriteFails() async throws {
         let (appState, _, _) = makeAppState(apiKey: "TEST_KEEP_KEY")
         appState.preferences.appearanceMode = .light
         appState.preferences.travelItemCapacity = 15
@@ -400,13 +437,17 @@ final class SettingsBackupTests: XCTestCase {
             ]
         )
 
-        XCTAssertThrowsError(
-            try SettingsBackupService.apply(incoming, to: appState) { step in
+        var didThrow = false
+        do {
+            try await SettingsBackupService.apply(incoming, to: appState, writeStepHook: { step in
                 if step == .stakeouts {
                     throw SettingsBackupError.persistenceFailed("simulated failure")
                 }
-            }
-        )
+            })
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
 
         // Earlier steps (preferences, polling, watchlist) must be completely rolled back.
         XCTAssertEqual(appState.preferences.appearanceMode, .light)
@@ -416,9 +457,253 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(appState.apiKey, "TEST_KEEP_KEY")
     }
 
+    func testEarlyApplyFailurePreservesUnreadableStockAlertBlobAndGuard() async throws {
+        let apiKey = "TEST_UNREADABLE_EARLY"
+        let defaults = UserDefaults.createMockDefaults()
+        let stockAlertsKey = CompanionStore.stockPriceAlertsDefaultsKey(for: apiKey)
+        let corruptBlob = Data("not-valid-stock-alerts-json".utf8)
+        defaults.set(corruptBlob, forKey: stockAlertsKey)
+
+        let (appState, _, _) = makeAppState(apiKey: apiKey, defaults: defaults)
+        XCTAssertTrue(appState.companion.stockPriceAlertsUnreadable)
+        XCTAssertTrue(appState.companion.stockPriceAlerts.isEmpty)
+
+        let incoming = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: Date(),
+            appVersion: "2.4.0",
+            preferences: PreferencesBackup(appearanceMode: AppearanceMode.dark.rawValue),
+            companion: CompanionBackup(
+                enabledFeatures: ["stocks"],
+                alertFeatures: ["stocks"],
+                minimumCPR: 90,
+                stockPriceAlerts: []
+            )
+        )
+
+        var didThrow = false
+        do {
+            try await SettingsBackupService.apply(incoming, to: appState, writeStepHook: { step in
+                if step == .stakeouts {
+                    throw SettingsBackupError.persistenceFailed("early failure before companion")
+                }
+            })
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+
+        // Companion was never touched; rollback must NOT touch it or erase the unreadable blob.
+        XCTAssertEqual(defaults.data(forKey: stockAlertsKey), corruptBlob)
+        XCTAssertTrue(appState.companion.stockPriceAlertsUnreadable)
+        XCTAssertTrue(appState.companion.stockPriceAlerts.isEmpty)
+    }
+
+    func testLateApplyFailureAfterCompanionRestoresUnreadableStockAlertBlobAndGuard() async throws {
+        let apiKey = "TEST_UNREADABLE_LATE"
+        let defaults = UserDefaults.createMockDefaults()
+        let stockAlertsKey = CompanionStore.stockPriceAlertsDefaultsKey(for: apiKey)
+        let corruptBlob = Data("corrupt-stock-alert-bytes-v99".utf8)
+        defaults.set(corruptBlob, forKey: stockAlertsKey)
+
+        let (appState, _, _) = makeAppState(apiKey: apiKey, defaults: defaults)
+        XCTAssertTrue(appState.companion.stockPriceAlertsUnreadable)
+
+        let incoming = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: Date(),
+            appVersion: "2.4.0",
+            companion: CompanionBackup(
+                enabledFeatures: ["stocks"],
+                alertFeatures: [],
+                minimumCPR: 50,
+                stockPriceAlerts: []
+            )
+        )
+
+        var didThrow = false
+        do {
+            try await SettingsBackupService.apply(incoming, to: appState, writeStepHook: { step in
+                if step == .quickLinks {
+                    throw SettingsBackupError.persistenceFailed("late failure after companion")
+                }
+            })
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+
+        // Even though companion was touched, rollback must restore the exact original bytes and guard.
+        XCTAssertEqual(defaults.data(forKey: stockAlertsKey), corruptBlob)
+        XCTAssertTrue(appState.companion.stockPriceAlertsUnreadable)
+        XCTAssertTrue(appState.companion.stockPriceAlerts.isEmpty)
+    }
+
+    func testRollbackFailureIsReportedHonestlyWithoutClaimingSettingsIntact() async throws {
+        let (appState, _, _) = makeAppState(apiKey: "TEST_ROLLBACK_ERR")
+        appState.preferences.appearanceMode = .light
+
+        let incoming = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: Date(),
+            appVersion: "2.4.0",
+            preferences: PreferencesBackup(appearanceMode: AppearanceMode.dark.rawValue)
+        )
+        let data = try SettingsBackupService.encode(incoming)
+
+        let coordinator = SettingsCoordinator(
+            appState: appState,
+            preferences: appState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+        coordinator.prepareImport(from: data, fileName: "backup.json")
+        XCTAssertNotNil(coordinator.pendingBackupImport)
+
+        await coordinator.confirmPendingBackupImport(
+            writeStepHook: { step in
+                if step == .watchlist {
+                    throw SettingsBackupError.persistenceFailed("watchlist write failed")
+                }
+            },
+            rollbackStepHook: { step in
+                if step == .preferences {
+                    throw SettingsBackupError.persistenceFailed("preferences rollback failed")
+                }
+            }
+        )
+
+        XCTAssertEqual(coordinator.backupNotice?.kind, .error)
+        XCTAssertTrue(coordinator.backupNotice?.message.contains("rollback") == true)
+        XCTAssertNotEqual(coordinator.backupNotice?.detail, "Your previous settings remain intact.")
+    }
+
+    // MARK: - Startup Hydration Gating
+
+    func testExportAndFailedRestoreDuringStartupHydrationPreservePersistedLists() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let (seedState, _, _) = makeAppState(apiKey: "TEST_HYDRATION_KEY", defaults: defaults)
+        populateAllStores(on: seedState)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactorn-hydration-backup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. Delayed export during startup hydration must wait and export hydrated lists.
+        let exportGate = BackupHydrationGate()
+        let exportSnapshotInput = StartupHydrationSnapshot(defaults: defaults)
+        let (exportApp, _, _) = makeAppState(
+            apiKey: "TEST_HYDRATION_KEY",
+            defaults: defaults,
+            hydratePersistedStateSynchronously: false,
+            startupHydrationDecoder: { _ in
+                await exportGate.wait()
+            }
+        )
+        defer { exportApp.stopPolling() }
+
+        let exportFile = tempDir.appendingPathComponent("hydrated-export.json")
+        let exportPanel = MockBackupFilePanel()
+        exportPanel.exportURL = exportFile
+        let exportCoordinator = SettingsCoordinator(
+            appState: exportApp,
+            preferences: exportApp.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: exportPanel
+        )
+
+        XCTAssertTrue(exportApp.isHydratingPersistedState)
+        XCTAssertTrue(exportCoordinator.isBackupControlsDisabled)
+
+        let exportTask = Task { @MainActor in
+            await exportCoordinator.exportSettings()
+        }
+        await Task.yield()
+
+        // Release hydration after export was triggered.
+        exportGate.resume(returning: StartupHydrationCoordinator.decodeSynchronously(exportSnapshotInput))
+        await exportTask.value
+
+        XCTAssertFalse(exportApp.isHydratingPersistedState)
+        XCTAssertFalse(exportCoordinator.isBackupControlsDisabled)
+        XCTAssertEqual(exportCoordinator.backupNotice?.kind, .success)
+
+        let exportedData = try Data(contentsOf: exportFile)
+        let exportedPreview = try SettingsBackupService.validateAndDecode(
+            data: exportedData,
+            fileName: exportFile.lastPathComponent
+        )
+        XCTAssertEqual(exportedPreview.snapshot.watchlist.map(\.id), [206, 330])
+        XCTAssertEqual(exportedPreview.snapshot.foreignStockWatchRules.map(\.itemId), [277])
+        XCTAssertEqual(exportedPreview.snapshot.stakeouts.targets.map(\.id), [1001])
+        XCTAssertEqual(exportedPreview.snapshot.forumWatch.threads.map(\.id), [16234567])
+        XCTAssertEqual(exportedPreview.snapshot.quickLinks.map(\.id), ["custom_gym", "custom_hub"])
+
+        // 2. Failed restore triggered during startup hydration must wait and preserve hydrated lists.
+        let restoreGate = BackupHydrationGate()
+        let restoreSnapshotInput = StartupHydrationSnapshot(defaults: defaults)
+        let (restoreApp, _, _) = makeAppState(
+            apiKey: "TEST_HYDRATION_KEY",
+            defaults: defaults,
+            hydratePersistedStateSynchronously: false,
+            startupHydrationDecoder: { _ in
+                await restoreGate.wait()
+            }
+        )
+        defer { restoreApp.stopPolling() }
+
+        let restoreCoordinator = SettingsCoordinator(
+            appState: restoreApp,
+            preferences: restoreApp.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+        let replacement = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: Date(),
+            appVersion: "2.4.0",
+            watchlist: [],
+            foreignStockWatchRules: [],
+            stakeouts: StakeoutsBackup(targets: [], config: StakeoutConfig()),
+            forumWatch: ForumWatchBackup(threads: [], config: ForumWatchConfig()),
+            quickLinks: []
+        )
+        let replacementData = try SettingsBackupService.encode(replacement)
+        restoreCoordinator.prepareImport(from: replacementData, fileName: "empty.json")
+        XCTAssertTrue(restoreCoordinator.isBackupControlsDisabled)
+
+        let restoreTask = Task { @MainActor in
+            await restoreCoordinator.confirmPendingBackupImport(writeStepHook: { step in
+                if step == .stakeouts {
+                    throw SettingsBackupError.persistenceFailed("simulated failure during hydration")
+                }
+            })
+        }
+        await Task.yield()
+
+        restoreGate.resume(returning: StartupHydrationCoordinator.decodeSynchronously(restoreSnapshotInput))
+        await restoreTask.value
+
+        XCTAssertEqual(restoreCoordinator.backupNotice?.kind, .error)
+        XCTAssertEqual(restoreApp.watchlist.items.map(\.id), [206, 330])
+        XCTAssertEqual(restoreApp.foreignStocks.watchRules.map(\.itemId), [277])
+        XCTAssertEqual(restoreApp.stakeouts.targets.map(\.id), [1001])
+        XCTAssertEqual(restoreApp.forumWatch.threads.map(\.id), [16234567])
+        XCTAssertEqual(restoreApp.quickLinks.map(\.id), ["custom_gym", "custom_hub"])
+
+        // Persisted defaults must also retain the original hydrated lists after reload.
+        let (reloadedAfterFailure, _, _) = makeAppState(apiKey: "TEST_HYDRATION_KEY", defaults: defaults)
+        XCTAssertEqual(reloadedAfterFailure.watchlist.items.map(\.id), [206, 330])
+        XCTAssertEqual(reloadedAfterFailure.foreignStocks.watchRules.map(\.itemId), [277])
+        XCTAssertEqual(reloadedAfterFailure.stakeouts.targets.map(\.id), [1001])
+        XCTAssertEqual(reloadedAfterFailure.forumWatch.threads.map(\.id), [16234567])
+        XCTAssertEqual(reloadedAfterFailure.quickLinks.map(\.id), ["custom_gym", "custom_hub"])
+    }
+
     // MARK: - SettingsCoordinator Integration
 
-    func testCoordinatorExportImportPreviewConfirmAndCancelFlow() throws {
+    func testCoordinatorExportImportPreviewConfirmAndCancelFlow() async throws {
         let (appState, _, _) = makeAppState(apiKey: "TEST_COORDINATOR_KEY")
         populateAllStores(on: appState)
 
@@ -439,7 +724,7 @@ final class SettingsBackupTests: XCTestCase {
             backupFilePanel: panel
         )
 
-        coordinator.exportSettings()
+        await coordinator.exportSettings()
         XCTAssertEqual(coordinator.backupNotice?.kind, .success)
         XCTAssertTrue(FileManager.default.fileExists(atPath: exportFile.path))
 
@@ -454,7 +739,7 @@ final class SettingsBackupTests: XCTestCase {
         // Import & confirm
         coordinator.chooseBackupFileForImport()
         XCTAssertNotNil(coordinator.pendingBackupImport)
-        coordinator.confirmPendingBackupImport()
+        await coordinator.confirmPendingBackupImport()
         XCTAssertNil(coordinator.pendingBackupImport)
         XCTAssertEqual(coordinator.backupNotice?.kind, .success)
         XCTAssertEqual(appState.preferences.appearanceMode, .dark)

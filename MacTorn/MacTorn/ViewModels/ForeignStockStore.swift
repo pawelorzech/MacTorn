@@ -140,15 +140,41 @@ final class ForeignStockStore {
         watchRulesStorage.save(watchRules, to: preferences.defaults)
     }
 
+    struct BackupState {
+        let watchRules: [ForeignStockWatchRule]
+        let persistedList: PersistedList<ForeignStockWatchRule>.BackupState
+    }
+
+    func captureBackupState() -> BackupState {
+        BackupState(
+            watchRules: watchRules,
+            persistedList: watchRulesStorage.captureBackupState(from: preferences.defaults)
+        )
+    }
+
+    @discardableResult
+    func applyPreEncodedWatchRules(_ newRules: [ForeignStockWatchRule], encodedData: Data) -> Bool {
+        watchRules = newRules
+        let saved = watchRulesStorage.writePreEncoded(encodedData, elements: newRules, to: preferences.defaults)
+        onWatchStateChanged?()
+        return saved
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        isApplyingWatchRulesHydration = true
+        watchRules = state.watchRules
+        isApplyingWatchRulesHydration = false
+        let restored = watchRulesStorage.restoreBackupState(state.persistedList, to: preferences.defaults)
+        onWatchStateChanged?()
+        return restored
+    }
+
     @discardableResult
     func replaceWatchRules(_ newRules: [ForeignStockWatchRule]) -> Bool {
         let deduplicated = ForeignStockWatchRule.deduplicated(newRules)
-        guard (try? JSONEncoder().encode(deduplicated)) != nil else { return false }
-        watchRulesStorage.userEdited()
-        watchRules = deduplicated
-        saveWatchRules()
-        onWatchStateChanged?()
-        return true
+        guard let encoded = try? JSONEncoder().encode(deduplicated) else { return false }
+        return applyPreEncodedWatchRules(deduplicated, encodedData: encoded)
     }
 
     func watchRule(id: String) -> ForeignStockWatchRule? {

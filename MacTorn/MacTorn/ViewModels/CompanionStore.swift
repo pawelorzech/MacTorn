@@ -145,7 +145,7 @@ final class CompanionStore: AccountResettable {
     private(set) var stockReferenceByID: [Int: StockReferenceV2] = [:]
     /// Persisted per-stock price alert rules and unowned watchlist entries, scoped to the active account.
     private(set) var stockPriceAlerts: [Int: StockPriceAlertRule] = [:]
-    @ObservationIgnored private var stockPriceAlertsUnreadable = false
+    @ObservationIgnored private(set) var stockPriceAlertsUnreadable = false
     var competition: CompetitionV2?
     var teams: [EliminationTeam] = []
     var calendarActivities: [(activity: CalendarActivity, isCompetition: Bool)] = [] {
@@ -216,6 +216,104 @@ final class CompanionStore: AccountResettable {
         forgetAlertBaseline(feature)
     }
 
+    struct BackupState {
+        let enabled: Set<Feature>
+        let alerts: Set<Feature>
+        let minimumCPR: Int
+        let stockPriceAlerts: [Int: StockPriceAlertRule]
+        let stockPriceAlertsUnreadable: Bool
+        let enabledEntry: UserDefaultsBackupEntry
+        let alertsEntry: UserDefaultsBackupEntry
+        let minimumCPREntry: UserDefaultsBackupEntry
+        let stockPriceAlertsEntry: UserDefaultsBackupEntry
+    }
+
+    func captureBackupState() -> BackupState {
+        let activeKey = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
+        return BackupState(
+            enabled: enabled,
+            alerts: alerts,
+            minimumCPR: minimumCPR,
+            stockPriceAlerts: stockPriceAlerts,
+            stockPriceAlertsUnreadable: stockPriceAlertsUnreadable,
+            enabledEntry: defaults.captureBackupEntry(forKey: "companion.enabled"),
+            alertsEntry: defaults.captureBackupEntry(forKey: "companion.alerts"),
+            minimumCPREntry: defaults.captureBackupEntry(forKey: "companion.minimumCPR"),
+            stockPriceAlertsEntry: defaults.captureBackupEntry(forKey: activeKey)
+        )
+    }
+
+    @discardableResult
+    func applyPreEncodedBackupSettings(
+        enabled newEnabled: Set<Feature>,
+        alerts newAlerts: Set<Feature>,
+        minimumCPR newMinimumCPR: Int,
+        stockPriceAlerts mappedAlerts: [Int: StockPriceAlertRule],
+        encodedStockAlertsData: Data?
+    ) -> Bool {
+        let clampedCPR = min(100, max(0, newMinimumCPR))
+        let changedEnabled = enabled.symmetricDifference(newEnabled)
+        enabled = newEnabled
+        let enabledValues = enabled.map(\.rawValue).sorted()
+        defaults.set(enabledValues, forKey: "companion.enabled")
+        for feature in changedEnabled {
+            invalidate(feature)
+            forgetAlertBaseline(feature)
+        }
+
+        let changedAlerts = alerts.symmetricDifference(newAlerts)
+        alerts = newAlerts
+        let alertValues = alerts.map(\.rawValue).sorted()
+        defaults.set(alertValues, forKey: "companion.alerts")
+        for feature in changedAlerts {
+            forgetAlertBaseline(feature)
+        }
+
+        minimumCPR = clampedCPR
+
+        // Remap stock price alerts strictly to the active player account's scoped key.
+        stockPriceAlertsUnreadable = false
+        stockPriceAlerts = mappedAlerts
+        let activeKey = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
+        if let encodedStockAlertsData {
+            defaults.set(encodedStockAlertsData, forKey: activeKey)
+        } else {
+            defaults.removeObject(forKey: activeKey)
+        }
+
+        let verifiedEnabled = UserDefaults.backupValuesEqual(defaults.object(forKey: "companion.enabled"), enabledValues)
+        let verifiedAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: "companion.alerts"), alertValues)
+        let verifiedCPR = defaults.integer(forKey: "companion.minimumCPR") == clampedCPR
+        let verifiedStockAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: activeKey), encodedStockAlertsData)
+        return verifiedEnabled && verifiedAlerts && verifiedCPR && verifiedStockAlerts
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        let changedEnabled = enabled.symmetricDifference(state.enabled)
+        enabled = state.enabled
+        for feature in changedEnabled {
+            invalidate(feature)
+            forgetAlertBaseline(feature)
+        }
+
+        let changedAlerts = alerts.symmetricDifference(state.alerts)
+        alerts = state.alerts
+        for feature in changedAlerts {
+            forgetAlertBaseline(feature)
+        }
+
+        minimumCPR = state.minimumCPR
+        stockPriceAlertsUnreadable = state.stockPriceAlertsUnreadable
+        stockPriceAlerts = state.stockPriceAlerts
+
+        let restoredEnabled = defaults.restoreBackupEntry(state.enabledEntry)
+        let restoredAlerts = defaults.restoreBackupEntry(state.alertsEntry)
+        let restoredCPR = defaults.restoreBackupEntry(state.minimumCPREntry)
+        let restoredStockAlerts = defaults.restoreBackupEntry(state.stockPriceAlertsEntry)
+        return restoredEnabled && restoredAlerts && restoredCPR && restoredStockAlerts
+    }
+
     @discardableResult
     func replaceBackupSettings(
         enabled newEnabled: Set<Feature>,
@@ -223,7 +321,6 @@ final class CompanionStore: AccountResettable {
         minimumCPR newMinimumCPR: Int,
         stockPriceAlerts newStockAlerts: [StockPriceAlertRule]
     ) -> Bool {
-        let clampedCPR = min(100, max(0, newMinimumCPR))
         var mappedAlerts: [Int: StockPriceAlertRule] = [:]
         for rule in newStockAlerts {
             guard rule.stockId > 0, rule.hasAnyTarget || rule.isWatched else { continue }
@@ -239,34 +336,13 @@ final class CompanionStore: AccountResettable {
             }
             encodedAlertsData = data
         }
-
-        let changedEnabled = enabled.symmetricDifference(newEnabled)
-        enabled = newEnabled
-        defaults.set(enabled.map(\.rawValue).sorted(), forKey: "companion.enabled")
-        for feature in changedEnabled {
-            invalidate(feature)
-            forgetAlertBaseline(feature)
-        }
-
-        let changedAlerts = alerts.symmetricDifference(newAlerts)
-        alerts = newAlerts
-        defaults.set(alerts.map(\.rawValue).sorted(), forKey: "companion.alerts")
-        for feature in changedAlerts {
-            forgetAlertBaseline(feature)
-        }
-
-        minimumCPR = clampedCPR
-
-        // Remap stock price alerts strictly to the active player account's scoped key.
-        stockPriceAlertsUnreadable = false
-        stockPriceAlerts = mappedAlerts
-        let activeKey = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
-        if let encodedAlertsData {
-            defaults.set(encodedAlertsData, forKey: activeKey)
-        } else {
-            defaults.removeObject(forKey: activeKey)
-        }
-        return true
+        return applyPreEncodedBackupSettings(
+            enabled: newEnabled,
+            alerts: newAlerts,
+            minimumCPR: newMinimumCPR,
+            stockPriceAlerts: mappedAlerts,
+            encodedStockAlertsData: encodedAlertsData
+        )
     }
 
     private func forgetAlertBaseline(_ feature: Feature) {
@@ -414,7 +490,7 @@ final class CompanionStore: AccountResettable {
 
     // MARK: - Stock Price Alerts & Watchlist
 
-    private static func stockPriceAlertsDefaultsKey(for apiKey: String) -> String {
+    static func stockPriceAlertsDefaultsKey(for apiKey: String) -> String {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return stockPriceAlertsKeyPrefix + "default" }
         let digest = SHA256.hash(data: Data(trimmed.utf8))

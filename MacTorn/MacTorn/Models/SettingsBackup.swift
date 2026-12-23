@@ -12,6 +12,7 @@ enum SettingsBackupError: Error, Equatable, LocalizedError, Sendable {
     case fileReadFailed(String)
     case fileWriteFailed(String)
     case persistenceFailed(String)
+    case rollbackFailed(step: String, failedRollbackSteps: [String])
 
     var errorDescription: String? {
         switch self {
@@ -34,6 +35,9 @@ enum SettingsBackupError: Error, Equatable, LocalizedError, Sendable {
             return "Could not save backup file: \(detail)"
         case .persistenceFailed(let step):
             return "Could not apply \(step). Your previous settings have been restored."
+        case .rollbackFailed(let step, let failedRollbackSteps):
+            let failedSummary = failedRollbackSteps.joined(separator: ", ")
+            return "Could not apply \(step), and rollback could not restore \(failedSummary)."
         }
     }
 }

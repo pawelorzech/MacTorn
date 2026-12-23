@@ -793,6 +793,70 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         defaults.setEncoded(travelNotificationSettings, forKey: Self.travelSettingsKey)
     }
 
+    struct BackupState {
+        let notificationRules: [NotificationRule]
+        let travelNotificationSettings: [TravelNotificationSetting]
+        let alertPreferences: AlertPreferences
+        let cachedEnabledChainThresholds: [ChainAlertSetting]
+        let rulesEntry: UserDefaultsBackupEntry
+        let travelEntry: UserDefaultsBackupEntry
+        let alertsEntry: UserDefaultsBackupEntry
+    }
+
+    func captureBackupState() -> BackupState {
+        BackupState(
+            notificationRules: notificationRules,
+            travelNotificationSettings: travelNotificationSettings,
+            alertPreferences: alertPreferences,
+            cachedEnabledChainThresholds: cachedEnabledChainThresholds,
+            rulesEntry: defaults.captureBackupEntry(forKey: Self.notificationRulesKey),
+            travelEntry: defaults.captureBackupEntry(forKey: Self.travelSettingsKey),
+            alertsEntry: defaults.captureBackupEntry(forKey: Self.alertPreferencesKey)
+        )
+    }
+
+    @discardableResult
+    func applyPreEncodedSettings(
+        rules: [NotificationRule],
+        rulesData: Data,
+        travelSettings: [TravelNotificationSetting],
+        travelData: Data,
+        alertPreferences newAlertPreferences: AlertPreferences,
+        alertPreferencesData: Data
+    ) -> Bool {
+        isApplyingHydration = true
+        notificationRules = rules
+        travelNotificationSettings = travelSettings
+        alertPreferences = newAlertPreferences
+        cachedEnabledChainThresholds = newAlertPreferences.enabledChainThresholds
+        isApplyingHydration = false
+        notificationRulesHydrationGeneration &+= 1
+        travelSettingsHydrationGeneration &+= 1
+        alertPreferencesHydrationGeneration &+= 1
+        defaults.set(rulesData, forKey: Self.notificationRulesKey)
+        defaults.set(travelData, forKey: Self.travelSettingsKey)
+        defaults.set(alertPreferencesData, forKey: Self.alertPreferencesKey)
+        notifier.updateBannerSnoozeDuration(newAlertPreferences.bannerSnoozeDuration)
+        return UserDefaults.backupValuesEqual(defaults.object(forKey: Self.notificationRulesKey), rulesData)
+            && UserDefaults.backupValuesEqual(defaults.object(forKey: Self.travelSettingsKey), travelData)
+            && UserDefaults.backupValuesEqual(defaults.object(forKey: Self.alertPreferencesKey), alertPreferencesData)
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        isApplyingHydration = true
+        notificationRules = state.notificationRules
+        travelNotificationSettings = state.travelNotificationSettings
+        alertPreferences = state.alertPreferences
+        cachedEnabledChainThresholds = state.cachedEnabledChainThresholds
+        isApplyingHydration = false
+        notifier.updateBannerSnoozeDuration(state.alertPreferences.bannerSnoozeDuration)
+        let restoredRules = defaults.restoreBackupEntry(state.rulesEntry)
+        let restoredTravel = defaults.restoreBackupEntry(state.travelEntry)
+        let restoredAlerts = defaults.restoreBackupEntry(state.alertsEntry)
+        return restoredRules && restoredTravel && restoredAlerts
+    }
+
     @discardableResult
     func replaceSettings(
         rules: [NotificationRule],
@@ -805,15 +869,14 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
               let alertsData = try? encoder.encode(newAlertPreferences) else {
             return false
         }
-        notificationRules = rules
-        travelNotificationSettings = travelSettings
-        alertPreferences = newAlertPreferences
-        cachedEnabledChainThresholds = newAlertPreferences.enabledChainThresholds
-        defaults.set(rulesData, forKey: Self.notificationRulesKey)
-        defaults.set(travelData, forKey: Self.travelSettingsKey)
-        defaults.set(alertsData, forKey: Self.alertPreferencesKey)
-        notifier.updateBannerSnoozeDuration(newAlertPreferences.bannerSnoozeDuration)
-        return true
+        return applyPreEncodedSettings(
+            rules: rules,
+            rulesData: rulesData,
+            travelSettings: travelSettings,
+            travelData: travelData,
+            alertPreferences: newAlertPreferences,
+            alertPreferencesData: alertsData
+        )
     }
 
     func updateTravelNotificationSetting(_ setting: TravelNotificationSetting, travel: Travel?, serverClock: ServerClock) {
