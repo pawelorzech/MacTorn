@@ -67,11 +67,7 @@ struct NotificationsSettingsSection: View {
                     isOn: $appState.alertPreferences.racingIdleEnabled
                 )
                 SwitchRow(title: "Bounty on you", isOn: $appState.alertPreferences.bountyOnMeEnabled)
-                SwitchRow(
-                    title: "Foreign stock restocks",
-                    detail: "When a watched foreign item restocks.",
-                    isOn: $appState.alertPreferences.foreignStockRestockEnabled
-                )
+                foreignStockRestockRow(isOn: $appState.alertPreferences.foreignStockRestockEnabled)
                 SwitchRow(
                     title: "Player stakeouts",
                     detail: "When a watched player becomes okay, lands, or comes online.",
@@ -482,11 +478,19 @@ struct NotificationsSettingsSection: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             if !isFeedEnabled {
-                Text("Enable NPC loot timers in Modules to fetch community feeds and schedule alerts.")
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
+                HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                    Text("Enable NPC loot timers in Polling & Modules to fetch community feeds and schedule alerts.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Board.Space.s)
+                    Button("Modules") {
+                        openSettings(.modules)
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Open Polling & Modules to enable NPC loot timers")
+                }
+                .padding(.top, 8)
             }
 
             VStack(alignment: .leading, spacing: 0) {
@@ -554,6 +558,48 @@ struct NotificationsSettingsSection: View {
                 .strokeBorder(Board.hairline, lineWidth: 1)
         }
         .padding(.bottom, Board.Space.xs)
+    }
+
+    @ViewBuilder
+    private func foreignStockRestockRow(isOn: Binding<Bool>) -> some View {
+        if appState.foreignStocks.isEnabled {
+            SwitchRow(
+                title: "Foreign stock restocks",
+                detail: "When a watched foreign item restocks.",
+                isOn: isOn
+            )
+        } else {
+            BoardRow {
+                HStack(spacing: Board.Space.s) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Foreign stock restocks")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+                        Text("Enable Live foreign stocks in Polling & Modules to receive alerts.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .opacity(0.55)
+
+                    Spacer(minLength: Board.Space.s)
+
+                    Button("Modules") {
+                        openSettings(.modules)
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Open Polling & Modules to enable Live foreign stocks")
+
+                    Toggle("", isOn: isOn)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                        .accessibilityLabel("Foreign stock restocks alert")
+                        .disabled(true)
+                        .opacity(0.55)
+                }
+            }
+        }
     }
 
     @ViewBuilder
