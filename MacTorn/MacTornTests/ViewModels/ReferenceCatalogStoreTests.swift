@@ -409,6 +409,71 @@ final class ReferenceCatalogStoreTests: XCTestCase {
         XCTAssertEqual(diskAfterFresh.keys.sorted(), [3])
     }
 
+    func testShopBuilderStartingDuringDiskCommitAndFinishingAfterInstallDoesNotCacheStaleSnapshot() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let cacheURL = makeTempCacheURL()
+        let payloadA = Data(#"""
+        {"items":[
+            {"id":100,"name":"Old Flower","type":"Flower","value":{"market_price":1000,"shops":[{"country":"Mexico","shop":"Old Shop","buy_price":100,"sell_price":null}]}}
+        ]}
+        """#.utf8)
+        let payloadB = Data(#"""
+        {"items":[
+            {"id":200,"name":"New Flower","type":"Flower","value":{"market_price":2000,"shops":[{"country":"Hawaii","shop":"New Shop","buy_price":200,"sell_price":null}]}}
+        ]}
+        """#.utf8)
+        let session = MockNetworkSession(mockData: payloadA)
+        let store = makeStore(session: session, defaults: defaults, cacheURL: cacheURL)
+
+        // Seed store with snapshot A and mark it stale with unbuilt shop cache.
+        let seeded = await store.fetchItemCatalog()
+        XCTAssertTrue(seeded)
+        store.itemCatalogFetchedAt = Date(timeIntervalSince1970: 1_000)
+        store.cachedShopCatalog = nil
+
+        let diskCommitGate = SuspendedRefCatalogGate()
+        let shopBuildGate = SuspendedRefCatalogGate()
+        store.itemCatalogDuringDiskCommitHook = {
+            await diskCommitGate.enterAndWait()
+        }
+        store.shopCatalogBuilder = { items in
+            if items[100] != nil {
+                await shopBuildGate.enterAndWait()
+            }
+            return ReferenceCatalogStore.buildShopItems(from: items)
+        }
+
+        // Start fetching snapshot B and pause during the disk commit phase (after commitGeneration
+        // is assigned, while cachedExpandedCatalog still holds snapshot A).
+        session.mockData = payloadB
+        let fetchTask = Task { await store.fetchItemCatalog() }
+        await diskCommitGate.waitUntilEntered()
+
+        // Start shop refresh during disk commit; loadShopItemsOffMainActor captures snapshot A
+        // and suspends in shopCatalogBuilder before B is installed.
+        let shopTask = Task { await store.shopCatalogRefreshingIfNeeded() }
+        await shopBuildGate.waitUntilEntered()
+
+        // Let fetch B finish installing snapshot B and clearing cachedShopCatalog.
+        await diskCommitGate.resume()
+        let fetchedB = await fetchTask.value
+        XCTAssertTrue(fetchedB)
+        XCTAssertEqual(store.itemCatalog[200], "New Flower")
+        XCTAssertNil(store.itemCatalog[100])
+
+        // Resume the stale snapshot A shop builder; it must see the snapshot generation mismatch,
+        // discard A, and rebuild/cache snapshot B instead.
+        await shopBuildGate.resume()
+        let shopResult = await shopTask.value
+        guard case .success(let shopItems) = shopResult else {
+            return XCTFail("Expected .success with rebuilt snapshot B shop items, got \(shopResult)")
+        }
+        XCTAssertEqual(shopItems.map(\.id), [200],
+                       "shop builder finishing after B install must return B's shop items, not stale A")
+        XCTAssertEqual(store.cachedShopItems().map(\.id), [200],
+                       "cachedShopCatalog must contain B, not stale A")
+    }
+
     func testFetchItemCatalogDecodableToleratesHostilePayloadsAndTruncatesAtLimit() async throws {
         let overlong = String(repeating: "X", count: WatchlistItem.maximumNameLength + 50)
         let hostilePayload = Data("""

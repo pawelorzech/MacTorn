@@ -75,6 +75,7 @@ final class ReferenceCatalogStore {
     @ObservationIgnored var cachedShopCatalog: [ShopItem]?
     @ObservationIgnored var cachedExpandedCatalog: [Int: CachedCatalogItem]?
     @ObservationIgnored var itemCatalogGeneration: UInt = 0
+    @ObservationIgnored var itemCatalogSnapshotGeneration: UInt = 0
     @ObservationIgnored var itemCatalogHydrationTask: Task<Void, Never>?
     @ObservationIgnored var isHydratingItemCatalogCache = false
     @ObservationIgnored private(set) var isFetchingItemCatalog = false
@@ -90,6 +91,19 @@ final class ReferenceCatalogStore {
     /// Optional off-MainActor hook invoked in `fetchItemCatalog()` after payload construction
     /// and before committing to disk. Used by tests to coordinate concurrent fetches and cancellation.
     @ObservationIgnored var itemCatalogBeforeDiskCommitHook: (@Sendable () async -> Void)?
+
+    /// Optional hook invoked in `fetchItemCatalog()` during the disk commit phase (after
+    /// `commitGeneration` is assigned and before installing the new in-memory snapshot).
+    /// Used by tests to coordinate shop builder races during disk commit.
+    @ObservationIgnored var itemCatalogDuringDiskCommitHook: (@Sendable () async -> Void)?
+
+    /// Off-MainActor shop catalog builder closure. Defaults to `Task.detached` running
+    /// `ReferenceCatalogStore.buildShopItems(from:)`; tests can override it to coordinate timing.
+    @ObservationIgnored var shopCatalogBuilder: @Sendable ([Int: CachedCatalogItem]) async -> [ShopItem] = { items in
+        await Task.detached(priority: .utility) {
+            ReferenceCatalogStore.buildShopItems(from: items)
+        }.value
+    }
 
     /// Serializes item catalog cache file reads and generation-guarded atomic writes off `@MainActor`.
     @ObservationIgnored let itemCatalogCacheWriter = ItemCatalogCacheWriter()
@@ -313,6 +327,7 @@ final class ReferenceCatalogStore {
         itemCatalogHydrationTask = nil
         cachedExpandedCatalog = nil
         cachedShopCatalog = nil
+        itemCatalogSnapshotGeneration &+= 1
 
         let fetchedAt = defaults.double(forKey: Self.itemCatalogFetchedAtKey)
         itemCatalogFetchedAt = fetchedAt > 0 ? Date(timeIntervalSince1970: fetchedAt) : nil
@@ -423,6 +438,7 @@ final class ReferenceCatalogStore {
     private func applyDecodedItemCatalogCache(_ decoded: DecodedItemCatalogCache?) {
         isHydratingItemCatalogCache = false
         itemCatalogHydrationTask = nil
+        itemCatalogSnapshotGeneration &+= 1
         switch decoded {
         case .expanded(let names, let items, let lookups, let searchIndex):
             installItemCatalog(names, searchIndex: searchIndex)
@@ -504,11 +520,15 @@ final class ReferenceCatalogStore {
 
             itemCatalogGeneration &+= 1
             let commitGeneration = itemCatalogGeneration
+            let duringDiskCommit = itemCatalogDuringDiskCommitHook
             let wroteFile: Bool
             if let encoded = payload.encoded {
                 wroteFile = await itemCatalogCacheWriter.write(encoded, to: cacheURL, generation: commitGeneration)
             } else {
                 wroteFile = false
+            }
+            if let duringDiskCommit {
+                await duringDiskCommit()
             }
             guard !Task.isCancelled, itemCatalogGeneration == commitGeneration else { return false }
 
@@ -523,6 +543,7 @@ final class ReferenceCatalogStore {
             cachedExpandedCatalog = payload.parsed
             cachedShopCatalog = nil
             itemCatalogLookups = payload.lookups
+            itemCatalogSnapshotGeneration &+= 1
             let now = time.now
             itemCatalogFetchedAt = now
             itemCatalogCacheExpanded = true
@@ -562,12 +583,11 @@ final class ReferenceCatalogStore {
 
     private func loadShopItemsOffMainActor() async -> [ShopItem] {
         if let cached = cachedShopCatalog { return cached }
-        let generation = itemCatalogGeneration
+        let snapshotGeneration = itemCatalogSnapshotGeneration
+        let builder = shopCatalogBuilder
         if let expanded = cachedExpandedCatalog {
-            let built = await Task.detached(priority: .utility) {
-                Self.buildShopItems(from: expanded)
-            }.value
-            if itemCatalogGeneration == generation {
+            let built = await builder(expanded)
+            if itemCatalogSnapshotGeneration == snapshotGeneration {
                 cachedShopCatalog = built
                 return built
             }
@@ -579,10 +599,8 @@ final class ReferenceCatalogStore {
         let decoder = itemCatalogCacheDecoder
         let decoded = await decoder(data)
         guard case .expanded(_, let items, let lookups, _) = decoded else { return [] }
-        let built = await Task.detached(priority: .utility) {
-            Self.buildShopItems(from: items)
-        }.value
-        if itemCatalogGeneration == generation {
+        let built = await builder(items)
+        if itemCatalogSnapshotGeneration == snapshotGeneration {
             cachedExpandedCatalog = items
             cachedShopCatalog = built
             itemCatalogLookups = lookups
@@ -594,11 +612,10 @@ final class ReferenceCatalogStore {
     private func rebuildShopItemsFromMemoryOffMainActor() async -> [ShopItem] {
         if let cached = cachedShopCatalog { return cached }
         guard let expanded = cachedExpandedCatalog else { return [] }
-        let generation = itemCatalogGeneration
-        let built = await Task.detached(priority: .utility) {
-            Self.buildShopItems(from: expanded)
-        }.value
-        if itemCatalogGeneration == generation {
+        let snapshotGeneration = itemCatalogSnapshotGeneration
+        let builder = shopCatalogBuilder
+        let built = await builder(expanded)
+        if itemCatalogSnapshotGeneration == snapshotGeneration {
             cachedShopCatalog = built
         }
         return built
@@ -612,7 +629,7 @@ final class ReferenceCatalogStore {
         return built
     }
 
-    private nonisolated static func buildShopItems(from cached: [Int: CachedCatalogItem]) -> [ShopItem] {
+    nonisolated static func buildShopItems(from cached: [Int: CachedCatalogItem]) -> [ShopItem] {
         cached.compactMap { id, item in
             guard !item.shops.isEmpty else { return nil }
             return ShopItem(
