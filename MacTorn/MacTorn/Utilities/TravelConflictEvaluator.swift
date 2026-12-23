@@ -69,21 +69,42 @@ struct TravelConflictSummary: Equatable, Sendable {
         conflicts.contains(where: { $0.severity == .urgent }) ? .urgent : .bar
     }
 
-    /// Compact single-line caption, e.g. `"Energy in 2h 10m"` or `"Drug in 1h 12m · +1 more"`.
+    /// Soonest urgent conflict (cooldown or Organized Crime) when any overlaps, otherwise the soonest bar conflict.
+    var headline: TravelTimerConflict {
+        conflicts.first(where: { $0.severity == .urgent }) ?? soonest
+    }
+
+    /// Compact single-line caption, e.g. `"Energy in 2h 10m"` or `"Drug in 30m · +1 more"`.
     var inlineLabel: String {
-        let primary = "\(soonest.shortLabel) in \(TravelConflictEvaluator.compactDuration(soonest.eta))"
+        let primary = "\(headline.shortLabel) in \(TravelConflictEvaluator.compactDuration(headline.eta))"
         guard additionalCount > 0 else { return primary }
         return "\(primary) · +\(additionalCount) more"
     }
 
-    /// Natural-language summary for VoiceOver.
-    var spokenSummary: String {
-        let duration = TornFormatter.spokenDuration(soonest.eta)
-        guard additionalCount > 0 else {
-            return "Conflicts with \(soonest.spokenLabel) in \(duration)"
+    /// Plain-text tooltip listing every overlapping timer and its remaining duration in soonest-first order.
+    var tooltipSummary: String {
+        let lines = conflicts.map { conflict in
+            "\(conflict.spokenLabel) in \(TravelConflictEvaluator.compactDuration(conflict.eta))"
         }
-        let extra = additionalCount == 1 ? "1 other timer" : "\(additionalCount) other timers"
-        return "Conflicts with \(soonest.spokenLabel) in \(duration), and \(extra)"
+        if lines.count == 1, let only = lines.first {
+            return "Overlaps round trip: \(only)"
+        }
+        return "Overlaps round trip:\n" + lines.joined(separator: "\n")
+    }
+
+    /// Natural-language summary for VoiceOver naming every overlapping timer in soonest-first order.
+    var spokenSummary: String {
+        let clauses = conflicts.map { conflict in
+            "\(conflict.spokenLabel) in \(TornFormatter.spokenDuration(conflict.eta))"
+        }
+        if clauses.count == 1 {
+            return "Conflicts with \(clauses[0])"
+        }
+        if clauses.count == 2 {
+            return "Conflicts with \(clauses[0]) and \(clauses[1])"
+        }
+        let leading = clauses.dropLast().joined(separator: ", ")
+        return "Conflicts with \(leading), and \(clauses[clauses.count - 1])"
     }
 }
 

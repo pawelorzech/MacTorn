@@ -154,31 +154,64 @@ final class TravelConflictEvaluatorTests: XCTestCase {
 
     func testSeverityEscalatesToUrgentWhenAnyConflictIsCooldownOrOC() {
         // Soonest is Energy (bar), second is Drug (urgent) -> overall severity must be .urgent
+        // and headline must surface the urgent Drug timer directly.
         let mixed = makeSnapshot {
             $0.energyFullAt = now + 1_200 // 20m
             $0.drugReadyAt = now + 1_800  // 30m
         }
         let mixedSummary = TravelConflictEvaluator.summary(for: .mexico, method: .standard, snapshot: mixed)
         XCTAssertEqual(mixedSummary?.soonest.category, .energy)
+        XCTAssertEqual(mixedSummary?.headline.category, .drug)
         XCTAssertEqual(mixedSummary?.additionalCount, 1)
         XCTAssertEqual(mixedSummary?.severity, .urgent)
-        XCTAssertEqual(mixedSummary?.inlineLabel, "Energy in 20m · +1 more")
+        XCTAssertEqual(mixedSummary?.inlineLabel, "Drug in 30m · +1 more")
+        XCTAssertEqual(
+            mixedSummary?.tooltipSummary,
+            "Overlaps round trip:\nEnergy full in 20m\nDrug ready in 30m"
+        )
         XCTAssertEqual(
             mixedSummary?.spokenSummary,
-            "Conflicts with Energy full in 20 minutes, and 1 other timer"
+            "Conflicts with Energy full in 20 minutes and Drug ready in 30 minutes"
         )
 
-        // Bars only -> .bar severity
+        // Bars only -> .bar severity, headline falls back to soonest bar conflict
         let barsOnly = makeSnapshot {
             $0.energyFullAt = now + 2 * 3600 + 10 * 60 // 2h 10m
             $0.nerveFullAt = now + 2 * 3600 + 30 * 60  // 2h 30m
         }
         let hawaiiSummary = TravelConflictEvaluator.summary(for: .hawaii, method: .airstrip, snapshot: barsOnly)
         XCTAssertEqual(hawaiiSummary?.severity, .bar)
+        XCTAssertEqual(hawaiiSummary?.headline.category, .energy)
         XCTAssertEqual(hawaiiSummary?.inlineLabel, "Energy in 2h 10m · +1 more")
         XCTAssertEqual(
+            hawaiiSummary?.tooltipSummary,
+            "Overlaps round trip:\nEnergy full in 2h 10m\nNerve full in 2h 30m"
+        )
+        XCTAssertEqual(
             hawaiiSummary?.spokenSummary,
-            "Conflicts with Energy full in 2 hours 10 minutes, and 1 other timer"
+            "Conflicts with Energy full in 2 hours 10 minutes and Nerve full in 2 hours 30 minutes"
+        )
+    }
+
+    func testUrgentHeadlineSelectsSoonestUrgentConflictWhenBarsAreEarlier() {
+        let mixed = makeSnapshot {
+            $0.energyFullAt = now + 10 * 60   // 10m (.bar)
+            $0.nerveFullAt = now + 15 * 60    // 15m (.bar)
+            $0.medicalReadyAt = now + 25 * 60 // 25m (.urgent)
+            $0.ocReadyAt = now + 40 * 60      // 40m (.urgent)
+        }
+        let summary = TravelConflictEvaluator.summary(for: .mexico, method: .standard, snapshot: mixed)
+        XCTAssertEqual(summary?.soonest.category, .energy)
+        XCTAssertEqual(summary?.headline.category, .medical)
+        XCTAssertEqual(summary?.severity, .urgent)
+        XCTAssertEqual(summary?.inlineLabel, "Medical in 25m · +3 more")
+        XCTAssertEqual(
+            summary?.tooltipSummary,
+            "Overlaps round trip:\nEnergy full in 10m\nNerve full in 15m\nMedical ready in 25m\nOrganized crime ready in 40m"
+        )
+        XCTAssertEqual(
+            summary?.spokenSummary,
+            "Conflicts with Energy full in 10 minutes, Nerve full in 15 minutes, Medical ready in 25 minutes, and Organized crime ready in 40 minutes"
         )
     }
 
@@ -187,7 +220,12 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             $0.ocReadyAt = now + 45 // <1m
         }
         let singleSummary = TravelConflictEvaluator.summary(for: .mexico, method: .airstrip, snapshot: singleOC)
+        XCTAssertEqual(singleSummary?.headline.category, .organizedCrime)
         XCTAssertEqual(singleSummary?.inlineLabel, "OC in <1m")
+        XCTAssertEqual(
+            singleSummary?.tooltipSummary,
+            "Overlaps round trip: Organized crime ready in <1m"
+        )
         XCTAssertEqual(
             singleSummary?.spokenSummary,
             "Conflicts with Organized crime ready in less than 1 minute"
@@ -203,10 +241,15 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             method: .airstrip,
             snapshot: threeConflicts
         )
+        XCTAssertEqual(ukSummary?.headline.category, .drug)
         XCTAssertEqual(ukSummary?.inlineLabel, "Drug in 1h 12m · +2 more")
         XCTAssertEqual(
+            ukSummary?.tooltipSummary,
+            "Overlaps round trip:\nDrug ready in 1h 12m\nMedical ready in 1h 30m\nBooster ready in 2h"
+        )
+        XCTAssertEqual(
             ukSummary?.spokenSummary,
-            "Conflicts with Drug ready in 1 hour 12 minutes, and 2 other timers"
+            "Conflicts with Drug ready in 1 hour 12 minutes, Medical ready in 1 hour 30 minutes, and Booster ready in 2 hours"
         )
         XCTAssertEqual(TravelConflictEvaluator.compactDuration(2 * 3600), "2h")
         XCTAssertEqual(TravelConflictEvaluator.compactDuration(26 * 3600), "1d 2h")
