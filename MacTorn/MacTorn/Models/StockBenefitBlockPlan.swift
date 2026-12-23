@@ -7,15 +7,21 @@ import Foundation
 /// - Block 2: `2 * requirement` (cumulative: `3 * requirement`)
 /// - Block 3: `4 * requirement` (cumulative: `7 * requirement`)
 /// - Block 4: `8 * requirement` (cumulative: `15 * requirement`)
+/// - Block `k`: `2^(k-1) * requirement` (cumulative: `(2^k - 1) * requirement`)
 ///
-/// Passive benefit stocks cap at 1 block; active dividend stocks cap at 4 blocks.
+/// Passive benefit stocks cap at 1 block. Among active dividend stocks, only MCS
+/// caps at 10 blocks; all other active benefit stocks are uncapped (bounded only
+/// by representable `Int` share thresholds).
 struct StockBenefitBlockPlan: Equatable, Sendable {
     static let passiveMaxBlocks = 1
-    static let dividendMaxBlocks = 4
+    static let mcsMaxBlocks = 10
+    static let cappedActiveStockMaxBlocks: [String: Int] = [
+        "MCS": mcsMaxBlocks
+    ]
 
     let isPassive: Bool
     let currentBlocks: Int
-    let maxBlocks: Int
+    let maxBlocks: Int?
     let requirement: Int
     let currentBlockThreshold: Int
     let nextBlockTier: Int?
@@ -26,15 +32,16 @@ struct StockBenefitBlockPlan: Equatable, Sendable {
     let estimatedBuyInCost: Int?
 
     var isMaxed: Bool {
-        currentBlocks >= maxBlocks
+        guard let maxBlocks else { return false }
+        return currentBlocks >= maxBlocks
     }
 
-    /// Compact block tier badge for owned stock rows (e.g. `B1`, `0/1`, `0/4`, `Max 1/1`, `Max 4/4`).
+    /// Compact block tier badge for owned stock rows (e.g. `B0`, `B1`, `B5`, `0/1`, `0/10`, `Max 1/1`, `Max 10/10`).
     var tierBadgeText: String {
-        if isMaxed {
+        if let maxBlocks, currentBlocks >= maxBlocks {
             return "Max \(currentBlocks)/\(maxBlocks)"
         }
-        if currentBlocks == 0 {
+        if currentBlocks == 0, let maxBlocks {
             return "0/\(maxBlocks)"
         }
         return "B\(currentBlocks)"
@@ -69,13 +76,13 @@ struct StockBenefitBlockPlan: Equatable, Sendable {
 
     /// VoiceOver summary of block tier, missing shares, buy-in cost, or maxed status for owned rows.
     var accessibilityBlockSummary: String {
-        if isMaxed {
+        if let maxBlocks, currentBlocks >= maxBlocks {
             return isPassive
                 ? "Passive active, maxed \(currentBlocks) of \(maxBlocks) block"
                 : "Maxed \(currentBlocks) of \(maxBlocks) blocks"
         }
 
-        let tierText = "Block \(currentBlocks) of \(maxBlocks)"
+        let tierText = maxBlocks.map { "Block \(currentBlocks) of \($0)" } ?? "Block \(currentBlocks)"
         guard let nextTier = nextBlockTier, let missing = missingShares else {
             return tierText
         }
@@ -101,6 +108,25 @@ struct StockBenefitBlockPlan: Equatable, Sendable {
         return sharesPart
     }
 
+    /// Returns the block cap for a stock, or `nil` if the active benefit has no block cap.
+    static func maxBlocks(isPassive: Bool, acronym: String?) -> Int? {
+        if isPassive {
+            return passiveMaxBlocks
+        }
+        if let normalized = acronym?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+           let cap = cappedActiveStockMaxBlocks[normalized] {
+            return cap
+        }
+        return nil
+    }
+
+    private static func powerOfTwo(_ exponent: Int) -> Int? {
+        guard exponent >= 0, exponent < Int.bitWidth - 1 else {
+            return nil
+        }
+        return 1 << exponent
+    }
+
     /// Computes a benefit-block plan from raw share, increment, requirement, and price inputs.
     /// Returns `nil` when `requirement` is non-positive, `shares` or `currentIncrement` is negative,
     /// or any cumulative share threshold overflows `Int`.
@@ -109,23 +135,26 @@ struct StockBenefitBlockPlan: Equatable, Sendable {
         currentIncrement: Int,
         requirement: Int,
         isPassive: Bool,
+        acronym: String? = nil,
         livePrice: Double?
     ) -> StockBenefitBlockPlan? {
         guard requirement > 0, shares >= 0, currentIncrement >= 0 else {
             return nil
         }
 
-        let maxBlocks = isPassive ? passiveMaxBlocks : dividendMaxBlocks
-        let currentBlocks = min(currentIncrement, maxBlocks)
+        let maxBlocks = Self.maxBlocks(isPassive: isPassive, acronym: acronym)
+        let currentBlocks = maxBlocks.map { min(currentIncrement, $0) } ?? currentIncrement
 
         // Cumulative shares for `k` blocks = requirement * (2^k - 1).
-        // `currentBlocks` is in 0...4, so `1 << currentBlocks` is at most 16.
-        let currentMultiplier = (1 << currentBlocks) - 1
+        guard let currentPower = powerOfTwo(currentBlocks) else {
+            return nil
+        }
+        let currentMultiplier = currentPower - 1
         guard let currentThreshold = NumericSafety.product(requirement, currentMultiplier) else {
             return nil
         }
 
-        if currentBlocks >= maxBlocks {
+        if let maxBlocks, currentBlocks >= maxBlocks {
             return StockBenefitBlockPlan(
                 isPassive: isPassive,
                 currentBlocks: currentBlocks,
@@ -142,8 +171,7 @@ struct StockBenefitBlockPlan: Equatable, Sendable {
         }
 
         // Next block span = requirement * 2^currentBlocks.
-        let spanMultiplier = 1 << currentBlocks
-        guard let nextSpan = NumericSafety.product(requirement, spanMultiplier) else {
+        guard let nextSpan = NumericSafety.product(requirement, currentPower) else {
             return nil
         }
 
@@ -205,6 +233,7 @@ struct StockBenefitBlockPlan: Equatable, Sendable {
             currentIncrement: stock.bonus.increment,
             requirement: reference.bonus.requirement,
             isPassive: reference.bonus.passive,
+            acronym: reference.acronym,
             livePrice: livePrice
         )
     }
@@ -219,6 +248,7 @@ struct StockBenefitBlockPlan: Equatable, Sendable {
             currentIncrement: 0,
             requirement: reference.bonus.requirement,
             isPassive: reference.bonus.passive,
+            acronym: reference.acronym,
             livePrice: livePrice
         )
     }

@@ -439,7 +439,8 @@ struct StockBonusPanel: View {
         let rule = app.companion.stockPriceAlertRule(for: stock.id)
         let isExpanded = expandedStockId == stock.id
         let sharesText = "\(TornFormatter.formatNumber(stock.shares)) \(stock.shares == 1 ? "share" : "shares")"
-        let detailPrefix = price.map { "\(sharesText) · \(TornFormatter.formatStockPrice($0))/sh · " } ?? "\(sharesText) · "
+        let priceText = price.map { "\(TornFormatter.formatStockPrice($0))/sh" } ?? "Unavailable"
+        let detailPrefix = price != nil ? "\(sharesText) · \(priceText) · " : "\(sharesText) · "
 
         return VStack(spacing: 0) {
             Button {
@@ -523,6 +524,7 @@ struct StockBonusPanel: View {
                 acronym: acronym,
                 name: name,
                 sharesText: sharesText,
+                priceText: priceText,
                 marketValueText: marketValueText,
                 profitLoss: profitLoss,
                 stock: stock,
@@ -610,6 +612,7 @@ struct StockBonusPanel: View {
         acronym: String?,
         name: String,
         sharesText: String,
+        priceText: String,
         marketValueText: String,
         profitLoss: StockProfitLoss?,
         stock: StockV2,
@@ -618,7 +621,7 @@ struct StockBonusPanel: View {
         alertBadge: String?
     ) -> String {
         let title = acronym.map { "\($0) \(name)" } ?? name
-        var parts = [title, sharesText, "market value \(marketValueText)"]
+        var parts = [title, sharesText, "current price \(priceText)", "market value \(marketValueText)"]
         if let profitLoss {
             parts.append("unrealized P/L \(profitLoss.formatted)")
         }
