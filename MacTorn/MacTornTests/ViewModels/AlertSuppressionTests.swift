@@ -721,4 +721,252 @@ final class AlertSuppressionTests: XCTestCase {
             []
         )
     }
+
+    func testDelayedAndReorderedReconciliationCallbacksAcrossMuteThenResumePreservePermittedSnoozes() throws {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let noon = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+
+        let fakeCenter = DelayedPendingSnoozeCenter()
+        let coordinator = PendingSnoozeCoordinator()
+
+        let drugPayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "drugReady.1"),
+            title: "Drug Ready!",
+            body: "Drug cooldown has ended",
+            categoryIdentifier: NotificationType.drugReady.rawValue,
+            userInfo: [:]
+        )
+        let initialSnooze = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: drugPayload,
+                sound: .default,
+                now: noon,
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        XCTAssertEqual(fakeCenter.pendingIdentifiers, [initialSnooze.identifier])
+        fakeCenter.removedBatches.removeAll()
+
+        // 1. User selects Mute 30 min at 12:01 -> reconciliation #1 snapshots pending requests.
+        var mutedPrefs = AlertPreferences()
+        mutedPrefs.mutedUntil = noon.addingTimeInterval(31 * 60)
+        coordinator.reconcilePendingSnoozes(
+            preferences: mutedPrefs,
+            now: noon.addingTimeInterval(60),
+            calendar: utc,
+            center: fakeCenter.center
+        )
+        XCTAssertEqual(fakeCenter.queuedCallbacks.count, 1)
+
+        // 2. User immediately clicks Resume before callback #1 completes -> reconciliation #2 starts.
+        let resumedPrefs = AlertPreferences()
+        coordinator.reconcilePendingSnoozes(
+            preferences: resumedPrefs,
+            now: noon.addingTimeInterval(61),
+            calendar: utc,
+            center: fakeCenter.center
+        )
+        XCTAssertEqual(fakeCenter.queuedCallbacks.count, 2)
+
+        // 3. Reordered delivery: callback #2 (Resume) completes FIRST, then user replaces the
+        //    snooze using the same deterministic identifier, then stale callback #1 (Mute) runs.
+        fakeCenter.completeCallback(at: 1)
+        XCTAssertTrue(fakeCenter.removedBatches.isEmpty)
+        XCTAssertEqual(fakeCenter.pendingIdentifiers, ["snooze.drugReady.1"])
+
+        let replacementSnooze = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: drugPayload,
+                sound: .default,
+                now: noon.addingTimeInterval(2 * 60),
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        XCTAssertEqual(replacementSnooze.identifier, "snooze.drugReady.1")
+        fakeCenter.removedBatches.removeAll()
+
+        // Stale Mute callback #1 finally arrives -> MUST be discarded and leave replacement intact.
+        fakeCenter.completeCallback(at: 0)
+        XCTAssertTrue(fakeCenter.removedBatches.isEmpty)
+        XCTAssertEqual(fakeCenter.pendingIdentifiers, ["snooze.drugReady.1"])
+        XCTAssertEqual(
+            fakeCenter.pendingRequest(for: "snooze.drugReady.1")?.content.userInfo[NotificationUserInfoKey.snoozeFireDate] as? TimeInterval,
+            replacementSnooze.content.userInfo[NotificationUserInfoKey.snoozeFireDate] as? TimeInterval
+        )
+    }
+
+    func testSnoozeReplacementDuringInFlightMuteReconciliationRetriesFreshSnapshotAndKeepsPermittedReplacement() throws {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let noon = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+
+        let fakeCenter = DelayedPendingSnoozeCenter()
+        let coordinator = PendingSnoozeCoordinator()
+
+        let drugPayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "drugReady.1"),
+            title: "Drug Ready!",
+            body: "Drug cooldown has ended",
+            categoryIdentifier: NotificationType.drugReady.rawValue,
+            userInfo: [:]
+        )
+        let nervePayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "nerve.1"),
+            title: "Nerve Full!",
+            body: "Nerve bar is full",
+            categoryIdentifier: NotificationType.nerve.rawValue,
+            userInfo: [:]
+        )
+
+        _ = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: drugPayload,
+                sound: .default,
+                now: noon,
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        _ = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: nervePayload,
+                sound: .default,
+                now: noon.addingTimeInterval(60),
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        fakeCenter.removedBatches.removeAll()
+
+        // Mute until 12:30 -> callback #1 captures stale snapshot [drug @ 12:05, nerve @ 12:06].
+        var mutedPrefs = AlertPreferences()
+        mutedPrefs.mutedUntil = noon.addingTimeInterval(30 * 60)
+        coordinator.reconcilePendingSnoozes(
+            preferences: mutedPrefs,
+            now: noon.addingTimeInterval(2 * 60),
+            calendar: utc,
+            center: fakeCenter.center
+        )
+        XCTAssertEqual(fakeCenter.queuedCallbacks.count, 1)
+
+        // Before callback #1 runs, user re-snoozes drugReady.1 at 12:27 (fires at 12:32, after mute).
+        let permittedReplacement = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: drugPayload,
+                sound: .default,
+                now: noon.addingTimeInterval(27 * 60),
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        XCTAssertEqual(permittedReplacement.identifier, "snooze.drugReady.1")
+        fakeCenter.removedBatches.removeAll()
+
+        // Callback #1 runs -> sees version changed without a newer reconcile, discards stale
+        // snapshot (does NOT remove snooze.drugReady.1) and enqueues a fresh retry pass.
+        fakeCenter.completeCallback(at: 0)
+        XCTAssertTrue(fakeCenter.removedBatches.isEmpty)
+        XCTAssertEqual(fakeCenter.queuedCallbacks.count, 1)
+
+        // Fresh retry callback runs with current pending requests [drug @ 12:32, nerve @ 12:06] ->
+        // removes ONLY snooze.nerve.1 and preserves permitted snooze.drugReady.1.
+        fakeCenter.completeCallback(at: 0)
+        XCTAssertEqual(fakeCenter.removedBatches, [["snooze.nerve.1"]])
+        XCTAssertEqual(fakeCenter.pendingIdentifiers, ["snooze.drugReady.1"])
+    }
+
+    func testDelayedReconciliationCallbackDoesNotRemoveCriticalSnoozeAfterEnablingCriticalBypass() throws {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let noon = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+
+        let fakeCenter = DelayedPendingSnoozeCenter()
+        let coordinator = PendingSnoozeCoordinator()
+
+        let criticalPayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "chainExpiring"),
+            title: "Chain Expiring!",
+            body: "Chain timeout in 45 seconds!",
+            categoryIdentifier: NotificationType.chainExpiring.rawValue,
+            userInfo: [:]
+        )
+        _ = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: criticalPayload,
+                sound: .default,
+                now: noon,
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        fakeCenter.removedBatches.removeAll()
+
+        // Mute with critical bypass disabled -> callback #1 would suppress chainExpiring.
+        var noBypassPrefs = AlertPreferences()
+        noBypassPrefs.mutedUntil = noon.addingTimeInterval(30 * 60)
+        noBypassPrefs.allowCriticalAlertsDuringQuietHours = false
+        coordinator.reconcilePendingSnoozes(
+            preferences: noBypassPrefs,
+            now: noon.addingTimeInterval(60),
+            calendar: utc,
+            center: fakeCenter.center
+        )
+
+        // Enable critical bypass before callback #1 completes -> callback #2 permits chainExpiring.
+        var withBypassPrefs = noBypassPrefs
+        withBypassPrefs.allowCriticalAlertsDuringQuietHours = true
+        coordinator.reconcilePendingSnoozes(
+            preferences: withBypassPrefs,
+            now: noon.addingTimeInterval(61),
+            calendar: utc,
+            center: fakeCenter.center
+        )
+        XCTAssertEqual(fakeCenter.queuedCallbacks.count, 2)
+
+        // Complete newer callback first, then stale callback -> critical snooze remains intact.
+        fakeCenter.completeCallback(at: 1)
+        fakeCenter.completeCallback(at: 0)
+        XCTAssertTrue(fakeCenter.removedBatches.isEmpty)
+        XCTAssertEqual(fakeCenter.pendingIdentifiers, ["snooze.chainExpiring"])
+    }
+}
+
+private final class DelayedPendingSnoozeCenter: @unchecked Sendable {
+    private var pendingByID: [String: UNNotificationRequest] = [:]
+    var removedBatches: [[String]] = []
+    var queuedCallbacks: [(snapshot: [UNNotificationRequest], completion: ([UNNotificationRequest]) -> Void)] = []
+
+    var pendingIdentifiers: [String] {
+        pendingByID.keys.sorted()
+    }
+
+    func pendingRequest(for identifier: String) -> UNNotificationRequest? {
+        pendingByID[identifier]
+    }
+
+    var center: PendingSnoozeCenter {
+        PendingSnoozeCenter(
+            getPendingRequests: { [weak self] completion in
+                guard let self else { return }
+                let snapshot = Array(self.pendingByID.values)
+                self.queuedCallbacks.append((snapshot: snapshot, completion: completion))
+            },
+            removePendingRequests: { [weak self] identifiers in
+                guard let self else { return }
+                self.removedBatches.append(identifiers)
+                for id in identifiers {
+                    self.pendingByID.removeValue(forKey: id)
+                }
+            },
+            addRequest: { [weak self] request, completion in
+                self?.pendingByID[request.identifier] = request
+                completion?(nil)
+            }
+        )
+    }
+
+    func completeCallback(at index: Int) {
+        let entry = queuedCallbacks.remove(at: index)
+        entry.completion(entry.snapshot)
+    }
 }
