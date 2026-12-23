@@ -12,6 +12,11 @@ final class LiveNextActionStore: AccountResettable {
     static let fastLiveTimerInterval: TimeInterval = LiveTimerCadence.oneSecond.interval
     static let coarseLiveTimerInterval: TimeInterval = LiveTimerCadence.coarse.interval
 
+    var menuBarActiveChainEnabled: Bool {
+        get { preferences.menuBarActiveChain }
+        set { preferences.menuBarActiveChain = newValue }
+    }
+
     var menuBarNextEventEnabled: Bool {
         get { preferences.menuBarNextEvent }
         set { preferences.menuBarNextEvent = newValue }
@@ -136,6 +141,10 @@ final class LiveNextActionStore: AccountResettable {
         let nowUnix = player.serverClock.serverUnix(localNow)
         let fetchTime = player.serverClock.serverNow(player.lastFetchTime)
 
+        let chain = faction.liveChain
+        let chainIsActive = chain?.isActive == true
+        let chainRemaining = chainIsActive ? (chain?.timeoutRemaining(at: now) ?? 0) : 0
+
         let display: MenuBarDisplay
         let displayCadence: LiveTimerCadence?
 
@@ -164,6 +173,16 @@ final class LiveNextActionStore: AccountResettable {
                     let secs = status.timeRemaining(at: now)
                     display = .jail(seconds: secs)
                     displayCadence = secs > 0 ? .oneSecond : nil
+                } else if preferences.menuBarActiveChain,
+                          let chain,
+                          chainIsActive,
+                          chainRemaining > 0 {
+                    display = .activeChain(
+                        current: chain.current ?? 0,
+                        maximum: chain.maximum ?? 0,
+                        seconds: chainRemaining
+                    )
+                    displayCadence = .oneSecond
                 } else if let ends = player.cooldownEnds,
                           let soonest = ends.soonestActive(at: now) {
                     display = .cooldown(kind: soonest.kind, seconds: soonest.seconds)
@@ -191,9 +210,6 @@ final class LiveNextActionStore: AccountResettable {
             player.menuBarDisplay = display
         }
 
-        let chain = faction.liveChain
-        let chainIsActive = chain?.isActive == true
-        let chainRemaining = chainIsActive ? (chain?.timeoutRemaining(at: now) ?? 0) : 0
         let chainAlertsActive = notifications.alertPreferences.masterEnabled
             && notifications.alertPreferences.chainExpiringEnabled
             && !notifications.cachedEnabledChainThresholds.isEmpty
@@ -232,13 +248,16 @@ final class LiveNextActionStore: AccountResettable {
             playerInputsVersion: player.nextActionInputsVersion,
             factionInputsVersion: faction.chainInputsVersion,
             hiddenCategoriesVersion: hiddenNextActionCategoriesVersion,
-            npcLootVersion: npcLootVersionProvider()
+            npcLootVersion: npcLootVersionProvider(),
+            propertyRentLeadDays: notifications.alertPreferences.effectivePropertyRentLeadDays,
+            propertyRentIncludeTenants: notifications.alertPreferences.propertyRentIncludeTenants
         )
         guard nextActionScheduleCacheKey != key else { return }
 
+        // Torn reports rent in whole days, so there is no to-the-second deadline to count down to.
         let events = NextActionEngine().events(
             from: makeNextActionSnapshot(now: localNow),
-            hidden: hiddenNextActionCategories
+            hidden: hiddenNextActionCategories.union([.propertyRent])
         )
         cachedFutureNextEvents = events.compactMap { event in
             event.eta > 0 ? CachedNextEventDeadline(category: event.category, fireAt: event.fireAt) : nil
@@ -328,7 +347,29 @@ final class LiveNextActionStore: AccountResettable {
             snapshot.npcLootAt = lootAction.fireAt
             snapshot.npcLootTitle = lootAction.title
         }
+        if let soonestLease = soonestExpiringPropertyLease(from: player.propertiesData),
+           let daysLeft = soonestLease.rentDaysLeft {
+            snapshot.propertyRentEndsAt = nowUnix + (daysLeft * 86_400)
+            snapshot.propertyRentTitle = "Property rent · \(soonestLease.displayPropertyType)"
+        }
         return snapshot
+    }
+
+    private func soonestExpiringPropertyLease(from properties: [PropertyInfo]?) -> PropertyInfo? {
+        guard let properties else { return nil }
+        let leadDays = notifications.alertPreferences.effectivePropertyRentLeadDays
+        let includeTenants = notifications.alertPreferences.propertyRentIncludeTenants
+        return properties
+            .filter { $0.isEligibleForRentAlert(leadDays: leadDays, includeTenants: includeTenants) }
+            .min { lhs, rhs in
+                let lhsDays = lhs.rentDaysLeft ?? Int.max
+                let rhsDays = rhs.rentDaysLeft ?? Int.max
+                if lhsDays != rhsDays { return lhsDays < rhsDays }
+                let lhsOwn = lhs.leaseRole == .rentedByPlayer
+                let rhsOwn = rhs.leaseRole == .rentedByPlayer
+                if lhsOwn != rhsOwn { return lhsOwn }
+                return lhs.id < rhs.id
+            }
     }
 
     func cityBankMaturesAt() -> Int? {

@@ -19,7 +19,7 @@ extension AppState {
             }
         } ?? []
         let next = makeNextActionSnapshot(now: time.now)
-        let events = NextActionEngine().events(from: next, hidden: hiddenNextActionCategories.union([.chain]))
+        let events = NextActionEngine().events(from: next, hidden: hiddenNextActionCategories.union([.chain, .propertyRent]))
             .map { WidgetSnapshot.Event(id: $0.id, title: $0.title, symbol: $0.systemImage,
                                         date: localDate($0.fireAt),
                                         persistsPastDate: $0.category == .refills) }
