@@ -542,3 +542,100 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         XCTAssertEqual(activeTicksInMinute.count, 0, "Outer board must not tick at 1Hz during active countdowns or faction chains")
     }
 }
+
+final class NextUpDestinationTests: XCTestCase {
+    func testModuleBackedCategories_routeToExpectedTabsWithVerifiedWebFallbacks() {
+        let expected: [(NextActionCategory, AppTab, URL, String)] = [
+            (.travel, .travel, TornLink.travelAgency, "Torn Travel Agency"),
+            (.npcLoot, .attacks, TornLink.hospital, "Torn Hospital"),
+            (.organizedCrime, .faction, TornLink.factionCrimes, "Torn Faction Crimes"),
+            (.cityBank, .money, TornLink.bank, "Torn City Bank"),
+            (.stockBonus, .stocks, TornLink.stocks, "Torn Stocks"),
+            (.propertyRent, .properties, TornLink.properties, "Torn Properties"),
+            (.chain, .faction, TornLink.factionWars, "Torn Faction"),
+        ]
+
+        for (category, expectedTab, expectedFallback, expectedPage) in expected {
+            let destination = NextUpDestination.resolve(for: category)
+            XCTAssertEqual(destination.tab, expectedTab, "Unexpected tab for \(category)")
+            XCTAssertEqual(destination.fallbackURL, expectedFallback, "Unexpected fallback URL for \(category)")
+            XCTAssertTrue(BrowserManager.isWebURL(destination.fallbackURL), "Fallback URL must be web URL for \(category)")
+
+            // With navigation available -> in-app tab selection + chevron cue + tab hint
+            XCTAssertEqual(destination.action(hasNavigation: true), .selectTab(expectedTab))
+            XCTAssertEqual(destination.cue(hasNavigation: true), .inAppTab)
+            XCTAssertEqual(destination.cue(hasNavigation: true).systemImage, "chevron.right")
+            XCTAssertEqual(
+                destination.accessibilityHint(hasNavigation: true),
+                "Opens \(expectedTab.rawValue) tab in MacTorn"
+            )
+
+            // Without navigation -> Torn web fallback + external link cue + browser hint
+            XCTAssertEqual(destination.action(hasNavigation: false), .openURL(expectedFallback))
+            XCTAssertEqual(destination.cue(hasNavigation: false), .externalLink)
+            XCTAssertEqual(destination.cue(hasNavigation: false).systemImage, "arrow.up.right")
+            XCTAssertEqual(
+                destination.accessibilityHint(hasNavigation: false),
+                "Opens \(expectedPage) in your browser"
+            )
+        }
+    }
+
+    func testTornOnlyCategories_routeToVerifiedTornLinks() {
+        XCTAssertEqual(TornLink.jail, TornLink.page("jailview.php"))
+        XCTAssertEqual(TornLink.jail.absoluteString, "https://www.torn.com/jailview.php")
+
+        let expected: [(NextActionCategory, URL, String)] = [
+            (.energy, TornLink.gym, "Torn Gym"),
+            (.happy, TornLink.gym, "Torn Gym"),
+            (.nerve, TornLink.crimes, "Torn Crimes"),
+            (.virus, TornLink.crimes, "Torn Crimes"),
+            (.life, TornLink.hospital, "Torn Hospital"),
+            (.hospital, TornLink.hospital, "Torn Hospital"),
+            (.jail, TornLink.page("jailview.php"), "Torn Jail"),
+            (.drug, TornLink.drugItems, "Torn Drugs"),
+            (.medical, TornLink.medicalItems, "Torn Medical Items"),
+            (.booster, TornLink.boosterItems, "Torn Boosters"),
+            (.education, TornLink.education, "Torn Education"),
+            (.racing, TornLink.racing, "Torn Racing"),
+            (.refills, TornLink.points, "Torn Points"),
+        ]
+
+        for (category, expectedURL, expectedPage) in expected {
+            let destination = NextUpDestination.resolve(for: category)
+            XCTAssertNil(destination.tab, "Expected web-only destination for \(category)")
+            XCTAssertEqual(destination.fallbackURL, expectedURL, "Unexpected URL for \(category)")
+            XCTAssertTrue(BrowserManager.isWebURL(destination.fallbackURL), "URL must be web URL for \(category)")
+
+            for hasNavigation in [true, false] {
+                XCTAssertEqual(destination.action(hasNavigation: hasNavigation), .openURL(expectedURL))
+                XCTAssertEqual(destination.cue(hasNavigation: hasNavigation), .externalLink)
+                XCTAssertEqual(destination.cue(hasNavigation: hasNavigation).systemImage, "arrow.up.right")
+                XCTAssertEqual(
+                    destination.accessibilityHint(hasNavigation: hasNavigation),
+                    "Opens \(expectedPage) in your browser"
+                )
+            }
+        }
+    }
+
+    func testBoosterDestination_respectsBoosterCooldownTargetPreference() {
+        let boosters = NextUpDestination.resolve(for: .booster, boosterTarget: .boosters)
+        XCTAssertEqual(boosters.action(hasNavigation: true), .openURL(TornLink.boosterItems))
+        XCTAssertEqual(boosters.accessibilityHint(hasNavigation: true), "Opens Torn Boosters in your browser")
+
+        let alcohol = NextUpDestination.resolve(for: .booster, boosterTarget: .alcohol)
+        XCTAssertEqual(alcohol.action(hasNavigation: true), .openURL(TornLink.alcoholItems))
+        XCTAssertEqual(alcohol.accessibilityHint(hasNavigation: true), "Opens Torn Alcohol in your browser")
+    }
+
+    func testAllNextActionCategories_haveValidDestinationsAndNonEmptyHints() {
+        XCTAssertEqual(NextActionCategory.allCases.count, 20)
+        for category in NextActionCategory.allCases {
+            let destination = NextUpDestination.resolve(for: category)
+            XCTAssertTrue(BrowserManager.isWebURL(destination.fallbackURL))
+            XCTAssertFalse(destination.accessibilityHint(hasNavigation: true).isEmpty)
+            XCTAssertFalse(destination.accessibilityHint(hasNavigation: false).isEmpty)
+        }
+    }
+}

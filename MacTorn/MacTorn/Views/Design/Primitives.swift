@@ -166,6 +166,18 @@ struct ValueRow: View {
 /// One line of the board: a state rail, what it is, and how long until it happens.
 /// A countdown that knows how far along it is draws that as a hairline under the row.
 struct CountdownRow: View {
+    enum DestinationCue: Equatable {
+        case inAppTab
+        case externalLink
+
+        var systemImage: String {
+            switch self {
+            case .inAppTab: return "chevron.right"
+            case .externalLink: return "arrow.up.right"
+            }
+        }
+    }
+
     let tone: Board.Tone
     let title: String
     var detail: String? = nil
@@ -173,6 +185,8 @@ struct CountdownRow: View {
     let value: String
     /// 0…1 when the row can honestly say how far along it is; `nil` otherwise.
     var progress: Double? = nil
+    /// Optional trailing affordance for interactive rows (in-app tab vs external browser link).
+    var destinationCue: DestinationCue? = nil
 
     private var valueColor: Color {
         switch tone {
@@ -202,6 +216,13 @@ struct CountdownRow: View {
                     .foregroundStyle(valueColor)
                     .lineLimit(1)
                     .fixedSize()
+                if let destinationCue {
+                    Image(systemName: destinationCue.systemImage)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Board.inkSecondary)
+                        .frame(width: 12, alignment: .center)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.leading, 13)
             .padding(.vertical, 8)
