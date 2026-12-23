@@ -413,6 +413,11 @@ final class CompanionStore: AccountResettable {
         stockPriceAlerts[stockId]
     }
 
+    /// Whether at least one enabled stock price alert rule has a configured buy-below or sell-above target.
+    var hasConfiguredStockPriceTargets: Bool {
+        stockPriceAlerts.values.contains { $0.isEnabled && $0.hasAnyTarget }
+    }
+
     /// Watched stock rules excluding any stocks currently owned by the player.
     func watchedStockRules(excluding ownedStockIDs: Set<Int>) -> [StockPriceAlertRule] {
         stockPriceAlerts.values
@@ -513,6 +518,14 @@ final class CompanionStore: AccountResettable {
     /// Removes a stock from the Watched stocks list and clears its unowned alert rule.
     func unwatchStock(stockId: Int) {
         guard stockPriceAlerts.removeValue(forKey: stockId) != nil else { return }
+        persistStockPriceAlerts()
+    }
+
+    /// Restores a previously captured stock price alert rule (e.g. after Undo),
+    /// preserving its watched status, targets, and trigger history.
+    func restoreStockPriceAlert(_ rule: StockPriceAlertRule) {
+        guard rule.stockId > 0, rule.hasAnyTarget || rule.isWatched else { return }
+        stockPriceAlerts[rule.stockId] = rule
         persistStockPriceAlerts()
     }
 

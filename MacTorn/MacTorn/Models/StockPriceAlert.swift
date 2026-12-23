@@ -391,6 +391,19 @@ struct StockPriceAlertRule: Codable, Identifiable, Equatable, Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// Plain-language summary of configured targets for VoiceOver (no arrows or separator glyphs),
+    /// e.g. `"buy below $690 and sell above $750"`.
+    var spokenTargetSummary: String? {
+        var parts: [String] = []
+        if let falls = priceFalls {
+            parts.append("buy below \(TornFormatter.formatStockTarget(falls))")
+        }
+        if let reaches = priceReaches {
+            parts.append("sell above \(TornFormatter.formatStockTarget(reaches))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " and ")
+    }
+
     /// Human-readable alert summary for watched unowned stock rows.
     var watchedDetailSummary: String {
         switch (priceFalls, priceReaches) {
@@ -402,6 +415,63 @@ struct StockPriceAlertRule: Codable, Identifiable, Equatable, Sendable {
             return "Unowned · Alert above \(TornFormatter.formatStockPrice(reaches))"
         case (nil, nil):
             return "Unowned · Tap to set price alert"
+        }
+    }
+
+    /// Plain-language alert summary for watched unowned stock rows in VoiceOver.
+    var spokenWatchedDetailSummary: String {
+        switch (priceFalls, priceReaches) {
+        case let (falls?, reaches?):
+            return "Unowned, buy below \(TornFormatter.formatStockTarget(falls)) and sell above \(TornFormatter.formatStockTarget(reaches))"
+        case let (falls?, nil):
+            return "Unowned, buy below \(TornFormatter.formatStockTarget(falls))"
+        case let (nil, reaches?):
+            return "Unowned, sell above \(TornFormatter.formatStockTarget(reaches))"
+        case (nil, nil):
+            return "Unowned, no price alert set"
+        }
+    }
+}
+
+// MARK: - Watched Stock Return-Key Submission
+
+enum WatchStockSubmissionResult<Candidate: Equatable>: Equatable {
+    case ready(candidate: Candidate, priceFalls: Double?, priceReaches: Double?)
+    case error(String)
+}
+
+/// Validates Return-key submission in the add-watched-stock panel against the top matching candidate.
+enum WatchStockSubmission {
+    static func resolve<Candidate: Equatable>(
+        query: String,
+        buyBelow: String,
+        sellAbove: String,
+        hasCatalog: Bool,
+        candidates: [Candidate]
+    ) -> WatchStockSubmissionResult<Candidate> {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hasCatalog else {
+            return .error("Stock catalog is still loading. Try again after the next refresh.")
+        }
+        guard let topCandidate = candidates.first else {
+            if trimmed.isEmpty {
+                return .error("All available stocks are already owned or watched.")
+            }
+            return .error("No stock matches \u{201C}\(trimmed)\u{201D}.")
+        }
+        switch StockTargetPriceInput.validatePair(
+            buyBelow: buyBelow,
+            sellAbove: sellAbove,
+            requireAtLeastOne: false
+        ) {
+        case .success(let pair):
+            return .ready(
+                candidate: topCandidate,
+                priceFalls: pair.priceFalls,
+                priceReaches: pair.priceReaches
+            )
+        case .failure(let error):
+            return .error(error.message)
         }
     }
 }
