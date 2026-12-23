@@ -220,6 +220,195 @@ final class ReferenceCatalogStoreTests: XCTestCase {
         XCTAssertNil(unwritableDefaults.object(forKey: "itemCatalogCache"))
     }
 
+    func testCorruptOrUnreadableCacheFilePreservesAndHydratesValidLegacyDefaults() async throws {
+        // 1. Corrupt regular file on disk + valid legacy UserDefaults blob:
+        //    falls back to legacy, overwrites corrupt file with valid bytes, then deletes legacy key.
+        let writableDefaults = UserDefaults.createMockDefaults()
+        let corruptFileURL = makeTempCacheURL()
+        try FileManager.default.createDirectory(at: corruptFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not valid json".utf8).write(to: corruptFileURL, options: .atomic)
+        let legacy: [Int: CachedCatalogItem] = [
+            42: CachedCatalogItem(name: "Orchid", marketPrice: 500, shops: [
+                CachedCatalogShop(country: "Hawaii", shop: "Flower Shop", buyPrice: 250, sellPrice: nil)
+            ], type: "Flower")
+        ]
+        writableDefaults.set(try JSONEncoder().encode(legacy), forKey: "itemCatalogCache")
+        writableDefaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
+
+        let recoverableStore = makeStore(defaults: writableDefaults, cacheURL: corruptFileURL)
+        recoverableStore.loadItemCatalogFromCache()
+        await recoverableStore.itemCatalogHydrationTask?.value
+
+        XCTAssertEqual(recoverableStore.itemCatalog[42], "Orchid")
+        XCTAssertEqual(recoverableStore.itemCatalogLookups.prices[42], 500)
+        XCTAssertEqual(recoverableStore.cachedShopItems().map(\.id), [42])
+        XCTAssertNil(writableDefaults.object(forKey: "itemCatalogCache"),
+                     "legacy UserDefaults key should be deleted once the corrupt file is replaced with valid bytes")
+        let repaired = try JSONDecoder().decode([Int: CachedCatalogItem].self, from: Data(contentsOf: corruptFileURL))
+        XCTAssertEqual(repaired[42]?.name, "Orchid")
+
+        // 2. Unreadable/unwritable directory at cacheURL + valid legacy UserDefaults blob (offline):
+        //    hydrates legacy data and retains itemCatalogCache in UserDefaults across launches.
+        let offlineDefaults = UserDefaults.createMockDefaults()
+        let dirCacheURL = makeTempCacheURL()
+        try FileManager.default.createDirectory(at: dirCacheURL, withIntermediateDirectories: true)
+        offlineDefaults.set(try JSONEncoder().encode(legacy), forKey: "itemCatalogCache")
+        offlineDefaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
+
+        let offlineStore = makeStore(defaults: offlineDefaults, cacheURL: dirCacheURL)
+        offlineStore.loadItemCatalogFromCache()
+        await offlineStore.itemCatalogHydrationTask?.value
+
+        XCTAssertEqual(offlineStore.itemCatalog[42], "Orchid")
+        XCTAssertEqual(offlineStore.itemCatalogLookups.prices[42], 500)
+        XCTAssertNotNil(offlineDefaults.data(forKey: "itemCatalogCache"),
+                        "legacy UserDefaults key must be retained when cache file cannot be persisted")
+
+        // Next offline launch still recovers from the retained legacy UserDefaults blob.
+        let secondOfflineStore = makeStore(defaults: offlineDefaults, cacheURL: dirCacheURL)
+        secondOfflineStore.loadItemCatalogFromCache()
+        await secondOfflineStore.itemCatalogHydrationTask?.value
+        XCTAssertEqual(secondOfflineStore.itemCatalog[42], "Orchid")
+        XCTAssertNotNil(offlineDefaults.data(forKey: "itemCatalogCache"))
+    }
+
+    func testDelayedFetchBlocksConcurrentFetchAndShopRefreshUntilCommitCompletes() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let cacheURL = makeTempCacheURL()
+        let payloadA = Data(#"{"items":[{"id":100,"name":"First Item","type":"Flower","value":{"market_price":1000,"shops":[]}}]}"#.utf8)
+        let payloadB = Data(#"{"items":[{"id":200,"name":"Second Item","type":"Flower","value":{"market_price":2000,"shops":[]}}]}"#.utf8)
+        let session = MockNetworkSession(mockData: payloadA)
+        let store = makeStore(session: session, defaults: defaults, cacheURL: cacheURL)
+
+        let gate = SuspendedRefCatalogGate()
+        store.itemCatalogBeforeDiskCommitHook = {
+            await gate.enterAndWait()
+        }
+
+        let taskA = Task { await store.fetchItemCatalog() }
+        await gate.waitUntilEntered()
+
+        // Network transport has already returned, but disk/memory commit is still pending.
+        XCTAssertTrue(store.isFetchingItemCatalog)
+
+        session.mockData = payloadB
+        let concurrentFetch = await store.fetchItemCatalog()
+        XCTAssertFalse(concurrentFetch, "second fetch must be rejected while first fetch is still committing")
+
+        let shopResult = await store.shopCatalogRefreshingIfNeeded()
+        if case .pending = shopResult {
+            // Expected: shop refresh sees fetch still in flight.
+        } else {
+            XCTFail("Expected .pending while catalog fetch is still committing, got \(shopResult)")
+        }
+
+        store.triggerItemCatalogFetchIfNeeded()
+        XCTAssertEqual(session.seenURLs.count, 1, "no second network request may start while commit is in flight")
+
+        await gate.resume()
+        let fetchedA = await taskA.value
+        XCTAssertTrue(fetchedA)
+        XCTAssertFalse(store.isFetchingItemCatalog)
+        XCTAssertEqual(store.itemCatalog[100], "First Item")
+        XCTAssertNil(store.itemCatalog[200])
+
+        let persisted = try JSONDecoder().decode([Int: CachedCatalogItem].self, from: Data(contentsOf: cacheURL))
+        XCTAssertEqual(persisted[100]?.name, "First Item")
+        XCTAssertNil(persisted[200])
+    }
+
+    func testFresherFetchWinsOverDelayedLegacyMigrationAndSerializedWriterRejectsStaleGeneration() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let cacheURL = makeTempCacheURL()
+        let legacy: [Int: CachedCatalogItem] = [
+            10: CachedCatalogItem(name: "Legacy Rose", marketPrice: 50, shops: [], type: "Flower")
+        ]
+        defaults.set(try JSONEncoder().encode(legacy), forKey: "itemCatalogCache")
+        defaults.set(Date(timeIntervalSince1970: 1_000).timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
+
+        let freshPayload = Data(#"{"items":[{"id":20,"name":"Fresh Dahlia","type":"Flower","value":{"market_price":200,"shops":[]}}]}"#.utf8)
+        let store = makeStore(session: MockNetworkSession(mockData: freshPayload), defaults: defaults, cacheURL: cacheURL)
+
+        let gate = SuspendedRefCatalogGate()
+        store.itemCatalogCacheDecoder = { data in
+            await gate.enterAndWait()
+            return ReferenceCatalogStore.decodeItemCatalogCache(from: data)
+        }
+
+        store.loadItemCatalogFromCache()
+        let migrationTask = store.itemCatalogHydrationTask
+        await gate.waitUntilEntered()
+
+        // Fresher fetch completes while legacy migration is still suspended.
+        let fetched = await store.fetchItemCatalog()
+        XCTAssertTrue(fetched)
+        XCTAssertEqual(store.itemCatalog, [20: "Fresh Dahlia"])
+
+        await gate.resume()
+        await migrationTask?.value
+
+        XCTAssertEqual(store.itemCatalog, [20: "Fresh Dahlia"],
+                       "delayed legacy migration must not overwrite fresher fetched catalog in memory")
+        let diskItems = try JSONDecoder().decode([Int: CachedCatalogItem].self, from: Data(contentsOf: cacheURL))
+        XCTAssertEqual(diskItems.keys.sorted(), [20],
+                       "delayed legacy migration must not overwrite fresher fetched catalog on disk")
+
+        // Direct serialized writer check: an older generation arriving after a newer commit is rejected.
+        let writer = ItemCatalogCacheWriter()
+        let writerURL = makeTempCacheURL()
+        let newerData = try JSONEncoder().encode([20: CachedCatalogItem(name: "Newer", marketPrice: 200, shops: [], type: "Flower")])
+        let olderData = try JSONEncoder().encode([10: CachedCatalogItem(name: "Older", marketPrice: 50, shops: [], type: "Flower")])
+        let wroteNewer = await writer.write(newerData, to: writerURL, generation: 2)
+        let wroteOlder = await writer.write(olderData, to: writerURL, generation: 1)
+        XCTAssertTrue(wroteNewer)
+        XCTAssertFalse(wroteOlder, "serialized writer must reject out-of-order stale generation writes")
+        let written = try JSONDecoder().decode([Int: CachedCatalogItem].self, from: Data(contentsOf: writerURL))
+        XCTAssertEqual(written.keys.sorted(), [20])
+    }
+
+    func testCancelledFetchBeforeDiskCommitDoesNotOverwriteCacheOrInstallState() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let cacheURL = makeTempCacheURL()
+        let existing: [Int: CachedCatalogItem] = [
+            1: CachedCatalogItem(name: "Existing Item", marketPrice: 100, shops: [], type: "Flower")
+        ]
+        try writeCatalogCache(existing, to: cacheURL)
+        defaults.set(1_000.0, forKey: "itemCatalogFetchedAt")
+
+        let cancelledPayload = Data(#"{"items":[{"id":2,"name":"Cancelled Item","type":"Drug","value":{"market_price":999,"shops":[]}}]}"#.utf8)
+        let session = MockNetworkSession(mockData: cancelledPayload)
+        let store = makeStore(session: session, defaults: defaults, cacheURL: cacheURL)
+
+        let gate = SuspendedRefCatalogGate()
+        store.itemCatalogBeforeDiskCommitHook = {
+            await gate.enterAndWait()
+        }
+
+        let taskA = Task { await store.fetchItemCatalog() }
+        await gate.waitUntilEntered()
+        taskA.cancel()
+        await gate.resume()
+
+        let resultA = await taskA.value
+        XCTAssertFalse(resultA)
+        XCTAssertFalse(store.isFetchingItemCatalog)
+        XCTAssertNil(store.itemCatalog[2], "cancelled fetch must not install items in memory")
+        XCTAssertEqual(defaults.double(forKey: "itemCatalogFetchedAt"), 1_000.0,
+                       "cancelled fetch must not update itemCatalogFetchedAt")
+        let diskAfterCancel = try JSONDecoder().decode([Int: CachedCatalogItem].self, from: Data(contentsOf: cacheURL))
+        XCTAssertEqual(diskAfterCancel.keys.sorted(), [1],
+                       "cancelled fetch must not overwrite the existing cache file on disk")
+
+        // A subsequent fetch succeeds normally after cancellation releases the in-flight guard.
+        store.itemCatalogBeforeDiskCommitHook = nil
+        session.mockData = Data(#"{"items":[{"id":3,"name":"Fresh Item","type":"Drug","value":{"market_price":500,"shops":[]}}]}"#.utf8)
+        let resultB = await store.fetchItemCatalog()
+        XCTAssertTrue(resultB)
+        XCTAssertEqual(store.itemCatalog[3], "Fresh Item")
+        let diskAfterFresh = try JSONDecoder().decode([Int: CachedCatalogItem].self, from: Data(contentsOf: cacheURL))
+        XCTAssertEqual(diskAfterFresh.keys.sorted(), [3])
+    }
+
     func testFetchItemCatalogDecodableToleratesHostilePayloadsAndTruncatesAtLimit() async throws {
         let overlong = String(repeating: "X", count: WatchlistItem.maximumNameLength + 50)
         let hostilePayload = Data("""
@@ -310,5 +499,36 @@ final class ReferenceCatalogStoreTests: XCTestCase {
             app.notificationCoordinator.shouldFireOnEdge("chain.danger", active: true),
             "changing the API key must reset NotificationCoordinator latches"
         )
+    }
+}
+
+private actor SuspendedRefCatalogGate {
+    private var entered = false
+    private var resumed = false
+    private var enteredWaiter: CheckedContinuation<Void, Never>?
+    private var resumeContinuation: CheckedContinuation<Void, Never>?
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { continuation in
+            enteredWaiter = continuation
+        }
+    }
+
+    func enterAndWait() async {
+        entered = true
+        enteredWaiter?.resume()
+        enteredWaiter = nil
+        if !resumed {
+            await withCheckedContinuation { continuation in
+                resumeContinuation = continuation
+            }
+        }
+    }
+
+    func resume() {
+        resumed = true
+        resumeContinuation?.resume()
+        resumeContinuation = nil
     }
 }
