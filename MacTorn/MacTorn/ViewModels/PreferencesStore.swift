@@ -109,6 +109,15 @@ final class PreferencesStore {
         }
     }
 
+    var foreignStockFilters: ForeignStockFilterPreferences {
+        didSet {
+            guard foreignStockFilters != oldValue else { return }
+            if let encoded = try? JSONEncoder().encode(foreignStockFilters) {
+                defaults.set(encoded, forKey: StoredPreference.foreignStockFilterPreferences)
+            }
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.appearanceMode = defaults.string(forKey: StoredPreference.appearanceMode)
@@ -137,6 +146,13 @@ final class PreferencesStore {
             self.travelItemCapacity = ForeignStockLimits.clampedCapacity(storedCapacity)
         } else {
             self.travelItemCapacity = ForeignStockLimits.defaultCapacity
+        }
+
+        if let filterData = defaults.data(forKey: StoredPreference.foreignStockFilterPreferences),
+           let decodedFilters = try? JSONDecoder().decode(ForeignStockFilterPreferences.self, from: filterData) {
+            self.foreignStockFilters = decodedFilters
+        } else {
+            self.foreignStockFilters = ForeignStockFilterPreferences()
         }
     }
 }

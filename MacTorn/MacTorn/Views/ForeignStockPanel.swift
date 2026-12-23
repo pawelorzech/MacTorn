@@ -5,6 +5,7 @@ import SwiftUI
 /// Settings › Modules.
 struct ForeignStockPanel: View {
     @Environment(AppState.self) private var app
+    @Environment(PreferencesStore.self) private var preferences
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var flightMethod: TornDestination.FlightMethod
@@ -12,14 +13,15 @@ struct ForeignStockPanel: View {
 
     @State private var selectedCountry: TornDestination?
     @State private var search = ""
-    @State private var selectedItemType: ForeignStockItemType = .all
-    @State private var inStockOnly = false
-    @State private var watchedOnly = false
-    @State private var fitsTimerWindow = false
-    @State private var selectedSort: ForeignStockSort = .profitPerHour
     @State private var showFilters = false
     @State private var expandedWatchRuleID: String?
     @State private var coordinator = ForeignStockRowCoordinator()
+
+    private var selectedItemType: ForeignStockItemType { preferences.foreignStockFilters.itemType }
+    private var inStockOnly: Bool { preferences.foreignStockFilters.inStockOnly }
+    private var watchedOnly: Bool { preferences.foreignStockFilters.watchedOnly }
+    private var fitsTimerWindow: Bool { preferences.foreignStockFilters.fitsTimerWindow }
+    private var selectedSort: ForeignStockSort { preferences.foreignStockFilters.sort }
 
     private struct TimerConflictState {
         let hasActiveDeadlines: Bool
@@ -255,8 +257,74 @@ struct ForeignStockPanel: View {
         activeSecondaryFilterCount > 0 ? "Filters (\(activeSecondaryFilterCount))" : "Filters"
     }
 
+    private struct ActiveFilterChip: Identifiable {
+        let id: String
+        let title: String
+        let accessibilityLabel: String
+        let remove: () -> Void
+    }
+
+    private var activeFilterChips: [ActiveFilterChip] {
+        var chips: [ActiveFilterChip] = []
+        if let country = selectedCountry {
+            chips.append(ActiveFilterChip(
+                id: "country",
+                title: country.rawValue,
+                accessibilityLabel: "Remove \(country.rawValue) country filter",
+                remove: { selectedCountry = nil }
+            ))
+        }
+        if selectedItemType != .all {
+            let title = selectedItemType.rawValue
+            chips.append(ActiveFilterChip(
+                id: "itemType",
+                title: title,
+                accessibilityLabel: "Remove \(title) filter",
+                remove: { preferences.foreignStockFilters.itemType = .all }
+            ))
+        }
+        if inStockOnly {
+            chips.append(ActiveFilterChip(
+                id: "inStockOnly",
+                title: "In stock only",
+                accessibilityLabel: "Remove In stock only filter",
+                remove: { preferences.foreignStockFilters.inStockOnly = false }
+            ))
+        }
+        if watchedOnly {
+            chips.append(ActiveFilterChip(
+                id: "watchedOnly",
+                title: "Watched only",
+                accessibilityLabel: "Remove Watched only filter",
+                remove: { preferences.foreignStockFilters.watchedOnly = false }
+            ))
+        }
+        if fitsTimerWindow {
+            chips.append(ActiveFilterChip(
+                id: "fitsTimerWindow",
+                title: "Fits timer window",
+                accessibilityLabel: "Remove Fits timer window filter",
+                remove: { preferences.foreignStockFilters.fitsTimerWindow = false }
+            ))
+        }
+        return chips
+    }
+
+    private func clearAllFilters() {
+        selectedCountry = nil
+        var updated = preferences.foreignStockFilters
+        updated.itemType = .all
+        updated.inStockOnly = false
+        updated.watchedOnly = false
+        updated.fitsTimerWindow = false
+        preferences.foreignStockFilters = updated
+    }
+
     private func controls(hasActiveDeadlines: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Board.Space.s) {
+        @Bindable var preferences = preferences
+        let chips = activeFilterChips
+
+        return VStack(alignment: .leading, spacing: Board.Space.s) {
             HStack(spacing: 6) {
                 TextField("Filter item or country", text: $search)
                     .textFieldStyle(.board)
@@ -292,6 +360,10 @@ struct ForeignStockPanel: View {
                 )
             }
 
+            if !chips.isEmpty {
+                activeFilterChipsStrip(chips)
+            }
+
             if showFilters {
                 VStack(alignment: .leading, spacing: Board.Space.s) {
                     HStack(spacing: Board.Space.s) {
@@ -310,7 +382,7 @@ struct ForeignStockPanel: View {
 
                         Spacer(minLength: 4)
 
-                        Picker("Sort by", selection: $selectedSort) {
+                        Picker("Sort by", selection: $preferences.foreignStockFilters.sort) {
                             ForEach(ForeignStockSort.allCases) { sort in
                                 Text(sort.rawValue).tag(sort)
                             }
@@ -332,7 +404,7 @@ struct ForeignStockPanel: View {
                         .controlSize(.small)
                         .accessibilityLabel("Country filter")
 
-                        Picker("Type", selection: $selectedItemType) {
+                        Picker("Type", selection: $preferences.foreignStockFilters.itemType) {
                             ForEach(ForeignStockItemType.allCases) { itemType in
                                 Text(itemType.rawValue).tag(itemType)
                             }
@@ -343,14 +415,14 @@ struct ForeignStockPanel: View {
                     }
 
                     HStack(spacing: 6) {
-                        Toggle("In stock only", isOn: $inStockOnly)
+                        Toggle("In stock only", isOn: $preferences.foreignStockFilters.inStockOnly)
                             .toggleStyle(.checkbox)
                             .controlSize(.small)
                             .font(.boardDetail)
                             .foregroundStyle(Board.ink)
                             .lineLimit(1)
 
-                        Toggle("Watched only", isOn: $watchedOnly)
+                        Toggle("Watched only", isOn: $preferences.foreignStockFilters.watchedOnly)
                             .toggleStyle(.checkbox)
                             .controlSize(.small)
                             .font(.boardDetail)
@@ -358,7 +430,7 @@ struct ForeignStockPanel: View {
                             .lineLimit(1)
                     }
 
-                    Toggle("Fits timer window", isOn: $fitsTimerWindow)
+                    Toggle("Fits timer window", isOn: $preferences.foreignStockFilters.fitsTimerWindow)
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
                         .font(.boardDetail)
@@ -380,6 +452,73 @@ struct ForeignStockPanel: View {
         }
         .padding(.top, 10)
         .padding(.bottom, Board.Space.s)
+    }
+
+    private func activeFilterChipsStrip(_ chips: [ActiveFilterChip]) -> some View {
+        let chipTransition: AnyTransition = reduceMotion
+            ? .opacity
+            : .opacity.combined(with: .scale(scale: 0.92))
+
+        return WrappingChipLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+            ForEach(chips) { chip in
+                Button {
+                    withAnimation(reduceMotion ? nil : .default) {
+                        chip.remove()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(chip.title)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8, weight: .bold))
+                            .accessibilityHidden(true)
+                    }
+                    .font(.boardDetail.weight(.medium))
+                    .lineLimit(1)
+                    .foregroundStyle(Board.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.small))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Board.Radius.small)
+                            .strokeBorder(Board.outline, lineWidth: 1)
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: Board.Radius.small))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(chip.accessibilityLabel)
+                .accessibilityHint("Removes this active foreign stock filter")
+                .help(chip.accessibilityLabel)
+                .transition(chipTransition)
+            }
+
+            if chips.count >= 2 {
+                Button {
+                    withAnimation(reduceMotion ? nil : .default) {
+                        clearAllFilters()
+                    }
+                } label: {
+                    Text("Clear all")
+                        .font(.boardDetail.weight(.medium))
+                        .lineLimit(1)
+                        .foregroundStyle(Board.inkSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.clear, in: RoundedRectangle(cornerRadius: Board.Radius.small))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Board.Radius.small)
+                                .strokeBorder(Board.outline, lineWidth: 1)
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: Board.Radius.small))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear all filters")
+                .accessibilityHint("Removes all active foreign stock filters")
+                .help("Clear all active filters")
+                .transition(chipTransition)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(reduceMotion ? nil : .default, value: chips.map(\.id))
     }
 
     // MARK: - Table
@@ -1067,5 +1206,83 @@ private struct ForeignStockWatchRuleEditor: View {
         if quantity != rule.minimumQuantity {
             onUpdateQuantity(quantity)
         }
+    }
+}
+
+private struct WrappingChipLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 6
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        arrange(maxWidth: proposal.width ?? .infinity, subviews: subviews).size
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let arrangement = arrange(maxWidth: bounds.width, subviews: subviews)
+        for (index, origin) in arrangement.origins.enumerated() where index < subviews.count {
+            let size = arrangement.sizes[index]
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
+                proposal: ProposedViewSize(size)
+            )
+        }
+    }
+
+    private struct Arrangement {
+        let size: CGSize
+        let origins: [CGPoint]
+        let sizes: [CGSize]
+    }
+
+    private func arrange(maxWidth: CGFloat, subviews: Subviews) -> Arrangement {
+        var origins: [CGPoint] = []
+        var sizes: [CGSize] = []
+        origins.reserveCapacity(subviews.count)
+        sizes.reserveCapacity(subviews.count)
+
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        let clampedMaxWidth = maxWidth.isFinite && maxWidth > 0 ? maxWidth : .infinity
+
+        for subview in subviews {
+            let measured = subview.sizeThatFits(
+                ProposedViewSize(width: clampedMaxWidth.isFinite ? clampedMaxWidth : nil, height: nil)
+            )
+            let itemWidth = clampedMaxWidth.isFinite ? min(measured.width, clampedMaxWidth) : measured.width
+            let itemSize = CGSize(width: itemWidth, height: measured.height)
+
+            if currentX > 0 && currentX + itemSize.width > clampedMaxWidth {
+                currentX = 0
+                currentY += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+
+            origins.append(CGPoint(x: currentX, y: currentY))
+            sizes.append(itemSize)
+
+            currentX += itemSize.width + horizontalSpacing
+            lineHeight = max(lineHeight, itemSize.height)
+            totalWidth = max(totalWidth, currentX - horizontalSpacing)
+        }
+
+        let totalHeight = subviews.isEmpty ? 0 : currentY + lineHeight
+        let resolvedWidth = clampedMaxWidth.isFinite ? min(totalWidth, clampedMaxWidth) : totalWidth
+        return Arrangement(
+            size: CGSize(width: resolvedWidth, height: totalHeight),
+            origins: origins,
+            sizes: sizes
+        )
     }
 }

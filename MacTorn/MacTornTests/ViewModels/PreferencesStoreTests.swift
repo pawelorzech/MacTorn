@@ -20,6 +20,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(store.liveForeignStocksEnabled)
         XCTAssertFalse(store.npcLootTimersEnabled)
         XCTAssertEqual(store.travelItemCapacity, ForeignStockLimits.defaultCapacity)
+        XCTAssertEqual(store.foreignStockFilters, ForeignStockFilterPreferences())
     }
 
     func testRoundTripPersistenceAcrossInstancesForAllManagedKeys() {
@@ -38,6 +39,13 @@ final class PreferencesStoreTests: XCTestCase {
         store.liveForeignStocksEnabled = true
         store.npcLootTimersEnabled = true
         store.travelItemCapacity = 25
+        store.foreignStockFilters = ForeignStockFilterPreferences(
+            itemType: .plushiesAndFlowers,
+            inStockOnly: true,
+            watchedOnly: true,
+            fitsTimerWindow: true,
+            sort: .profitPerTrip
+        )
 
         let reloaded = PreferencesStore(defaults: defaults)
         XCTAssertEqual(reloaded.appearanceMode, .dark)
@@ -52,6 +60,16 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.liveForeignStocksEnabled)
         XCTAssertTrue(reloaded.npcLootTimersEnabled)
         XCTAssertEqual(reloaded.travelItemCapacity, 25)
+        XCTAssertEqual(
+            reloaded.foreignStockFilters,
+            ForeignStockFilterPreferences(
+                itemType: .plushiesAndFlowers,
+                inStockOnly: true,
+                watchedOnly: true,
+                fitsTimerWindow: true,
+                sort: .profitPerTrip
+            )
+        )
     }
 
     func testInvalidStoredRawValuesFallBackToDefaults() {
@@ -106,6 +124,12 @@ final class PreferencesStoreTests: XCTestCase {
         storeA.liveForeignStocksEnabled = true
         storeA.npcLootTimersEnabled = true
         storeA.travelItemCapacity = 24
+        storeA.foreignStockFilters = ForeignStockFilterPreferences(
+            itemType: .plushiesAndFlowers,
+            inStockOnly: true,
+            fitsTimerWindow: true,
+            sort: .profitPerTrip
+        )
 
         let storeB = PreferencesStore(defaults: suiteB)
         XCTAssertEqual(storeB.appearanceMode, .system)
@@ -113,6 +137,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(storeB.liveForeignStocksEnabled)
         XCTAssertFalse(storeB.npcLootTimersEnabled)
         XCTAssertEqual(storeB.travelItemCapacity, ForeignStockLimits.defaultCapacity)
+        XCTAssertEqual(storeB.foreignStockFilters, ForeignStockFilterPreferences())
     }
 
     func testMenuBarNextEventToggleWritesOnceAndUpdatesAppStateLiveTimer() throws {
@@ -269,6 +294,66 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(TransparencyPolicy.effective(system: true, userOverride: false))
         XCTAssertTrue(TransparencyPolicy.effective(system: false, userOverride: true))
         XCTAssertTrue(TransparencyPolicy.effective(system: true, userOverride: true))
+    }
+
+    func testForeignStockFilterPreferencesTolerantDecodingFallsBackCleanly() throws {
+        let empty = try JSONDecoder().decode(ForeignStockFilterPreferences.self, from: Data("{}".utf8))
+        XCTAssertEqual(empty, ForeignStockFilterPreferences())
+
+        let partial = try JSONDecoder().decode(
+            ForeignStockFilterPreferences.self,
+            from: Data(#"{"inStockOnly":true,"sort":"Profit / trip"}"#.utf8)
+        )
+        XCTAssertEqual(partial.itemType, .all)
+        XCTAssertTrue(partial.inStockOnly)
+        XCTAssertFalse(partial.watchedOnly)
+        XCTAssertFalse(partial.fitsTimerWindow)
+        XCTAssertEqual(partial.sort, .profitPerTrip)
+
+        let unknownEnums = try JSONDecoder().decode(
+            ForeignStockFilterPreferences.self,
+            from: Data(#"{"itemType":"FutureCategory","inStockOnly":true,"watchedOnly":true,"fitsTimerWindow":true,"sort":"UnknownSort"}"#.utf8)
+        )
+        XCTAssertEqual(unknownEnums.itemType, .all)
+        XCTAssertTrue(unknownEnums.inStockOnly)
+        XCTAssertTrue(unknownEnums.watchedOnly)
+        XCTAssertTrue(unknownEnums.fitsTimerWindow)
+        XCTAssertEqual(unknownEnums.sort, .profitPerHour)
+
+        let wrongTypes = try JSONDecoder().decode(
+            ForeignStockFilterPreferences.self,
+            from: Data(#"{"itemType":42,"inStockOnly":"yes","watchedOnly":true,"fitsTimerWindow":1,"sort":false}"#.utf8)
+        )
+        XCTAssertEqual(wrongTypes.itemType, .all)
+        XCTAssertFalse(wrongTypes.inStockOnly)
+        XCTAssertTrue(wrongTypes.watchedOnly)
+        XCTAssertFalse(wrongTypes.fitsTimerWindow)
+        XCTAssertEqual(wrongTypes.sort, .profitPerHour)
+
+        let corruptDefaults = UserDefaults.createMockDefaults()
+        corruptDefaults.set(Data("not-valid-json".utf8), forKey: StoredPreference.foreignStockFilterPreferences)
+        let store = PreferencesStore(defaults: corruptDefaults)
+        XCTAssertEqual(store.foreignStockFilters, ForeignStockFilterPreferences())
+    }
+
+    func testForeignStockFiltersWritesOncePerChangeAndSkipsNoOpWrites() {
+        let defaults = WriteCountingUserDefaults(suiteName: "com.mactorn.tests.\(UUID().uuidString)")!
+        let store = PreferencesStore(defaults: defaults)
+        defaults.writeCounts.removeAll()
+
+        let updated = ForeignStockFilterPreferences(
+            itemType: .plushiesAndFlowers,
+            inStockOnly: true,
+            watchedOnly: false,
+            fitsTimerWindow: true,
+            sort: .profitPerTrip
+        )
+        store.foreignStockFilters = updated
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.foreignStockFilterPreferences], 1)
+
+        // Assigning the same value performs zero additional UserDefaults writes.
+        store.foreignStockFilters = updated
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.foreignStockFilterPreferences], 1)
     }
 }
 

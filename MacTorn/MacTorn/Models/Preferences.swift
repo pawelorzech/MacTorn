@@ -11,6 +11,7 @@ enum StoredPreference {
     static let npcLootTimersEnabled = "npcLootTimersEnabled"
     static let travelItemCapacity = "travelItemCapacity"
     static let foreignStockWatchRules = "foreignStockWatchRules"
+    static let foreignStockFilterPreferences = "foreignStockFilterPreferences"
     static let menuBarActiveChain = "menuBarActiveChain"
     static let menuBarNextEvent = "menuBarNextEvent"
     static let menuBarStyle = "menuBarStyle"
@@ -745,5 +746,37 @@ extension KeyboardShortcut {
             ?? shipped?.keyEquivalent ?? ""
         modifiers = try container.decodeIfPresent([String].self, forKey: .modifiers)
             ?? shipped?.modifiers ?? []
+    }
+}
+
+/// Recurring foreign stock filter and sort preferences persisted across tab switches and launches.
+/// Transient query fields (`search` and session-scoped `selectedCountry`) are deliberately excluded.
+struct ForeignStockFilterPreferences: Codable, Equatable, Sendable {
+    var itemType: ForeignStockItemType = .all
+    var inStockOnly: Bool = false
+    var watchedOnly: Bool = false
+    var fitsTimerWindow: Bool = false
+    var sort: ForeignStockSort = .profitPerHour
+}
+
+/// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
+extension ForeignStockFilterPreferences {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let rawItemType = try? container.decodeIfPresent(String.self, forKey: .itemType),
+           let decodedItemType = ForeignStockItemType(rawValue: rawItemType) {
+            itemType = decodedItemType
+        } else {
+            itemType = .all
+        }
+        inStockOnly = (try? container.decodeIfPresent(Bool.self, forKey: .inStockOnly)) ?? false
+        watchedOnly = (try? container.decodeIfPresent(Bool.self, forKey: .watchedOnly)) ?? false
+        fitsTimerWindow = (try? container.decodeIfPresent(Bool.self, forKey: .fitsTimerWindow)) ?? false
+        if let rawSort = try? container.decodeIfPresent(String.self, forKey: .sort),
+           let decodedSort = ForeignStockSort(rawValue: rawSort) {
+            sort = decodedSort
+        } else {
+            sort = .profitPerHour
+        }
     }
 }
