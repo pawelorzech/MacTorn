@@ -137,6 +137,7 @@ final class LiveNextActionStore: AccountResettable {
     private func performTick() -> LiveTimerCadence? {
         let player = playerProvider()
         let localNow = time.now
+        notifications.expireMuteIfNeeded(at: localNow)
         let now = player.serverClock.serverNow(localNow)
         let nowUnix = player.serverClock.serverUnix(localNow)
         let fetchTime = player.serverClock.serverNow(player.lastFetchTime)

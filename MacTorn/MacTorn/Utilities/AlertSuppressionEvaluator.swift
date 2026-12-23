@@ -1,0 +1,147 @@
+import Foundation
+
+/// High-level alert delivery state displayed in the header and Settings.
+enum AlertSuppressionState: Equatable, Sendable {
+    case active
+    case masterDisabled
+    case temporaryMute(until: Date)
+    case quietHours(until: Date)
+
+    var isSuppressed: Bool {
+        self != .active
+    }
+
+    var resumeDate: Date? {
+        switch self {
+        case .temporaryMute(let until), .quietHours(let until):
+            return until
+        case .active, .masterDisabled:
+            return nil
+        }
+    }
+}
+
+/// Pure, calendar-aware evaluator for temporary alert mutes, daily local-time quiet hours,
+/// and critical-alert bypass rules.
+enum AlertSuppressionEvaluator {
+    /// Urgent faction, travel, and bounty alerts that can bypass quiet hours and temporary
+    /// mutes when `AlertPreferences.allowCriticalAlertsDuringQuietHours` is enabled.
+    static let criticalNotificationTypes: Set<NotificationType> = [
+        .chainExpiring,
+        .landed,
+        .travelApproaching,
+        .bountyOnMe,
+    ]
+
+    static func isCritical(_ type: NotificationType) -> Bool {
+        criticalNotificationTypes.contains(type)
+    }
+
+    static func isTemporarilyMuted(_ preferences: AlertPreferences, at date: Date) -> Bool {
+        guard let mutedUntil = preferences.mutedUntil else { return false }
+        return mutedUntil > date
+    }
+
+    /// Evaluates whether `date` falls inside the configured daily local-time quiet hours.
+    /// Supports same-day windows (`start < end`), midnight-wrapping windows (`start > end`),
+    /// and treats equal start/end times (`start == end`) as inactive.
+    static func isInQuietHours(
+        _ preferences: AlertPreferences,
+        at date: Date,
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard preferences.quietHoursEnabled else { return false }
+        let start = AlertPreferences.normalizedMinutesOfDay(preferences.quietHoursStartMinutes)
+        let end = AlertPreferences.normalizedMinutesOfDay(preferences.quietHoursEndMinutes)
+        guard start != end else { return false }
+
+        let components = calendar.dateComponents([.hour, .minute], from: date)
+        guard let hour = components.hour, let minute = components.minute else {
+            return false
+        }
+        let currentMinutes = hour * 60 + minute
+
+        if start < end {
+            return currentMinutes >= start && currentMinutes < end
+        } else {
+            return currentMinutes >= start || currentMinutes < end
+        }
+    }
+
+    /// Returns the next local timestamp when the active quiet-hours window ends, or `nil`
+    /// when `date` is not inside quiet hours. Uses `Calendar.nextDate` so DST transitions
+    /// resolve to the true local wall-clock end time.
+    static func quietHoursEndDate(
+        for preferences: AlertPreferences,
+        at date: Date,
+        calendar: Calendar = .current
+    ) -> Date? {
+        guard isInQuietHours(preferences, at: date, calendar: calendar) else { return nil }
+        let end = AlertPreferences.normalizedMinutesOfDay(preferences.quietHoursEndMinutes)
+        let endComponents = DateComponents(hour: end / 60, minute: end % 60, second: 0)
+        return calendar.nextDate(
+            after: date,
+            matching: endComponents,
+            matchingPolicy: .nextTime
+        )
+    }
+
+    /// Summarises the current suppression state for UI indicators and VoiceOver.
+    static func suppressionState(
+        preferences: AlertPreferences,
+        at date: Date,
+        calendar: Calendar = .current
+    ) -> AlertSuppressionState {
+        guard preferences.masterEnabled else {
+            return .masterDisabled
+        }
+        if let mutedUntil = preferences.mutedUntil, mutedUntil > date {
+            return .temporaryMute(until: mutedUntil)
+        }
+        if let quietEnd = quietHoursEndDate(for: preferences, at: date, calendar: calendar) {
+            return .quietHours(until: quietEnd)
+        }
+        return .active
+    }
+
+    /// Returns `true` when `type` must not be delivered or scheduled at `date`.
+    /// Turning off `masterEnabled` always suppresses all alerts, including critical types.
+    static func shouldSuppress(
+        _ type: NotificationType,
+        preferences: AlertPreferences,
+        at date: Date,
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard preferences.masterEnabled else { return true }
+        let muted = isTemporarilyMuted(preferences, at: date)
+        let quiet = isInQuietHours(preferences, at: date, calendar: calendar)
+        guard muted || quiet else { return false }
+        if preferences.allowCriticalAlertsDuringQuietHours && isCritical(type) {
+            return false
+        }
+        return true
+    }
+
+    /// Converts minutes-of-day (`0...1439`) into a local `Date` on the same calendar day as
+    /// `referenceDate` for driving SwiftUI `DatePicker` bindings.
+    static func localDate(
+        forMinutesOfDay minutes: Int,
+        on referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Date {
+        let normalized = AlertPreferences.normalizedMinutesOfDay(minutes)
+        var components = calendar.dateComponents([.year, .month, .day], from: referenceDate)
+        components.hour = normalized / 60
+        components.minute = normalized % 60
+        components.second = 0
+        return calendar.date(from: components) ?? referenceDate
+    }
+
+    /// Extracts local minutes-of-day (`0...1439`) from a `Date` selected in a `DatePicker`.
+    static func minutesOfDay(for date: Date, calendar: Calendar = .current) -> Int {
+        let components = calendar.dateComponents([.hour, .minute], from: date)
+        let hour = components.hour ?? 0
+        let minute = components.minute ?? 0
+        return AlertPreferences.normalizedMinutesOfDay(hour * 60 + minute)
+    }
+}

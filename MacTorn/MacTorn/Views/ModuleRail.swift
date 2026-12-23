@@ -67,11 +67,31 @@ struct ModuleRail: View {
         .uiTestID("uitest.openSettings")
     }
 
-    /// Refresh, the keyboard map and Quit. Also where ⌘R, ⌘, and ⌘1–⌘9 are registered while
-    /// the panel is open.
+    /// Refresh, quick-mute alerts, the keyboard map and Quit. Also where ⌘R, ⌘, and ⌘1–⌘9 are
+    /// registered while the panel is open.
     private var moreMenu: some View {
-        Menu {
+        let isMuted: Bool = {
+            if case .temporaryMute = appState.alertSuppressionState { return true }
+            return false
+        }()
+        let quickMuteDisabled = appState.apiKey.isEmpty || !appState.alertPreferences.masterEnabled
+
+        return Menu {
             commandButton(.refresh)
+            Divider()
+            Menu("Alerts") {
+                ForEach(QuickMutePreset.allCases) { preset in
+                    Button(preset.menuTitle) {
+                        appState.muteAlerts(for: preset)
+                    }
+                    .disabled(quickMuteDisabled)
+                }
+                Divider()
+                Button("Resume alerts") {
+                    appState.resumeAlerts()
+                }
+                .disabled(quickMuteDisabled || !isMuted)
+            }
             Divider()
             ForEach(MacTornCommand.navigation) { command in
                 commandButton(command)
@@ -92,7 +112,7 @@ struct ModuleRail: View {
         .frame(width: 36, height: 32)
         .help("Commands and Quit")
         .accessibilityLabel("Commands")
-        .accessibilityHint("Refresh, go to a module, open Settings or quit MacTorn")
+        .accessibilityHint("Refresh, mute alerts, go to a module, open Settings or quit MacTorn")
     }
 
     private func commandButton(_ command: MacTornCommand) -> some View {

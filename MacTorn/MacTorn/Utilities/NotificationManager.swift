@@ -5,7 +5,7 @@ import os.log
 
 private let logger = Logger(subsystem: TornConstants.logSubsystem, category: "NotificationManager")
 
-enum NotificationType: String, CaseIterable {
+enum NotificationType: String, CaseIterable, Sendable {
     case drugReady
     case medicalReady
     case boosterReady

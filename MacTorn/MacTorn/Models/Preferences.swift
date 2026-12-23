@@ -230,8 +230,75 @@ enum BannerSnoozeDuration: Int, CaseIterable, Codable, Identifiable, Sendable {
     var actionTitle: String { "Snooze \(rawValue) min" }
 }
 
+enum QuickMutePreset: String, CaseIterable, Identifiable, Sendable {
+    case thirtyMinutes
+    case oneHour
+    case twoHours
+    case untilEightAM
+
+    var id: String { rawValue }
+
+    var menuTitle: String {
+        switch self {
+        case .thirtyMinutes: return "Mute 30 min"
+        case .oneHour: return "Mute 1 hour"
+        case .twoHours: return "Mute 2 hours"
+        case .untilEightAM: return "Mute until 08:00"
+        }
+    }
+
+    var chipTitle: String {
+        switch self {
+        case .thirtyMinutes: return "30m"
+        case .oneHour: return "1h"
+        case .twoHours: return "2h"
+        case .untilEightAM: return "Until 08:00"
+        }
+    }
+
+    var accessibilityLabel: String {
+        switch self {
+        case .thirtyMinutes: return "Mute alerts for 30 minutes"
+        case .oneHour: return "Mute alerts for 1 hour"
+        case .twoHours: return "Mute alerts for 2 hours"
+        case .untilEightAM: return "Mute alerts until 08:00"
+        }
+    }
+
+    /// Computes the local resume timestamp for this preset relative to `now`.
+    func targetDate(from now: Date, calendar: Calendar = .current) -> Date {
+        switch self {
+        case .thirtyMinutes:
+            return now.addingTimeInterval(30 * 60)
+        case .oneHour:
+            return now.addingTimeInterval(60 * 60)
+        case .twoHours:
+            return now.addingTimeInterval(2 * 60 * 60)
+        case .untilEightAM:
+            let components = DateComponents(hour: 8, minute: 0, second: 0)
+            if let next = calendar.nextDate(
+                after: now,
+                matching: components,
+                matchingPolicy: .nextTime
+            ) {
+                return next
+            }
+            return now.addingTimeInterval(8 * 60 * 60)
+        }
+    }
+}
+
 struct AlertPreferences: Codable, Equatable, Sendable {
+    static let minutesPerDay: Int = 24 * 60
+    static let defaultQuietHoursStartMinutes: Int = 23 * 60
+    static let defaultQuietHoursEndMinutes: Int = 7 * 60
+
     var masterEnabled: Bool = true
+    var mutedUntil: Date? = nil
+    var quietHoursEnabled: Bool = false
+    var quietHoursStartMinutes: Int = AlertPreferences.defaultQuietHoursStartMinutes
+    var quietHoursEndMinutes: Int = AlertPreferences.defaultQuietHoursEndMinutes
+    var allowCriticalAlertsDuringQuietHours: Bool = true
     var sound: NotificationSound = .default
     var bannerSnoozeDuration: BannerSnoozeDuration = .fiveMinutes
     var drugReadyEnabled: Bool = true
@@ -317,6 +384,10 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     static func clampRefillReminderHourTCT(_ hour: Int) -> Int {
         min(refillReminderHourRange.upperBound, max(refillReminderHourRange.lowerBound, hour))
     }
+
+    static func normalizedMinutesOfDay(_ minutes: Int) -> Int {
+        min(minutesPerDay - 1, max(0, minutes))
+    }
 }
 
 /// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
@@ -324,6 +395,18 @@ extension AlertPreferences {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         masterEnabled = try container.decodeIfPresent(Bool.self, forKey: .masterEnabled) ?? true
+        mutedUntil = try container.decodeIfPresent(Date.self, forKey: .mutedUntil)
+        quietHoursEnabled = try container.decodeIfPresent(Bool.self, forKey: .quietHoursEnabled) ?? false
+        let decodedQuietStart = try container.decodeIfPresent(Int.self, forKey: .quietHoursStartMinutes)
+            ?? Self.defaultQuietHoursStartMinutes
+        quietHoursStartMinutes = Self.normalizedMinutesOfDay(decodedQuietStart)
+        let decodedQuietEnd = try container.decodeIfPresent(Int.self, forKey: .quietHoursEndMinutes)
+            ?? Self.defaultQuietHoursEndMinutes
+        quietHoursEndMinutes = Self.normalizedMinutesOfDay(decodedQuietEnd)
+        allowCriticalAlertsDuringQuietHours = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .allowCriticalAlertsDuringQuietHours
+        ) ?? true
         // Decoded through raw String so an unrecognised sound from another build falls back
         // to `.default` instead of throwing and discarding all other alert toggles.
         let rawSound = try container.decodeIfPresent(String.self, forKey: .sound)

@@ -20,6 +20,14 @@ struct NotificationsSettingsSection: View {
             .uiTestID("uitest.alerts.master")
 
             VStack(alignment: .leading, spacing: 0) {
+                alertGroupHeading("Quiet hours & pause")
+                quietHoursAndPauseGroup(
+                    quietHoursEnabled: $appState.alertPreferences.quietHoursEnabled,
+                    quietHoursStartMinutes: $appState.alertPreferences.quietHoursStartMinutes,
+                    quietHoursEndMinutes: $appState.alertPreferences.quietHoursEndMinutes,
+                    allowCriticalAlerts: $appState.alertPreferences.allowCriticalAlertsDuringQuietHours
+                )
+
                 alertSoundRow(sound: $appState.alertPreferences.sound)
                 bannerActionsGroup(snoozeDuration: $appState.alertPreferences.bannerSnoozeDuration)
 
@@ -187,6 +195,180 @@ struct NotificationsSettingsSection: View {
         default:
             EmptyView()
         }
+    }
+
+    private static let quietHoursTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private func quietHoursAndPauseGroup(
+        quietHoursEnabled: Binding<Bool>,
+        quietHoursStartMinutes: Binding<Int>,
+        quietHoursEndMinutes: Binding<Int>,
+        allowCriticalAlerts: Binding<Bool>
+    ) -> some View {
+        let startTimeBinding = Binding<Date>(
+            get: {
+                AlertSuppressionEvaluator.localDate(
+                    forMinutesOfDay: quietHoursStartMinutes.wrappedValue,
+                    on: appState.notifications.time.now,
+                    calendar: appState.notifications.calendar
+                )
+            },
+            set: { newDate in
+                quietHoursStartMinutes.wrappedValue = AlertSuppressionEvaluator.minutesOfDay(
+                    for: newDate,
+                    calendar: appState.notifications.calendar
+                )
+            }
+        )
+        let endTimeBinding = Binding<Date>(
+            get: {
+                AlertSuppressionEvaluator.localDate(
+                    forMinutesOfDay: quietHoursEndMinutes.wrappedValue,
+                    on: appState.notifications.time.now,
+                    calendar: appState.notifications.calendar
+                )
+            },
+            set: { newDate in
+                quietHoursEndMinutes.wrappedValue = AlertSuppressionEvaluator.minutesOfDay(
+                    for: newDate,
+                    calendar: appState.notifications.calendar
+                )
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 0) {
+            BoardRow {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    let state = appState.notifications.suppressionState(at: context.date)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: Board.Space.s) {
+                            Text("Pause alerts")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+
+                            Spacer(minLength: Board.Space.s)
+
+                            if case .temporaryMute(let until) = state {
+                                Text("Muted until \(Self.quietHoursTimeFormatter.string(from: until))")
+                                    .font(.boardDetail.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Board.Tone.counting.ink)
+                                    .accessibilityLabel("Alerts muted until \(Self.quietHoursTimeFormatter.string(from: until))")
+
+                                Button("Resume") {
+                                    appState.resumeAlerts()
+                                }
+                                .buttonStyle(.boardInline)
+                                .accessibilityLabel("Resume alerts")
+                                .accessibilityHint("End temporary mute immediately")
+                                .uiTestID("uitest.alerts.resumeMute")
+                            }
+                        }
+
+                        HStack(spacing: 4) {
+                            ForEach(QuickMutePreset.allCases) { preset in
+                                Button {
+                                    appState.muteAlerts(for: preset)
+                                } label: {
+                                    Text(preset.chipTitle)
+                                        .font(.boardCaption.weight(.medium))
+                                        .lineLimit(1)
+                                        .foregroundStyle(Board.inkSecondary)
+                                        .padding(.horizontal, 9)
+                                        .frame(minHeight: 28)
+                                        .background(Color.clear, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: Board.Radius.control)
+                                                .strokeBorder(Board.outline, lineWidth: 1)
+                                        }
+                                        .contentShape(RoundedRectangle(cornerRadius: Board.Radius.control))
+                                }
+                                .buttonStyle(.plain)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityLabel(preset.accessibilityLabel)
+                                .accessibilityHint("Temporarily pause notifications")
+                                .uiTestID("uitest.alerts.quickMute.\(preset.rawValue)")
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Quick mute durations")
+                    }
+                }
+            }
+
+            SwitchRow(
+                title: "Quiet hours",
+                detail: "Overnight schedule in local time",
+                isOn: quietHoursEnabled
+            )
+            .uiTestID("uitest.alerts.quietHours")
+
+            BoardRow {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: Board.Space.s) {
+                        DatePicker(
+                            "Start time",
+                            selection: startTimeBinding,
+                            displayedComponents: .hourAndMinute
+                        )
+                        .datePickerStyle(.field)
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel("Quiet hours start time")
+                        .accessibilityHint("Local time when daily quiet hours begin")
+                        .uiTestID("uitest.alerts.quietHoursStart")
+
+                        Text("to")
+                            .font(.boardCaption)
+                            .foregroundStyle(Board.inkSecondary)
+
+                        DatePicker(
+                            "End time",
+                            selection: endTimeBinding,
+                            displayedComponents: .hourAndMinute
+                        )
+                        .datePickerStyle(.field)
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel("Quiet hours end time")
+                        .accessibilityHint("Local time when daily quiet hours end")
+                        .uiTestID("uitest.alerts.quietHoursEnd")
+
+                        Spacer(minLength: 0)
+                    }
+
+                    if quietHoursEnabled.wrappedValue
+                        && AlertPreferences.normalizedMinutesOfDay(quietHoursStartMinutes.wrappedValue)
+                            == AlertPreferences.normalizedMinutesOfDay(quietHoursEndMinutes.wrappedValue) {
+                        BoardNotice(
+                            tone: .counting,
+                            message: "Start and end times match; quiet hours are inactive."
+                        )
+                    }
+                }
+            }
+            .disabled(!quietHoursEnabled.wrappedValue)
+            .opacity(quietHoursEnabled.wrappedValue ? 1 : 0.55)
+
+            SwitchRow(
+                title: "Allow critical alerts",
+                detail: "Chain expiring, Landing, Travel approaching, Bounty on you",
+                isOn: allowCriticalAlerts
+            )
+            .uiTestID("uitest.alerts.allowCriticalAlerts")
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
     }
 
     private func alertSoundRow(sound: Binding<NotificationSound>) -> some View {
