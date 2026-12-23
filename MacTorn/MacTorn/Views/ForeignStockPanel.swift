@@ -402,12 +402,7 @@ struct ForeignStockPanel: View {
                         title: "No watched foreign stocks",
                         detail: "Click the bell on any item to get notified when it restocks."
                     )
-                } else if ForeignStockCatalog.timerFilterHidesMatches(
-                    from: snapshot,
-                    catalogTypes: activeCatalogLookups.types,
-                    watchRules: app.foreignStocks.watchRules,
-                    query: currentFilterQuery
-                ) {
+                } else if coordinator.timerFilterHidesMatches {
                     BoardEmptyState(
                         title: "Active timers block matching flights",
                         detail: "Every matching destination overlaps an active timer. Turn off Fits timer window or widen your filters."

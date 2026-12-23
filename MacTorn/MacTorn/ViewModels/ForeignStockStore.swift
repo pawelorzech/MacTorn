@@ -366,6 +366,7 @@ struct ForeignStockRowComputationOutput: Sendable {
     let snapshotEntryIDs: Set<String>?
     let rows: [ForeignStockProfitRow]
     let orphanedWatchRules: [ForeignStockWatchRule]
+    let timerFilterHidesMatches: Bool
 }
 
 /// Coordinates off-`@MainActor` pre-classification, debounced search filtering, and
@@ -413,6 +414,7 @@ final class ForeignStockRowCoordinator {
 
     private(set) var rows: [ForeignStockProfitRow] = []
     private(set) var orphanedWatchRules: [ForeignStockWatchRule] = []
+    private(set) var timerFilterHidesMatches = false
     private(set) var isComputing = false
     private(set) var hasComputedRows = false
 
@@ -475,11 +477,25 @@ final class ForeignStockRowCoordinator {
                 snapshotEntryIDs: entryIDs
             )
 
+            let timerFilterHidesMatches: Bool
+            if rows.isEmpty && orphanedWatchRules.isEmpty {
+                timerFilterHidesMatches = ForeignStockCatalog.timerFilterHidesMatches(
+                    from: classified,
+                    catalogTypes: input.catalogTypes,
+                    watchRules: input.watchRules,
+                    query: input.query,
+                    snapshotEntryIDs: entryIDs
+                )
+            } else {
+                timerFilterHidesMatches = false
+            }
+
             return ForeignStockRowComputationOutput(
                 classifiedEntries: classified,
                 snapshotEntryIDs: entryIDs,
                 rows: rows,
-                orphanedWatchRules: orphanedWatchRules
+                orphanedWatchRules: orphanedWatchRules,
+                timerFilterHidesMatches: timerFilterHidesMatches
             )
         }.value
     }
@@ -578,6 +594,9 @@ final class ForeignStockRowCoordinator {
             if self.orphanedWatchRules != output.orphanedWatchRules {
                 self.orphanedWatchRules = output.orphanedWatchRules
             }
+            if self.timerFilterHidesMatches != output.timerFilterHidesMatches {
+                self.timerFilterHidesMatches = output.timerFilterHidesMatches
+            }
             self.hasComputedRows = true
             self.isComputing = false
             self.computeTask = nil
@@ -607,6 +626,9 @@ final class ForeignStockRowCoordinator {
         }
         if !orphanedWatchRules.isEmpty {
             orphanedWatchRules = []
+        }
+        if timerFilterHidesMatches {
+            timerFilterHidesMatches = false
         }
     }
 }
