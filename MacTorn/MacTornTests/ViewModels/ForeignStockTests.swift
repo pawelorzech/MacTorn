@@ -6,14 +6,19 @@ private final class ForeignStockMockSession: NetworkSession, @unchecked Sendable
     private var recordedRequests: [URLRequest] = []
     private var handlers: [String: (URLRequest) async throws -> (Data, URLResponse)] = [:]
 
-    func setResponse(for host: String, statusCode: Int = 200, body: Data) {
+    func setResponse(
+        for host: String,
+        statusCode: Int = 200,
+        headers: [String: String]? = nil,
+        body: Data
+    ) {
         lock.withLock {
             handlers[host] = { request in
                 let response = HTTPURLResponse(
                     url: request.url ?? URL(string: "https://\(host)")!,
                     statusCode: statusCode,
                     httpVersion: nil,
-                    headerFields: nil
+                    headerFields: headers
                 )!
                 return (body, response)
             }
@@ -313,6 +318,225 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(store.canRefreshNow)
         await store.refreshIfDue(isConnected: true)
         XCTAssertEqual(session.requests.count, 2)
+    }
+
+    func testFailureBackoffEscalatesAndResetsOnSuccess() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = ForeignStockMockSession()
+        session.setError(for: ForeignStockProvider.yata.hostLabel, error: MockNetworkError.connectionFailed)
+        session.setError(for: ForeignStockProvider.prometheus.hostLabel, error: MockNetworkError.connectionFailed)
+
+        let store = ForeignStockStore(session: session, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
+
+        // 1st failure -> 120s backoff
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 1)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 120)
+        XCTAssertEqual(session.requests.count, 2)
+
+        // At +60s (normal cooldown), backoff still blocks retry.
+        clock.advance(60)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(session.requests.count, 2)
+
+        // At +120s, 2nd failure -> 300s backoff.
+        clock.advance(60)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 2)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 300)
+        XCTAssertEqual(session.requests.count, 4)
+
+        // At +300s, 3rd failure -> 600s backoff.
+        clock.advance(300)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 3)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 600)
+
+        // At +600s, 4th failure -> 1800s backoff.
+        clock.advance(600)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 4)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 1_800)
+
+        // Recovery resets backoff to standard 60s cooldown.
+        clock.advance(1_800)
+        session.setResponse(for: ForeignStockProvider.yata.hostLabel, statusCode: 200, body: Self.sampleYATAPayload)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.consecutiveFailures, 0)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 60)
+        XCTAssertEqual(store.snapshot?.provider, .yata)
+    }
+
+    func testHTTP429RetryAfterDefersRefreshAndSkipsRateLimitedProvider() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = ForeignStockMockSession()
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            statusCode: 429,
+            headers: ["Retry-After": "300"],
+            body: Data()
+        )
+        session.setResponse(
+            for: ForeignStockProvider.prometheus.hostLabel,
+            statusCode: 200,
+            body: Self.samplePrometheusPayload
+        )
+
+        let store = ForeignStockStore(session: session, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
+
+        // Primary returns 429 (Retry-After: 300), fallback succeeds.
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.snapshot?.provider, .prometheus)
+        XCTAssertEqual(store.statusNotice, "YATA rate-limited; showing Prometheus.")
+        XCTAssertEqual(session.requests.map { $0.url?.host }, [
+            ForeignStockProvider.yata.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+        ])
+
+        // After 61s, YATA is still rate-limited so only Prometheus is queried.
+        clock.advance(61)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(session.requests.map { $0.url?.host }, [
+            ForeignStockProvider.yata.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+        ])
+
+        // Once YATA's cooldown expires, both providers return 429 -> store waits for earliest Retry-After.
+        clock.advance(250) // 311s total -> YATA cooldown expired
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            statusCode: 429,
+            headers: ["Retry-After": "400"],
+            body: Data()
+        )
+        session.setResponse(
+            for: ForeignStockProvider.prometheus.hostLabel,
+            statusCode: 429,
+            headers: ["Retry-After": "250"],
+            body: Data()
+        )
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.secondsUntilNextRefresh(), 250)
+        XCTAssertTrue(store.statusNotice?.contains("rate-limited") == true)
+    }
+
+    func testHTTP503WithRetryAfterSkipsUnavailableProviderUntilCooldownExpires() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = ForeignStockMockSession()
+        session.setResponse(
+            for: ForeignStockProvider.yata.hostLabel,
+            statusCode: 503,
+            headers: ["Retry-After": "180"],
+            body: Data()
+        )
+        session.setResponse(
+            for: ForeignStockProvider.prometheus.hostLabel,
+            statusCode: 200,
+            body: Self.samplePrometheusPayload
+        )
+
+        let store = ForeignStockStore(session: session, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
+
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(store.snapshot?.provider, .prometheus)
+        XCTAssertEqual(store.statusNotice, "YATA unavailable; showing Prometheus.")
+
+        // Still inside YATA's 180s Retry-After window: only Prometheus is queried.
+        clock.advance(61)
+        await store.refreshIfDue(isConnected: true)
+        XCTAssertEqual(session.requests.map { $0.url?.host }, [
+            ForeignStockProvider.yata.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+            ForeignStockProvider.prometheus.hostLabel,
+        ])
+    }
+
+    func testCancelAndBackgroundCancelInvalidateInFlightTasksViaGenerationTokens() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = ForeignStockMockSession()
+        let firstGate = SuspendedWorkerGate()
+        let secondGate = SuspendedWorkerGate()
+
+        let store = ForeignStockStore(session: session, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
+
+        // 1. Direct cancel() invalidates an in-flight foreground fetch and suppresses stale completion.
+        session.setHandler(for: ForeignStockProvider.yata.hostLabel) { _ in
+            await firstGate.waitForRelease()
+            return (
+                Self.sampleYATAPayload,
+                HTTPURLResponse(
+                    url: ForeignStockProvider.yata.url,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+            )
+        }
+
+        store.refreshManually(isConnected: true)
+        let staleForegroundTask = store.fetchTask
+        await firstGate.waitUntilEntered()
+        XCTAssertTrue(store.isLoading)
+        XCTAssertEqual(store.activeFetchOrigin, .foreground)
+
+        store.cancel()
+        XCTAssertFalse(store.isLoading)
+        XCTAssertNil(store.fetchTask)
+        XCTAssertNil(store.activeFetchOrigin)
+
+        await firstGate.release()
+        await staleForegroundTask?.value
+        XCTAssertNil(store.snapshot, "cancelled foreground fetch must not publish stale snapshot")
+
+        // 2. cancelBackgroundPollingFetch() cancels background fetches and suppresses stale completion.
+        clock.advance(ForeignStockStore.minimumRefreshCooldown)
+        session.setHandler(for: ForeignStockProvider.yata.hostLabel) { _ in
+            await secondGate.waitForRelease()
+            return (
+                Self.sampleYATAPayload,
+                HTTPURLResponse(
+                    url: ForeignStockProvider.yata.url,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+            )
+        }
+
+        let backgroundTask = Task { @MainActor in
+            await store.refreshIfDue(isConnected: true, origin: .backgroundPolling)
+        }
+        await secondGate.waitUntilEntered()
+        XCTAssertTrue(store.isLoading)
+        XCTAssertEqual(store.activeFetchOrigin, .backgroundPolling)
+
+        store.cancelBackgroundPollingFetch()
+        XCTAssertFalse(store.isLoading)
+        XCTAssertNil(store.fetchTask)
+        XCTAssertNil(store.activeFetchOrigin)
+
+        await secondGate.release()
+        await backgroundTask.value
+        XCTAssertNil(store.snapshot, "cancelled background fetch must not publish stale snapshot")
+    }
+
+    func testSharedCommunityFeedParserParseIntRejectsBooleansAndConvertsNumbersAndStrings() {
+        XCTAssertNil(CommunityFeedParser.parseInt(nil))
+        XCTAssertNil(CommunityFeedParser.parseInt(NSNumber(value: true)))
+        XCTAssertNil(CommunityFeedParser.parseInt(NSNumber(value: false)))
+        XCTAssertEqual(CommunityFeedParser.parseInt(0), 0)
+        XCTAssertEqual(CommunityFeedParser.parseInt(1), 1)
+        XCTAssertEqual(CommunityFeedParser.parseInt(42), 42)
+        XCTAssertEqual(CommunityFeedParser.parseInt(123.9), 123)
+        XCTAssertNil(CommunityFeedParser.parseInt(Double.infinity))
+        XCTAssertNil(CommunityFeedParser.parseInt(Double.nan))
+        XCTAssertEqual(CommunityFeedParser.parseInt(" 789 "), 789)
+        XCTAssertNil(CommunityFeedParser.parseInt("abc"))
     }
 
     // MARK: - Capacity, Profit Math, Filtering & Sorting

@@ -1,10 +1,6 @@
 import Foundation
-import os.log
 
-enum ForeignStockFetchOutcome: Equatable, Sendable {
-    case loaded(ForeignStockSnapshot, fallbackNotice: String?)
-    case failed(String)
-}
+typealias ForeignStockFetchOutcome = CommunityFeedFetchOutcome<ForeignStockProvider, ForeignStockSnapshot>
 
 /// Decodes third-party community foreign stock feeds (YATA, Prometheus)
 /// into validated, bounded `ForeignStockSnapshot` values.
@@ -18,7 +14,7 @@ enum ForeignStockFeedParser {
             return nil
         }
 
-        let topTimestamp = parseInt(root["timestamp"]).map(ForeignStockLimits.validatedTimestamp) ?? 0
+        let topTimestamp = CommunityFeedParser.parseInt(root["timestamp"]).map(ForeignStockLimits.validatedTimestamp) ?? 0
         var entries: [ForeignStockEntry] = []
         var countryUpdatedAt: [TornDestination: Int] = [:]
         var seenIDs = Set<String>()
@@ -55,9 +51,9 @@ enum ForeignStockFeedParser {
             guard let destination = TornDestination.fromFeedCode(countryKey),
                   let countryDict = rawCountryPayload as? [String: Any] else { continue }
 
-            let rawUpdate = parseInt(countryDict["update"])
-                ?? parseInt(countryDict["updated"])
-                ?? parseInt(countryDict["last_updated"])
+            let rawUpdate = CommunityFeedParser.parseInt(countryDict["update"])
+                ?? CommunityFeedParser.parseInt(countryDict["updated"])
+                ?? CommunityFeedParser.parseInt(countryDict["last_updated"])
                 ?? fallbackTimestamp
             let updatedAt = ForeignStockLimits.validatedTimestamp(rawUpdate)
             if updatedAt > 0 {
@@ -85,7 +81,7 @@ enum ForeignStockFeedParser {
         destination: TornDestination,
         defaultUpdatedAt: Int
     ) -> ForeignStockEntry? {
-        guard let itemId = parseInt(row["id"]) ?? parseInt(row["item_id"]),
+        guard let itemId = CommunityFeedParser.parseInt(row["id"]) ?? CommunityFeedParser.parseInt(row["item_id"]),
               itemId > 0 else { return nil }
 
         guard let rawName = row["name"] as? String else { return nil }
@@ -95,16 +91,16 @@ enum ForeignStockFeedParser {
         )
         guard !name.isEmpty else { return nil }
 
-        guard let rawQuantity = parseInt(row["quantity"]) ?? parseInt(row["stock"]),
-              let rawCost = parseInt(row["cost"]) ?? parseInt(row["price"]),
+        guard let rawQuantity = CommunityFeedParser.parseInt(row["quantity"]) ?? CommunityFeedParser.parseInt(row["stock"]),
+              let rawCost = CommunityFeedParser.parseInt(row["cost"]) ?? CommunityFeedParser.parseInt(row["price"]),
               let validatedPrice = ForeignStockLimits.validatedPrice(rawCost) else {
             return nil
         }
 
         let quantity = ForeignStockLimits.validatedQuantity(rawQuantity)
-        let rowUpdated = parseInt(row["update"])
-            ?? parseInt(row["updated"])
-            ?? parseInt(row["last_updated"])
+        let rowUpdated = CommunityFeedParser.parseInt(row["update"])
+            ?? CommunityFeedParser.parseInt(row["updated"])
+            ?? CommunityFeedParser.parseInt(row["last_updated"])
             ?? defaultUpdatedAt
         let updatedAt = ForeignStockLimits.validatedTimestamp(rowUpdated)
 
@@ -117,106 +113,42 @@ enum ForeignStockFeedParser {
             updatedAt: updatedAt
         )
     }
-
-    private nonisolated static func parseInt(_ raw: Any?) -> Int? {
-        guard let raw else { return nil }
-        // JSONSerialization bridges 0 and 1 to NSNumber, which `is Bool` also matches;
-        // only reject real JSON booleans.
-        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
-        if let intValue = raw as? Int { return intValue }
-        if let doubleValue = raw as? Double {
-            guard doubleValue.isFinite,
-                  doubleValue >= Double(Int.min / 2),
-                  doubleValue <= Double(Int.max / 2) else { return nil }
-            return Int(doubleValue)
-        }
-        if let number = raw as? NSNumber {
-            let doubleValue = number.doubleValue
-            guard doubleValue.isFinite,
-                  doubleValue >= Double(Int.min / 2),
-                  doubleValue <= Double(Int.max / 2) else { return nil }
-            return Int(doubleValue)
-        }
-        if let stringValue = raw as? String {
-            return Int(stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return nil
-    }
 }
 
 /// Fetches public foreign stock snapshots from community feeds in fallback order.
-/// Uses `NetworkSession` directly and never transmits any Torn API key or user data.
+/// Uses `CommunityFeedTransport` and never transmits any Torn API key or user data.
 final class ForeignStockService: Sendable {
-    private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "ForeignStockService")
-    private static let requestTimeout: TimeInterval = 10
+    static let defaultRateLimitCooldown = CommunityFeedTransportPolicy.defaultRateLimitCooldown
+    static let maxRetryAfterSeconds = CommunityFeedTransportPolicy.maxRetryAfterSeconds
 
-    private let session: NetworkSession
-    private let providers: [ForeignStockProvider]
+    private let transport: CommunityFeedTransport<ForeignStockProvider, ForeignStockSnapshot>
 
     init(
         session: NetworkSession = URLSession.shared,
         providers: [ForeignStockProvider] = ForeignStockProvider.fallbackOrder
     ) {
-        self.session = session
-        self.providers = providers
+        self.transport = CommunityFeedTransport(
+            session: session,
+            providers: providers,
+            logCategory: "ForeignStockService",
+            messages: CommunityFeedTransportMessages(
+                noProvidersConfigured: "No foreign stock providers configured.",
+                rateLimitedAllProviders: { "Live stock feeds rate-limited (\($0)); retrying later." },
+                unreachableAllProviders: { "Could not reach live stock feeds (\($0))." },
+                logFeedLabel: "Foreign stock feed"
+            ),
+            parse: ForeignStockFeedParser.parse
+        )
     }
 
-    func fetchLatest(now: Date) async -> ForeignStockFetchOutcome {
-        guard !providers.isEmpty else {
-            return .failed("No foreign stock providers configured.")
-        }
-
-        var failedProviders: [ForeignStockProvider] = []
-
-        for provider in providers {
-            if Task.isCancelled {
-                return .failed("Refresh cancelled.")
-            }
-
-            if let snapshot = await fetch(provider: provider, now: now) {
-                let notice: String?
-                if failedProviders.isEmpty {
-                    notice = nil
-                } else {
-                    let failedNames = failedProviders.map(\.displayName).joined(separator: ", ")
-                    notice = "\(failedNames) unavailable; showing \(provider.displayName)."
-                }
-                return .loaded(snapshot, fallbackNotice: notice)
-            }
-
-            failedProviders.append(provider)
-        }
-
-        let providerNames = providers.map(\.displayName).joined(separator: ", ")
-        return .failed("Could not reach live stock feeds (\(providerNames)).")
+    nonisolated static func parseRetryAfter(_ rawValue: String?, now: Date) -> TimeInterval? {
+        CommunityFeedTransportPolicy.parseRetryAfter(rawValue, now: now)
     }
 
-    private func fetch(provider: ForeignStockProvider, now: Date) async -> ForeignStockSnapshot? {
-        var request = URLRequest(url: provider.url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = Self.requestTimeout
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("MacTorn", forHTTPHeaderField: "User-Agent")
-
-        do {
-            let (data, response) = try await session.data(for: request)
-            guard !Task.isCancelled else { return nil }
-            guard let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode) else {
-                Self.logger.warning("Foreign stock feed \(provider.displayName) returned non-2xx status")
-                return nil
-            }
-            guard let snapshot = ForeignStockFeedParser.parse(data: data, provider: provider, fetchedAt: now) else {
-                Self.logger.warning("Foreign stock feed \(provider.displayName) returned an unreadable payload")
-                return nil
-            }
-            return snapshot
-        } catch {
-            if !Task.isCancelled {
-                Self.logger.warning("Foreign stock feed \(provider.displayName) failed: \(error.localizedDescription)")
-            }
-            return nil
-        }
+    func fetchLatest(
+        now: Date,
+        skipping skippedProviders: Set<ForeignStockProvider> = []
+    ) async -> ForeignStockFetchOutcome {
+        await transport.fetchLatest(now: now, skipping: skippedProviders)
     }
 }

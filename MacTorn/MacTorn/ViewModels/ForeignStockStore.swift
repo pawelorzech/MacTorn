@@ -6,25 +6,26 @@ import Observation
 /// until the user opts in via Settings › Modules.
 @MainActor @Observable
 final class ForeignStockStore {
-    enum FetchOrigin: Equatable, Sendable {
-        case foreground
-        case backgroundPolling
-    }
+    typealias FetchOrigin = CommunityFeedFetchOrigin
 
-    static let minimumRefreshCooldown: TimeInterval = 60
+    static let minimumRefreshCooldown = CommunityFeedRefreshPolicy.minimumRefreshCooldown
+    static let failureBackoffLadder = CommunityFeedRefreshPolicy.failureBackoffLadder
 
-    @ObservationIgnored private let service: ForeignStockService
     @ObservationIgnored private let preferences: PreferencesStore
-    @ObservationIgnored private let time: TimeSource
-    @ObservationIgnored private var generation: UInt = 0
-    @ObservationIgnored private(set) var fetchTask: Task<Void, Never>?
-    @ObservationIgnored private(set) var activeFetchOrigin: FetchOrigin?
+    @ObservationIgnored private let coordinator: CommunityFeedRefreshCoordinator<ForeignStockProvider, ForeignStockSnapshot>
     @ObservationIgnored private var watchRulesStorage = PersistedList<ForeignStockWatchRule>(
         key: StoredPreference.foreignStockWatchRules
     )
     @ObservationIgnored var onWatchStateChanged: (() -> Void)?
     @ObservationIgnored var onWatchRuleUpserted: ((ForeignStockWatchRule) -> Void)?
-    @ObservationIgnored var onSnapshotUpdated: ((ForeignStockSnapshot) -> Void)?
+
+    var onSnapshotUpdated: ((ForeignStockSnapshot) -> Void)? {
+        get { coordinator.onSnapshotUpdated }
+        set { coordinator.onSnapshotUpdated = newValue }
+    }
+
+    var fetchTask: Task<Void, Never>? { coordinator.fetchTask }
+    var activeFetchOrigin: FetchOrigin? { coordinator.activeFetchOrigin }
 
     var isEnabled: Bool {
         preferences.liveForeignStocksEnabled
@@ -58,16 +59,14 @@ final class ForeignStockStore {
         watchRules.contains(where: \.enabled)
     }
 
-    private(set) var snapshot: ForeignStockSnapshot? {
-        didSet {
-            snapshotVersion &+= 1
-        }
-    }
+    var snapshot: ForeignStockSnapshot? { coordinator.snapshot }
     /// Monotonic version bumped whenever `snapshot` updates, enabling O(1) change detection.
-    private(set) var snapshotVersion: UInt = 0
-    private(set) var isLoading = false
-    private(set) var statusNotice: String?
-    private(set) var lastAttemptAt: Date?
+    var snapshotVersion: UInt { coordinator.snapshotVersion }
+    var isLoading: Bool { coordinator.isLoading }
+    var statusNotice: String? { coordinator.statusNotice }
+    var lastAttemptAt: Date? { coordinator.lastAttemptAt }
+    var nextAllowedAttemptAt: Date? { coordinator.nextAllowedAttemptAt }
+    var consecutiveFailures: Int { coordinator.consecutiveFailures }
 
     init(
         session: NetworkSession = URLSession.shared,
@@ -76,9 +75,21 @@ final class ForeignStockStore {
         providers: [ForeignStockProvider] = ForeignStockProvider.fallbackOrder,
         loadPersistedState: Bool = true
     ) {
-        self.service = ForeignStockService(session: session, providers: providers)
+        let service = ForeignStockService(session: session, providers: providers)
         self.preferences = preferences
-        self.time = time
+        self.coordinator = CommunityFeedRefreshCoordinator(
+            time: time,
+            backoffLadder: Self.failureBackoffLadder,
+            messages: CommunityFeedRefreshMessages(
+                offlineWithoutSnapshot: "No internet connection. Reconnect to load live foreign stocks.",
+                offlineWithSnapshot: "No internet connection. Showing the last valid stock snapshot.",
+                cachedSnapshotSuffix: "Showing the last valid snapshot."
+            ),
+            isEnabled: { preferences.liveForeignStocksEnabled },
+            fetch: { now, skipped in
+                await service.fetchLatest(now: now, skipping: skipped)
+            }
+        )
         if loadPersistedState {
             loadWatchRules()
         }
@@ -253,100 +264,37 @@ final class ForeignStockStore {
         guard preferences.liveForeignStocksEnabled != enabled else { return }
         preferences.liveForeignStocksEnabled = enabled
         if !enabled {
-            cancel()
-            statusNotice = nil
+            coordinator.cancel(clearStatusNotice: true)
         }
         onWatchStateChanged?()
     }
 
     var canRefreshNow: Bool {
-        secondsUntilNextRefresh() == 0
+        coordinator.canRefreshNow
     }
 
     func secondsUntilNextRefresh(at now: Date? = nil) -> Int {
-        guard let lastAttemptAt else { return 0 }
-        let reference = now ?? time.now
-        let elapsed = max(0, reference.timeIntervalSince(lastAttemptAt))
-        let remaining = Self.minimumRefreshCooldown - elapsed
-        guard remaining > 0 else { return 0 }
-        return Int(ceil(remaining))
+        coordinator.secondsUntilNextRefresh(at: now)
     }
 
-    /// Refreshes live foreign stocks if enabled, connected, idle, and past the cooldown.
+    /// Refreshes live foreign stocks if enabled, connected, idle, and past the cooldown/backoff window.
     func refreshIfDue(isConnected: Bool, origin: FetchOrigin = .foreground) async {
-        guard isEnabled, isConnected, !isLoading, canRefreshNow else { return }
-        await startAndAwaitFetch(origin: origin)
+        await coordinator.refreshIfDue(isConnected: isConnected, origin: origin)
     }
 
-    /// Triggered by the user's manual refresh button; respects the minimum cooldown.
+    /// Triggered by the user's manual refresh button; respects opt-in and cooldown/backoff.
     func refreshManually(isConnected: Bool) {
-        guard isEnabled, !isLoading else { return }
-        guard isConnected else {
-            statusNotice = snapshot == nil
-                ? "No internet connection. Reconnect to load live foreign stocks."
-                : "No internet connection. Showing the last valid stock snapshot."
-            return
-        }
-        guard canRefreshNow else { return }
-        startFetchTask(origin: .foreground)
+        coordinator.refreshManually(isConnected: isConnected)
     }
 
     /// Cancels an in-flight fetch only if it was started by background restock polling,
     /// leaving panel-initiated initial loads and manual refreshes untouched.
     func cancelBackgroundPollingFetch() {
-        guard activeFetchOrigin == .backgroundPolling else { return }
-        cancel()
+        coordinator.cancelBackgroundPollingFetch()
     }
 
     func cancel() {
-        generation &+= 1
-        fetchTask?.cancel()
-        fetchTask = nil
-        activeFetchOrigin = nil
-        isLoading = false
-    }
-
-    private func startAndAwaitFetch(origin: FetchOrigin) async {
-        let task = startFetchTask(origin: origin)
-        await task?.value
-    }
-
-    @discardableResult
-    private func startFetchTask(origin: FetchOrigin) -> Task<Void, Never>? {
-        guard isEnabled, !isLoading else { return nil }
-        generation &+= 1
-        let token = generation
-        isLoading = true
-        activeFetchOrigin = origin
-        lastAttemptAt = time.now
-
-        let task = Task { [weak self] in
-            guard let self else { return }
-            let outcome = await self.service.fetchLatest(now: self.time.now)
-            guard self.generation == token, self.isEnabled, !Task.isCancelled else { return }
-
-            var loadedSnapshot: ForeignStockSnapshot?
-            switch outcome {
-            case .loaded(let newSnapshot, let fallbackNotice):
-                self.snapshot = newSnapshot
-                self.statusNotice = fallbackNotice
-                loadedSnapshot = newSnapshot
-            case .failed(let message):
-                if self.snapshot != nil {
-                    self.statusNotice = "\(message) Showing the last valid snapshot."
-                } else {
-                    self.statusNotice = message
-                }
-            }
-            self.isLoading = false
-            self.fetchTask = nil
-            self.activeFetchOrigin = nil
-            if let loadedSnapshot {
-                self.onSnapshotUpdated?(loadedSnapshot)
-            }
-        }
-        fetchTask = task
-        return task
+        coordinator.cancel()
     }
 }
 

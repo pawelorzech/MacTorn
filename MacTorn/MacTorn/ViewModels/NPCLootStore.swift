@@ -7,41 +7,36 @@ import Observation
 /// default so MacTorn sends zero third-party requests until the user opts in via Settings › Modules.
 @MainActor @Observable
 final class NPCLootStore {
-    enum FetchOrigin: Equatable, Sendable {
-        case foreground
-        case backgroundPolling
+    typealias FetchOrigin = CommunityFeedFetchOrigin
+
+    static let minimumRefreshCooldown = CommunityFeedRefreshPolicy.minimumRefreshCooldown
+    /// Exponential backoff steps after consecutive failed refreshes: 2m, 5m, 10m, 30m.
+    static let failureBackoffLadder = CommunityFeedRefreshPolicy.failureBackoffLadder
+
+    @ObservationIgnored private let preferences: PreferencesStore
+    @ObservationIgnored private let coordinator: CommunityFeedRefreshCoordinator<NPCLootProvider, NPCLootSnapshot>
+    @ObservationIgnored var onEnabledChanged: (() -> Void)?
+
+    var onSnapshotUpdated: ((NPCLootSnapshot) -> Void)? {
+        get { coordinator.onSnapshotUpdated }
+        set { coordinator.onSnapshotUpdated = newValue }
     }
 
-    static let minimumRefreshCooldown: TimeInterval = 60
-    /// Exponential backoff steps after consecutive failed refreshes: 2m, 5m, 10m, 30m.
-    static let failureBackoffLadder: [TimeInterval] = [120, 300, 600, 1_800]
-
-    @ObservationIgnored private let service: NPCLootService
-    @ObservationIgnored private let preferences: PreferencesStore
-    @ObservationIgnored private let time: TimeSource
-    @ObservationIgnored private var generation: UInt = 0
-    @ObservationIgnored private(set) var fetchTask: Task<Void, Never>?
-    @ObservationIgnored private(set) var activeFetchOrigin: FetchOrigin?
-    @ObservationIgnored private var providerRetryAfter: [NPCLootProvider: Date] = [:]
-    @ObservationIgnored var onSnapshotUpdated: ((NPCLootSnapshot) -> Void)?
-    @ObservationIgnored var onEnabledChanged: (() -> Void)?
+    var fetchTask: Task<Void, Never>? { coordinator.fetchTask }
+    var activeFetchOrigin: FetchOrigin? { coordinator.activeFetchOrigin }
 
     var isEnabled: Bool {
         preferences.npcLootTimersEnabled
     }
 
-    private(set) var snapshot: NPCLootSnapshot? {
-        didSet {
-            snapshotVersion &+= 1
-        }
-    }
+    var snapshot: NPCLootSnapshot? { coordinator.snapshot }
     /// Monotonic version bumped whenever `snapshot` updates, enabling O(1) cache invalidation.
-    private(set) var snapshotVersion: UInt = 0
-    private(set) var isLoading = false
-    private(set) var statusNotice: String?
-    private(set) var lastAttemptAt: Date?
-    private(set) var nextAllowedAttemptAt: Date?
-    private(set) var consecutiveFailures = 0
+    var snapshotVersion: UInt { coordinator.snapshotVersion }
+    var isLoading: Bool { coordinator.isLoading }
+    var statusNotice: String? { coordinator.statusNotice }
+    var lastAttemptAt: Date? { coordinator.lastAttemptAt }
+    var nextAllowedAttemptAt: Date? { coordinator.nextAllowedAttemptAt }
+    var consecutiveFailures: Int { coordinator.consecutiveFailures }
 
     init(
         session: NetworkSession = URLSession.shared,
@@ -49,9 +44,21 @@ final class NPCLootStore {
         time: TimeSource = SystemTimeSource(),
         providers: [NPCLootProvider] = NPCLootProvider.fallbackOrder
     ) {
-        self.service = NPCLootService(session: session, providers: providers)
+        let service = NPCLootService(session: session, providers: providers)
         self.preferences = preferences
-        self.time = time
+        self.coordinator = CommunityFeedRefreshCoordinator(
+            time: time,
+            backoffLadder: Self.failureBackoffLadder,
+            messages: CommunityFeedRefreshMessages(
+                offlineWithoutSnapshot: "No internet connection. Reconnect to load NPC loot timers.",
+                offlineWithSnapshot: "No internet connection. Showing the last valid loot timers.",
+                cachedSnapshotSuffix: "Showing the last valid timers."
+            ),
+            isEnabled: { preferences.npcLootTimersEnabled },
+            fetch: { now, skipped in
+                await service.fetchLatest(now: now, skipping: skipped)
+            }
+        )
     }
 
     convenience init(
@@ -74,142 +81,41 @@ final class NPCLootStore {
         guard preferences.npcLootTimersEnabled != enabled else { return }
         preferences.npcLootTimersEnabled = enabled
         if !enabled {
-            cancel()
-            statusNotice = nil
+            coordinator.cancel(clearStatusNotice: true)
         }
         onEnabledChanged?()
     }
 
     var canRefreshNow: Bool {
-        secondsUntilNextRefresh() == 0
+        coordinator.canRefreshNow
     }
 
     func secondsUntilNextRefresh(at now: Date? = nil) -> Int {
-        let reference = now ?? time.now
-        let gateDate: Date?
-        if let nextAllowedAttemptAt {
-            gateDate = nextAllowedAttemptAt
-        } else if let lastAttemptAt {
-            gateDate = lastAttemptAt.addingTimeInterval(Self.minimumRefreshCooldown)
-        } else {
-            gateDate = nil
-        }
-        guard let gateDate else { return 0 }
-        let remaining = gateDate.timeIntervalSince(reference)
-        guard remaining > 0 else { return 0 }
-        return Int(ceil(remaining))
+        coordinator.secondsUntilNextRefresh(at: now)
     }
 
     /// Refreshes NPC loot data if enabled, connected, idle, and past the cooldown/backoff window.
     func refreshIfDue(isConnected: Bool, origin: FetchOrigin = .foreground) async {
-        guard isEnabled, isConnected, !isLoading, canRefreshNow else { return }
-        await startAndAwaitFetch(origin: origin)
+        await coordinator.refreshIfDue(isConnected: isConnected, origin: origin)
     }
 
     /// Triggered by the user's manual refresh button; respects opt-in and cooldown/backoff.
     func refreshManually(isConnected: Bool) {
-        guard isEnabled, !isLoading else { return }
-        guard isConnected else {
-            statusNotice = snapshot == nil
-                ? "No internet connection. Reconnect to load NPC loot timers."
-                : "No internet connection. Showing the last valid loot timers."
-            return
-        }
-        guard canRefreshNow else { return }
-        startFetchTask(origin: .foreground)
+        coordinator.refreshManually(isConnected: isConnected)
     }
 
     /// Cancels an in-flight fetch only if it was started by background alert polling,
     /// leaving foreground Attacks-tab loads and manual refreshes untouched.
     func cancelBackgroundPollingFetch() {
-        guard activeFetchOrigin == .backgroundPolling else { return }
-        cancel()
+        coordinator.cancelBackgroundPollingFetch()
     }
 
     func cancel() {
-        generation &+= 1
-        fetchTask?.cancel()
-        fetchTask = nil
-        activeFetchOrigin = nil
-        isLoading = false
+        coordinator.cancel()
     }
 
     /// Injects a snapshot directly in unit tests without hitting the network.
     func adoptSnapshotForTesting(_ newSnapshot: NPCLootSnapshot?) {
-        snapshot = newSnapshot
-        if let newSnapshot {
-            onSnapshotUpdated?(newSnapshot)
-        }
-    }
-
-    private func activeSkippedProviders(at now: Date) -> Set<NPCLootProvider> {
-        providerRetryAfter = providerRetryAfter.filter { $0.value > now }
-        return Set(providerRetryAfter.keys)
-    }
-
-    private func recordProviderRetryAfter(_ delays: [NPCLootProvider: TimeInterval], at now: Date) {
-        for (provider, delay) in delays where delay > 0 {
-            let until = now.addingTimeInterval(delay)
-            if let existing = providerRetryAfter[provider], existing > until {
-                continue
-            }
-            providerRetryAfter[provider] = until
-        }
-    }
-
-    private func startAndAwaitFetch(origin: FetchOrigin) async {
-        let task = startFetchTask(origin: origin)
-        await task?.value
-    }
-
-    @discardableResult
-    private func startFetchTask(origin: FetchOrigin) -> Task<Void, Never>? {
-        guard isEnabled, !isLoading else { return nil }
-        generation &+= 1
-        let token = generation
-        isLoading = true
-        activeFetchOrigin = origin
-        let startedAt = time.now
-        lastAttemptAt = startedAt
-        nextAllowedAttemptAt = startedAt.addingTimeInterval(Self.minimumRefreshCooldown)
-        let skipped = activeSkippedProviders(at: startedAt)
-
-        let task = Task { [weak self] in
-            guard let self else { return }
-            let outcome = await self.service.fetchLatest(now: self.time.now, skipping: skipped)
-            guard self.generation == token, self.isEnabled, !Task.isCancelled else { return }
-
-            let completedAt = self.time.now
-            var loadedSnapshot: NPCLootSnapshot?
-            switch outcome {
-            case .loaded(let newSnapshot, let fallbackNotice, let providerDelays):
-                self.recordProviderRetryAfter(providerDelays, at: completedAt)
-                self.consecutiveFailures = 0
-                self.nextAllowedAttemptAt = completedAt.addingTimeInterval(Self.minimumRefreshCooldown)
-                self.snapshot = newSnapshot
-                self.statusNotice = fallbackNotice
-                loadedSnapshot = newSnapshot
-            case .failed(let message, let retryAfter, let providerDelays):
-                self.recordProviderRetryAfter(providerDelays, at: completedAt)
-                self.consecutiveFailures += 1
-                let ladderIndex = min(self.consecutiveFailures, Self.failureBackoffLadder.count) - 1
-                let backoffDelay = Self.failureBackoffLadder[ladderIndex]
-                let effectiveDelay = max(backoffDelay, retryAfter ?? 0)
-                self.nextAllowedAttemptAt = completedAt.addingTimeInterval(effectiveDelay)
-                if self.snapshot != nil {
-                    self.statusNotice = "\(message) Showing the last valid timers."
-                } else {
-                    self.statusNotice = message
-                }
-            }
-            self.isLoading = false
-            self.fetchTask = nil
-            self.activeFetchOrigin = nil
-            if let loadedSnapshot {
-                self.onSnapshotUpdated?(loadedSnapshot)
-            }
-        }
-        fetchTask = task
-        return task
+        coordinator.adoptSnapshotForTesting(newSnapshot)
     }
 }

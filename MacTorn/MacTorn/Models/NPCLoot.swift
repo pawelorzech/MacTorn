@@ -42,7 +42,7 @@ enum NPCLootLimits {
 
 /// Community NPC loot feed providers queried in fallback order.
 /// None of these endpoints receive the user's Torn API key, player ID, or private data.
-enum NPCLootProvider: String, CaseIterable, Identifiable, Sendable {
+enum NPCLootProvider: String, CaseIterable, Identifiable, CommunityFeedProvider {
     case lootRangers
     case yata
 

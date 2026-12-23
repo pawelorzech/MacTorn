@@ -341,6 +341,80 @@ final class NPCLootTests: XCTestCase {
         XCTAssertNil(store.snapshot)
     }
 
+    func testCancelAndBackgroundCancelInvalidateInFlightTasksViaGenerationTokens() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        let session = NPCLootMockSession()
+        let store = NPCLootStore(session: session, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
+
+        // 1. Direct cancel() invalidates an in-flight foreground fetch and suppresses stale completion.
+        let foregroundGate = NPCLootFetchGate()
+        session.setHandler(for: "api.lzpt.io") { _ in
+            await foregroundGate.waitForRelease()
+            return (
+                Self.sampleLootRangersPayload,
+                HTTPURLResponse(
+                    url: NPCLootProvider.lootRangers.url,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+            )
+        }
+
+        store.refreshManually(isConnected: true)
+        let staleForegroundTask = store.fetchTask
+        await foregroundGate.waitUntilEntered()
+        XCTAssertTrue(store.isLoading)
+        XCTAssertEqual(store.activeFetchOrigin, .foreground)
+
+        // Background cancellation must leave foreground loads untouched.
+        store.cancelBackgroundPollingFetch()
+        XCTAssertTrue(store.isLoading)
+        XCTAssertEqual(store.activeFetchOrigin, .foreground)
+
+        store.cancel()
+        XCTAssertFalse(store.isLoading)
+        XCTAssertNil(store.fetchTask)
+        XCTAssertNil(store.activeFetchOrigin)
+
+        await foregroundGate.release()
+        await staleForegroundTask?.value
+        XCTAssertNil(store.snapshot, "cancelled foreground fetch must not publish stale snapshot")
+
+        // 2. cancelBackgroundPollingFetch() cancels background fetches and suppresses stale completion.
+        clock.advance(NPCLootStore.minimumRefreshCooldown)
+        let backgroundGate = NPCLootFetchGate()
+        session.setHandler(for: "api.lzpt.io") { _ in
+            await backgroundGate.waitForRelease()
+            return (
+                Self.sampleLootRangersPayload,
+                HTTPURLResponse(
+                    url: NPCLootProvider.lootRangers.url,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )!
+            )
+        }
+
+        let backgroundTask = Task { @MainActor in
+            await store.refreshIfDue(isConnected: true, origin: .backgroundPolling)
+        }
+        await backgroundGate.waitUntilEntered()
+        XCTAssertTrue(store.isLoading)
+        XCTAssertEqual(store.activeFetchOrigin, .backgroundPolling)
+
+        store.cancelBackgroundPollingFetch()
+        XCTAssertFalse(store.isLoading)
+        XCTAssertNil(store.fetchTask)
+        XCTAssertNil(store.activeFetchOrigin)
+
+        await backgroundGate.release()
+        await backgroundTask.value
+        XCTAssertNil(store.snapshot, "cancelled background fetch must not publish stale snapshot")
+    }
+
     func testFailureBackoffEscalatesAndResetsOnSuccess() async {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
         let session = NPCLootMockSession()
@@ -688,5 +762,35 @@ final class NPCLootTests: XCTestCase {
         XCTAssertFalse(coord.shouldFireOnce(l4Key, epoch: "1700012600:6:default"))
         XCTAssertTrue(coord.shouldFireOnce(l5Key, epoch: "1700027000:6:default"))
         XCTAssertTrue(coord.shouldFireOnce(rangersKey, epoch: "1700051100:4,15:6:default"))
+    }
+}
+
+private actor NPCLootFetchGate {
+    private var entered = false
+    private var released = false
+    private var enterWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { continuation in
+            enterWaiter = continuation
+        }
+    }
+
+    func waitForRelease() async {
+        entered = true
+        enterWaiter?.resume()
+        enterWaiter = nil
+        if released { return }
+        await withCheckedContinuation { continuation in
+            releaseWaiter = continuation
+        }
+    }
+
+    func release() {
+        released = true
+        releaseWaiter?.resume()
+        releaseWaiter = nil
     }
 }

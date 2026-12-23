@@ -60,7 +60,7 @@ enum ForeignStockLimits {
 
 /// Community foreign stock feed providers queried in fallback order.
 /// None of these endpoints receive the user's Torn API key, player ID, or private data.
-enum ForeignStockProvider: String, CaseIterable, Identifiable, Sendable {
+enum ForeignStockProvider: String, CaseIterable, Identifiable, CommunityFeedProvider {
     case yata
     case prometheus
 
