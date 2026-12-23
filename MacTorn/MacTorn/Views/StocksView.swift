@@ -658,6 +658,9 @@ struct StocksView: View {
             watchAddError = nil
             withAnimation(reduceMotion ? nil : .default) {
                 showAddWatch = false
+                if undo.pending?.rule.stockId == entry.id {
+                    undo.reset()
+                }
             }
         case .failure(let error):
             watchAddError = error.message
@@ -680,8 +683,12 @@ struct StocksView: View {
     }
 
     private func undoPending() {
-        undo.undo(reduceMotion: reduceMotion, announcement: { $0.restoreAnnouncement }) { pending in
-            appState.companion.restoreStockPriceAlertRule(pending.rule)
+        var restored = false
+        undo.undo(
+            reduceMotion: reduceMotion,
+            announcement: { restored ? $0.restoreAnnouncement : "" }
+        ) { pending in
+            restored = appState.companion.restoreStockPriceAlertRule(pending.rule)
         }
     }
 

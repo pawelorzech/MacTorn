@@ -1294,17 +1294,79 @@ final class CompanionStoreTests: XCTestCase {
             lastTriggeredReachesAt: nil
         )
 
-        store.restoreStockPriceAlertRule(original)
+        XCTAssertTrue(store.restoreStockPriceAlertRule(original))
         XCTAssertEqual(store.stockPriceAlertRule(for: 2), original)
 
         store.unwatchStock(stockId: 2)
         XCTAssertNil(store.stockPriceAlertRule(for: 2))
 
-        store.restoreStockPriceAlertRule(original)
+        XCTAssertTrue(store.restoreStockPriceAlertRule(original))
         XCTAssertEqual(store.stockPriceAlertRule(for: 2), original)
 
         let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
         XCTAssertEqual(reloaded.stockPriceAlertRule(for: 2), original)
+    }
+
+    func testRestoreStockPriceAlertRuleDoesNotOverwriteNewerRuleAndSkipsAnnouncement() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        let original = StockPriceAlertRule(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 215.0,
+            priceReaches: 250.0,
+            isEnabled: true,
+            isWatched: true,
+            fallsTriggered: true,
+            reachesTriggered: false,
+            lastTriggeredFallsAt: now,
+            lastTriggeredReachesAt: nil
+        )
+        XCTAssertTrue(store.restoreStockPriceAlertRule(original))
+
+        var announcements: [String] = []
+        let undo = UndoController<StockPriceAlertRule>(window: .seconds(60)) { message in
+            announcements.append(message)
+        }
+
+        // Remove watched stock and schedule undo.
+        undo.schedule(
+            original,
+            reduceMotion: true,
+            announcement: "TCT removed. Undo available."
+        ) {
+            store.unwatchStock(stockId: 2)
+        }
+        XCTAssertNil(store.stockPriceAlertRule(for: 2))
+        XCTAssertEqual(announcements, ["TCT removed. Undo available."])
+
+        // Re-add the same stock with different targets before undo fires.
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 190.0, priceReaches: 280.0)
+        let newerRule = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+        XCTAssertEqual(newerRule.priceFalls, 190.0)
+        XCTAssertEqual(newerRule.priceReaches, 280.0)
+        XCTAssertFalse(newerRule.fallsTriggered)
+        XCTAssertNil(newerRule.lastTriggeredFallsAt)
+
+        // Firing Undo must not overwrite the newer rule and must not post a restore announcement.
+        var restored = false
+        undo.undo(
+            reduceMotion: true,
+            announcement: { restored ? "TCT restored." : "" }
+        ) { pending in
+            restored = store.restoreStockPriceAlertRule(pending)
+        }
+
+        XCTAssertFalse(restored)
+        XCTAssertNil(undo.pending)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), newerRule)
+        XCTAssertEqual(announcements, ["TCT removed. Undo available."])
+
+        // Persistence keeps the newer rule across relaunch.
+        let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 2), newerRule)
     }
 
     func testHasActiveStockPriceAlertsReflectsEnabledRulesWithTargets() {
