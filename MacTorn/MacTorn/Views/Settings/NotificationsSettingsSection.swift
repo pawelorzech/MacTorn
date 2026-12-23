@@ -73,6 +73,12 @@ struct NotificationsSettingsSection: View {
                     isOn: $appState.alertPreferences.foreignStockRestockEnabled
                 )
                 SwitchRow(
+                    title: "Stock price alerts",
+                    detail: "When a watched or owned stock crosses your price target.",
+                    isOn: $appState.alertPreferences.stockPriceAlertsEnabled
+                )
+                .uiTestID("uitest.alerts.stockPriceAlerts")
+                SwitchRow(
                     title: "Player stakeouts",
                     detail: "When a watched player becomes okay, lands, or comes online.",
                     isOn: $appState.alertPreferences.stakeoutEnabled

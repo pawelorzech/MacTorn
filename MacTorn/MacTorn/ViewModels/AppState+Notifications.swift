@@ -107,6 +107,10 @@ extension AppState {
         notifications.foreignStockAlertDeliveryState
     }
 
+    var stockPriceAlertDeliveryState: StockPriceAlertDeliveryState {
+        notifications.stockPriceAlertDeliveryState
+    }
+
     var isForeignStockBackgroundPollingEligible: Bool {
         foreignStocks.isEnabled
             && foreignStocks.hasActiveWatchRules

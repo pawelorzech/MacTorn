@@ -1238,9 +1238,90 @@ final class CompanionStoreTests: XCTestCase {
         defaults.set(unreadable, forKey: key)
 
         store.reset()
+        XCTAssertTrue(store.stockPriceAlertsUnreadable)
         store.watchStock(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0)
 
         XCTAssertEqual(defaults.data(forKey: key), unreadable)
+
+        // Resetting unreadable storage clears the flag and persists the current rules cleanly.
+        store.resetUnreadableStockPriceAlerts()
+        XCTAssertFalse(store.stockPriceAlertsUnreadable)
+        XCTAssertNotEqual(defaults.data(forKey: key), unreadable)
+
+        // Subsequent edits persist across relaunch.
+        store.setStockPriceAlert(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 685.0, priceReaches: 760.0)
+        let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        XCTAssertFalse(reloaded.stockPriceAlertsUnreadable)
+        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 7)?.priceFalls, 685.0)
+        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 7)?.priceReaches, 760.0)
+    }
+
+    func testResetUnreadableStockPriceAlertsWithEmptyRulesRemovesCorruptBlob() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("companion.stockPriceAlerts.v1.") })
+        defaults.set(Data("corrupt".utf8), forKey: key)
+
+        store.reset()
+        XCTAssertTrue(store.stockPriceAlertsUnreadable)
+        XCTAssertTrue(store.stockPriceAlerts.isEmpty)
+
+        store.resetUnreadableStockPriceAlerts()
+        XCTAssertFalse(store.stockPriceAlertsUnreadable)
+        XCTAssertNil(defaults.data(forKey: key))
+
+        let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        XCTAssertFalse(reloaded.stockPriceAlertsUnreadable)
+        XCTAssertTrue(reloaded.stockPriceAlerts.isEmpty)
+    }
+
+    func testRestoreStockPriceAlertRuleRestoresFullRuleAndPersistsAcrossRelaunch() {
+        let defaults = UserDefaults.createMockDefaults()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        let original = StockPriceAlertRule(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 215.0,
+            priceReaches: 250.0,
+            isEnabled: true,
+            isWatched: true,
+            fallsTriggered: true,
+            reachesTriggered: false,
+            lastTriggeredFallsAt: now,
+            lastTriggeredReachesAt: nil
+        )
+
+        store.restoreStockPriceAlertRule(original)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), original)
+
+        store.unwatchStock(stockId: 2)
+        XCTAssertNil(store.stockPriceAlertRule(for: 2))
+
+        store.restoreStockPriceAlertRule(original)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), original)
+
+        let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 2), original)
+    }
+
+    func testHasActiveStockPriceAlertsReflectsEnabledRulesWithTargets() {
+        let (store, _) = makeIsolatedStore()
+        XCTAssertFalse(store.hasActiveStockPriceAlerts)
+
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times")
+        XCTAssertFalse(store.hasActiveStockPriceAlerts)
+
+        store.setStockPriceAlert(stockId: 2, priceFalls: 215.0, priceReaches: nil, isEnabled: false)
+        XCTAssertFalse(store.hasActiveStockPriceAlerts)
+
+        store.setStockPriceAlert(stockId: 2, priceFalls: 215.0, priceReaches: nil, isEnabled: true)
+        XCTAssertTrue(store.hasActiveStockPriceAlerts)
+
+        store.clearStockPriceTargets(stockId: 2)
+        XCTAssertFalse(store.hasActiveStockPriceAlerts)
     }
 
     func testRefreshStockReferencesDispatchesOncePerCrossingRearmsAndBatchesMultipleAlerts() async {

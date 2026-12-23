@@ -2045,6 +2045,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertTrue(decoded.bountyOnMeEnabled)
         XCTAssertTrue(decoded.cityBankReadyEnabled)
         XCTAssertTrue(decoded.foreignStockRestockEnabled)
+        XCTAssertTrue(decoded.stockPriceAlertsEnabled)
         XCTAssertTrue(decoded.newMessagesEnabled)
         XCTAssertTrue(decoded.newEventsEnabled)
         XCTAssertTrue(decoded.menuBarUnreadBadgeEnabled)
@@ -2058,6 +2059,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             (\.bountyOnMeEnabled, .bountyOnMe),
             (\.cityBankReadyEnabled, .cityBankReady),
             (\.foreignStockRestockEnabled, .foreignStockRestock),
+            (\.stockPriceAlertsEnabled, .stockPriceAlert),
             (\.newMessagesEnabled, .newMessage),
             (\.newEventsEnabled, .newEvent)
         ]
@@ -2070,6 +2072,35 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             XCTAssertFalse(sent.contains(offType), "\(offType) should be suppressed")
             XCTAssertEqual(sent.count, cases.count, "other alerts must still fire for \(offType)")
         }
+    }
+
+    func testStockPriceAlertsToggleGatesPriceAlertWithoutAffectingStockBonusAndTracksDeliveryState() {
+        let (app, notifier, _) = makeApp()
+
+        XCTAssertEqual(app.stockPriceAlertDeliveryState, .active)
+        XCTAssertFalse(app.stockPriceAlertDeliveryState.isMuted)
+
+        app.alertPreferences.stockPriceAlertsEnabled = false
+        XCTAssertEqual(app.stockPriceAlertDeliveryState, .priceAlertsDisabled)
+        XCTAssertTrue(app.stockPriceAlertDeliveryState.isMuted)
+
+        app.sendAlert(title: "Price hit", body: "TCT dropped", type: .stockPriceAlert)
+        app.sendAlert(title: "Stock bonus ready", body: "1 stock bonus ready", type: .stockBonus)
+        XCTAssertEqual(notifier.sent.map(\.type), [.stockBonus])
+
+        app.alertPreferences.masterEnabled = false
+        XCTAssertEqual(app.stockPriceAlertDeliveryState, .masterNotificationsDisabled)
+        XCTAssertTrue(app.stockPriceAlertDeliveryState.isMuted)
+
+        app.alertPreferences.masterEnabled = true
+        XCTAssertEqual(app.stockPriceAlertDeliveryState, .priceAlertsDisabled)
+
+        app.alertPreferences.stockPriceAlertsEnabled = true
+        XCTAssertEqual(app.stockPriceAlertDeliveryState, .active)
+        XCTAssertFalse(app.stockPriceAlertDeliveryState.isMuted)
+
+        app.sendAlert(title: "Price hit", body: "TCT dropped", type: .stockPriceAlert)
+        XCTAssertEqual(notifier.sent.map(\.type), [.stockBonus, .stockPriceAlert])
     }
 
     func testCityBankReadyNotificationFiresOnceAndRespectsToggles() {

@@ -401,7 +401,7 @@ struct StockPriceAlertRule: Codable, Identifiable, Equatable, Sendable {
         case let (nil, reaches?):
             return "Unowned · Alert above \(TornFormatter.formatStockPrice(reaches))"
         case (nil, nil):
-            return "Unowned · Tap to set price alert"
+            return "Unowned · Click to set price alert"
         }
     }
 }

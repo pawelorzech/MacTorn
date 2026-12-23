@@ -145,7 +145,7 @@ final class CompanionStore: AccountResettable {
     private(set) var stockReferenceByID: [Int: StockReferenceV2] = [:]
     /// Persisted per-stock price alert rules and unowned watchlist entries, scoped to the active account.
     private(set) var stockPriceAlerts: [Int: StockPriceAlertRule] = [:]
-    @ObservationIgnored private var stockPriceAlertsUnreadable = false
+    private(set) var stockPriceAlertsUnreadable = false
     var competition: CompetitionV2?
     var teams: [EliminationTeam] = []
     var calendarActivities: [(activity: CalendarActivity, isCompetition: Bool)] = [] {
@@ -409,6 +409,19 @@ final class CompanionStore: AccountResettable {
         }
     }
 
+    /// Whether at least one enabled stock price alert rule has a configured buy-below or sell-above target.
+    var hasActiveStockPriceAlerts: Bool {
+        stockPriceAlerts.values.contains { $0.isEnabled && $0.hasAnyTarget }
+    }
+
+    /// Clears the unreadable-storage guard and persists the current in-memory rules cleanly,
+    /// replacing the corrupted `UserDefaults` blob (or removing it if no rules are present).
+    func resetUnreadableStockPriceAlerts() {
+        guard stockPriceAlertsUnreadable else { return }
+        stockPriceAlertsUnreadable = false
+        persistStockPriceAlerts()
+    }
+
     func stockPriceAlertRule(for stockId: Int) -> StockPriceAlertRule? {
         stockPriceAlerts[stockId]
     }
@@ -513,6 +526,14 @@ final class CompanionStore: AccountResettable {
     /// Removes a stock from the Watched stocks list and clears its unowned alert rule.
     func unwatchStock(stockId: Int) {
         guard stockPriceAlerts.removeValue(forKey: stockId) != nil else { return }
+        persistStockPriceAlerts()
+    }
+
+    /// Restores a previously removed stock price alert rule (including its targets and trigger state)
+    /// and persists the updated rules.
+    func restoreStockPriceAlertRule(_ rule: StockPriceAlertRule) {
+        guard rule.stockId > 0, rule.hasAnyTarget || rule.isWatched else { return }
+        stockPriceAlerts[rule.stockId] = rule
         persistStockPriceAlerts()
     }
 

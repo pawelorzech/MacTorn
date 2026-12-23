@@ -217,4 +217,18 @@ final class StockPriceAlertTests: XCTestCase {
         XCTAssertEqual(TornFormatter.formatStockTarget(700.0), "$700")
         XCTAssertEqual(TornFormatter.formatStockTarget(690.5), "$690.50")
     }
+
+    func testWatchedDetailSummaryUsesMacOSClickCopyAndFormatsTargets() {
+        let noTargets = StockPriceAlertRule(stockId: 2, acronym: "TCT", name: "Torn City Times", isWatched: true)
+        XCTAssertEqual(noTargets.watchedDetailSummary, "Unowned · Click to set price alert")
+
+        let buyOnly = StockPriceAlertRule(stockId: 2, priceFalls: 215.0, isWatched: true)
+        XCTAssertEqual(buyOnly.watchedDetailSummary, "Unowned · Alert below $215.00")
+
+        let sellOnly = StockPriceAlertRule(stockId: 2, priceReaches: 250.0, isWatched: true)
+        XCTAssertEqual(sellOnly.watchedDetailSummary, "Unowned · Alert above $250.00")
+
+        let both = StockPriceAlertRule(stockId: 2, priceFalls: 215.0, priceReaches: 250.0, isWatched: true)
+        XCTAssertEqual(both.watchedDetailSummary, "Unowned · Alert below $215.00 · above $250.00")
+    }
 }

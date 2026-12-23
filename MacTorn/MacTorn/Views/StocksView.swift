@@ -124,8 +124,11 @@ struct StockPriceAlertEditor: View {
                 Spacer(minLength: 0)
 
                 if showsRemoveWatch, let onRemoveWatch {
-                    Button("Remove") {
+                    Button(role: .destructive) {
                         onRemoveWatch()
+                    } label: {
+                        Text("Remove")
+                            .foregroundStyle(Board.Tone.alert.ink)
                     }
                     .buttonStyle(.boardInline)
                     .accessibilityLabel("Remove watched stock")
@@ -165,6 +168,7 @@ struct StockPriceAlertEditor: View {
 struct StocksView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openMacTornSettings) private var openSettings
 
     @State private var expandedStockId: Int?
     @State private var showAddWatch = false
@@ -172,13 +176,24 @@ struct StocksView: View {
     @State private var watchBuyBelowText = ""
     @State private var watchSellAboveText = ""
     @State private var watchAddError: String?
+    @State private var undo = UndoController<PendingWatchedStockUndo>()
 
     var body: some View {
-        BoardPage {
+        BoardPage(showsBanner: undo.pending != nil) {
             ModuleStateView(
                 state: appState.presentationState(for: .stocks, hasContent: !appState.player.stocksData.isEmpty),
                 onRetry: appState.refreshNow
             )
+
+            if appState.companion.stockPriceAlertsUnreadable {
+                unreadableStorageNotice
+            }
+
+            if appState.companion.enabled.contains(.stocks),
+               appState.companion.hasActiveStockPriceAlerts,
+               appState.stockPriceAlertDeliveryState.isMuted {
+                mutedAlertNotice(for: appState.stockPriceAlertDeliveryState)
+            }
 
             // With the stocks module on, the bonus panel replaces the plain holdings list.
             if !appState.companion.enabled.contains(.stocks) {
@@ -193,8 +208,12 @@ struct StocksView: View {
                 BoardSection("Price alerts") {
                     BoardEmptyState(
                         title: "Price alerts are off",
-                        detail: "Turn on Stocks in Settings › Modules to watch stocks and set price targets."
-                    )
+                        detail: "Turn on Stock bonuses in Settings › Polling & Modules to watch stocks and set price targets."
+                    ) {
+                        Button("Modules Settings") { openSettings(.modules) }
+                            .buttonStyle(.boardInline)
+                            .accessibilityLabel("Open Polling & Modules Settings")
+                    }
                 }
             }
 
@@ -202,8 +221,78 @@ struct StocksView: View {
                 TornLinks(links: [TornLinks.Link(title: "Stock market", url: TornLink.stocks)], columns: 2)
                     .padding(.top, Board.Space.s)
             }
+        } banner: {
+            PendingUndoBanner(controller: undo, message: \.message) {
+                undoPending()
+            }
+        }
+        .onDisappear {
+            undo.reset()
         }
         .accessibilityIdentifier("account.stocks")
+    }
+
+    // MARK: - Notices
+
+    private var unreadableStorageNotice: some View {
+        BoardNotice(
+            tone: .alert,
+            message: "Saved stock price alerts could not be read",
+            detail: "New alerts and edits will not be saved until alert storage is reset."
+        ) {
+            Button("Reset storage") {
+                appState.companion.resetUnreadableStockPriceAlerts()
+            }
+            .buttonStyle(.boardInline)
+            .accessibilityLabel("Reset stock price alert storage")
+        }
+    }
+
+    private func mutedAlertNotice(for state: StockPriceAlertDeliveryState) -> some View {
+        let detail: String
+        let enableAccessibilityLabel: String
+        switch state {
+        case .masterNotificationsDisabled:
+            detail = "All notifications are turned off in Settings."
+            enableAccessibilityLabel = "Turn on all notifications"
+        case .priceAlertsDisabled:
+            detail = "Stock price alerts are turned off in Settings."
+            enableAccessibilityLabel = "Turn on stock price alerts"
+        case .active:
+            detail = ""
+            enableAccessibilityLabel = "Turn on"
+        }
+
+        return BoardNotice(
+            tone: .idle,
+            message: "Stock price alerts are muted",
+            detail: detail
+        ) {
+            VStack(alignment: .trailing, spacing: 4) {
+                Button("Turn on") {
+                    enableMutedStockPriceAlerts(for: state)
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel(enableAccessibilityLabel)
+
+                Button("Settings") {
+                    openSettings(.notifications)
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel("Open notification settings")
+            }
+        }
+    }
+
+    private func enableMutedStockPriceAlerts(for state: StockPriceAlertDeliveryState) {
+        switch state {
+        case .masterNotificationsDisabled:
+            appState.alertPreferences.masterEnabled = true
+        case .priceAlertsDisabled:
+            appState.alertPreferences.stockPriceAlertsEnabled = true
+        case .active:
+            break
+        }
     }
 
     // MARK: - Holdings (Basic Mode)
@@ -510,8 +599,7 @@ struct StocksView: View {
                         toggleExpanded(rule.stockId)
                     },
                     onRemoveWatch: {
-                        appState.companion.unwatchStock(stockId: rule.stockId)
-                        expandedStockId = nil
+                        removeWatchedStockWithUndo(rule, displayLabel: acronym)
                     }
                 )
             }
@@ -576,6 +664,27 @@ struct StocksView: View {
         }
     }
 
+    private func removeWatchedStockWithUndo(_ rule: StockPriceAlertRule, displayLabel: String) {
+        let removedRule = appState.companion.stockPriceAlertRule(for: rule.stockId) ?? rule
+        let pending = PendingWatchedStockUndo(rule: removedRule, displayLabel: displayLabel)
+        undo.schedule(
+            pending,
+            reduceMotion: reduceMotion,
+            announcement: pending.scheduleAnnouncement
+        ) {
+            appState.companion.unwatchStock(stockId: removedRule.stockId)
+            if expandedStockId == removedRule.stockId {
+                expandedStockId = nil
+            }
+        }
+    }
+
+    private func undoPending() {
+        undo.undo(reduceMotion: reduceMotion, announcement: { $0.restoreAnnouncement }) { pending in
+            appState.companion.restoreStockPriceAlertRule(pending.rule)
+        }
+    }
+
     private func toggleExpanded(_ stockId: Int) {
         withAnimation(reduceMotion ? nil : .default) {
             expandedStockId = expandedStockId == stockId ? nil : stockId
@@ -605,5 +714,22 @@ struct StocksView: View {
 
     private var totalProfitLoss: StockProfitLoss? {
         StockProfitLoss.compute(marketValue: totalMarketValue, costBasis: totalCostBasis)
+    }
+}
+
+private struct PendingWatchedStockUndo {
+    let rule: StockPriceAlertRule
+    let displayLabel: String
+
+    var message: String {
+        "\(displayLabel) removed"
+    }
+
+    var scheduleAnnouncement: String {
+        "\(message). Undo available."
+    }
+
+    var restoreAnnouncement: String {
+        "\(displayLabel) restored."
     }
 }

@@ -44,6 +44,17 @@ enum ForeignStockAlertDeliveryState: Equatable, Sendable {
     }
 }
 
+/// Describes whether stock price alerts will be delivered or are muted by settings.
+enum StockPriceAlertDeliveryState: Equatable, Sendable {
+    case active
+    case masterNotificationsDisabled
+    case priceAlertsDisabled
+
+    var isMuted: Bool {
+        self != .active
+    }
+}
+
 /// Owns alert preferences, bar/travel notification rules, persistent alert deduplication
 /// (`NotificationCoordinator`), scheduled landing notifications, and chain danger latches.
 @MainActor
@@ -126,6 +137,16 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         }
         if !alertPreferences.foreignStockRestockEnabled {
             return .restockAlertsDisabled
+        }
+        return .active
+    }
+
+    var stockPriceAlertDeliveryState: StockPriceAlertDeliveryState {
+        if !alertPreferences.masterEnabled {
+            return .masterNotificationsDisabled
+        }
+        if !alertPreferences.stockPriceAlertsEnabled {
+            return .priceAlertsDisabled
         }
         return .active
     }
@@ -269,6 +290,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
         case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
         case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }
+        case .stockPriceAlert: guard alertPreferences.stockPriceAlertsEnabled else { return }
         case .stakeout: guard alertPreferences.stakeoutEnabled else { return }
         case .npcLoot: guard alertPreferences.npcLootLevel4Enabled || alertPreferences.npcLootLevel5Enabled else { return }
         case .lootRangers: guard alertPreferences.lootRangersEnabled else { return }

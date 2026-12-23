@@ -250,6 +250,7 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var bountyOnMeEnabled: Bool = true
     var cityBankReadyEnabled: Bool = true
     var foreignStockRestockEnabled: Bool = true
+    var stockPriceAlertsEnabled: Bool = true
     var stakeoutEnabled: Bool = true
     static let refillReminderHourRange: ClosedRange<Int> = 16...23
     static let defaultRefillReminderHourTCT: Int = 22
@@ -348,6 +349,7 @@ extension AlertPreferences {
         bountyOnMeEnabled = try container.decodeIfPresent(Bool.self, forKey: .bountyOnMeEnabled) ?? true
         cityBankReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .cityBankReadyEnabled) ?? true
         foreignStockRestockEnabled = try container.decodeIfPresent(Bool.self, forKey: .foreignStockRestockEnabled) ?? true
+        stockPriceAlertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .stockPriceAlertsEnabled) ?? true
         stakeoutEnabled = try container.decodeIfPresent(Bool.self, forKey: .stakeoutEnabled) ?? true
         newMessagesEnabled = try container.decodeIfPresent(Bool.self, forKey: .newMessagesEnabled) ?? true
         newEventsEnabled = try container.decodeIfPresent(Bool.self, forKey: .newEventsEnabled) ?? true
