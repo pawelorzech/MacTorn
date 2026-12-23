@@ -126,9 +126,15 @@ struct WidgetSnapshotStore: Sendable {
         guard let file, let data = try? Data(contentsOf: file) else { return nil }
         return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
     }
-    func write(_ snapshot: WidgetSnapshot) throws {
+    static func encode(_ snapshot: WidgetSnapshot) throws -> Data {
+        try JSONEncoder().encode(snapshot)
+    }
+    func writeEncoded(_ data: Data) throws {
         guard let file else { throw CocoaError(.fileNoSuchFile) }
-        try JSONEncoder().encode(snapshot).write(to: file, options: .atomic)
+        try data.write(to: file, options: .atomic)
+    }
+    func write(_ snapshot: WidgetSnapshot) throws {
+        try writeEncoded(try Self.encode(snapshot))
     }
     func clear() throws {
         guard let file else { return }

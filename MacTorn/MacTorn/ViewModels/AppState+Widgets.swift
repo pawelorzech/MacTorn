@@ -1,6 +1,40 @@
 import Foundation
 
+/// Serializes widget snapshot commits, clears, and generation transitions so a delayed
+/// detached write from an earlier account/generation can never overwrite or erase a newer one.
+final class WidgetPublicationCoordinator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var generation: UInt = 0
+
+    func currentGeneration() -> UInt {
+        lock.withLock { generation }
+    }
+
+    func clear(store: WidgetSnapshotStore?) throws -> UInt {
+        try lock.withLock {
+            generation &+= 1
+            let newGeneration = generation
+            try store?.clear()
+            return newGeneration
+        }
+    }
+
+    func commitIfCurrent(
+        generation expectedGeneration: UInt,
+        _ commit: () throws -> Void
+    ) throws -> Bool {
+        try lock.withLock {
+            guard generation == expectedGeneration else { return false }
+            try commit()
+            return true
+        }
+    }
+}
+
 extension AppState {
+    var widgetPublicationGeneration: UInt {
+        widgetPublicationCoordinator.currentGeneration()
+    }
     func makeWidgetSnapshot() -> WidgetSnapshot? {
         guard let data = player.data else { return nil }
         func localDate(_ timestamp: Int) -> Date {
@@ -103,13 +137,21 @@ extension AppState {
     private func writeWidgetSnapshot(generation: UInt) async {
         guard let widgetStore, let snapshot = makeWidgetSnapshot() else { return }
         guard shouldPublishWidgetSnapshot(snapshot) else { return }
+        let coordinator = widgetPublicationCoordinator
         let writer = writeWidgetSnapshotToStore
-        let detachedWrite = Task.detached(priority: .utility) {
+        let detachedWrite = Task.detached(priority: .utility) { () throws -> Bool in
             try Task.checkCancellation()
-            try writer(widgetStore, snapshot)
+            let encoded = try WidgetSnapshotStore.encode(snapshot)
+            return try writer(widgetStore, snapshot) {
+                try coordinator.commitIfCurrent(generation: generation) {
+                    try Task.checkCancellation()
+                    try widgetStore.writeEncoded(encoded)
+                }
+            }
         }
+        let didCommit: Bool
         do {
-            try await withTaskCancellationHandler {
+            didCommit = try await withTaskCancellationHandler {
                 try await detachedWrite.value
             } onCancel: {
                 detachedWrite.cancel()
@@ -121,29 +163,23 @@ extension AppState {
             logger.error("Could not save widget display data")
             return
         }
-        guard !Task.isCancelled, widgetPublicationGeneration == generation else {
-            if lastPublishedWidgetSnapshot == nil, self.widgetStore?.directory == widgetStore.directory {
-                await Task.detached(priority: .utility) {
-                    try? widgetStore.clear()
-                }.value
-                // The widget may have read the late write since the reload in `clearWidgets`.
-                reloadWidgetTimelines()
-            }
-            return
-        }
+        guard didCommit, !Task.isCancelled, widgetPublicationGeneration == generation else { return }
         lastPublishedWidgetSnapshot = snapshot
         reloadWidgetTimelines()
     }
 
     func clearWidgets() {
-        widgetPublicationGeneration &+= 1
         lastPublishedWidgetSnapshot = nil
         widgetPublicationPending = false
         widgetPublicationTask?.cancel()
         widgetPublicationTask = nil
-        guard let widgetStore else { return }
-        do { try widgetStore.clear() }
-        catch { logger.error("Could not clear widget display data") }
+        let store = widgetStore
+        do {
+            _ = try widgetPublicationCoordinator.clear(store: store)
+        } catch {
+            logger.error("Could not clear widget display data")
+        }
+        guard store != nil else { return }
         reloadWidgetTimelines()
     }
 }

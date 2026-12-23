@@ -208,11 +208,11 @@ class AppState {
     var widgetStore: WidgetSnapshotStore?
     @ObservationIgnored var widgetPublicationTask: Task<Void, Never>?
     @ObservationIgnored var lastPublishedWidgetSnapshot: WidgetSnapshot?
-    @ObservationIgnored var widgetPublicationGeneration: UInt = 0
+    @ObservationIgnored let widgetPublicationCoordinator = WidgetPublicationCoordinator()
     @ObservationIgnored var widgetPublicationPending = false
     @ObservationIgnored var widgetPublicationBatchDepth = 0
-    @ObservationIgnored var writeWidgetSnapshotToStore: @Sendable (WidgetSnapshotStore, WidgetSnapshot) throws -> Void = { store, snapshot in
-        try store.write(snapshot)
+    @ObservationIgnored var writeWidgetSnapshotToStore: @Sendable (WidgetSnapshotStore, WidgetSnapshot, @Sendable () throws -> Bool) throws -> Bool = { _, _, commit in
+        try commit()
     }
     @ObservationIgnored var reloadWidgetTimelines: () -> Void = {
         Task.detached(priority: .utility) {
