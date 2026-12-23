@@ -529,6 +529,7 @@ struct StockBonusPanel: View {
                     stockId: stock.id,
                     rule: rule,
                     onSave: { falls, reaches in
+                        undo.invalidateIfMatching(stockId: stock.id, reduceMotion: reduceMotion)
                         app.companion.setStockPriceAlert(
                             stockId: stock.id,
                             acronym: acronym,

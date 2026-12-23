@@ -1355,7 +1355,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNil(store.stockPriceAlertRule(for: 7))
         XCTAssertFalse(store.hasConfiguredStockPriceTargets)
 
-        store.restoreStockPriceAlert(captured)
+        XCTAssertTrue(store.restoreStockPriceAlert(captured))
         XCTAssertEqual(store.stockPriceAlertRule(for: 7), captured)
         XCTAssertTrue(store.hasConfiguredStockPriceTargets)
 
@@ -1398,7 +1398,7 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNil(store.stockPriceAlertRule(for: 2)?.priceFalls)
         XCTAssertFalse(store.hasConfiguredStockPriceTargets)
 
-        store.restoreStockPriceAlert(captured)
+        XCTAssertTrue(store.restoreStockPriceAlert(captured, expectingRemoved: false))
         XCTAssertEqual(store.stockPriceAlertRule(for: 2), captured)
         XCTAssertTrue(store.hasConfiguredStockPriceTargets)
 
@@ -1407,19 +1407,94 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNil(store.stockPriceAlertRule(for: 2))
         XCTAssertFalse(store.hasConfiguredStockPriceTargets)
 
-        store.restoreStockPriceAlert(captured)
+        XCTAssertTrue(store.restoreStockPriceAlert(captured, expectingRemoved: true))
         XCTAssertEqual(store.stockPriceAlertRule(for: 2), captured)
 
         let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults, time: clock))
         XCTAssertEqual(reloaded.stockPriceAlertRule(for: 2), captured)
     }
 
+    func testRestoreStockPriceAlertDoesNotOverwriteNewerWatchedTargetAfterClearAndSave() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let t0 = Date(timeIntervalSince1970: 1_700_001_000)
+        let clock = MutableTimeSource(t0)
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults, time: clock))
+
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0, priceReaches: 250.0)
+        let oldCaptured = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+
+        // User clears targets, then immediately saves a different target and triggers it.
+        store.clearStockPriceTargets(stockId: 2)
+        store.setStockPriceAlert(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 205.0,
+            priceReaches: nil,
+            isWatched: true
+        )
+        let triggeredRef = StockReferenceV2(
+            id: 2,
+            name: "Torn City Times",
+            acronym: "TCT",
+            market: .init(price: 200.0),
+            bonus: .init(passive: false, frequency: 31, requirement: 100_000, description: "Cash")
+        )
+        _ = store.evaluateStockPriceAlerts(using: [triggeredRef])
+        let newerRule = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+        XCTAssertEqual(newerRule.priceFalls, 205.0)
+        XCTAssertTrue(newerRule.fallsTriggered)
+
+        // Late undo of the earlier clear must not overwrite the newer threshold or trigger history.
+        XCTAssertFalse(store.restoreStockPriceAlert(oldCaptured, expectingRemoved: false))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), newerRule)
+    }
+
+    func testRestoreStockPriceAlertDoesNotOverwriteReaddedWatchedStockAfterUnwatch() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0, priceReaches: 250.0)
+        let oldCaptured = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+
+        // Sequence A: remove watched stock, then re-add the same stock with new targets.
+        store.unwatchStock(stockId: 2)
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 190.0, priceReaches: nil)
+        let readdedWithTarget = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+
+        XCTAssertFalse(store.restoreStockPriceAlert(oldCaptured, expectingRemoved: true))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), readdedWithTarget)
+
+        // Sequence B: remove watched stock, then re-add the same stock with no targets.
+        store.unwatchStock(stockId: 2)
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: nil, priceReaches: nil)
+        let readdedWithoutTargets = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+        XCTAssertTrue(readdedWithoutTargets.isWatched)
+        XCTAssertFalse(readdedWithoutTargets.hasAnyTarget)
+
+        XCTAssertFalse(store.restoreStockPriceAlert(oldCaptured, expectingRemoved: true))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), readdedWithoutTargets)
+    }
+
+    func testRestoreStockPriceAlertDoesNotOverwriteNewerOwnedTargetAfterClearAndSave() throws {
+        let (store, _) = makeIsolatedStore()
+        store.setStockPriceAlert(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0, priceReaches: 750.0)
+        let oldCaptured = try XCTUnwrap(store.stockPriceAlertRule(for: 7))
+
+        store.clearStockPriceTargets(stockId: 7)
+        store.setStockPriceAlert(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 640.0, priceReaches: nil)
+        let newerRule = try XCTUnwrap(store.stockPriceAlertRule(for: 7))
+
+        XCTAssertFalse(store.restoreStockPriceAlert(oldCaptured))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 7), newerRule)
+    }
+
     func testRestoreStockPriceAlertIgnoresInvalidOrEmptyRule() {
         let (store, _) = makeIsolatedStore()
-        store.restoreStockPriceAlert(StockPriceAlertRule(stockId: 0, priceFalls: 100.0, isWatched: true))
+        XCTAssertFalse(store.restoreStockPriceAlert(StockPriceAlertRule(stockId: 0, priceFalls: 100.0, isWatched: true)))
         XCTAssertNil(store.stockPriceAlertRule(for: 0))
 
-        store.restoreStockPriceAlert(StockPriceAlertRule(stockId: 9, priceFalls: nil, priceReaches: nil, isWatched: false))
+        XCTAssertFalse(store.restoreStockPriceAlert(StockPriceAlertRule(stockId: 9, priceFalls: nil, priceReaches: nil, isWatched: false)))
         XCTAssertNil(store.stockPriceAlertRule(for: 9))
         XCTAssertFalse(store.hasConfiguredStockPriceTargets)
     }

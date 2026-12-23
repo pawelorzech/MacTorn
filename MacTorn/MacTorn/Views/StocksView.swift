@@ -35,12 +35,32 @@ enum PendingStockAlertUndo: Equatable {
         "\(message). Undo available."
     }
 
+    var expectsRemovedRule: Bool {
+        switch self {
+        case .targetsCleared:
+            return false
+        case .watchRemoved:
+            return true
+        }
+    }
+
     var restoreAnnouncement: String {
         switch self {
         case .targetsCleared(_, let label):
             return "\(label) price alert restored."
         case .watchRemoved(_, let label):
             return "\(label) restored to watched stocks."
+        }
+    }
+}
+
+extension UndoController where Pending == PendingStockAlertUndo {
+    /// Clears a pending undo when the same stock is edited or re-added before the undo
+    /// window expires, preventing Undo from overwriting the newer rule.
+    func invalidateIfMatching(stockId: Int, reduceMotion: Bool) {
+        guard pending?.rule.stockId == stockId else { return }
+        withAnimation(reduceMotion ? nil : .default) {
+            reset()
         }
     }
 }
@@ -290,11 +310,17 @@ struct StocksView: View {
     }
 
     private func undoPendingStockAlert() {
+        var didRestore = false
         stockAlertUndo.undo(
             reduceMotion: reduceMotion,
-            announcement: { $0.restoreAnnouncement }
+            announcement: { pending in
+                didRestore ? pending.restoreAnnouncement : ""
+            }
         ) { pending in
-            appState.companion.restoreStockPriceAlert(pending.rule)
+            didRestore = appState.companion.restoreStockPriceAlert(
+                pending.rule,
+                expectingRemoved: pending.expectsRemovedRule
+            )
         }
     }
 
@@ -599,6 +625,7 @@ struct StocksView: View {
                     rule: rule,
                     showsRemoveWatch: true,
                     onSave: { falls, reaches in
+                        stockAlertUndo.invalidateIfMatching(stockId: rule.stockId, reduceMotion: reduceMotion)
                         appState.companion.setStockPriceAlert(
                             stockId: rule.stockId,
                             acronym: acronym,
@@ -705,6 +732,7 @@ struct StocksView: View {
         priceFalls: Double?,
         priceReaches: Double?
     ) {
+        stockAlertUndo.invalidateIfMatching(stockId: entry.id, reduceMotion: reduceMotion)
         appState.companion.watchStock(
             stockId: entry.id,
             acronym: entry.acronym,

@@ -355,14 +355,44 @@ final class StockPriceAlertTests: XCTestCase {
 
         let cleared = PendingStockAlertUndo.targetsCleared(rule: rule, label: "FHG")
         XCTAssertEqual(cleared.rule, rule)
+        XCTAssertFalse(cleared.expectsRemovedRule)
         XCTAssertEqual(cleared.message, "FHG price alert cleared")
         XCTAssertEqual(cleared.scheduleAnnouncement, "FHG price alert cleared. Undo available.")
         XCTAssertEqual(cleared.restoreAnnouncement, "FHG price alert restored.")
 
         let removed = PendingStockAlertUndo.watchRemoved(rule: rule, label: "FHG")
         XCTAssertEqual(removed.rule, rule)
+        XCTAssertTrue(removed.expectsRemovedRule)
         XCTAssertEqual(removed.message, "FHG removed from watched stocks")
         XCTAssertEqual(removed.scheduleAnnouncement, "FHG removed from watched stocks. Undo available.")
         XCTAssertEqual(removed.restoreAnnouncement, "FHG restored to watched stocks.")
+    }
+
+    @MainActor
+    func testStockAlertUndoInvalidatesOnlyWhenMatchingStockIsEditedOrReadded() {
+        let controller = UndoController<PendingStockAlertUndo>(window: .seconds(60)) { _ in }
+        let rule = StockPriceAlertRule(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0, isWatched: true)
+
+        // Sequence 1: Clear targets, edit a different stock (keeps pending), then edit same stock (invalidates).
+        let cleared = PendingStockAlertUndo.targetsCleared(rule: rule, label: "FHG")
+        controller.schedule(cleared, reduceMotion: true, announcement: cleared.scheduleAnnouncement) {}
+        XCTAssertEqual(controller.pending, cleared)
+
+        controller.invalidateIfMatching(stockId: 2, reduceMotion: true)
+        XCTAssertEqual(controller.pending, cleared)
+
+        controller.invalidateIfMatching(stockId: 7, reduceMotion: true)
+        XCTAssertNil(controller.pending)
+
+        // Sequence 2: Remove watch, re-add a different stock (keeps pending), then re-add same stock (invalidates).
+        let removed = PendingStockAlertUndo.watchRemoved(rule: rule, label: "FHG")
+        controller.schedule(removed, reduceMotion: true, announcement: removed.scheduleAnnouncement) {}
+        XCTAssertEqual(controller.pending, removed)
+
+        controller.invalidateIfMatching(stockId: 2, reduceMotion: true)
+        XCTAssertEqual(controller.pending, removed)
+
+        controller.invalidateIfMatching(stockId: 7, reduceMotion: true)
+        XCTAssertNil(controller.pending)
     }
 }
