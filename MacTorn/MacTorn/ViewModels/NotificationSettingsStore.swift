@@ -115,8 +115,18 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.propertyRentIncludeTenants != oldValue.propertyRentIncludeTenants {
                 onPropertyRentAlertPreferencesChanged?()
             }
-            if !isApplyingHydration && alertPreferences.bannerSnoozeDuration != oldValue.bannerSnoozeDuration {
-                notifier.updateBannerSnoozeDuration(alertPreferences.bannerSnoozeDuration)
+            if !isApplyingHydration {
+                notifier.updateAlertPreferences(alertPreferences)
+                if alertPreferences.bannerSnoozeDuration != oldValue.bannerSnoozeDuration {
+                    notifier.updateBannerSnoozeDuration(alertPreferences.bannerSnoozeDuration)
+                }
+                if alertPreferences.masterEnabled != oldValue.masterEnabled || suppressionChanged {
+                    notifier.reconcilePendingSnoozes(
+                        preferences: alertPreferences,
+                        now: time.now,
+                        calendar: calendar
+                    )
+                }
             }
         }
     }
@@ -147,6 +157,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored let coordinator: NotificationCoordinator
     @ObservationIgnored let time: TimeSource
     @ObservationIgnored let calendar: Calendar
+    @ObservationIgnored private let notificationCenter: NotificationCenter
+    @ObservationIgnored nonisolated(unsafe) private var timeZoneObserver: NSObjectProtocol?
     @ObservationIgnored private var muteExpiryTask: Task<Void, Never>?
 
     @ObservationIgnored var onTravelNotificationSettingsChanged: (() -> Void)?
@@ -174,12 +186,14 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         time: TimeSource,
         refreshInterval: TimeInterval = 30,
         loadPersistedState: Bool = true,
-        calendar: Calendar = .current
+        calendar: Calendar = .autoupdatingCurrent,
+        notificationCenter: NotificationCenter = .default
     ) {
         self.defaults = defaults
         self.notifier = notifier
         self.time = time
         self.calendar = calendar
+        self.notificationCenter = notificationCenter
         self.coordinator = NotificationCoordinator(defaults: defaults, time: time)
         self.coordinator.refreshInterval = refreshInterval
 
@@ -190,13 +204,36 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 }
                 self.alertPreferences = storedAlerts
             }
+            notifier.updateAlertPreferences(self.alertPreferences)
             notifier.updateBannerSnoozeDuration(self.alertPreferences.bannerSnoozeDuration)
+            notifier.reconcilePendingSnoozes(
+                preferences: self.alertPreferences,
+                now: time.now,
+                calendar: calendar
+            )
             self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
             loadNotificationRules()
             loadTravelNotificationSettings()
             scheduleMuteExpiryTimerIfNeeded()
         } else {
+            notifier.updateAlertPreferences(self.alertPreferences)
             self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
+        }
+
+        timeZoneObserver = notificationCenter.addObserver(
+            forName: .NSSystemTimeZoneDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleSystemTimeZoneDidChange()
+            }
+        }
+    }
+
+    deinit {
+        if let timeZoneObserver {
+            notificationCenter.removeObserver(timeZoneObserver)
         }
     }
 
@@ -213,7 +250,13 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         defer { isApplyingHydration = false }
         alertPreferences = storedAlerts
         cachedEnabledChainThresholds = alertPreferences.enabledChainThresholds
+        notifier.updateAlertPreferences(alertPreferences)
         notifier.updateBannerSnoozeDuration(alertPreferences.bannerSnoozeDuration)
+        notifier.reconcilePendingSnoozes(
+            preferences: alertPreferences,
+            now: time.now,
+            calendar: calendar
+        )
         scheduleMuteExpiryTimerIfNeeded()
     }
 
@@ -288,6 +331,22 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         let now = date ?? time.now
         guard let mutedUntil = alertPreferences.mutedUntil, mutedUntil <= now else { return }
         alertPreferences.mutedUntil = nil
+    }
+
+    /// Reconciles scheduled travel, NPC loot, and pending snooze notifications whenever the
+    /// system time zone changes so local-time quiet hours and calendar triggers stay accurate.
+    func handleSystemTimeZoneDidChange() {
+        expireMuteIfNeeded()
+        onTravelNotificationSettingsChanged?()
+        if let resyncNPCLoot = onNPCLootAlertPreferencesChanged {
+            cancelNPCLootAlerts()
+            resyncNPCLoot()
+        }
+        notifier.reconcilePendingSnoozes(
+            preferences: alertPreferences,
+            now: time.now,
+            calendar: calendar
+        )
     }
 
     private func scheduleMuteExpiryTimerIfNeeded() {

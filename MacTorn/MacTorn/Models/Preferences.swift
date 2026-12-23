@@ -266,7 +266,7 @@ enum QuickMutePreset: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// Computes the local resume timestamp for this preset relative to `now`.
-    func targetDate(from now: Date, calendar: Calendar = .current) -> Date {
+    func targetDate(from now: Date, calendar: Calendar = .autoupdatingCurrent) -> Date {
         switch self {
         case .thirtyMinutes:
             return now.addingTimeInterval(30 * 60)

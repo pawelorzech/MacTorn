@@ -48,7 +48,7 @@ enum AlertSuppressionEvaluator {
     static func isInQuietHours(
         _ preferences: AlertPreferences,
         at date: Date,
-        calendar: Calendar = .current
+        calendar: Calendar = .autoupdatingCurrent
     ) -> Bool {
         guard preferences.quietHoursEnabled else { return false }
         let start = AlertPreferences.normalizedMinutesOfDay(preferences.quietHoursStartMinutes)
@@ -74,7 +74,7 @@ enum AlertSuppressionEvaluator {
     static func quietHoursEndDate(
         for preferences: AlertPreferences,
         at date: Date,
-        calendar: Calendar = .current
+        calendar: Calendar = .autoupdatingCurrent
     ) -> Date? {
         guard isInQuietHours(preferences, at: date, calendar: calendar) else { return nil }
         let end = AlertPreferences.normalizedMinutesOfDay(preferences.quietHoursEndMinutes)
@@ -90,7 +90,7 @@ enum AlertSuppressionEvaluator {
     static func suppressionState(
         preferences: AlertPreferences,
         at date: Date,
-        calendar: Calendar = .current
+        calendar: Calendar = .autoupdatingCurrent
     ) -> AlertSuppressionState {
         guard preferences.masterEnabled else {
             return .masterDisabled
@@ -110,7 +110,7 @@ enum AlertSuppressionEvaluator {
         _ type: NotificationType,
         preferences: AlertPreferences,
         at date: Date,
-        calendar: Calendar = .current
+        calendar: Calendar = .autoupdatingCurrent
     ) -> Bool {
         guard preferences.masterEnabled else { return true }
         let muted = isTemporarilyMuted(preferences, at: date)
@@ -122,12 +122,29 @@ enum AlertSuppressionEvaluator {
         return true
     }
 
+    /// Evaluates suppression for a notification identified by its
+    /// `UNNotificationContent.categoryIdentifier`. Unknown categories are treated as
+    /// non-critical so they still obey active mutes, quiet hours, and `masterEnabled`.
+    static func shouldSuppress(
+        categoryIdentifier: String,
+        preferences: AlertPreferences,
+        at date: Date,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> Bool {
+        if let type = NotificationType(rawValue: categoryIdentifier) {
+            return shouldSuppress(type, preferences: preferences, at: date, calendar: calendar)
+        }
+        guard preferences.masterEnabled else { return true }
+        return isTemporarilyMuted(preferences, at: date)
+            || isInQuietHours(preferences, at: date, calendar: calendar)
+    }
+
     /// Converts minutes-of-day (`0...1439`) into a local `Date` on the same calendar day as
     /// `referenceDate` for driving SwiftUI `DatePicker` bindings.
     static func localDate(
         forMinutesOfDay minutes: Int,
         on referenceDate: Date = Date(),
-        calendar: Calendar = .current
+        calendar: Calendar = .autoupdatingCurrent
     ) -> Date {
         let normalized = AlertPreferences.normalizedMinutesOfDay(minutes)
         var components = calendar.dateComponents([.year, .month, .day], from: referenceDate)
@@ -138,7 +155,7 @@ enum AlertSuppressionEvaluator {
     }
 
     /// Extracts local minutes-of-day (`0...1439`) from a `Date` selected in a `DatePicker`.
-    static func minutesOfDay(for date: Date, calendar: Calendar = .current) -> Int {
+    static func minutesOfDay(for date: Date, calendar: Calendar = .autoupdatingCurrent) -> Int {
         let components = calendar.dateComponents([.hour, .minute], from: date)
         let hour = components.hour ?? 0
         let minute = components.minute ?? 0

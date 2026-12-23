@@ -102,32 +102,52 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
     static let notificationTitleMaxLength = 80
     static let notificationBodyMaxLength = 200
 
-    private nonisolated let snoozeDurationBox = SnoozeDurationBox()
+    private nonisolated let alertPreferencesBox = AlertPreferencesBox()
 
     private override init() {
         super.init()
-        let initialDuration = UserDefaults.standard
-            .decoded(AlertPreferences.self, forKey: NotificationSettingsStore.alertPreferencesKey)?
-            .bannerSnoozeDuration ?? .fiveMinutes
-        snoozeDurationBox.set(initialDuration)
+        let initialPreferences = UserDefaults.standard
+            .decoded(AlertPreferences.self, forKey: NotificationSettingsStore.alertPreferencesKey)
+            ?? AlertPreferences()
+        alertPreferencesBox.set(initialPreferences)
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        Self.registerNotificationCategories(using: snoozeDurationBox, on: center)
+        Self.registerNotificationCategories(using: alertPreferencesBox, on: center)
     }
 
     func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) {
-        snoozeDurationBox.set(duration)
-        Self.registerNotificationCategories(using: snoozeDurationBox, on: UNUserNotificationCenter.current())
+        alertPreferencesBox.updateBannerSnoozeDuration(duration)
+        Self.registerNotificationCategories(using: alertPreferencesBox, on: UNUserNotificationCenter.current())
+    }
+
+    func updateAlertPreferences(_ preferences: AlertPreferences) {
+        alertPreferencesBox.set(preferences)
+    }
+
+    func reconcilePendingSnoozes(preferences: AlertPreferences, now: Date, calendar: Calendar) {
+        alertPreferencesBox.set(preferences)
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { requests in
+            let suppressedIdentifiers = NotificationActionRouter.suppressedPendingSnoozeIdentifiers(
+                in: requests,
+                preferences: preferences,
+                now: now,
+                calendar: calendar
+            )
+            guard !suppressedIdentifiers.isEmpty else { return }
+            center.removePendingNotificationRequests(withIdentifiers: suppressedIdentifiers)
+            logger.info("Cancelled \(suppressedIdentifiers.count) suppressed pending snooze notification(s)")
+        }
     }
 
     /// The duration is read when the callback runs, so overlapping registrations all
     /// end on the latest setting.
     private nonisolated static func registerNotificationCategories(
-        using durationBox: SnoozeDurationBox,
+        using preferencesBox: AlertPreferencesBox,
         on center: UNUserNotificationCenter
     ) {
         center.getNotificationCategories { existing in
-            let own = NotificationActionRouter.categories(snoozeDuration: durationBox.get())
+            let own = NotificationActionRouter.categories(snoozeDuration: preferencesBox.get().bannerSnoozeDuration)
             center.setNotificationCategories(NotificationActionRouter.merging(own, into: existing))
         }
     }
@@ -175,7 +195,7 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
     }
 
     func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, url: URL?, sound: NotificationSound) {
-        let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let components = Calendar.autoupdatingCurrent.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let request = UNNotificationRequest(
             identifier: identifier,
             content: Self.scheduledContent(title: title, body: body, type: type, url: url, sound: sound),
@@ -277,13 +297,21 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         case .openPanel(let url):
             DispatchQueue.main.async { _ = NSWorkspace.shared.open(url) }
         case .snooze(let payload):
-            let duration = snoozeDurationBox.get()
-            let snoozeRequest = NotificationActionRouter.makeSnoozeRequest(
+            let preferences = alertPreferencesBox.get()
+            let duration = preferences.bannerSnoozeDuration
+            let now = Date()
+            center.removePendingNotificationRequests(withIdentifiers: [payload.requestIdentifier])
+            guard let snoozeRequest = NotificationActionRouter.snoozeRequestIfAllowed(
                 from: payload,
                 duration: duration,
-                sound: content.sound
-            )
-            center.removePendingNotificationRequests(withIdentifiers: [snoozeRequest.identifier])
+                sound: content.sound,
+                preferences: preferences,
+                now: now,
+                calendar: .autoupdatingCurrent
+            ) else {
+                logger.info("Suppressed snooze notification '\(payload.requestIdentifier)' under active alert suppression policy")
+                break
+            }
             center.add(snoozeRequest) { error in
                 if let error {
                     logger.error("Snooze notification error: \(error.localizedDescription)")
@@ -302,21 +330,30 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        let options: UNNotificationPresentationOptions =
-            notification.request.content.sound == nil ? [.banner] : [.banner, .sound]
+        let preferences = alertPreferencesBox.get()
+        let options = NotificationActionRouter.presentationOptions(
+            for: notification.request,
+            preferences: preferences,
+            now: Date(),
+            calendar: .autoupdatingCurrent
+        )
         completionHandler(options)
     }
 }
 
-private final class SnoozeDurationBox: @unchecked Sendable {
+private final class AlertPreferencesBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var value: BannerSnoozeDuration = .fiveMinutes
+    private var value = AlertPreferences()
 
-    func get() -> BannerSnoozeDuration {
+    func get() -> AlertPreferences {
         lock.withLock { value }
     }
 
-    func set(_ newValue: BannerSnoozeDuration) {
+    func set(_ newValue: AlertPreferences) {
         lock.withLock { value = newValue }
+    }
+
+    func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) {
+        lock.withLock { value.bannerSnoozeDuration = duration }
     }
 }
