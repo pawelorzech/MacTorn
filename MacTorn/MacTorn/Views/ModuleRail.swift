@@ -6,6 +6,7 @@ import SwiftUI
 struct ModuleRail: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 4) {
@@ -43,7 +44,9 @@ struct ModuleRail: View {
 
     private func moduleButton(_ tab: AppTab) -> some View {
         Button {
-            navigation.select(tab)
+            Board.Motion.perform(Board.Motion.snappy, reduceMotion: reduceMotion) {
+                navigation.select(tab)
+            }
         } label: {
             RailGlyph(systemImage: tab.icon, isSelected: isSelected(tab))
         }
@@ -56,7 +59,9 @@ struct ModuleRail: View {
 
     private var settingsButton: some View {
         Button {
-            navigation.toggleSettings()
+            Board.Motion.perform(Board.Motion.snappy, reduceMotion: reduceMotion) {
+                navigation.toggleSettings()
+            }
         } label: {
             RailGlyph(systemImage: "slider.horizontal.3", isSelected: navigation.isShowingSettings)
         }
@@ -99,8 +104,14 @@ struct ModuleRail: View {
         Button(command.title) {
             switch command {
             case .refresh: appState.refreshNow()
-            case .settings: navigation.showSettings()
-            case .go(let tab): navigation.select(tab)
+            case .settings:
+                Board.Motion.perform(Board.Motion.snappy, reduceMotion: reduceMotion) {
+                    navigation.showSettings()
+                }
+            case .go(let tab):
+                Board.Motion.perform(Board.Motion.snappy, reduceMotion: reduceMotion) {
+                    navigation.select(tab)
+                }
             }
         }
         .keyboardShortcut(KeyEquivalent(command.keyEquivalent), modifiers: .command)

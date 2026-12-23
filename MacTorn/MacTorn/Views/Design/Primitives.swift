@@ -42,9 +42,7 @@ struct BoardPage<Banner: View, Content: View>: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(Board.surface)
-                .transition(reduceMotion
-                            ? .opacity
-                            : .move(edge: .bottom).combined(with: .opacity))
+                .transition(Board.Motion.bannerTransition(reduceMotion: reduceMotion))
             }
         }
     }

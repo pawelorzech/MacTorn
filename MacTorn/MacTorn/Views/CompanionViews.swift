@@ -440,7 +440,7 @@ struct StockBonusPanel: View {
 
         return VStack(spacing: 0) {
             Button {
-                withAnimation(reduceMotion ? nil : .default) {
+                Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                     expandedStockId = expandedStockId == stock.id ? nil : stock.id
                 }
             } label: {
@@ -520,13 +520,13 @@ struct StockBonusPanel: View {
                             priceFalls: falls,
                             priceReaches: reaches
                         )
-                        withAnimation(reduceMotion ? nil : .default) {
+                        Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                             expandedStockId = nil
                         }
                     },
                     onClear: {
                         app.companion.clearStockPriceTargets(stockId: stock.id)
-                        withAnimation(reduceMotion ? nil : .default) {
+                        Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                             expandedStockId = nil
                         }
                     }

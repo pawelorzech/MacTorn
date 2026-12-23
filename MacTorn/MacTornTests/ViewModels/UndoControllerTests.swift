@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import MacTorn
 
@@ -176,5 +177,30 @@ final class UndoControllerTests: XCTestCase {
         controller.undo(reduceMotion: true, announcement: { _ in "" }) { _ in }
 
         XCTAssertTrue(announcements.isEmpty)
+    }
+
+    func testBoardMotionAnimationRespectsReduceMotion() {
+        let tokens = [
+            Board.Motion.snappy,
+            Board.Motion.disclosure,
+            Board.Motion.overlay,
+            Board.Motion.banner,
+        ]
+        for token in tokens {
+            XCTAssertEqual(Board.Motion.animation(token, reduceMotion: false), token)
+            XCTAssertNil(Board.Motion.animation(token, reduceMotion: true))
+        }
+    }
+
+    func testBoardMotionPerformExecutesAndReturnsUnderBothMotionSettings() {
+        let standardResult = Board.Motion.perform(Board.Motion.disclosure, reduceMotion: false) {
+            "standard"
+        }
+        let reducedResult = Board.Motion.perform(Board.Motion.snappy, reduceMotion: true) {
+            "reduced"
+        }
+
+        XCTAssertEqual(standardResult, "standard")
+        XCTAssertEqual(reducedResult, "reduced")
     }
 }

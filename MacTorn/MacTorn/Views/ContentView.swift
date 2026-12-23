@@ -5,6 +5,7 @@ import SwiftUI
 struct ContentView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSentryOptIn = false
 
     #if DEBUG
@@ -58,18 +59,34 @@ struct ContentView: View {
             // most one modal is on screen; feedback shows once the opt-in is dismissed.
             if appState.showFeedbackPrompt && !showSentryOptIn {
                 BoardScrim()
+                    .transition(.opacity)
+                    .zIndex(1)
 
                 FeedbackPromptView()
                     .accessibilityAddTraits(.isModal)
+                    .transition(Board.Motion.overlayTransition(reduceMotion: reduceMotion))
+                    .zIndex(2)
             }
 
             if showSentryOptIn {
                 BoardScrim()
+                    .transition(.opacity)
+                    .zIndex(1)
 
                 SentryOptInPromptView(isPresented: $showSentryOptIn)
                     .accessibilityAddTraits(.isModal)
+                    .transition(Board.Motion.overlayTransition(reduceMotion: reduceMotion))
+                    .zIndex(2)
             }
         }
+        .animation(
+            Board.Motion.animation(Board.Motion.overlay, reduceMotion: reduceMotion),
+            value: isShowingModalPrompt
+        )
+        .animation(
+            Board.Motion.animation(Board.Motion.overlay, reduceMotion: reduceMotion),
+            value: showSentryOptIn
+        )
         .frame(width: Board.panelWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Board.surface)
@@ -112,8 +129,11 @@ struct ContentView: View {
                 VStack(spacing: 0) {
                     if navigation.isShowingSettings {
                         SettingsView {
-                            _ = navigation.dismissSettings(hasConfiguredAccount: true)
+                            Board.Motion.perform(Board.Motion.snappy, reduceMotion: reduceMotion) {
+                                _ = navigation.dismissSettings(hasConfiguredAccount: true)
+                            }
                         }
+                        .transition(.opacity)
                     } else {
                         ContentHeaderView(currentTab: currentTab)
 
@@ -124,10 +144,19 @@ struct ContentView: View {
                             // the panel starts under the header instead of floating.
                             tabContent
                                 .frame(maxHeight: .infinity, alignment: .top)
+                                .transition(.opacity)
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .animation(
+                    Board.Motion.animation(Board.Motion.snappy, reduceMotion: reduceMotion),
+                    value: navigation.selectedTab
+                )
+                .animation(
+                    Board.Motion.animation(Board.Motion.snappy, reduceMotion: reduceMotion),
+                    value: navigation.isShowingSettings
+                )
             }
         }
     }

@@ -263,7 +263,7 @@ struct ForeignStockPanel: View {
                     .accessibilityLabel("Filter foreign stock items")
 
                 Button {
-                    withAnimation(reduceMotion ? nil : .default) {
+                    Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                         showFilters.toggle()
                     }
                 } label: {
@@ -375,7 +375,7 @@ struct ForeignStockPanel: View {
                                 : "No active bar, cooldown, or OC timers right now."
                         )
                 }
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                .transition(Board.Motion.disclosureTransition(reduceMotion: reduceMotion))
             }
         }
         .padding(.top, 10)
@@ -699,11 +699,13 @@ struct ForeignStockPanel: View {
         }
 
         return Button {
-            if watchRule != nil {
-                expandedWatchRuleID = expandedWatchRuleID == entry.id ? nil : entry.id
-            } else {
-                app.foreignStocks.addWatchRule(for: entry)
-                expandedWatchRuleID = entry.id
+            Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
+                if watchRule != nil {
+                    expandedWatchRuleID = expandedWatchRuleID == entry.id ? nil : entry.id
+                } else {
+                    app.foreignStocks.addWatchRule(for: entry)
+                    expandedWatchRuleID = entry.id
+                }
             }
         } label: {
             Image(systemName: iconName)
@@ -733,7 +735,9 @@ struct ForeignStockPanel: View {
         }
 
         return Button {
-            expandedWatchRuleID = expandedWatchRuleID == rule.id ? nil : rule.id
+            Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
+                expandedWatchRuleID = expandedWatchRuleID == rule.id ? nil : rule.id
+            }
         } label: {
             Image(systemName: isEffectivelyActive ? "bell.fill" : "bell.slash")
                 .font(.system(size: 12, weight: .medium))

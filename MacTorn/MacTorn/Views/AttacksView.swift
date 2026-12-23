@@ -138,7 +138,7 @@ struct AttacksView: View {
                     systemImage: showAddTarget ? "minus" : "plus",
                     label: showAddTarget ? "Close add target form" : "Add stakeout target"
                 ) {
-                    withAnimation(reduceMotion ? nil : .default) {
+                    Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                         showAddTarget.toggle()
                     }
                 }

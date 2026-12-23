@@ -119,6 +119,50 @@ enum Board {
         static let happy = Color(light: 0xD99A00, dark: 0xF0B341)
         static let life = Color(light: 0x2D78CC, dark: 0x5AA2F0)
     }
+
+    // MARK: Motion
+
+    /// Shared motion tokens and Reduce Motion helpers for calm dispatch-board transitions.
+    enum Motion {
+        /// Navigation switches: module rail, settings sections, and Credits swaps.
+        static let snappy = Animation.snappy(duration: 0.2, extraBounce: 0)
+        /// Inline disclosures: filter drawers, add forms, row editors, and row reordering.
+        static let disclosure = Animation.snappy(duration: 0.24, extraBounce: 0)
+        /// Modal backdrops and prompts.
+        static let overlay = Animation.easeOut(duration: 0.18)
+        /// Bottom-edge Undo banners.
+        static let banner = Animation.snappy(duration: 0.24, extraBounce: 0)
+
+        /// Returns `token` when motion is allowed, or `nil` under Reduce Motion.
+        static func animation(_ token: Animation, reduceMotion: Bool) -> Animation? {
+            reduceMotion ? nil : token
+        }
+
+        /// Runs `body` inside `withAnimation` using `token`, or immediately under Reduce Motion.
+        @discardableResult
+        static func perform<Result>(
+            _ token: Animation,
+            reduceMotion: Bool,
+            _ body: () throws -> Result
+        ) rethrows -> Result {
+            try withAnimation(animation(token, reduceMotion: reduceMotion), body)
+        }
+
+        /// Bottom-edge slide-and-fade for pinned banners, collapsing to opacity under Reduce Motion.
+        static func bannerTransition(reduceMotion: Bool) -> AnyTransition {
+            reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
+        }
+
+        /// Top-edge disclosure slide-and-fade, collapsing to opacity under Reduce Motion.
+        static func disclosureTransition(reduceMotion: Bool) -> AnyTransition {
+            reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top))
+        }
+
+        /// Subtle scale-and-fade for modal prompts, collapsing to opacity under Reduce Motion.
+        static func overlayTransition(reduceMotion: Bool) -> AnyTransition {
+            reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96))
+        }
+    }
 }
 
 // MARK: - Type

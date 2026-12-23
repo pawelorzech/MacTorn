@@ -322,7 +322,7 @@ struct StocksView: View {
                 systemImage: showAddWatch ? "minus" : "plus",
                 label: showAddWatch ? "Close add watched stock" : "Add watched stock"
             ) {
-                withAnimation(reduceMotion ? nil : .default) {
+                Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                     showAddWatch.toggle()
                     if !showAddWatch {
                         watchAddError = nil
@@ -568,7 +568,7 @@ struct StocksView: View {
             watchBuyBelowText = ""
             watchSellAboveText = ""
             watchAddError = nil
-            withAnimation(reduceMotion ? nil : .default) {
+            Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                 showAddWatch = false
             }
         case .failure(let error):
@@ -577,7 +577,7 @@ struct StocksView: View {
     }
 
     private func toggleExpanded(_ stockId: Int) {
-        withAnimation(reduceMotion ? nil : .default) {
+        Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
             expandedStockId = expandedStockId == stockId ? nil : stockId
         }
     }

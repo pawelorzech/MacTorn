@@ -190,12 +190,16 @@ struct QuickLinksEditorView: View {
                     beginEditing(link)
                 }
                 IconButton(systemImage: "arrow.up", label: "Move \(link.name) up") {
-                    appState.moveQuickLinkUp(id: link.id)
+                    Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
+                        appState.moveQuickLinkUp(id: link.id)
+                    }
                 }
                 .disabled(index == 0)
 
                 IconButton(systemImage: "arrow.down", label: "Move \(link.name) down") {
-                    appState.moveQuickLinkDown(id: link.id)
+                    Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
+                        appState.moveQuickLinkDown(id: link.id)
+                    }
                 }
                 .disabled(index == appState.quickLinks.count - 1)
 
@@ -321,7 +325,9 @@ struct QuickLinksEditorView: View {
 
     private func beginEditing(_ link: KeyboardShortcut) {
         let targetID = link.id
-        editingLinkID = targetID
+        Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
+            editingLinkID = targetID
+        }
         editName = link.name
         editURL = link.url
         attemptedEditSave = false
@@ -336,7 +342,9 @@ struct QuickLinksEditorView: View {
     }
 
     private func cancelEditing() {
-        editingLinkID = nil
+        Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
+            editingLinkID = nil
+        }
         attemptedEditSave = false
         hasFinishedEditingEditURL = false
         if focusedField?.isEdit == true {

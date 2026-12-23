@@ -95,13 +95,19 @@ private struct SettingsShellView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             if showCredits {
                 CreditsView(showCredits: $showCredits)
+                    .transition(.opacity)
             } else {
                 settingsContent
+                    .transition(.opacity)
             }
         }
+        .animation(
+            Board.Motion.animation(Board.Motion.snappy, reduceMotion: reduceMotion),
+            value: showCredits
+        )
         .onExitCommand(perform: handleEscape)
     }
 
@@ -138,6 +144,7 @@ private struct SettingsShellView: View {
                 }
             }
             .id(visibleSection)
+            .transition(.opacity)
             .scrollIndicators(.automatic)
 
             if isFirstRun {
@@ -154,6 +161,10 @@ private struct SettingsShellView: View {
         // an older one.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Board.surface)
+        .animation(
+            Board.Motion.animation(Board.Motion.snappy, reduceMotion: reduceMotion),
+            value: visibleSection
+        )
         .onAppear {
             coordinator.syncInputKey()
             // First run: put the cursor in the key field so setup needs no pointer.
@@ -202,7 +213,9 @@ private struct SettingsShellView: View {
             ForEach(SettingsSection.allCases) { section in
                 let isSelected = navigation.settingsSection == section
                 Button {
-                    navigation.settingsSection = section
+                    Board.Motion.perform(Board.Motion.snappy, reduceMotion: reduceMotion) {
+                        navigation.settingsSection = section
+                    }
                 } label: {
                     Text(section.compactTitle)
                         .font(.boardDetail.weight(isSelected ? .semibold : .regular))

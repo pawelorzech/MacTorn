@@ -32,7 +32,7 @@ final class UndoController<Pending> {
     ) {
         dismissTask?.cancel()
         action()
-        withAnimation(reduceMotion ? nil : .default) {
+        Board.Motion.perform(Board.Motion.banner, reduceMotion: reduceMotion) {
             self.pending = pending
         }
         if let announcement, !announcement.isEmpty {
@@ -42,7 +42,7 @@ final class UndoController<Pending> {
         dismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled, let self else { return }
-            withAnimation(reduceMotion ? nil : .default) {
+            Board.Motion.perform(Board.Motion.banner, reduceMotion: reduceMotion) {
                 self.pending = nil
             }
         }
@@ -59,7 +59,7 @@ final class UndoController<Pending> {
         dismissTask?.cancel()
         dismissTask = nil
         restore(pending)
-        withAnimation(reduceMotion ? nil : .default) {
+        Board.Motion.perform(Board.Motion.banner, reduceMotion: reduceMotion) {
             self.pending = nil
         }
         if let text = announcement?(pending), !text.isEmpty {
@@ -75,20 +75,15 @@ final class UndoController<Pending> {
     }
 }
 
-/// The Undo banner for a controller's pending action, with the shared transition.
+/// The Undo banner for a controller's pending action. Transition ownership lives on `BoardPage`.
 struct PendingUndoBanner<Pending>: View {
     let controller: UndoController<Pending>
     let message: (Pending) -> String
     let onUndo: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         if let pending = controller.pending {
             UndoBanner(message: message(pending), onUndo: onUndo)
-                .transition(reduceMotion
-                            ? .opacity
-                            : .move(edge: .bottom).combined(with: .opacity))
         }
     }
 }

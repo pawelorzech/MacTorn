@@ -31,7 +31,7 @@ struct ForumWatchView: View {
                         systemImage: showAddThread ? "minus" : "plus",
                         label: showAddThread ? "Close add thread form" : "Add watched thread"
                     ) {
-                        withAnimation(reduceMotion ? nil : .default) {
+                        Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                             showAddThread.toggle()
                         }
                     }
@@ -150,7 +150,7 @@ struct ForumWatchView: View {
         Binding(
             get: { appState.forumWatch.config.factionForumAutoMonitor },
             set: { newValue in
-                withAnimation(reduceMotion ? nil : .default) {
+                Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                     appState.forumWatch.setCategoryMonitoring(newValue)
                 }
             }
@@ -271,7 +271,7 @@ struct ForumWatchView: View {
         }
         threadInput = ""
         threadInputError = nil
-        withAnimation(reduceMotion ? nil : .default) {
+        Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
             showAddThread = false
         }
     }

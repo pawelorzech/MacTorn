@@ -30,7 +30,7 @@ struct WatchlistView: View {
                         systemImage: showAddItem ? "minus" : "plus",
                         label: showAddItem ? "Close add item panel" : "Add watched item"
                     ) {
-                        withAnimation(reduceMotion ? nil : .default) {
+                        Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                             showAddItem.toggle()
                         }
                     }
@@ -242,7 +242,7 @@ struct WatchlistView: View {
             addItemError = nil
             itemIdInput = ""
             thresholdInput = ""
-            withAnimation(reduceMotion ? nil : .default) {
+            Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
                 showAddItem = false
             }
         } else {
@@ -305,7 +305,7 @@ struct WatchlistView: View {
         itemIdInput = ""
         thresholdInput = ""
         addItemError = nil
-        withAnimation(reduceMotion ? nil : .default) {
+        Board.Motion.perform(Board.Motion.disclosure, reduceMotion: reduceMotion) {
             showAddItem = false
         }
     }
