@@ -78,7 +78,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .organizedCrime: return TornLink.factionCrimes
         case .chain: return TornLink.factionWars
         case .refills: return TornLink.points
-        case .virus: return TornLink.crimes
+        case .virus: return TornLink.computer
         case .stockBonus: return TornLink.stocks
         case .cityBank: return TornLink.bank
         case .racing: return TornLink.racing
@@ -91,7 +91,8 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
     var destinationLabel: String {
         switch self {
         case .energy, .happy: return "Open Gym"
-        case .nerve, .virus: return "Open Crimes"
+        case .nerve: return "Open Crimes"
+        case .virus: return "Open Computer"
         case .life, .hospital, .npcLoot: return "Open Hospital"
         case .drug, .medical, .booster: return "Open Items"
         case .travel: return "Open Travel"
@@ -111,7 +112,8 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
     func accessibilityActionHint(boosterTarget: BoosterCooldownTarget = .boosters) -> String {
         switch self {
         case .energy, .happy: return "Opens Torn Gym in your browser"
-        case .nerve, .virus: return "Opens Torn Crimes in your browser"
+        case .nerve: return "Opens Torn Crimes in your browser"
+        case .virus: return "Opens Torn Computer in your browser"
         case .life, .hospital, .npcLoot: return "Opens Torn Hospital in your browser"
         case .drug: return "Opens Torn Drugs in your browser"
         case .medical: return "Opens Torn Medical Items in your browser"

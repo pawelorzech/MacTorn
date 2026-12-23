@@ -11,7 +11,7 @@ struct CommandPaletteView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var query = ""
-    @State private var selectedIndex = 0
+    @State private var selection = CommandPaletteSelectionState()
     @State private var hoveredID: String?
     @FocusState private var isSearchFocused: Bool
 
@@ -48,34 +48,20 @@ struct CommandPaletteView: View {
         )
     }
 
-    private var results: [CommandPaletteItem] {
+    private func computeResults() -> [CommandPaletteItem] {
         engine.search(query: query, in: allItems)
     }
 
-    private var groupedResults: [CommandPaletteGroup] {
-        engine.grouped(results)
-    }
-
-    private var clampedSelectedIndex: Int {
-        guard !results.isEmpty else { return 0 }
-        return min(max(selectedIndex, 0), results.count - 1)
-    }
-
-    private var selectedItem: CommandPaletteItem? {
-        guard !results.isEmpty else { return nil }
-        return results[clampedSelectedIndex]
-    }
-
     var body: some View {
-        let currentResults = results
-        let currentGroups = engine.grouped(currentResults)
-        let activeIndex = currentResults.isEmpty ? 0 : min(max(selectedIndex, 0), currentResults.count - 1)
-        let activeID = currentResults.isEmpty ? nil : currentResults[activeIndex].id
+        let liveResults = computeResults()
+        let displayedResults = selection.hasSynced ? selection.displayedItems : liveResults
+        let currentGroups = engine.grouped(displayedResults)
+        let activeID = selection.hasSynced ? selection.selectedID : liveResults.first?.id
 
         VStack(spacing: 0) {
             searchHeader
 
-            if currentResults.isEmpty {
+            if displayedResults.isEmpty {
                 emptyState
             } else {
                 resultsList(groups: currentGroups, activeID: activeID)
@@ -92,7 +78,7 @@ struct CommandPaletteView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .onAppear {
-            selectedIndex = 0
+            selection.reset(with: computeResults())
             isSearchFocused = true
         }
         .task {
@@ -101,15 +87,19 @@ struct CommandPaletteView: View {
             isSearchFocused = true
         }
         .onChange(of: query) { _, _ in
-            selectedIndex = 0
-            announceResultCount(results.count)
+            let updated = computeResults()
+            selection.reset(with: updated)
+            announceResultCount(updated.count)
+        }
+        .onChange(of: liveResults) { _, updated in
+            selection.reconcile(with: updated)
         }
         .onKeyPress(.upArrow) {
-            moveSelection(by: -1, count: results.count)
+            selection.moveSelection(by: -1)
             return .handled
         }
         .onKeyPress(.downArrow) {
-            moveSelection(by: 1, count: results.count)
+            selection.moveSelection(by: 1)
             return .handled
         }
         .onKeyPress(.escape) {
@@ -322,7 +312,7 @@ struct CommandPaletteView: View {
 
             Button("Clear Search") {
                 query = ""
-                selectedIndex = 0
+                selection.reset(with: computeResults())
                 isSearchFocused = true
             }
             .buttonStyle(.board)
@@ -357,14 +347,11 @@ struct CommandPaletteView: View {
 
     // MARK: - Actions & Navigation
 
-    private func moveSelection(by delta: Int, count: Int) {
-        guard count > 0 else { return }
-        let next = (clampedSelectedIndex + delta + count) % count
-        selectedIndex = next
-    }
-
     private func executeSelected() {
-        guard let item = selectedItem else { return }
+        let liveResults = computeResults()
+        guard let item = selection.resolveSelectedForActivation(in: liveResults) else {
+            return
+        }
         execute(item)
     }
 

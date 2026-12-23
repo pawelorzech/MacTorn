@@ -562,7 +562,7 @@ final class NextUpTimelineScheduleTests: XCTestCase {
             .organizedCrime: TornLink.factionCrimes,
             .chain: TornLink.factionWars,
             .refills: TornLink.points,
-            .virus: TornLink.crimes,
+            .virus: TornLink.computer,
             .stockBonus: TornLink.stocks,
             .cityBank: TornLink.bank,
             .racing: TornLink.racing,
@@ -579,6 +579,10 @@ final class NextUpTimelineScheduleTests: XCTestCase {
             XCTAssertFalse(category.destinationLabel.isEmpty, "Destination label must be non-empty for \(category.rawValue)")
             XCTAssertFalse(category.accessibilityActionHint().isEmpty, "VoiceOver hint must be non-empty for \(category.rawValue)")
         }
+
+        XCTAssertEqual(NextActionCategory.virus.destinationURL().absoluteString, "https://www.torn.com/pc.php")
+        XCTAssertEqual(NextActionCategory.virus.destinationLabel, "Open Computer")
+        XCTAssertEqual(NextActionCategory.virus.accessibilityActionHint(), "Opens Torn Computer in your browser")
     }
 
     func testBoosterDestinationRespectsBoosterCooldownTargetPreference() {

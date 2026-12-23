@@ -156,4 +156,160 @@ final class CommandPaletteEngineTests: XCTestCase {
         // Second dismiss returns false when already closed.
         XCTAssertFalse(navigation.dismissCommandPalette())
     }
+
+    // MARK: - Virus Destination Alignment
+
+    func testVirusTimerUsesComputerDestinationAndSubtitle() {
+        let now = 1_700_000_000
+        let input = CommandPaletteInput(
+            hasAPIKey: true,
+            upcomingEvents: [
+                NextEvent(category: .virus, title: "Virus ready", fireAt: now + 3_600, eta: 3_600),
+            ]
+        )
+        let catalog = engine.items(from: input)
+        let virusItem = catalog.first { $0.id == "nextUp.virus" }
+
+        XCTAssertEqual(virusItem?.title, "Virus ready")
+        XCTAssertEqual(virusItem?.subtitle, "Open Computer")
+        XCTAssertEqual(virusItem?.action, .openURL(TornLink.computer))
+    }
+
+    // MARK: - ID-Based Selection Stability (Deadline & Poll Regressions)
+
+    func testSelectedCommandResolvesByIDWhenEarlierTimerExpiresBeforeReturn() throws {
+        let nextActionEngine = NextActionEngine()
+        let t0 = 1_700_000_000
+
+        var beforeSnapshot = NextActionSnapshot(now: t0)
+        beforeSnapshot.energyFullAt = t0 + 10
+        beforeSnapshot.educationEndsAt = t0 + 600
+        let beforeResults = engine.items(
+            from: CommandPaletteInput(
+                hasAPIKey: true,
+                upcomingEvents: nextActionEngine.events(from: beforeSnapshot)
+            )
+        )
+
+        // Highlight "Course complete" (nextUp.education), which sits right after "Energy full".
+        var selection = CommandPaletteSelectionState()
+        selection.reset(with: beforeResults)
+        let educationIndex = try XCTUnwrap(beforeResults.firstIndex { $0.id == "nextUp.education" })
+        for _ in 0..<educationIndex {
+            selection.moveSelection(by: 1)
+        }
+        XCTAssertEqual(selection.selectedID, "nextUp.education")
+
+        // Advance time past the energy deadline so NextActionEngine drops energy and shifts rows up.
+        var afterSnapshot = beforeSnapshot
+        afterSnapshot.now = t0 + 10
+        let afterResults = engine.items(
+            from: CommandPaletteInput(
+                hasAPIKey: true,
+                upcomingEvents: nextActionEngine.events(from: afterSnapshot)
+            )
+        )
+        XCTAssertNil(afterResults.first { $0.id == "nextUp.energy" })
+        XCTAssertEqual(afterResults.firstIndex { $0.id == "nextUp.education" }, educationIndex - 1)
+        // Old positional index now holds a different row (e.g. a Settings section).
+        XCTAssertNotEqual(afterResults[educationIndex].id, "nextUp.education")
+
+        // Pressing Return resolves by ID and activates Course complete, not the shifted row.
+        let activated = selection.resolveSelectedForActivation(in: afterResults)
+        XCTAssertEqual(activated?.id, "nextUp.education")
+        XCTAssertEqual(activated?.action, .openURL(TornLink.education))
+    }
+
+    func testVanishedSelectedTimerRequiresReselectionAndNeverExecutesShiftedCommand() {
+        let nextActionEngine = NextActionEngine()
+        let t0 = 1_700_000_000
+
+        // Filter query "u" matches "Energy full" (title substring) and "Quit MacTorn" (title substring)
+        // — simulate a tight list where the selected timer sits right above Quit.
+        var beforeSnapshot = NextActionSnapshot(now: t0)
+        beforeSnapshot.energyFullAt = t0 + 5
+        let beforeItems = engine.items(
+            from: CommandPaletteInput(
+                hasAPIKey: true,
+                upcomingEvents: nextActionEngine.events(from: beforeSnapshot)
+            )
+        )
+        let tightBefore = beforeItems.filter { $0.id == "nextUp.energy" || $0.id == "command.quit" }
+        XCTAssertEqual(tightBefore.map(\.id), ["nextUp.energy", "command.quit"])
+
+        var selection = CommandPaletteSelectionState()
+        selection.reset(with: tightBefore)
+        XCTAssertEqual(selection.selectedID, "nextUp.energy")
+
+        // Deadline passes before Return: NextActionEngine drops energy, leaving Quit at index 0.
+        var afterSnapshot = beforeSnapshot
+        afterSnapshot.now = t0 + 5
+        let afterItems = engine.items(
+            from: CommandPaletteInput(
+                hasAPIKey: true,
+                upcomingEvents: nextActionEngine.events(from: afterSnapshot)
+            )
+        )
+        let tightAfter = afterItems.filter { $0.id == "nextUp.energy" || $0.id == "command.quit" }
+        XCTAssertEqual(tightAfter.map(\.id), ["command.quit"])
+
+        // Return must NOT activate Quit; selection clears and requires explicit reselection.
+        XCTAssertNil(selection.resolveSelectedForActivation(in: tightAfter))
+        XCTAssertNil(selection.selectedID)
+        XCTAssertEqual(selection.displayedItems, tightAfter)
+
+        // A second Return while unselected still does nothing.
+        XCTAssertNil(selection.resolveSelectedForActivation(in: tightAfter))
+
+        // Explicitly pressing Down reselects the remaining command, after which Return works.
+        selection.moveSelection(by: 1)
+        XCTAssertEqual(selection.selectedID, "command.quit")
+        XCTAssertEqual(selection.resolveSelectedForActivation(in: tightAfter)?.action, .quit)
+    }
+
+    func testBackgroundPollInsertingEarlierRowsPreservesSelectedCommandID() throws {
+        let now = 1_700_000_000
+        let beforeResults = engine.items(
+            from: CommandPaletteInput(
+                hasAPIKey: true,
+                upcomingEvents: [
+                    NextEvent(category: .energy, title: "Energy full", fireAt: now + 900, eta: 900),
+                ]
+            )
+        )
+
+        var selection = CommandPaletteSelectionState()
+        selection.reset(with: beforeResults)
+        let accountIndex = try XCTUnwrap(beforeResults.firstIndex { $0.id == "settings.account" })
+        for _ in 0..<accountIndex {
+            selection.moveSelection(by: 1)
+        }
+        XCTAssertEqual(selection.selectedID, "settings.account")
+
+        // Background poll adds new Ready Now and Next Up rows earlier in the list.
+        let afterPollResults = engine.items(
+            from: CommandPaletteInput(
+                hasAPIKey: true,
+                upcomingEvents: [
+                    NextEvent(category: .drug, title: "Drug ready", fireAt: now + 120, eta: 120),
+                    NextEvent(category: .energy, title: "Energy full", fireAt: now + 900, eta: 900),
+                ],
+                readyItems: [
+                    CommandPaletteReadyItem(id: "refills", title: "Refills", spoken: "Claim refills", url: TornLink.points),
+                ]
+            )
+        )
+        XCTAssertGreaterThan(
+            try XCTUnwrap(afterPollResults.firstIndex { $0.id == "settings.account" }),
+            accountIndex
+        )
+
+        selection.reconcile(with: afterPollResults)
+        XCTAssertEqual(selection.selectedID, "settings.account")
+        XCTAssertEqual(selection.selectedItem?.action, .openSettings(.account))
+        XCTAssertEqual(
+            selection.resolveSelectedForActivation(in: afterPollResults)?.action,
+            .openSettings(.account)
+        )
+    }
 }

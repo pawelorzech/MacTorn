@@ -87,6 +87,86 @@ struct CommandPaletteGroup: Identifiable, Equatable, Sendable {
     var id: CommandPaletteSection { section }
 }
 
+/// Tracks the displayed Command Palette snapshot and highlighted command by stable ID
+/// so background polls or expiring timers cannot shift Return onto a different command.
+struct CommandPaletteSelectionState: Equatable, Sendable {
+    private(set) var displayedItems: [CommandPaletteItem]
+    private(set) var selectedID: String?
+    private(set) var hasSynced: Bool
+
+    init(
+        displayedItems: [CommandPaletteItem] = [],
+        selectedID: String? = nil,
+        hasSynced: Bool = false
+    ) {
+        self.displayedItems = displayedItems
+        self.selectedID = selectedID
+        self.hasSynced = hasSynced
+    }
+
+    /// Currently highlighted item in the displayed snapshot, if still present.
+    var selectedItem: CommandPaletteItem? {
+        guard let selectedID else { return nil }
+        return displayedItems.first { $0.id == selectedID }
+    }
+
+    /// Replaces the displayed snapshot and selects the first item (used on appear and query changes).
+    mutating func reset(with items: [CommandPaletteItem]) {
+        displayedItems = items
+        selectedID = items.first?.id
+        hasSynced = true
+    }
+
+    /// Updates the displayed snapshot after a background poll or timer tick without changing the query.
+    /// Keeps `selectedID` if it still exists (even if its index shifted); clears selection (`nil`)
+    /// if the previously selected item vanished so the user must reselect before activating.
+    mutating func reconcile(with items: [CommandPaletteItem]) {
+        displayedItems = items
+        hasSynced = true
+        guard let currentID = selectedID else { return }
+        if !items.contains(where: { $0.id == currentID }) {
+            selectedID = nil
+        }
+    }
+
+    /// Moves keyboard selection within `displayedItems`.
+    /// When no item is currently selected (for example, after a selected timer expired),
+    /// Down selects the first item and Up selects the last item.
+    mutating func moveSelection(by delta: Int) {
+        guard !displayedItems.isEmpty else {
+            selectedID = nil
+            return
+        }
+        guard let currentID = selectedID,
+              let currentIndex = displayedItems.firstIndex(where: { $0.id == currentID }) else {
+            selectedID = delta >= 0 ? displayedItems.first?.id : displayedItems.last?.id
+            return
+        }
+        let nextIndex = (currentIndex + delta + displayedItems.count) % displayedItems.count
+        selectedID = displayedItems[nextIndex].id
+    }
+
+    /// Resolves and validates the highlighted command by ID against both the displayed snapshot
+    /// and the latest live results. If the highlighted item vanished before activation, updates
+    /// the displayed snapshot, clears selection (requiring reselection), and returns `nil`.
+    mutating func resolveSelectedForActivation(in liveResults: [CommandPaletteItem]) -> CommandPaletteItem? {
+        guard let id = selectedID,
+              displayedItems.contains(where: { $0.id == id }) else {
+            displayedItems = liveResults
+            selectedID = nil
+            hasSynced = true
+            return nil
+        }
+        guard let liveMatch = liveResults.first(where: { $0.id == id }) else {
+            displayedItems = liveResults
+            selectedID = nil
+            hasSynced = true
+            return nil
+        }
+        return liveMatch
+    }
+}
+
 /// Decoupled snapshot of app state fed into `CommandPaletteEngine`.
 struct CommandPaletteInput: Equatable, Sendable {
     var hasAPIKey: Bool
