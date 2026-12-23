@@ -360,7 +360,7 @@ final class NextActionTests: XCTestCase {
         // Enabling tenant leases surfaces the 1-day tenant Mansion.
         appState.alertPreferences.propertyRentIncludeTenants = true
         let tenantEvent = appState.nextEvents(now: now).first { $0.category == .propertyRent }
-        XCTAssertEqual(tenantEvent?.title, "Property rent · Mansion")
+        XCTAssertEqual(tenantEvent?.title, "Tenant lease · Mansion")
         XCTAssertEqual(tenantEvent?.fireAt, nowUnix + 86_400)
 
         // When both own and tenant leases are eligible, picks the soonest (or own lease on tie).
@@ -382,6 +382,38 @@ final class NextActionTests: XCTestCase {
             PropertyInfo(id: 3, propertyType: "Private Island", status: "Rented from Alice", rented: true, rentDaysLeft: 30),
         ]
         XCTAssertTrue(appState.nextEvents(now: now).filter { $0.category == .propertyRent }.isEmpty)
+    }
+
+    @MainActor
+    func testAppStateMakeNextActionSnapshot_propertyRentLeadDaysAndTenantsApplyWhenBannersDisabled() {
+        let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
+        defer { appState.stopPolling() }
+
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        appState.alertPreferences.propertyRentExpiringEnabled = false
+        appState.alertPreferences.propertyRentLeadDays = 1
+        appState.alertPreferences.propertyRentIncludeTenants = false
+
+        appState.player.propertiesData = [
+            PropertyInfo(id: 10, propertyType: "Private Island", status: "Rented from Alice", rented: true, rentDaysLeft: 5),
+            PropertyInfo(id: 11, propertyType: "Mansion", status: "Owned by you and rented to Bob", rented: true, rentDaysLeft: 2),
+        ]
+
+        // At 1-day lead time with tenants excluded, neither lease surfaces in Next Up.
+        XCTAssertTrue(appState.nextEvents(now: now).filter { $0.category == .propertyRent }.isEmpty)
+
+        // Widening lead time to 7 days surfaces the player's own 5-day lease even with banners off.
+        appState.alertPreferences.propertyRentLeadDays = 7
+        let ownEvent = appState.nextEvents(now: now).first { $0.category == .propertyRent }
+        XCTAssertEqual(ownEvent?.title, "Property rent · Private Island")
+        XCTAssertEqual(ownEvent?.fireAt, nowUnix + 5 * 86_400)
+
+        // Including tenant leases surfaces the sooner 2-day tenant lease with tenant terminology.
+        appState.alertPreferences.propertyRentIncludeTenants = true
+        let tenantEvent = appState.nextEvents(now: now).first { $0.category == .propertyRent }
+        XCTAssertEqual(tenantEvent?.title, "Tenant lease · Mansion")
+        XCTAssertEqual(tenantEvent?.fireAt, nowUnix + 2 * 86_400)
     }
 }
 
