@@ -173,10 +173,27 @@ struct StocksView: View {
     @State private var watchSellAboveText = ""
     @State private var watchAddError: String?
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     var body: some View {
+        let _ = recordBodyEvaluation()
         BoardPage {
-            ModuleStateView(
-                state: appState.presentationState(for: .stocks, hasContent: !appState.player.stocksData.isEmpty),
+            TabModuleStateView(
+                tab: .stocks,
+                hasContent: !appState.player.stocksData.isEmpty,
                 onRetry: appState.refreshNow
             )
 

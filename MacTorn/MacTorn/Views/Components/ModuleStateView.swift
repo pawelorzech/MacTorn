@@ -71,3 +71,47 @@ struct ModuleStateView: View {
         TornFormatter.relativeDate(date, abbreviated: true)
     }
 }
+
+/// Scoped leaf view that reads `AppState.presentationState(for:hasContent:)` (and optional
+/// global `errorMsg`) inside its own body so routine `EndpointHealthCell` updates on
+/// background polls only re-evaluate this banner instead of the full parent tab view tree.
+struct TabModuleStateView: View {
+    let tab: AppTab
+    let hasContent: Bool
+    let onRetry: () -> Void
+    var showsGlobalErrorDetail: Bool = false
+
+    @Environment(AppState.self) private var appState
+
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor (ModulePresentationState, String?) -> Void)?
+
+    init(
+        tab: AppTab,
+        hasContent: Bool,
+        onRetry: @escaping () -> Void,
+        showsGlobalErrorDetail: Bool = false,
+        onBodyEvaluation: (@MainActor (ModulePresentationState, String?) -> Void)? = nil
+    ) {
+        self.tab = tab
+        self.hasContent = hasContent
+        self.onRetry = onRetry
+        self.showsGlobalErrorDetail = showsGlobalErrorDetail
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation(state: ModulePresentationState, detail: String?) {
+        #if DEBUG
+        onBodyEvaluation?(state, detail)
+        #endif
+    }
+
+    var body: some View {
+        let state = appState.presentationState(for: tab, hasContent: hasContent)
+        let detail = showsGlobalErrorDetail ? appState.errorMsg : nil
+        let _ = recordBodyEvaluation(state: state, detail: detail)
+        ModuleStateView(state: state, onRetry: onRetry, detail: detail)
+    }
+}

@@ -10,16 +10,30 @@ struct AttacksView: View {
     @State private var targetInputError: String?
     @State private var undo = UndoController<RemovedStakeoutTarget>()
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     var body: some View {
+        let _ = recordBodyEvaluation()
         BoardPage(showsBanner: undo.pending != nil) {
-            ModuleStateView(
-                state: appState.presentationState(
-                    for: .attacks,
-                    hasContent: appState.player.battleStats != nil
-                        || appState.player.recentAttacks != nil
-                        || !appState.stakeouts.targets.isEmpty
-                        || (appState.npcLoot.isEnabled && appState.npcLoot.snapshot != nil)
-                ),
+            TabModuleStateView(
+                tab: .attacks,
+                hasContent: appState.player.battleStats != nil
+                    || appState.player.recentAttacks != nil
+                    || !appState.stakeouts.targets.isEmpty
+                    || (appState.npcLoot.isEnabled && appState.npcLoot.snapshot != nil),
                 onRetry: appState.refreshNow
             )
 

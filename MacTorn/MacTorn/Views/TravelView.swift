@@ -8,15 +8,32 @@ struct TravelView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var foreignStockUndo = UndoController<RemovedForeignStockWatchRule>()
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     private var selectedFlightMethod: TornDestination.FlightMethod {
         preferences.travelFlightMethod
     }
 
     var body: some View {
+        let _ = recordBodyEvaluation()
         @Bindable var preferences = preferences
         BoardPage(showsBanner: appState.foreignStocks.isEnabled && foreignStockUndo.pending != nil) {
-            ModuleStateView(
-                state: appState.presentationState(for: .travel, hasContent: appState.player.data?.travel != nil),
+            TabModuleStateView(
+                tab: .travel,
+                hasContent: appState.player.data?.travel != nil,
                 onRetry: appState.refreshNow
             )
 

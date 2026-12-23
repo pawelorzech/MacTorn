@@ -6,10 +6,27 @@ struct MoneyView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openMacTornSettings) private var openSettings
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     var body: some View {
+        let _ = recordBodyEvaluation()
         BoardPage {
-            ModuleStateView(
-                state: appState.presentationState(for: .money, hasContent: appState.player.moneyData != nil),
+            TabModuleStateView(
+                tab: .money,
+                hasContent: appState.player.moneyData != nil,
                 onRetry: appState.refreshNow
             )
 

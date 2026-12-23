@@ -6,17 +6,31 @@ struct FactionView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openMacTornSettings) private var openSettings
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     var body: some View {
+        let _ = recordBodyEvaluation()
         BoardPage {
-            ModuleStateView(
-                state: appState.presentationState(
-                    for: .faction,
-                    hasContent: appState.factionData != nil
-                        || appState.player.organizedCrime != nil
-                        || appState.player.organizedCrimeUnavailableReason != nil
-                        || !appState.faction.wars.isEmpty
-                        || !appState.faction.news.isEmpty
-                ),
+            TabModuleStateView(
+                tab: .faction,
+                hasContent: appState.factionData != nil
+                    || appState.player.organizedCrime != nil
+                    || appState.player.organizedCrimeUnavailableReason != nil
+                    || !appState.faction.wars.isEmpty
+                    || !appState.faction.news.isEmpty,
                 onRetry: appState.refreshNow
             )
 
