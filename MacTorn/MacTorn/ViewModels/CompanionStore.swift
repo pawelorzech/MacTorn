@@ -466,6 +466,7 @@ final class CompanionStore: AccountResettable {
             if keyInfo?.access.company == true && keyInfo?.user.companyId != nil {
                 return Self.companyAccessDependentEndpointIDs.contains { environment.requester.isDue($0) }
             }
+            guard !environment.requester.isKeyInfoFromCache else { return false }
             // Access was lost: one more pass is due to clear the director data still held.
             return companyProfile != nil || !companyEmployees.isEmpty || !companyStock.isEmpty
                 || Self.companyAccessDependentEndpointIDs.contains { fetchedAt[$0] != nil || errors[$0] != nil }
@@ -571,10 +572,12 @@ final class CompanionStore: AccountResettable {
             async let stockTask: Void = refreshCompanyStock(token: token, resetToken: resetToken)
             _ = await (jobPointsTask, workStatsTask, profileTask, employeesTask, stockTask)
         } else {
-            // Clear stale director data, errors, and freshness when the active key lacks
-            // company access so role loss on the same account never leaves old director
-            // information or notifications visible.
-            clearCompanyAccessDependentState()
+            // Clear stale director data, errors, and freshness only once live key
+            // capabilities confirm missing company access. While capabilities are still
+            // loaded from cache, preserve previously loaded state until refresh settles.
+            if !environment.requester.isKeyInfoFromCache {
+                clearCompanyAccessDependentState()
+            }
             _ = await (jobPointsTask, workStatsTask)
         }
 

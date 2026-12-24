@@ -503,8 +503,16 @@ final class PollingSessionCoordinator: AccountResettable {
             guard let self,
                   let info = await self.requester.sendDecodable(request, as: TornKeyInfo.Response.self).value?.info
             else { return }
-            self.requester.adopt(info, at: self.time.now)
+            let expanded = self.requester.adopt(info, at: self.time.now)
             Self.logger.info("Key capabilities loaded: access level \(info.access.level)")
+            if expanded,
+               !Task.isCancelled,
+               self.accountSession.isCurrent(request.identity),
+               !self.accountSession.isHalted {
+                Self.logger.info("Key capabilities expanded; triggering follow-up refresh")
+                _ = self.onFetchData?(false)
+                self.onTriggerReferenceData?()
+            }
         }
         keyInfoTask = task
         await task.value
@@ -543,7 +551,16 @@ final class PollingSessionCoordinator: AccountResettable {
         case .loaded(let response):
             let info = response.info
             if trimmed == accountSession.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) {
-                requester.adopt(info, at: time.now)
+                let expanded = requester.adopt(info, at: time.now)
+                let clearedPermissionPauses: Set<String> = expanded ? [] : requester.gate.clearPermissionPauses()
+                if !clearedPermissionPauses.isEmpty {
+                    requester.makeDue(Array(clearedPermissionPauses))
+                }
+                if (expanded || !clearedPermissionPauses.isEmpty), !accountSession.isHalted {
+                    Self.logger.info("Validated key expanded capabilities or cleared permission pauses; triggering follow-up refresh")
+                    _ = onFetchData?(false)
+                    onTriggerReferenceData?()
+                }
             }
             keyValidation = .success(KeyValidator.validate(info))
             Self.logger.info("Key validated: access level \(info.access.level)")

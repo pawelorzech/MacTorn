@@ -188,7 +188,13 @@ final class TornRequester: AccountResettable {
         }
     }
 
-    func adopt(_ info: TornKeyInfo, at loadedAt: Date) {
+    /// Adopts live `/v2/key/info` capabilities, persists them, and reconciles permission
+    /// pauses and due timestamps when capabilities expand over the prior state.
+    ///
+    /// - Returns: `true` when `info` expanded capabilities over the previously held `keyInfo`.
+    @discardableResult
+    func adopt(_ info: TornKeyInfo, at loadedAt: Date) -> Bool {
+        let previous = keyInfo
         keyInfo = info
         keyInfoLoadedAt = loadedAt
         isKeyInfoFromCache = false
@@ -197,6 +203,13 @@ final class TornRequester: AccountResettable {
            let encoded = try? JSONEncoder().encode(PersistedKeyInfo(info: info, loadedAt: loadedAt)) {
             defaults.set(encoded, forKey: cacheKey)
         }
+        guard let previous, info.expandsCapabilities(over: previous) else {
+            return false
+        }
+        let clearedPausedIDs = gate.clearPermissionPauses()
+        let unlockedIDs = info.newlyUnlockedEndpointIDs(over: previous)
+        makeDue(Array(clearedPausedIDs.union(unlockedIDs)))
+        return true
     }
 
     /// Capabilities are re-read before the next request; until then the gate allows all.
