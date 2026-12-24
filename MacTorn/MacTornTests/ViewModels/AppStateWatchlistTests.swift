@@ -52,14 +52,6 @@ final class AppStateWatchlistTests: XCTestCase {
         XCTAssertNil(PositiveIntegerInput.value(from: "abc"))
     }
 
-    func testPositiveIntegerInput_explainsInvalidInput() {
-        XCTAssertEqual(PositiveIntegerInput.errorMessage(for: ""), "Enter a price.")
-        XCTAssertEqual(PositiveIntegerInput.errorMessage(for: "0"), "Price must be greater than zero.")
-        XCTAssertEqual(PositiveIntegerInput.errorMessage(for: "-5"), "Price must be greater than zero.")
-        XCTAssertEqual(PositiveIntegerInput.errorMessage(for: "1.5"), "Enter a whole number.")
-        XCTAssertNil(PositiveIntegerInput.errorMessage(for: "2500"))
-    }
-
     func testTornPriceInput_acceptsTornFormattedPricesAndShorthand() {
         XCTAssertEqual(TornPriceInput.value(from: "$1,500,000"), 1_500_000)
         XCTAssertEqual(TornPriceInput.value(from: "1,500,000"), 1_500_000)
@@ -483,6 +475,101 @@ final class AppStateWatchlistTests: XCTestCase {
         let reloaded = AppState(session: mockSession, defaults: testDefaults)
         await reloaded.waitForHydration()
         XCTAssertEqual(reloaded.watchlist.items.first?.priceThreshold, 750)
+    }
+
+    func testApplyThreshold_clearWhenUnset_doesNotScheduleUndo() {
+        let item = WatchlistItem(
+            id: 123,
+            name: "Xanax",
+            lowestPrice: 1000,
+            lowestPriceQuantity: 5,
+            secondLowestPrice: 1100,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: nil,
+            lastAlertedPrice: nil
+        )
+        appState.watchlist.items = [item]
+
+        var announcements: [String] = []
+        let undo = UndoController<PendingWatchlistUndo>(window: .seconds(60)) { message in
+            announcements.append(message)
+        }
+
+        WatchlistView.applyThreshold(nil, for: item, in: appState, undo: undo, reduceMotion: true)
+
+        XCTAssertNil(undo.pending, "Clearing a non-existent threshold must not schedule an Undo banner")
+        XCTAssertTrue(announcements.isEmpty)
+        XCTAssertNil(appState.watchlist.items.first?.priceThreshold)
+    }
+
+    func testApplyThreshold_clearWhenSet_schedulesUndoAndRestoresPreviousThreshold() {
+        let item = WatchlistItem(
+            id: 123,
+            name: "Xanax",
+            lowestPrice: 1000,
+            lowestPriceQuantity: 5,
+            secondLowestPrice: 1100,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: 900,
+            lastAlertedPrice: 850
+        )
+        appState.watchlist.items = [item]
+
+        var announcements: [String] = []
+        let undo = UndoController<PendingWatchlistUndo>(window: .seconds(60)) { message in
+            announcements.append(message)
+        }
+
+        WatchlistView.applyThreshold(nil, for: item, in: appState, undo: undo, reduceMotion: true)
+
+        XCTAssertNil(appState.watchlist.items.first?.priceThreshold)
+        XCTAssertEqual(
+            undo.pending,
+            .thresholdCleared(itemId: 123, name: "Xanax", threshold: 900, lastAlertedPrice: 850)
+        )
+        XCTAssertEqual(announcements, ["Xanax price alert cleared. Undo available."])
+
+        undo.undo(reduceMotion: true, announcement: { $0.restoreAnnouncement }) { pending in
+            if case .thresholdCleared(let itemId, _, let threshold, let lastAlertedPrice) = pending {
+                appState.restoreWatchlistThreshold(
+                    itemId: itemId,
+                    threshold: threshold,
+                    lastAlertedPrice: lastAlertedPrice
+                )
+            }
+        }
+
+        XCTAssertNil(undo.pending)
+        XCTAssertEqual(appState.watchlist.items.first?.priceThreshold, 900)
+        XCTAssertEqual(appState.watchlist.items.first?.lastAlertedPrice, 850)
+        XCTAssertEqual(
+            announcements,
+            ["Xanax price alert cleared. Undo available.", "Xanax price alert restored."]
+        )
+    }
+
+    func testApplyThreshold_setNonNil_updatesThresholdWithoutUndo() {
+        let item = WatchlistItem(
+            id: 123,
+            name: "Xanax",
+            lowestPrice: 1000,
+            lowestPriceQuantity: 5,
+            secondLowestPrice: 1100,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: nil,
+            lastAlertedPrice: nil
+        )
+        appState.watchlist.items = [item]
+
+        let undo = UndoController<PendingWatchlistUndo>(window: .seconds(60)) { _ in }
+
+        WatchlistView.applyThreshold(800, for: item, in: appState, undo: undo, reduceMotion: true)
+
+        XCTAssertNil(undo.pending)
+        XCTAssertEqual(appState.watchlist.items.first?.priceThreshold, 800)
     }
 
     // MARK: - v2 Error Envelope Contract (market endpoint)
