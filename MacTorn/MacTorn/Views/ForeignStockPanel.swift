@@ -23,9 +23,50 @@ struct ForeignStockPanel: View {
     private var fitsTimerWindow: Bool { preferences.foreignStockFilters.fitsTimerWindow }
     private var selectedSort: ForeignStockSort { preferences.foreignStockFilters.sort }
 
-    private struct TimerConflictState {
-        let hasActiveDeadlines: Bool
-        let summaries: [TornDestination: TravelConflictSummary]
+    enum TimerConflictState: Equatable {
+        case unavailable
+        case noActiveDeadlines
+        case active([TornDestination: TravelConflictSummary])
+
+        var summaries: [TornDestination: TravelConflictSummary] {
+            switch self {
+            case .active(let summaries):
+                return summaries
+            case .unavailable, .noActiveDeadlines:
+                return [:]
+            }
+        }
+
+        var isAvailable: Bool {
+            self != .unavailable
+        }
+
+        var hasActiveDeadlines: Bool {
+            if case .active = self { return true }
+            return false
+        }
+
+        var toggleHelpText: String {
+            switch self {
+            case .active:
+                return "Hide flights whose round trip overlaps an active bar, cooldown, or OC timer."
+            case .noActiveDeadlines:
+                return "No active bar, cooldown, or OC timers right now."
+            case .unavailable:
+                return "Timer filtering applies only while in Torn."
+            }
+        }
+
+        var toggleAccessibilityHint: String {
+            switch self {
+            case .active:
+                return "Hides destinations whose round-trip flight overlaps an active bar, cooldown, or Organized Crime timer"
+            case .noActiveDeadlines:
+                return "No active bar, cooldown, or Organized Crime timers right now"
+            case .unavailable:
+                return "Timer filtering applies only while in Torn"
+            }
+        }
     }
 
     private struct DiscreteInputs: Equatable {
@@ -51,23 +92,27 @@ struct ForeignStockPanel: View {
 
     private var timerConflictState: TimerConflictState {
         guard isPlayerInTorn else {
-            return TimerConflictState(hasActiveDeadlines: false, summaries: [:])
+            return .unavailable
         }
         let snapshot = app.makeTravelConflictSnapshot(now: app.time.now)
         let hidden = app.hiddenNextActionCategories
         let activeDeadlines = TravelConflictEvaluator.activeDeadlines(in: snapshot, hidden: hidden)
         guard !activeDeadlines.isEmpty else {
-            return TimerConflictState(hasActiveDeadlines: false, summaries: [:])
+            return .noActiveDeadlines
         }
         let summaries = TravelConflictEvaluator.summariesByDestination(
             method: flightMethod,
             activeDeadlines: activeDeadlines
         )
-        return TimerConflictState(hasActiveDeadlines: true, summaries: summaries)
+        return .active(summaries)
+    }
+
+    private var isTimerFilterActive: Bool {
+        isPlayerInTorn && fitsTimerWindow
     }
 
     private func activeConflictingDestinations(for conflictState: TimerConflictState) -> Set<TornDestination> {
-        guard fitsTimerWindow else { return [] }
+        guard isTimerFilterActive else { return [] }
         return Set(conflictState.summaries.keys)
     }
 
@@ -81,7 +126,7 @@ struct ForeignStockPanel: View {
             inStockOnly: inStockOnly,
             watchedOnly: watchedOnly,
             watchedRulesVersion: watchedOnly ? app.foreignStocks.watchRulesVersion : 0,
-            fitsTimerWindow: fitsTimerWindow,
+            fitsTimerWindow: isTimerFilterActive,
             conflictingDestinations: activeConflictingDestinations(for: conflictState),
             selectedSort: selectedSort,
             catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
@@ -100,7 +145,7 @@ struct ForeignStockPanel: View {
         let conflictState = timerConflictState
         BoardSection(title: "Foreign stocks", trailing: { freshnessControl }) {
             statusNotices
-            controls(hasActiveDeadlines: conflictState.hasActiveDeadlines)
+            controls(conflictState: conflictState)
             contentBody(conflictState: conflictState)
         }
         .onAppear {
@@ -242,14 +287,53 @@ struct ForeignStockPanel: View {
 
     // MARK: - Controls
 
-    private var activeSecondaryFilterCount: Int {
+    static func secondaryFilterCount(
+        selectedCountry: TornDestination?,
+        selectedItemType: ForeignStockItemType,
+        inStockOnly: Bool,
+        watchedOnly: Bool,
+        fitsTimerWindow: Bool,
+        isTimerFilterAvailable: Bool
+    ) -> Int {
         var count = 0
         if selectedCountry != nil { count += 1 }
         if selectedItemType != .all { count += 1 }
         if inStockOnly { count += 1 }
         if watchedOnly { count += 1 }
-        if fitsTimerWindow { count += 1 }
+        if isTimerFilterAvailable && fitsTimerWindow { count += 1 }
         return count
+    }
+
+    private var activeSecondaryFilterCount: Int {
+        Self.secondaryFilterCount(
+            selectedCountry: selectedCountry,
+            selectedItemType: selectedItemType,
+            inStockOnly: inStockOnly,
+            watchedOnly: watchedOnly,
+            fitsTimerWindow: fitsTimerWindow,
+            isTimerFilterAvailable: isPlayerInTorn
+        )
+    }
+
+    private var hasSearchQuery: Bool {
+        !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasNonTimerFilters: Bool {
+        hasSearchQuery
+            || selectedCountry != nil
+            || selectedItemType != .all
+            || inStockOnly
+            || watchedOnly
+    }
+
+    private var hasAnyActiveFilter: Bool {
+        hasNonTimerFilters || isTimerFilterActive
+    }
+
+    private func resetFilters() {
+        search = ""
+        clearAllFilters()
     }
 
     private var filterToggleLabel: String {
@@ -298,7 +382,7 @@ struct ForeignStockPanel: View {
                 remove: { preferences.foreignStockFilters.watchedOnly = false }
             ))
         }
-        if fitsTimerWindow {
+        if isTimerFilterActive {
             chips.append(ActiveFilterChip(
                 id: "fitsTimerWindow",
                 title: "Fits timer window",
@@ -319,7 +403,7 @@ struct ForeignStockPanel: View {
         preferences.foreignStockFilters = updated
     }
 
-    private func controls(hasActiveDeadlines: Bool) -> some View {
+    private func controls(conflictState: TimerConflictState) -> some View {
         @Bindable var preferences = preferences
         let chips = activeFilterChips
 
@@ -433,18 +517,11 @@ struct ForeignStockPanel: View {
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
                         .font(.boardDetail)
-                        .foregroundStyle(hasActiveDeadlines ? Board.ink : Board.inkSecondary)
+                        .foregroundStyle(conflictState.hasActiveDeadlines ? Board.ink : Board.inkSecondary)
                         .lineLimit(1)
-                        .accessibilityHint(
-                            hasActiveDeadlines
-                                ? "Hides destinations whose round-trip flight overlaps an active bar, cooldown, or Organized Crime timer"
-                                : "No active bar, cooldown, or Organized Crime timers right now"
-                        )
-                        .help(
-                            hasActiveDeadlines
-                                ? "Hide flights whose round trip overlaps an active bar, cooldown, or OC timer."
-                                : "No active bar, cooldown, or OC timers right now."
-                        )
+                        .disabled(!conflictState.isAvailable)
+                        .accessibilityHint(conflictState.toggleAccessibilityHint)
+                        .help(conflictState.toggleHelpText)
                 }
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
@@ -454,66 +531,29 @@ struct ForeignStockPanel: View {
     }
 
     private func activeFilterChipsStrip(_ chips: [ActiveFilterChip]) -> some View {
-        let chipTransition: AnyTransition = reduceMotion
-            ? .opacity
-            : .opacity.combined(with: .scale(scale: 0.92))
-
-        return WrappingChipLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+        WrappingChipLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(chips) { chip in
-                Button {
+                FilterChip(title: chip.title) {
                     withAnimation(reduceMotion ? nil : .default) {
                         chip.remove()
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(chip.title)
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8, weight: .bold))
-                            .accessibilityHidden(true)
-                    }
-                    .font(.boardDetail.weight(.medium))
-                    .lineLimit(1)
-                    .foregroundStyle(Board.accent)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.small))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: Board.Radius.small)
-                            .strokeBorder(Board.outline, lineWidth: 1)
-                    }
-                    .contentShape(RoundedRectangle(cornerRadius: Board.Radius.small))
                 }
-                .buttonStyle(.plain)
                 .accessibilityLabel(chip.accessibilityLabel)
                 .accessibilityHint("Removes this active foreign stock filter")
                 .help(chip.accessibilityLabel)
-                .transition(chipTransition)
+                .transition(.opacity)
             }
 
             if chips.count >= 2 {
-                Button {
+                FilterChip(title: "Clear all", isRemovable: false) {
                     withAnimation(reduceMotion ? nil : .default) {
                         clearAllFilters()
                     }
-                } label: {
-                    Text("Clear all")
-                        .font(.boardDetail.weight(.medium))
-                        .lineLimit(1)
-                        .foregroundStyle(Board.inkSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.clear, in: RoundedRectangle(cornerRadius: Board.Radius.small))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: Board.Radius.small)
-                                .strokeBorder(Board.outline, lineWidth: 1)
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: Board.Radius.small))
                 }
-                .buttonStyle(.plain)
                 .accessibilityLabel("Clear all filters")
                 .accessibilityHint("Removes all active foreign stock filters")
                 .help("Clear all active filters")
-                .transition(chipTransition)
+                .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -544,7 +584,31 @@ struct ForeignStockPanel: View {
                     BoardEmptyState(
                         title: "Active timers block matching flights",
                         detail: "Every matching destination overlaps an active timer. Turn off Fits timer window or widen your filters."
-                    )
+                    ) {
+                        HStack(spacing: Board.Space.s) {
+                            Button("Turn off timer filter") {
+                                preferences.foreignStockFilters.fitsTimerWindow = false
+                            }
+                            .buttonStyle(.board)
+
+                            if hasNonTimerFilters {
+                                Button("Reset filters") {
+                                    resetFilters()
+                                }
+                                .buttonStyle(.boardInline)
+                            }
+                        }
+                    }
+                } else if hasAnyActiveFilter {
+                    BoardEmptyState(
+                        title: "No foreign stocks match",
+                        detail: "Try widening your search, type, or filter settings."
+                    ) {
+                        Button("Reset filters") {
+                            resetFilters()
+                        }
+                        .buttonStyle(.boardInline)
+                    }
                 } else {
                     BoardEmptyState(
                         title: "No foreign stocks match",
@@ -715,6 +779,7 @@ struct ForeignStockPanel: View {
                             .foregroundStyle(conflict.severity.boardTone.ink)
                             .monospacedDigit()
                             .lineLimit(1)
+                            .help(conflict.tooltipSummary)
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -943,7 +1008,7 @@ struct ForeignStockPanel: View {
             sort: selectedSort,
             watchedOnly: watchedOnly,
             watchedRuleIDs: watchedOnly ? app.foreignStocks.watchedRuleIDs : [],
-            fitsTimerWindow: fitsTimerWindow,
+            fitsTimerWindow: isTimerFilterActive,
             conflictingDestinations: activeConflictingDestinations(for: conflictState)
         )
     }

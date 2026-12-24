@@ -2428,6 +2428,80 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertFalse(coordinator.hasComputedRows)
     }
 
+    func testTimerConflictStateDistinguishesUnavailableNoDeadlinesAndActive() throws {
+        let unavailable = ForeignStockPanel.TimerConflictState.unavailable
+        XCTAssertFalse(unavailable.isAvailable)
+        XCTAssertFalse(unavailable.hasActiveDeadlines)
+        XCTAssertTrue(unavailable.summaries.isEmpty)
+        XCTAssertEqual(unavailable.toggleHelpText, "Timer filtering applies only while in Torn.")
+        XCTAssertEqual(unavailable.toggleAccessibilityHint, "Timer filtering applies only while in Torn")
+
+        let noDeadlines = ForeignStockPanel.TimerConflictState.noActiveDeadlines
+        XCTAssertTrue(noDeadlines.isAvailable)
+        XCTAssertFalse(noDeadlines.hasActiveDeadlines)
+        XCTAssertTrue(noDeadlines.summaries.isEmpty)
+        XCTAssertEqual(noDeadlines.toggleHelpText, "No active bar, cooldown, or OC timers right now.")
+        XCTAssertEqual(
+            noDeadlines.toggleAccessibilityHint,
+            "No active bar, cooldown, or Organized Crime timers right now"
+        )
+
+        let now = 1_700_000_000
+        var snapshot = NextActionSnapshot(now: now)
+        snapshot.drugReadyAt = now + 30 * 60
+        let summary = try XCTUnwrap(
+            TravelConflictEvaluator.summary(for: .mexico, method: .standard, snapshot: snapshot)
+        )
+        let active = ForeignStockPanel.TimerConflictState.active([.mexico: summary])
+        XCTAssertTrue(active.isAvailable)
+        XCTAssertTrue(active.hasActiveDeadlines)
+        XCTAssertEqual(active.summaries[.mexico], summary)
+        XCTAssertEqual(
+            active.toggleHelpText,
+            "Hide flights whose round trip overlaps an active bar, cooldown, or OC timer."
+        )
+        XCTAssertEqual(
+            active.toggleAccessibilityHint,
+            "Hides destinations whose round-trip flight overlaps an active bar, cooldown, or Organized Crime timer"
+        )
+    }
+
+    func testSecondaryFilterCountExcludesTimerFilterWhenAwayFromTorn() {
+        XCTAssertEqual(
+            ForeignStockPanel.secondaryFilterCount(
+                selectedCountry: nil,
+                selectedItemType: .all,
+                inStockOnly: false,
+                watchedOnly: false,
+                fitsTimerWindow: true,
+                isTimerFilterAvailable: true
+            ),
+            1
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.secondaryFilterCount(
+                selectedCountry: nil,
+                selectedItemType: .all,
+                inStockOnly: false,
+                watchedOnly: false,
+                fitsTimerWindow: true,
+                isTimerFilterAvailable: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.secondaryFilterCount(
+                selectedCountry: .mexico,
+                selectedItemType: .plushie,
+                inStockOnly: true,
+                watchedOnly: true,
+                fitsTimerWindow: true,
+                isTimerFilterAvailable: false
+            ),
+            4
+        )
+    }
+
     // MARK: - Watch Rule Undo & VoiceOver Announcements
 
     func testRemovedForeignStockWatchRuleFormatsMessageAndAnnouncements() {

@@ -345,6 +345,7 @@ struct TradesPanel: View {
 struct StockBonusPanel: View {
     @Environment(AppState.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let undo: UndoController<PendingStockAlertUndo>
     @State private var expandedStockId: Int?
 
     private func money(_ value: Double) -> String {
@@ -433,10 +434,14 @@ struct StockBonusPanel: View {
         let name = reference?.name ?? metadata?.name ?? "Stock \(stock.id)"
         let price = livePrice(for: stock.id)
         let marketValue = price.map { Double(stock.shares) * $0 }
+        let marketValueText = marketValue.map(money) ?? "Unavailable"
         let profitLoss = marketValue.flatMap { StockProfitLoss.compute(marketValue: $0, costBasis: stock.costBasis) }
+        let plan = reference.flatMap { StockBenefitBlockPlan.compute(stock: stock, reference: $0, livePrice: price) }
         let rule = app.companion.stockPriceAlertRule(for: stock.id)
         let isExpanded = expandedStockId == stock.id
         let sharesText = "\(TornFormatter.formatNumber(stock.shares)) \(stock.shares == 1 ? "share" : "shares")"
+        let priceText = price.map { "\(TornFormatter.formatStockPrice($0))/sh" } ?? "Unavailable"
+        let detailPrefix = price != nil ? "\(sharesText) · \(priceText) · " : "\(sharesText) · "
 
         return VStack(spacing: 0) {
             Button {
@@ -447,37 +452,27 @@ struct StockBonusPanel: View {
                 BoardRow {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .top, spacing: Board.Space.m) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    if let acronym {
-                                        Text(acronym)
-                                            .font(.boardStrong)
-                                            .foregroundStyle(Board.ink)
-                                        Text(name)
-                                            .font(.boardCaption)
-                                            .foregroundStyle(Board.inkSecondary)
-                                            .lineLimit(1)
-                                    } else {
-                                        Text(name)
-                                            .font(.boardStrong)
-                                            .foregroundStyle(Board.ink)
-                                            .lineLimit(1)
-                                    }
-                                }
-
-                                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                    Text(price.map { "\(sharesText) · \(TornFormatter.formatStockPrice($0))/sh ·" } ?? "\(sharesText) ·")
-                                        .font(.boardDetail)
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                if let acronym {
+                                    Text(acronym)
+                                        .font(.boardStrong)
+                                        .foregroundStyle(Board.ink)
+                                    Text(name)
+                                        .font(.boardCaption)
                                         .foregroundStyle(Board.inkSecondary)
-                                        .monospacedDigit()
-                                    bonusState(stock, reference: reference)
+                                        .lineLimit(1)
+                                } else {
+                                    Text(name)
+                                        .font(.boardStrong)
+                                        .foregroundStyle(Board.ink)
+                                        .lineLimit(1)
                                 }
                             }
 
                             Spacer(minLength: Board.Space.s)
 
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text(marketValue.map(money) ?? "Unavailable")
+                                Text(marketValueText)
                                     .font(.figureValue)
                                     .foregroundStyle(Board.ink)
                                     .lineLimit(1)
@@ -488,11 +483,32 @@ struct StockBonusPanel: View {
                                         .foregroundStyle(profitLoss.boardTone?.ink ?? Board.inkSecondary)
                                         .lineLimit(1)
                                 }
-                                if let badge = rule?.compactTargetSummary, !isExpanded {
-                                    StockAlertBadge(summary: badge)
+                                if let badge = rule?.compactTargetSummary,
+                                   let spoken = rule?.spokenTargetSummary,
+                                   !isExpanded {
+                                    StockAlertBadge(summary: badge, spokenSummary: spoken)
                                         .padding(.top, 1)
                                 }
                             }
+                        }
+
+                        (Text(detailPrefix).foregroundStyle(Board.inkSecondary)
+                            + bonusStateText(stock, reference: reference, plan: plan))
+                            .font(.boardDetail)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if let plan, !plan.isMaxed, let progress = plan.progress {
+                            ProgressLine(progress: progress, color: Board.Tone.counting.fill, height: 2)
+                                .padding(.vertical, 3)
+                        }
+
+                        if let nextSummary = plan?.nextBlockSummary {
+                            Text(nextSummary)
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .monospacedDigit()
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                         if let reference {
@@ -506,6 +522,20 @@ struct StockBonusPanel: View {
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(stockRowAccessibilityLabel(
+                acronym: acronym,
+                name: name,
+                sharesText: sharesText,
+                priceText: price.map { "\(TornFormatter.formatStockPrice($0)) per share" } ?? "unavailable",
+                marketValueText: marketValueText,
+                profitLoss: profitLoss,
+                stock: stock,
+                reference: reference,
+                plan: plan,
+                spokenAlert: rule?.spokenTargetSummary
+            ))
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             .accessibilityHint(isExpanded ? "Collapse price alert editor" : "Expand to set buy-below or sell-above price alerts")
 
             if isExpanded {
@@ -513,6 +543,7 @@ struct StockBonusPanel: View {
                     stockId: stock.id,
                     rule: rule,
                     onSave: { falls, reaches in
+                        undo.invalidateIfMatching(stockId: stock.id, reduceMotion: reduceMotion)
                         app.companion.setStockPriceAlert(
                             stockId: stock.id,
                             acronym: acronym,
@@ -525,7 +556,19 @@ struct StockBonusPanel: View {
                         }
                     },
                     onClear: {
-                        app.companion.clearStockPriceTargets(stockId: stock.id)
+                        if let rule, rule.hasAnyTarget {
+                            let pending = PendingStockAlertUndo.targetsCleared(
+                                rule: rule,
+                                label: acronym ?? name
+                            )
+                            undo.schedule(
+                                pending,
+                                reduceMotion: reduceMotion,
+                                announcement: pending.scheduleAnnouncement
+                            ) {
+                                app.companion.clearStockPriceTargets(stockId: stock.id)
+                            }
+                        }
                         withAnimation(reduceMotion ? nil : .default) {
                             expandedStockId = nil
                         }
@@ -535,23 +578,95 @@ struct StockBonusPanel: View {
         }
     }
 
-    @ViewBuilder
-    private func bonusState(_ stock: StockV2, reference: StockReferenceV2?) -> some View {
+    private func bonusStateText(
+        _ stock: StockV2,
+        reference: StockReferenceV2?,
+        plan: StockBenefitBlockPlan?
+    ) -> Text {
+        if let plan {
+            if plan.isPassive {
+                if plan.isMaxed {
+                    return Text("Passive, active (\(plan.tierBadgeText))")
+                        .foregroundStyle(Board.Tone.ready.ink)
+                }
+                return Text(plan.tierBadgeText)
+                    .foregroundStyle(Board.inkSecondary)
+            }
+
+            let tierText = Text(plan.tierBadgeText)
+                .foregroundStyle(plan.isMaxed ? Board.Tone.ready.ink : Board.inkSecondary)
+            if plan.currentBlocks == 0 {
+                return tierText
+            }
+            let separator = Text(" · ").foregroundStyle(Board.inkSecondary)
+            if stock.bonus.available {
+                return tierText
+                    + separator
+                    + Text("Ready")
+                        .fontWeight(.medium)
+                        .foregroundStyle(Board.Tone.ready.ink)
+            }
+            return tierText
+                + separator
+                + Text("\(stock.bonus.progress) / \(stock.bonus.frequency) d")
+                    .foregroundStyle(Board.inkSecondary)
+        }
+
         if reference?.bonus.passive == true {
-            Text(stock.bonus.increment > 0 ? "Passive, active" : "Needs more shares")
-                .font(.boardDetail)
+            return Text(stock.bonus.increment > 0 ? "Passive, active" : "Needs more shares")
                 .foregroundStyle(stock.bonus.increment > 0 ? Board.Tone.ready.ink : Board.inkSecondary)
         } else if stock.bonus.available {
-            Text("Ready")
-                .font(.boardDetail.weight(.medium))
+            return Text("Ready")
+                .fontWeight(.medium)
                 .foregroundStyle(Board.Tone.ready.ink)
         } else {
-            Text("\(stock.bonus.progress) / \(stock.bonus.frequency) d")
-                .font(.boardDetail)
-                .monospacedDigit()
+            return Text("\(stock.bonus.progress) / \(stock.bonus.frequency) d")
                 .foregroundStyle(Board.inkSecondary)
-                .accessibilityLabel("Bonus progress \(stock.bonus.progress) of \(stock.bonus.frequency) days, \(stock.bonus.increment) blocks")
         }
+    }
+
+    private func stockRowAccessibilityLabel(
+        acronym: String?,
+        name: String,
+        sharesText: String,
+        priceText: String,
+        marketValueText: String,
+        profitLoss: StockProfitLoss?,
+        stock: StockV2,
+        reference: StockReferenceV2?,
+        plan: StockBenefitBlockPlan?,
+        spokenAlert: String?
+    ) -> String {
+        let title = acronym.map { "\($0) \(name)" } ?? name
+        var parts = [title, sharesText, "current price \(priceText)", "market value \(marketValueText)"]
+        if let profitLoss {
+            parts.append("unrealized P/L \(profitLoss.formatted)")
+        }
+
+        if let plan {
+            parts.append(plan.accessibilityBlockSummary)
+            if !plan.isPassive && plan.currentBlocks > 0 {
+                if stock.bonus.available {
+                    parts.append("bonus ready")
+                } else {
+                    parts.append("bonus progress \(stock.bonus.progress) of \(stock.bonus.frequency) days")
+                }
+            }
+        } else if reference?.bonus.passive == true {
+            parts.append(stock.bonus.increment > 0 ? "Passive, active" : "Needs more shares")
+        } else if stock.bonus.available {
+            parts.append("bonus ready, \(stock.bonus.increment) blocks")
+        } else {
+            parts.append("bonus progress \(stock.bonus.progress) of \(stock.bonus.frequency) days, \(stock.bonus.increment) blocks")
+        }
+
+        if let spokenAlert {
+            parts.append("price alert \(spokenAlert)")
+        }
+        if let reference {
+            parts.append("Bonus: \(reference.bonus.description)")
+        }
+        return parts.joined(separator: ", ")
     }
 }
 

@@ -8,6 +8,21 @@ struct TravelView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var foreignStockUndo = UndoController<RemovedForeignStockWatchRule>()
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     private var selectedFlightMethod: TornDestination.FlightMethod {
         preferences.travelFlightMethod
     }
@@ -15,8 +30,10 @@ struct TravelView: View {
     var body: some View {
         @Bindable var preferences = preferences
         BoardPage(showsBanner: appState.foreignStocks.isEnabled && foreignStockUndo.pending != nil) {
-            ModuleStateView(
-                state: appState.presentationState(for: .travel, hasContent: appState.player.data?.travel != nil),
+            let _ = recordBodyEvaluation()
+            TabModuleStateView(
+                tab: .travel,
+                hasContent: appState.player.data?.travel != nil,
                 onRetry: appState.refreshNow
             )
 
@@ -90,8 +107,25 @@ struct TravelView: View {
     // MARK: - Landing alerts
 
     private var alertsSection: some View {
-        BoardSection("Alert me before landing") {
-            LandingAlertChips()
+        let isMuted = !appState.alertPreferences.masterEnabled
+        return BoardSection("Alert me before landing") {
+            if isMuted {
+                BoardNotice(
+                    tone: .idle,
+                    message: "Landing alerts are muted",
+                    detail: "All notifications are turned off in Settings."
+                ) {
+                    Button("Turn on") {
+                        appState.alertPreferences.masterEnabled = true
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Turn on all notifications")
+                }
+                .accessibilityElement(children: .contain)
+                .padding(.top, Board.Space.s)
+            }
+
+            LandingAlertChips(isMuted: isMuted)
                 .padding(.top, Board.Space.s)
         }
     }
@@ -139,6 +173,7 @@ struct TravelView: View {
                                         .foregroundStyle(conflict.severity.boardTone.ink)
                                         .monospacedDigit()
                                         .lineLimit(1)
+                                        .help(conflict.tooltipSummary)
                                 }
                             }
                             Spacer(minLength: Board.Space.s)
@@ -288,6 +323,7 @@ struct FlightBoard: View {
 /// Row of pre-landing reminder chips shared between Travel and Settings.
 struct LandingAlertChips: View {
     @Environment(AppState.self) private var appState
+    var isMuted: Bool = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -301,7 +337,9 @@ struct LandingAlertChips: View {
                     }
                 ))
                 .accessibilityLabel(setting.displayName)
+                .accessibilityHint(isMuted ? "All notifications are turned off in Settings." : "")
             }
         }
+        .opacity(isMuted ? 0.55 : 1)
     }
 }

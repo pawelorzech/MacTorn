@@ -16,6 +16,7 @@ enum StoredPreference {
     static let menuBarNextEvent = "menuBarNextEvent"
     static let menuBarStyle = "menuBarStyle"
     static let travelFlightMethod = "travelFlightMethod"
+    static let hiddenStatusIconCategories = "hiddenStatusIconCategories"
 }
 
 /// How much the menu-bar label says when it shows an active chain or the next Next Action event.
@@ -236,9 +237,13 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var sound: NotificationSound = .default
     var bannerSnoozeDuration: BannerSnoozeDuration = .fiveMinutes
     var drugReadyEnabled: Bool = true
+    var drugReadyLeadSeconds: Int = AlertPreferences.defaultCooldownReleaseLeadSeconds
     var medicalReadyEnabled: Bool = true
+    var medicalReadyLeadSeconds: Int = AlertPreferences.defaultCooldownReleaseLeadSeconds
     var boosterReadyEnabled: Bool = true
+    var boosterReadyLeadSeconds: Int = AlertPreferences.defaultCooldownReleaseLeadSeconds
     var releasedEnabled: Bool = true
+    var releasedLeadSeconds: Int = AlertPreferences.defaultCooldownReleaseLeadSeconds
     var landedEnabled: Bool = true
     var chainExpiringEnabled: Bool = true
     var chainThresholds: [ChainAlertSetting] = ChainAlertSetting.defaults
@@ -256,6 +261,78 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     static let defaultRefillReminderHourTCT: Int = 22
     static let propertyRentLeadDayOptions: [Int] = [1, 3, 7]
     static let defaultPropertyRentLeadDays: Int = 3
+    static let cooldownLeadSecondOptions: [Int] = [0, 60, 120, 300, 600]
+    static let releaseLeadSecondOptions: [Int] = [0, 30, 60, 120, 300]
+    static let defaultCooldownReleaseLeadSeconds: Int = 0
+
+    /// Validated advance lead time in seconds for drug cooldown alerts (`0` = off).
+    var effectiveDrugReadyLeadSeconds: Int {
+        Self.validatedCooldownLeadSeconds(drugReadyLeadSeconds)
+    }
+
+    /// Validated advance lead time in seconds for medical cooldown alerts (`0` = off).
+    var effectiveMedicalReadyLeadSeconds: Int {
+        Self.validatedCooldownLeadSeconds(medicalReadyLeadSeconds)
+    }
+
+    /// Validated advance lead time in seconds for booster cooldown alerts (`0` = off).
+    var effectiveBoosterReadyLeadSeconds: Int {
+        Self.validatedCooldownLeadSeconds(boosterReadyLeadSeconds)
+    }
+
+    /// Validated advance lead time in seconds for hospital/jail release alerts (`0` = off).
+    var effectiveReleasedLeadSeconds: Int {
+        Self.validatedReleaseLeadSeconds(releasedLeadSeconds)
+    }
+
+    /// Whether any cooldown or release alert has a non-zero advance lead time configured.
+    var hasAnyCooldownOrReleaseAdvanceAlertEnabled: Bool {
+        (drugReadyEnabled && effectiveDrugReadyLeadSeconds > 0)
+            || (medicalReadyEnabled && effectiveMedicalReadyLeadSeconds > 0)
+            || (boosterReadyEnabled && effectiveBoosterReadyLeadSeconds > 0)
+            || (releasedEnabled && effectiveReleasedLeadSeconds > 0)
+    }
+
+    func isCooldownAlertEnabled(for kind: CooldownKind) -> Bool {
+        switch kind {
+        case .drug:    return drugReadyEnabled
+        case .medical: return medicalReadyEnabled
+        case .booster: return boosterReadyEnabled
+        }
+    }
+
+    func effectiveCooldownLeadSeconds(for kind: CooldownKind) -> Int {
+        switch kind {
+        case .drug:    return effectiveDrugReadyLeadSeconds
+        case .medical: return effectiveMedicalReadyLeadSeconds
+        case .booster: return effectiveBoosterReadyLeadSeconds
+        }
+    }
+
+    static func validatedCooldownLeadSeconds(_ seconds: Int) -> Int {
+        cooldownLeadSecondOptions.contains(seconds) ? seconds : defaultCooldownReleaseLeadSeconds
+    }
+
+    static func validatedReleaseLeadSeconds(_ seconds: Int) -> Int {
+        releaseLeadSecondOptions.contains(seconds) ? seconds : defaultCooldownReleaseLeadSeconds
+    }
+
+    static func leadTimeShortLabel(_ seconds: Int) -> String {
+        guard seconds > 0 else { return "Off" }
+        if seconds < 60 {
+            return "\(seconds)s"
+        }
+        return "\(seconds / 60)m"
+    }
+
+    static func leadTimeSpokenLabel(_ seconds: Int) -> String {
+        guard seconds > 0 else { return "Off" }
+        if seconds < 60 {
+            return "\(seconds) \(seconds == 1 ? "second" : "seconds")"
+        }
+        let minutes = seconds / 60
+        return "\(minutes) \(minutes == 1 ? "minute" : "minutes")"
+    }
 
     var propertyRentExpiringEnabled: Bool = true
     var propertyRentLeadDays: Int = AlertPreferences.defaultPropertyRentLeadDays
@@ -332,9 +409,21 @@ extension AlertPreferences {
         let rawSnoozeMinutes = try container.decodeIfPresent(Int.self, forKey: .bannerSnoozeDuration)
         bannerSnoozeDuration = rawSnoozeMinutes.flatMap(BannerSnoozeDuration.init(rawValue:)) ?? .fiveMinutes
         drugReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .drugReadyEnabled) ?? true
+        let rawDrugReadyLeadSeconds = try container.decodeIfPresent(Int.self, forKey: .drugReadyLeadSeconds)
+            ?? Self.defaultCooldownReleaseLeadSeconds
+        drugReadyLeadSeconds = Self.validatedCooldownLeadSeconds(rawDrugReadyLeadSeconds)
         medicalReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .medicalReadyEnabled) ?? true
+        let rawMedicalReadyLeadSeconds = try container.decodeIfPresent(Int.self, forKey: .medicalReadyLeadSeconds)
+            ?? Self.defaultCooldownReleaseLeadSeconds
+        medicalReadyLeadSeconds = Self.validatedCooldownLeadSeconds(rawMedicalReadyLeadSeconds)
         boosterReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .boosterReadyEnabled) ?? true
+        let rawBoosterReadyLeadSeconds = try container.decodeIfPresent(Int.self, forKey: .boosterReadyLeadSeconds)
+            ?? Self.defaultCooldownReleaseLeadSeconds
+        boosterReadyLeadSeconds = Self.validatedCooldownLeadSeconds(rawBoosterReadyLeadSeconds)
         releasedEnabled = try container.decodeIfPresent(Bool.self, forKey: .releasedEnabled) ?? true
+        let rawReleasedLeadSeconds = try container.decodeIfPresent(Int.self, forKey: .releasedLeadSeconds)
+            ?? Self.defaultCooldownReleaseLeadSeconds
+        releasedLeadSeconds = Self.validatedReleaseLeadSeconds(rawReleasedLeadSeconds)
         landedEnabled = try container.decodeIfPresent(Bool.self, forKey: .landedEnabled) ?? true
         chainExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .chainExpiringEnabled) ?? true
         chainThresholds = try container.decodeIfPresent([ChainAlertSetting].self, forKey: .chainThresholds)

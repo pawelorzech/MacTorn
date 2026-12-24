@@ -20,6 +20,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(store.liveForeignStocksEnabled)
         XCTAssertFalse(store.npcLootTimersEnabled)
         XCTAssertEqual(store.travelItemCapacity, ForeignStockLimits.defaultCapacity)
+        XCTAssertTrue(store.hiddenStatusIconCategories.isEmpty)
         XCTAssertEqual(store.foreignStockFilters, ForeignStockFilterPreferences())
     }
 
@@ -39,6 +40,7 @@ final class PreferencesStoreTests: XCTestCase {
         store.liveForeignStocksEnabled = true
         store.npcLootTimersEnabled = true
         store.travelItemCapacity = 25
+        store.hiddenStatusIconCategories = [.account, .membership]
         store.foreignStockFilters = ForeignStockFilterPreferences(
             itemType: .plushiesAndFlowers,
             inStockOnly: true,
@@ -60,6 +62,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.liveForeignStocksEnabled)
         XCTAssertTrue(reloaded.npcLootTimersEnabled)
         XCTAssertEqual(reloaded.travelItemCapacity, 25)
+        XCTAssertEqual(reloaded.hiddenStatusIconCategories, [.account, .membership])
         XCTAssertEqual(
             reloaded.foreignStockFilters,
             ForeignStockFilterPreferences(
@@ -79,6 +82,7 @@ final class PreferencesStoreTests: XCTestCase {
         defaults.set("candy", forKey: StoredPreference.boosterCooldownTarget)
         defaults.set("extra-verbose", forKey: StoredPreference.menuBarStyle)
         defaults.set("Teleport", forKey: StoredPreference.travelFlightMethod)
+        defaults.set(["account", "bogusCategory"], forKey: StoredPreference.hiddenStatusIconCategories)
 
         let store = PreferencesStore(defaults: defaults)
         XCTAssertEqual(store.appearanceMode, .system)
@@ -86,6 +90,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(store.boosterCooldownTarget, .boosters)
         XCTAssertEqual(store.menuBarStyle, .compact)
         XCTAssertEqual(store.travelFlightMethod, .standard)
+        XCTAssertEqual(store.hiddenStatusIconCategories, [.account])
     }
 
     func testTravelItemCapacityClampsOnInitAndMutation() {
@@ -124,6 +129,7 @@ final class PreferencesStoreTests: XCTestCase {
         storeA.liveForeignStocksEnabled = true
         storeA.npcLootTimersEnabled = true
         storeA.travelItemCapacity = 24
+        storeA.hiddenStatusIconCategories = [.other]
         storeA.foreignStockFilters = ForeignStockFilterPreferences(
             itemType: .plushiesAndFlowers,
             inStockOnly: true,
@@ -137,6 +143,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(storeB.liveForeignStocksEnabled)
         XCTAssertFalse(storeB.npcLootTimersEnabled)
         XCTAssertEqual(storeB.travelItemCapacity, ForeignStockLimits.defaultCapacity)
+        XCTAssertTrue(storeB.hiddenStatusIconCategories.isEmpty)
         XCTAssertEqual(storeB.foreignStockFilters, ForeignStockFilterPreferences())
     }
 
@@ -294,6 +301,64 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(TransparencyPolicy.effective(system: true, userOverride: false))
         XCTAssertTrue(TransparencyPolicy.effective(system: false, userOverride: true))
         XCTAssertTrue(TransparencyPolicy.effective(system: true, userOverride: true))
+    }
+
+    func testAlertPreferencesCooldownAndReleaseLeadTimeDefaultsValidationAndDecoding() throws {
+        let fresh = AlertPreferences()
+        XCTAssertEqual(fresh.drugReadyLeadSeconds, 0)
+        XCTAssertEqual(fresh.medicalReadyLeadSeconds, 0)
+        XCTAssertEqual(fresh.boosterReadyLeadSeconds, 0)
+        XCTAssertEqual(fresh.releasedLeadSeconds, 0)
+        XCTAssertFalse(fresh.hasAnyCooldownOrReleaseAdvanceAlertEnabled)
+
+        // Legacy persisted blobs without the new fields decode safely to 0 (off).
+        let legacy = Data(#"{"masterEnabled":true,"drugReadyEnabled":false,"releasedEnabled":true}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(AlertPreferences.self, from: legacy)
+        XCTAssertFalse(decodedLegacy.drugReadyEnabled)
+        XCTAssertTrue(decodedLegacy.releasedEnabled)
+        XCTAssertEqual(decodedLegacy.drugReadyLeadSeconds, 0)
+        XCTAssertEqual(decodedLegacy.medicalReadyLeadSeconds, 0)
+        XCTAssertEqual(decodedLegacy.boosterReadyLeadSeconds, 0)
+        XCTAssertEqual(decodedLegacy.releasedLeadSeconds, 0)
+
+        // Unknown or out-of-range persisted values fall back to 0 (off).
+        let invalid = Data(
+            #"{"drugReadyLeadSeconds":45,"medicalReadyLeadSeconds":-60,"boosterReadyLeadSeconds":999,"releasedLeadSeconds":600}"#.utf8
+        )
+        let decodedInvalid = try JSONDecoder().decode(AlertPreferences.self, from: invalid)
+        XCTAssertEqual(decodedInvalid.drugReadyLeadSeconds, 0)
+        XCTAssertEqual(decodedInvalid.medicalReadyLeadSeconds, 0)
+        XCTAssertEqual(decodedInvalid.boosterReadyLeadSeconds, 0)
+        XCTAssertEqual(decodedInvalid.releasedLeadSeconds, 0)
+
+        // Valid presets round-trip cleanly.
+        var configured = AlertPreferences()
+        configured.drugReadyLeadSeconds = 120
+        configured.medicalReadyLeadSeconds = 60
+        configured.boosterReadyLeadSeconds = 600
+        configured.releasedLeadSeconds = 30
+        XCTAssertTrue(configured.hasAnyCooldownOrReleaseAdvanceAlertEnabled)
+
+        let encoded = try JSONEncoder().encode(configured)
+        let roundTripped = try JSONDecoder().decode(AlertPreferences.self, from: encoded)
+        XCTAssertEqual(roundTripped.drugReadyLeadSeconds, 120)
+        XCTAssertEqual(roundTripped.medicalReadyLeadSeconds, 60)
+        XCTAssertEqual(roundTripped.boosterReadyLeadSeconds, 600)
+        XCTAssertEqual(roundTripped.releasedLeadSeconds, 30)
+
+        // In-memory invalid assignments also validate through effective accessors.
+        configured.drugReadyLeadSeconds = 180
+        configured.releasedLeadSeconds = 90
+        XCTAssertEqual(configured.effectiveDrugReadyLeadSeconds, 0)
+        XCTAssertEqual(configured.effectiveReleasedLeadSeconds, 0)
+
+        XCTAssertEqual(AlertPreferences.leadTimeShortLabel(0), "Off")
+        XCTAssertEqual(AlertPreferences.leadTimeShortLabel(30), "30s")
+        XCTAssertEqual(AlertPreferences.leadTimeShortLabel(60), "1m")
+        XCTAssertEqual(AlertPreferences.leadTimeShortLabel(600), "10m")
+        XCTAssertEqual(AlertPreferences.leadTimeSpokenLabel(30), "30 seconds")
+        XCTAssertEqual(AlertPreferences.leadTimeSpokenLabel(60), "1 minute")
+        XCTAssertEqual(AlertPreferences.leadTimeSpokenLabel(120), "2 minutes")
     }
 
     func testForeignStockFilterPreferencesTolerantDecodingFallsBackCleanly() throws {

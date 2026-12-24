@@ -169,6 +169,39 @@ struct ToggleChip: View {
     }
 }
 
+/// An applied filter, removed with one press. Without the cross it is the quieter
+/// "Clear all" that sits next to them.
+struct FilterChip: View {
+    let title: String
+    var isRemovable = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title)
+                if isRemovable {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(.boardDetail.weight(.medium))
+            .lineLimit(1)
+            .foregroundStyle(isRemovable ? Board.accent : Board.inkSecondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(isRemovable ? Board.well : Color.clear, in: RoundedRectangle(cornerRadius: Board.Radius.small))
+            .overlay {
+                RoundedRectangle(cornerRadius: Board.Radius.small)
+                    .strokeBorder(Board.outline, lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Board.Radius.small))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // MARK: - Fields and settings rows
 
 /// A text field sunk into the surface, the same height as a button.
