@@ -435,6 +435,9 @@ class AppState {
             self.scheduleLiveTimerUpdate()
             self.publishWidgets()
         }
+        notificationStore.onCooldownReleaseAlertPreferencesChanged = { [weak self] in
+            self?.syncScheduledCooldownAndReleaseNotifications()
+        }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
         }
