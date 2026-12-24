@@ -6,12 +6,29 @@ struct StatusView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     var body: some View {
         BoardPage {
-            ModuleStateView(
-                state: appState.presentationState(for: .status, hasContent: appState.player.data != nil),
+            let _ = recordBodyEvaluation()
+            TabModuleStateView(
+                tab: .status,
+                hasContent: appState.player.data != nil,
                 onRetry: appState.refreshNow,
-                detail: appState.errorMsg
+                showsGlobalErrorDetail: true
             )
 
             if let bars = appState.player.data?.bars {
@@ -21,6 +38,12 @@ struct StatusView: View {
                     MeterReading(name: "Happy", current: bars.happy.current, maximum: bars.happy.maximum, color: Board.Meter.happy),
                     MeterReading(name: "Life", current: bars.life.current, maximum: bars.life.maximum, color: Board.Meter.life),
                 ])
+            }
+
+            if !activeStatusIcons.isEmpty {
+                StatusIconStripView(items: activeStatusIcons) {
+                    navigation?.showSettings(.display)
+                }
             }
 
             // Someone placed a bounty on you: a safety signal, so it sits above the board.
@@ -65,6 +88,15 @@ struct StatusView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Status Icons
+
+    private var activeStatusIcons: [StatusIconItem] {
+        StatusIconCatalog.resolve(
+            icons: appState.player.data?.icons,
+            hiddenCategories: appState.preferences.hiddenStatusIconCategories
+        )
     }
 
     // MARK: - Bounty

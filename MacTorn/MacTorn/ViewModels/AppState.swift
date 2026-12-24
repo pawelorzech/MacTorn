@@ -47,10 +47,13 @@ class AppState {
         // `resetAccountScopedState()` on purpose: that method also runs on a transient permanent-key
         // error, where clearing the latches would re-fire alerts the user has already seen.
         notifications.resetDeduplicationForAPIKeyChange()
+        requester.removePersistedKeyInfo(keeping: newValue.isEmpty ? nil : newValue)
         if newValue.isEmpty {
             stopPolling()
             stopStakeoutPolling()
             stopEnemyRosterPolling()
+        } else {
+            requester.restoreCachedKeyInfo()
         }
         keyValidation = .idle
     }
@@ -276,7 +279,8 @@ class AppState {
          userSnapshotService: UserSnapshotServicing? = nil,
          notifier: Notifying = SilentNotifier(),
          hydratePersistedStateSynchronously: Bool = false,
-         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil) {
+         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil,
+         itemCatalogCacheURL: URL? = nil) {
         let resolvedDefaults = preferences?.defaults ?? defaults
         let resolvedPreferences = preferences ?? PreferencesStore(defaults: resolvedDefaults)
         let resolvedConnectivity = connectivity ?? NetworkMonitor.shared
@@ -291,12 +295,13 @@ class AppState {
         let forumWatchService = ForumWatchService(defaults: resolvedDefaults)
         let stakeoutService = StakeoutService(defaults: resolvedDefaults)
         let tornRequester = TornRequester(session: session, time: time, account: resolvedAccountSession,
-                                          budget: pollingCoordinator)
+                                          budget: pollingCoordinator, defaults: resolvedDefaults)
         let referenceCatalogStore = ReferenceCatalogStore(
             defaults: resolvedDefaults,
             time: time,
             requester: tornRequester,
-            accountSession: resolvedAccountSession
+            accountSession: resolvedAccountSession,
+            itemCatalogCacheURL: itemCatalogCacheURL
         )
         let pollingStore = PollingSessionCoordinator(
             defaults: resolvedDefaults,
@@ -342,7 +347,8 @@ class AppState {
         )
         let companionStore = CompanionStore(defaults: resolvedDefaults, environment: companionEnvironment)
 
-        resolvedAccountSession.onCredentialsHydrated = { [weak companionStore] in
+        resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore] in
+            tornRequester?.restoreCachedKeyInfo()
             companionStore?.reloadStockPriceAlerts()
         }
 
@@ -798,6 +804,33 @@ class AppState {
     func resetQuickLinks() {
         QuickLinks.reset(in: defaults)
         quickLinks = KeyboardShortcut.defaults
+    }
+
+    struct QuickLinksBackupState {
+        let quickLinks: [KeyboardShortcut]
+        let rawEntry: UserDefaultsBackupEntry
+    }
+
+    func captureQuickLinksBackupState() -> QuickLinksBackupState {
+        QuickLinksBackupState(
+            quickLinks: quickLinks,
+            rawEntry: defaults.captureBackupEntry(forKey: QuickLinks.storageKey)
+        )
+    }
+
+    @discardableResult
+    func applyPreEncodedQuickLinks(_ shortcuts: [KeyboardShortcut], encodedData: Data) -> Bool {
+        quickLinks = shortcuts
+        defaults.set(encodedData, forKey: QuickLinks.storageKey)
+        return UserDefaults.backupValuesEqual(defaults.object(forKey: QuickLinks.storageKey), encodedData)
+    }
+
+    @discardableResult
+    func restoreQuickLinksBackupState(_ state: QuickLinksBackupState) -> Bool {
+        isApplyingQuickLinksHydration = true
+        quickLinks = state.quickLinks
+        isApplyingQuickLinksHydration = false
+        return defaults.restoreBackupEntry(state.rawEntry)
     }
 
     func restoreQuickLinks(_ shortcuts: [KeyboardShortcut]) {

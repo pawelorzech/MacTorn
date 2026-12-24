@@ -154,17 +154,31 @@ struct KeyValidationPresentation: Equatable {
         let keyScope = keyLimited.filter { $0.unavailabilityReason == .keyScope }
         let factionAPIDisabled = keyLimited.filter { $0.unavailabilityReason == .factionAPIAccessDisabled }
         let factionUnavailable = result.factionUnavailableEndpoints
+        let companyUnavailable = result.companyUnavailableEndpoints
+        var companySkipped: String?
+        if companyUnavailable.contains(where: { $0.unavailabilityReason == .notInCompany }) {
+            companySkipped = "You are not in a company, so company features are skipped."
+        } else if !companyUnavailable.isEmpty {
+            companySkipped = "This key has no company access (directors only), so director features are skipped."
+        }
 
         self.message = message
         self.hasKeyLimits = !keyLimited.isEmpty
 
         if keyLimited.isEmpty {
             self.tone = .ready
-            if factionUnavailable.isEmpty {
+            if factionUnavailable.isEmpty && companySkipped == nil {
                 self.detail = "All MacTorn features are available with this key."
             } else {
-                let skipped = factionUnavailable.map(\.name).joined(separator: ", ")
-                self.detail = "All available MacTorn features work with this key. You are not in a faction, so faction features are skipped: \(skipped)."
+                var parts = ["All available MacTorn features work with this key."]
+                if !factionUnavailable.isEmpty {
+                    let skipped = factionUnavailable.map(\.name).joined(separator: ", ")
+                    parts.append("You are not in a faction, so faction features are skipped: \(skipped).")
+                }
+                if let companySkipped {
+                    parts.append(companySkipped)
+                }
+                self.detail = parts.joined(separator: " ")
             }
             self.announcement = "\(message). \(self.detail)"
         } else {
@@ -185,6 +199,10 @@ struct KeyValidationPresentation: Equatable {
             if !factionUnavailable.isEmpty {
                 detailParts.append("You are not in a faction, so faction features are skipped.")
                 announcementParts.append("You are not in a faction, so faction features are skipped.")
+            }
+            if let companySkipped {
+                detailParts.append(companySkipped)
+                announcementParts.append(companySkipped)
             }
 
             self.detail = detailParts.joined(separator: " ")

@@ -10,9 +10,24 @@ final class ItemCatalogTests: XCTestCase {
 
     private let logger = Logger(subsystem: "com.mactorn.tests", category: "ItemCatalog")
 
+    private func makeTempCacheURL() -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacTornItemCatalogTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir.appendingPathComponent("item-catalog-cache.json", isDirectory: false)
+    }
+
+    private func writeCatalogCache<T: Encodable>(_ value: T, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(value).write(to: url, options: .atomic)
+    }
+
     private func makeState() -> AppState {
         AppState(session: MockNetworkSession(),
-                 defaults: UserDefaults(suiteName: "com.mactorn.tests.\(UUID().uuidString)")!)
+                 defaults: UserDefaults(suiteName: "com.mactorn.tests.\(UUID().uuidString)")!,
+                 itemCatalogCacheURL: makeTempCacheURL())
     }
 
     private func json(_ object: Any) -> Data {
@@ -60,7 +75,7 @@ final class ItemCatalogTests: XCTestCase {
     func testFetchPropagatesTypedRateLimitAccountWide() async throws {
         let mock = MockNetworkSession()
         try mock.setTornAPIErrorV2(code: 5, message: "Too many requests")
-        let state = AppState(session: mock, defaults: .createMockDefaults())
+        let state = AppState(session: mock, defaults: .createMockDefaults(), itemCatalogCacheURL: makeTempCacheURL())
         state.apiKey = "rate-limited"
 
         await state.fetchItemCatalog()
@@ -146,7 +161,8 @@ final class ItemCatalogTests: XCTestCase {
                 "value": ["market_price": 100, "shops": [["country": "Mexico", "shop": "Flower", "buy_price": 50]]]
             ]]
         ]))
-        let state = AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults)
+        let state = AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults,
+                             itemCatalogCacheURL: makeTempCacheURL())
         state.apiKey = "test-key"
 
         await state.fetchItemCatalog()
@@ -238,18 +254,19 @@ final class ItemCatalogTests: XCTestCase {
     }
 
     /// Repeatable launch benchmark: pre-populates 5,000 cached catalog entries (including shop rows)
-    /// and measures `AppState.init()` wall time while confirming neither JSON decoding nor sorting
-    /// runs synchronously on `@MainActor`.
+    /// in the file cache and measures `AppState.init()` wall time while confirming neither JSON
+    /// decoding nor sorting runs synchronously on `@MainActor`.
     func testAppStateInitWithFiveThousandCachedItemsSkipsMainActorDecodeAndSort() throws {
         let defaults = UserDefaults.createMockDefaults()
-        let encoded = try JSONEncoder().encode(makeCachedCatalog(count: 5_000))
-        defaults.set(encoded, forKey: "itemCatalogCache")
+        let cacheURL = makeTempCacheURL()
+        try writeCatalogCache(makeCachedCatalog(count: 5_000), to: cacheURL)
         defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
 
         measure {
             let state = AppState(session: MockNetworkSession(),
                                  connectivity: ControllableConnectivity(),
-                                 defaults: defaults)
+                                 defaults: defaults,
+                                 itemCatalogCacheURL: cacheURL)
             XCTAssertTrue(state.itemCatalog.isEmpty,
                           "AppState.init() must not synchronously decode itemCatalogCache on MainActor")
             XCTAssertTrue(state.itemSearchIndex.isEmpty,
@@ -279,18 +296,20 @@ final class ItemCatalogTests: XCTestCase {
 
         // 2. Background cache hydration prebuilds itemSearchIndex off-MainActor while keeping cachedShopCatalog lazy.
         let defaults = UserDefaults.createMockDefaults()
+        let cacheURL = makeTempCacheURL()
         let expanded: [Int: CachedCatalogItem] = [
             10: CachedCatalogItem(name: "Rose", marketPrice: 100, shops: [
                 CachedCatalogShop(country: "Mexico", shop: "Flower", buyPrice: 50, sellPrice: nil)
             ]),
             11: CachedCatalogItem(name: "Apple", marketPrice: 10, shops: [])
         ]
-        defaults.set(try JSONEncoder().encode(expanded), forKey: "itemCatalogCache")
+        try writeCatalogCache(expanded, to: cacheURL)
         defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
 
         let hydratedState = AppState(session: MockNetworkSession(),
                                      connectivity: ControllableConnectivity(),
-                                     defaults: defaults)
+                                     defaults: defaults,
+                                     itemCatalogCacheURL: cacheURL)
         await hydratedState.itemCatalogHydrationTask?.value
         XCTAssertEqual(hydratedState.itemCatalog, [10: "Rose", 11: "Apple"])
         XCTAssertEqual(hydratedState.itemSearchIndex.map(\.id), [11, 10])
@@ -305,12 +324,14 @@ final class ItemCatalogTests: XCTestCase {
         XCTAssertEqual(hydratedState.cachedShopItems().map(\.id), [10])
         XCTAssertEqual(hydratedState.cachedShopCatalog?.map(\.id), [10])
 
-        // 3. Legacy [Int: String] cache also hydrates off-MainActor with a prebuilt search index.
+        // 3. Legacy [Int: String] cache in UserDefaults migrates to disk and hydrates off-MainActor.
         let legacyDefaults = UserDefaults.createMockDefaults()
+        let legacyCacheURL = makeTempCacheURL()
         legacyDefaults.set(try JSONEncoder().encode([206: "Xanax"]), forKey: "itemCatalogCache")
         let legacyState = AppState(session: MockNetworkSession(),
                                    connectivity: ControllableConnectivity(),
-                                   defaults: legacyDefaults)
+                                   defaults: legacyDefaults,
+                                   itemCatalogCacheURL: legacyCacheURL)
         await legacyState.itemCatalogHydrationTask?.value
         XCTAssertEqual(legacyState.itemCatalog, [206: "Xanax"])
         XCTAssertFalse(legacyState.itemCatalogCacheExpanded)
@@ -318,6 +339,8 @@ final class ItemCatalogTests: XCTestCase {
         XCTAssertFalse(legacyState.itemSearchIndexDirty)
         XCTAssertNil(legacyState.cachedShopCatalog)
         XCTAssertEqual(legacyState.searchItems("xan").map(\.id), [206])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyCacheURL.path))
+        XCTAssertNil(legacyDefaults.object(forKey: "itemCatalogCache"))
 
         // 4. Network fetch prebuilds itemSearchIndex off-MainActor while keeping cachedShopCatalog lazy.
         let fetchSession = MockNetworkSession(mockData: json([
@@ -328,7 +351,8 @@ final class ItemCatalogTests: XCTestCase {
         ]))
         let fetchedState = AppState(session: fetchSession,
                                     connectivity: ControllableConnectivity(),
-                                    defaults: UserDefaults.createMockDefaults())
+                                    defaults: UserDefaults.createMockDefaults(),
+                                    itemCatalogCacheURL: makeTempCacheURL())
         fetchedState.apiKey = "test-key"
         await fetchedState.fetchItemCatalog()
         XCTAssertEqual(fetchedState.itemCatalog, [30: "Tulip"])
@@ -342,13 +366,14 @@ final class ItemCatalogTests: XCTestCase {
     /// `@MainActor`, verifying `itemSearchIndex` is prebuilt (`itemSearchIndexDirty == false`).
     func testFirstKeystrokeSearchAfterHydratingFiveThousandItemsUsesPrebuiltIndex() async throws {
         let defaults = UserDefaults.createMockDefaults()
-        let encoded = try JSONEncoder().encode(makeCachedCatalog(count: 5_000))
-        defaults.set(encoded, forKey: "itemCatalogCache")
+        let cacheURL = makeTempCacheURL()
+        try writeCatalogCache(makeCachedCatalog(count: 5_000), to: cacheURL)
         defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
 
         let state = AppState(session: MockNetworkSession(),
                              connectivity: ControllableConnectivity(),
-                             defaults: defaults)
+                             defaults: defaults,
+                             itemCatalogCacheURL: cacheURL)
         await state.itemCatalogHydrationTask?.value
 
         XCTAssertEqual(state.itemCatalog.count, 5_000)
@@ -364,8 +389,37 @@ final class ItemCatalogTests: XCTestCase {
         }
     }
 
+    func testFetchItemCatalogWithFiveThousandItemsPopulatesFileCacheOffMainActor() async throws {
+        let count = ReferenceCatalogStore.itemCatalogMaxEntries
+        let rows = (1...count).map { id -> String in
+            if id % 5 == 0 {
+                return #"{"id":\#(id),"name":"Item \#(id)","type":"Flower","value":{"market_price":\#(id * 100),"shops":[{"country":"Mexico","shop":"Flower Shop","buy_price":\#(id * 10),"sell_price":null}]}}"#
+            }
+            return #"{"id":\#(id),"name":"Item \#(id)","type":"Plushie","value":{"market_price":\#(id * 100),"shops":[]}}"#
+        }.joined(separator: ",")
+        let payload = Data("{\"items\":[\(rows)]}".utf8)
+
+        let defaults = UserDefaults.createMockDefaults()
+        let cacheURL = makeTempCacheURL()
+        let session = MockNetworkSession(mockData: payload)
+        let state = AppState(session: session,
+                             connectivity: ControllableConnectivity(),
+                             defaults: defaults,
+                             itemCatalogCacheURL: cacheURL)
+        state.apiKey = "test-key"
+
+        let fetched = await state.fetchItemCatalog()
+        XCTAssertTrue(fetched)
+        XCTAssertEqual(state.itemCatalog.count, count)
+        XCTAssertEqual(state.itemSearchIndex.count, count)
+        XCTAssertFalse(state.itemSearchIndexDirty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cacheURL.path))
+        XCTAssertNil(defaults.object(forKey: "itemCatalogCache"))
+    }
+
     func testFresherNetworkFetchIsNotOverwrittenByInFlightCacheHydration() async throws {
         let defaults = UserDefaults.createMockDefaults()
+        let cacheURL = makeTempCacheURL()
         let oldCache: [Int: CachedCatalogItem] = [
             10: CachedCatalogItem(name: "Old Rose", marketPrice: 50, shops: [
                 CachedCatalogShop(country: "Mexico", shop: "Flower", buyPrice: 25, sellPrice: nil)
@@ -377,14 +431,17 @@ final class ItemCatalogTests: XCTestCase {
                 "value": ["market_price": 200, "shops": [["country": "Mexico", "shop": "Flower", "buy_price": 80]]]
             ]]
         ]))
-        let state = AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults)
+        let state = AppState(session: session,
+                             connectivity: ControllableConnectivity(),
+                             defaults: defaults,
+                             itemCatalogCacheURL: cacheURL)
         state.apiKey = "test-key"
 
         let gate = SuspendedCatalogDecoderGate()
         state.itemCatalogCacheDecoder = { data in
             await gate.decode(data)
         }
-        defaults.set(try JSONEncoder().encode(oldCache), forKey: "itemCatalogCache")
+        try writeCatalogCache(oldCache, to: cacheURL)
         defaults.set(Date(timeIntervalSince1970: 1_000).timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
 
         state.loadItemCatalogFromCache()
@@ -410,6 +467,7 @@ final class ItemCatalogTests: XCTestCase {
     func testFreshHydratingCacheSuppressesRedundantNetworkFetchAndCoalescesShops() async throws {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 2_000_000))
         let defaults = UserDefaults.createMockDefaults()
+        let cacheURL = makeTempCacheURL()
         let freshCache: [Int: CachedCatalogItem] = [
             42: CachedCatalogItem(name: "Orchid", marketPrice: 500, shops: [
                 CachedCatalogShop(country: "Hawaii", shop: "Flower", buyPrice: 250, sellPrice: nil)
@@ -419,14 +477,15 @@ final class ItemCatalogTests: XCTestCase {
         let state = AppState(session: session,
                              connectivity: ControllableConnectivity(),
                              defaults: defaults,
-                             time: clock)
+                             time: clock,
+                             itemCatalogCacheURL: cacheURL)
         state.apiKey = "test-key"
 
         let gate = SuspendedCatalogDecoderGate()
         state.itemCatalogCacheDecoder = { data in
             await gate.decode(data)
         }
-        defaults.set(try JSONEncoder().encode(freshCache), forKey: "itemCatalogCache")
+        try writeCatalogCache(freshCache, to: cacheURL)
         defaults.set(clock.now.addingTimeInterval(-60).timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
 
         state.loadItemCatalogFromCache()

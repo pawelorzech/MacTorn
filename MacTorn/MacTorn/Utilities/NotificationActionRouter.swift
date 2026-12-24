@@ -28,6 +28,9 @@ enum NotificationUserInfoKey {
     /// Set on banners whose sound setting is not "None". Named sounds play through
     /// `NSSound` and leave `content.sound` nil, which a snoozed reminder cannot replay.
     static let audible = "audible"
+    /// Scheduled fire timestamp (`TimeInterval` since 1970) recorded on snooze requests
+    /// so pending snoozes can be reconciled against mute and quiet-hours windows.
+    static let snoozeFireDate = "snoozeFireDate"
 }
 
 /// Data needed to schedule a one-shot snooze reminder without mutating deduplication latches.
@@ -231,6 +234,10 @@ enum NotificationActionRouter {
         }
     }
 
+    static func isSnoozeIdentifier(_ identifier: String) -> Bool {
+        identifier.hasPrefix(snoozePrefix)
+    }
+
     /// Deterministic snooze request identifier that replaces any prior pending snooze
     /// for the same notification instead of stacking duplicates.
     static func snoozeIdentifier(for originalIdentifier: String) -> String {
@@ -242,22 +249,28 @@ enum NotificationActionRouter {
     }
 
     /// Builds a one-shot `UNTimeIntervalNotificationTrigger` request preserving the original
-    /// banner's title, body, category, and `userInfo`.
+    /// banner's title, body, category, and `userInfo`, and stamps the expected fire date for
+    /// later suppression reconciliation.
     static func makeSnoozeRequest(
         from payload: NotificationSnoozePayload,
         duration: BannerSnoozeDuration,
-        sound: UNNotificationSound?
+        sound: UNNotificationSound?,
+        now: Date = Date()
     ) -> UNNotificationRequest {
+        let interval = max(1, duration.timeInterval)
+        let fireDate = now.addingTimeInterval(interval)
         let content = UNMutableNotificationContent()
         content.title = payload.title
         content.body = payload.body
         content.categoryIdentifier = payload.categoryIdentifier
-        content.userInfo = payload.userInfo
+        var userInfo = payload.userInfo
+        userInfo[NotificationUserInfoKey.snoozeFireDate] = fireDate.timeIntervalSince1970
+        content.userInfo = userInfo
         let audible = payload.userInfo[NotificationUserInfoKey.audible] as? Bool == true
         content.sound = sound ?? (audible ? .default : nil)
 
         let trigger = UNTimeIntervalNotificationTrigger(
-            timeInterval: max(1, duration.timeInterval),
+            timeInterval: interval,
             repeats: false
         )
         return UNNotificationRequest(
@@ -265,6 +278,88 @@ enum NotificationActionRouter {
             content: content,
             trigger: trigger
         )
+    }
+
+    /// Resolves the scheduled fire date of a pending snooze request, preferring the explicit
+    /// `snoozeFireDate` timestamp recorded at creation time and falling back to the trigger's
+    /// `nextTriggerDate()` for legacy requests.
+    static func snoozeFireDate(for request: UNNotificationRequest, fallback: Date) -> Date {
+        if let timestamp = request.content.userInfo[NotificationUserInfoKey.snoozeFireDate] as? TimeInterval {
+            return Date(timeIntervalSince1970: timestamp)
+        }
+        if let intervalTrigger = request.trigger as? UNTimeIntervalNotificationTrigger,
+           let next = intervalTrigger.nextTriggerDate() {
+            return next
+        }
+        if let calendarTrigger = request.trigger as? UNCalendarNotificationTrigger,
+           let next = calendarTrigger.nextTriggerDate() {
+            return next
+        }
+        return fallback
+    }
+
+    /// Builds a snooze request only when the alert is permitted to deliver at its scheduled
+    /// fire date under `preferences`; returns `nil` when suppressed.
+    static func snoozeRequestIfAllowed(
+        from payload: NotificationSnoozePayload,
+        duration: BannerSnoozeDuration,
+        sound: UNNotificationSound?,
+        preferences: AlertPreferences,
+        now: Date = Date(),
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> UNNotificationRequest? {
+        let interval = max(1, duration.timeInterval)
+        let fireDate = now.addingTimeInterval(interval)
+        guard !AlertSuppressionEvaluator.shouldSuppress(
+            categoryIdentifier: payload.categoryIdentifier,
+            preferences: preferences,
+            at: fireDate,
+            calendar: calendar
+        ) else {
+            return nil
+        }
+        return makeSnoozeRequest(from: payload, duration: duration, sound: sound, now: now)
+    }
+
+    /// Returns the identifiers of pending `snooze.*` requests whose scheduled fire date
+    /// falls inside an active suppression window. Non-snooze requests and critical snoozes
+    /// allowed by `allowCriticalAlertsDuringQuietHours` are left intact.
+    static func suppressedPendingSnoozeIdentifiers(
+        in pendingRequests: [UNNotificationRequest],
+        preferences: AlertPreferences,
+        now: Date = Date(),
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> [String] {
+        pendingRequests.compactMap { request in
+            guard isSnoozeIdentifier(request.identifier) else { return nil }
+            let fireDate = snoozeFireDate(for: request, fallback: now)
+            let suppressed = AlertSuppressionEvaluator.shouldSuppress(
+                categoryIdentifier: request.content.categoryIdentifier,
+                preferences: preferences,
+                at: fireDate,
+                calendar: calendar
+            )
+            return suppressed ? request.identifier : nil
+        }
+    }
+
+    /// Determines `UNNotificationPresentationOptions` at delivery time, suppressing banners
+    /// and sounds when the notification's type is suppressed under `preferences`.
+    static func presentationOptions(
+        for request: UNNotificationRequest,
+        preferences: AlertPreferences,
+        now: Date = Date(),
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> UNNotificationPresentationOptions {
+        if AlertSuppressionEvaluator.shouldSuppress(
+            categoryIdentifier: request.content.categoryIdentifier,
+            preferences: preferences,
+            at: now,
+            calendar: calendar
+        ) {
+            return []
+        }
+        return request.content.sound == nil ? [.banner] : [.banner, .sound]
     }
 
     private static func validWebURL(from raw: Any?) -> URL? {

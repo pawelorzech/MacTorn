@@ -12,6 +12,7 @@ struct TornResponse: Codable, Equatable {
     let status: Status?
     let job: UserJob?
     let events: [String: TornEvent]?
+    let icons: [String: String]?
     /// Server-side Unix epoch at which this response was generated; the anchor for converting relative
     /// durations (e.g. cooldowns) into absolute end-timestamps, so countdowns match torn.com regardless
     /// of Mac↔server clock skew.
@@ -32,6 +33,7 @@ struct TornResponse: Codable, Equatable {
         case energy, nerve, life, happy
         case cooldowns, travel, status, job
         case events
+        case icons
         case serverTimestamp = "server_time"
         case legacyTimestamp = "timestamp"
     }
@@ -48,6 +50,7 @@ struct TornResponse: Codable, Equatable {
         status: Status?,
         job: UserJob? = nil,
         events: [String: TornEvent]?,
+        icons: [String: String]? = nil,
         serverTimestamp: Int?,
         legacyTimestamp: Int?
     ) {
@@ -62,6 +65,7 @@ struct TornResponse: Codable, Equatable {
         self.status = status
         self.job = job
         self.events = events
+        self.icons = icons
         self.serverTimestamp = serverTimestamp
         self.legacyTimestamp = legacyTimestamp
     }
@@ -81,6 +85,8 @@ struct TornResponse: Codable, Equatable {
         // cannot fail the entire user snapshot.
         job = try? container.decodeIfPresent(UserJob.self, forKey: .job)
         events = try container.decodeIfPresent([String: TornEvent].self, forKey: .events)
+        // Decoration only: an unexpected shape drops the icons, never the snapshot.
+        icons = try? container.decodeIfPresent([String: String].self, forKey: .icons)
         serverTimestamp = try container.decodeIfPresent(Int.self, forKey: .serverTimestamp)
         legacyTimestamp = try container.decodeIfPresent(Int.self, forKey: .legacyTimestamp)
     }
@@ -129,6 +135,7 @@ struct TornResponse: Codable, Equatable {
             && status == other.status
             && job == other.job
             && events == other.events
+            && icons == other.icons
     }
 }
 

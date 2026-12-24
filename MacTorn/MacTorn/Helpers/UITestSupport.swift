@@ -425,9 +425,9 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
 
         return [
             "info": [
-                "access": ["level": 4, "type": "Full Access", "faction": true, "company": false,
+                "access": ["level": 4, "type": "Full Access", "faction": true, "company": true,
                            "log": ["custom_permissions": false, "available": []]],
-                "user": ["id": 123456, "faction_id": 6789, "company_id": NSNull()],
+                "user": ["id": 123456, "faction_id": 6789, "company_id": 4321],
                 "selections": granted,
             ],
         ]

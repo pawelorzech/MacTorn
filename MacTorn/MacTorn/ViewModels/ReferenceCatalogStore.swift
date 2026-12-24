@@ -8,12 +8,26 @@ import os.log
 @MainActor
 @Observable
 final class ReferenceCatalogStore {
-    nonisolated private static let logger =
+    nonisolated fileprivate static let logger =
         Logger(subsystem: TornConstants.logSubsystem, category: "ReferenceData")
 
     private static var stocksMetadataCacheKey: String { "stocksMetadataCache" }
     private static var itemCatalogCacheKey: String { "itemCatalogCache" }
     private static var itemCatalogFetchedAtKey: String { "itemCatalogFetchedAt" }
+    private nonisolated static let itemCatalogCacheFilename = "item-catalog-cache.json"
+
+    nonisolated static func defaultItemCatalogCacheURL(fileManager: FileManager = .default) -> URL? {
+        fileManager.urls(for: .cachesDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent(itemCatalogCacheFilename, isDirectory: false)
+    }
+
+    /// Only the app's own defaults may share the on-disk cache. Any other defaults (tests,
+    /// UI-test states) get a file of their own unless the caller names one.
+    private nonisolated static func isolatedItemCatalogCacheURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("item-catalog-cache-\(UUID().uuidString).json", isDirectory: false)
+    }
 
     /// A week. Torn adds items occasionally, never hourly.
     static let itemCatalogMaxAge: TimeInterval = 604_800
@@ -68,8 +82,14 @@ final class ReferenceCatalogStore {
     @ObservationIgnored var cachedShopCatalog: [ShopItem]?
     @ObservationIgnored var cachedExpandedCatalog: [Int: CachedCatalogItem]?
     @ObservationIgnored var itemCatalogGeneration: UInt = 0
+    @ObservationIgnored var itemCatalogSnapshotGeneration: UInt = 0
     @ObservationIgnored var itemCatalogHydrationTask: Task<Void, Never>?
     @ObservationIgnored var isHydratingItemCatalogCache = false
+    @ObservationIgnored private var itemCatalogFetch: (token: UUID, identity: AccountIdentity)?
+    /// A fetch started for a previous account no longer counts, so the new one need not wait for it.
+    var isFetchingItemCatalog: Bool {
+        itemCatalogFetch.map { accountSession.isCurrent($0.identity) } ?? false
+    }
 
     /// Off-MainActor cache decode closure. Defaults to `Task.detached` running
     /// `ReferenceCatalogStore.decodeItemCatalogCache(from:)`; tests can override it to coordinate timing.
@@ -79,6 +99,26 @@ final class ReferenceCatalogStore {
         }.value
     }
 
+    /// Optional off-MainActor hook invoked in `fetchItemCatalog()` after payload construction
+    /// and before committing to disk. Used by tests to coordinate concurrent fetches and cancellation.
+    @ObservationIgnored var itemCatalogBeforeDiskCommitHook: (@Sendable () async -> Void)?
+
+    /// Optional hook invoked in `fetchItemCatalog()` during the disk commit phase (after
+    /// `commitGeneration` is assigned and before installing the new in-memory snapshot).
+    /// Used by tests to coordinate shop builder races during disk commit.
+    @ObservationIgnored var itemCatalogDuringDiskCommitHook: (@Sendable () async -> Void)?
+
+    /// Off-MainActor shop catalog builder closure. Defaults to `Task.detached` running
+    /// `ReferenceCatalogStore.buildShopItems(from:)`; tests can override it to coordinate timing.
+    @ObservationIgnored var shopCatalogBuilder: @Sendable ([Int: CachedCatalogItem]) async -> [ShopItem] = { items in
+        await Task.detached(priority: .utility) {
+            ReferenceCatalogStore.buildShopItems(from: items)
+        }.value
+    }
+
+    /// Serializes item catalog cache file reads and generation-guarded atomic writes off `@MainActor`.
+    @ObservationIgnored let itemCatalogCacheWriter = ItemCatalogCacheWriter()
+
     /// Invoked after a network item catalog fetch succeeds (e.g. to backfill watchlist names).
     @ObservationIgnored var onItemCatalogLoaded: (() -> Void)?
 
@@ -86,17 +126,23 @@ final class ReferenceCatalogStore {
     @ObservationIgnored private let time: TimeSource
     @ObservationIgnored private let requester: TornRequester
     @ObservationIgnored private let accountSession: AccountSessionStore
+    @ObservationIgnored let itemCatalogCacheURL: URL?
 
     init(
         defaults: UserDefaults,
         time: TimeSource,
         requester: TornRequester,
-        accountSession: AccountSessionStore
+        accountSession: AccountSessionStore,
+        itemCatalogCacheURL: URL? = nil
     ) {
         self.defaults = defaults
         self.time = time
         self.requester = requester
         self.accountSession = accountSession
+        self.itemCatalogCacheURL = itemCatalogCacheURL
+            ?? (defaults === UserDefaults.standard
+                ? Self.defaultItemCatalogCacheURL()
+                : Self.isolatedItemCatalogCacheURL())
     }
 
     // MARK: - Stocks Metadata
@@ -250,16 +296,93 @@ final class ReferenceCatalogStore {
         return nil
     }
 
+    private var hasItemCatalogCacheFile: Bool {
+        guard let url = itemCatalogCacheURL else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    private var hasItemCatalogCacheOnDiskOrLegacy: Bool {
+        hasItemCatalogCacheFile || defaults.object(forKey: Self.itemCatalogCacheKey) != nil
+    }
+
+    fileprivate nonisolated static func writeItemCatalogCache(_ data: Data, to url: URL?) -> Bool {
+        guard let url else { return false }
+        do {
+            let directory = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            logger.warning("Item catalog cache write failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    private nonisolated static func runDetachedCancellable<T: Sendable>(
+        priority: TaskPriority = .utility,
+        operation: @escaping @Sendable () async -> T
+    ) async -> T {
+        let task = Task.detached(priority: priority) {
+            await operation()
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    nonisolated static func decodeItemCatalogResponse(from data: Data) -> [Int: CachedCatalogItem] {
+        (try? JSONDecoder().decode(TornItemCatalogResponse.self, from: data))?.items ?? [:]
+    }
+
     func loadItemCatalogFromCache() {
         itemCatalogHydrationTask?.cancel()
         itemCatalogHydrationTask = nil
         cachedExpandedCatalog = nil
         cachedShopCatalog = nil
+        itemCatalogSnapshotGeneration &+= 1
 
         let fetchedAt = defaults.double(forKey: Self.itemCatalogFetchedAtKey)
         itemCatalogFetchedAt = fetchedAt > 0 ? Date(timeIntervalSince1970: fetchedAt) : nil
 
-        guard let data = defaults.data(forKey: Self.itemCatalogCacheKey) else {
+        let cacheURL = itemCatalogCacheURL
+        let decoder = itemCatalogCacheDecoder
+        let writer = itemCatalogCacheWriter
+
+        if hasItemCatalogCacheFile {
+            itemCatalogGeneration &+= 1
+            let generation = itemCatalogGeneration
+            isHydratingItemCatalogCache = true
+
+            itemCatalogHydrationTask = Task { [weak self] in
+                let fileData = await writer.read(from: cacheURL)
+                guard !Task.isCancelled else { return }
+                let decoded: DecodedItemCatalogCache?
+                if let fileData {
+                    decoded = await decoder(fileData)
+                } else {
+                    decoded = nil
+                }
+                guard let self, !Task.isCancelled, self.itemCatalogGeneration == generation else { return }
+                if decoded != nil {
+                    if self.defaults.object(forKey: Self.itemCatalogCacheKey) != nil {
+                        self.defaults.removeObject(forKey: Self.itemCatalogCacheKey)
+                    }
+                    self.applyDecodedItemCatalogCache(decoded)
+                    return
+                }
+                await self.migrateOrApplyLegacyItemCatalogCache(
+                    generation: generation,
+                    cacheURL: cacheURL,
+                    decoder: decoder,
+                    writer: writer
+                )
+            }
+            return
+        }
+
+        guard let legacyData = defaults.data(forKey: Self.itemCatalogCacheKey) else {
             isHydratingItemCatalogCache = false
             itemCatalogLookups = .empty
             return
@@ -268,20 +391,55 @@ final class ReferenceCatalogStore {
         itemCatalogGeneration &+= 1
         let generation = itemCatalogGeneration
         isHydratingItemCatalogCache = true
-        let decoder = itemCatalogCacheDecoder
 
         itemCatalogHydrationTask = Task { [weak self] in
-            let decoded = await decoder(data)
-            guard let self, !Task.isCancelled, self.itemCatalogGeneration == generation else { return }
-            self.applyDecodedItemCatalogCache(decoded)
+            guard let self else { return }
+            await self.migrateOrApplyLegacyItemCatalogCache(
+                legacyData: legacyData,
+                generation: generation,
+                cacheURL: cacheURL,
+                decoder: decoder,
+                writer: writer
+            )
         }
+    }
+
+    private func migrateOrApplyLegacyItemCatalogCache(
+        legacyData: Data? = nil,
+        generation: UInt,
+        cacheURL: URL?,
+        decoder: @escaping @Sendable (Data) async -> DecodedItemCatalogCache?,
+        writer: ItemCatalogCacheWriter
+    ) async {
+        let data = legacyData ?? defaults.data(forKey: Self.itemCatalogCacheKey)
+        guard let data else {
+            if defaults.object(forKey: Self.itemCatalogCacheKey) != nil {
+                defaults.removeObject(forKey: Self.itemCatalogCacheKey)
+            }
+            guard !Task.isCancelled, itemCatalogGeneration == generation else { return }
+            applyDecodedItemCatalogCache(nil)
+            return
+        }
+
+        let decoded = await decoder(data)
+        guard !Task.isCancelled, itemCatalogGeneration == generation else { return }
+        if decoded != nil {
+            let migrated = await writer.write(data, to: cacheURL, generation: generation)
+            guard !Task.isCancelled, itemCatalogGeneration == generation else { return }
+            if migrated {
+                defaults.removeObject(forKey: Self.itemCatalogCacheKey)
+            }
+        } else {
+            defaults.removeObject(forKey: Self.itemCatalogCacheKey)
+        }
+        applyDecodedItemCatalogCache(decoded)
     }
 
     func ensureItemCatalogCacheHydratedIfNeeded() {
         guard itemCatalog.isEmpty,
               cachedExpandedCatalog == nil,
               !isHydratingItemCatalogCache,
-              defaults.data(forKey: Self.itemCatalogCacheKey) != nil else { return }
+              hasItemCatalogCacheOnDiskOrLegacy else { return }
         loadItemCatalogFromCache()
     }
 
@@ -294,6 +452,7 @@ final class ReferenceCatalogStore {
     private func applyDecodedItemCatalogCache(_ decoded: DecodedItemCatalogCache?) {
         isHydratingItemCatalogCache = false
         itemCatalogHydrationTask = nil
+        itemCatalogSnapshotGeneration &+= 1
         switch decoded {
         case .expanded(let names, let items, let lookups, let searchIndex):
             installItemCatalog(names, searchIndex: searchIndex)
@@ -327,10 +486,14 @@ final class ReferenceCatalogStore {
         return time.now.timeIntervalSince(fetchedAt) > Self.itemCatalogMaxAge
     }
 
+    private var isItemCatalogFetchInFlight: Bool {
+        isFetchingItemCatalog || requester.isInFlight("torn.items")
+    }
+
     func triggerItemCatalogFetchIfNeeded() {
         guard !isHydratingFreshItemCatalogCache else { return }
         guard itemCatalogIsStale, !accountSession.apiKey.isEmpty else { return }
-        guard itemCatalogBackoff.allows(at: time.now), !requester.isInFlight("torn.items") else { return }
+        guard itemCatalogBackoff.allows(at: time.now), !isItemCatalogFetchInFlight else { return }
         accountSession.startTask(.itemCatalog) { _ = await self.fetchItemCatalog() }
     }
 
@@ -338,25 +501,57 @@ final class ReferenceCatalogStore {
 
     @discardableResult
     func fetchItemCatalog() async -> Bool {
-        guard !requester.isInFlight("torn.items") else { return false }
-        let result = await requester.fetch("torn.items") { _, json -> (
-            parsed: [Int: CachedCatalogItem],
-            encoded: Data,
-            names: [Int: String],
-            lookups: ItemCatalogLookups,
-            searchIndex: [ItemSearchIndexEntry]
-        )? in
-            let parsed = Self.parseItemCatalog(json: json, logger: Self.logger)
-            guard !parsed.isEmpty, let encoded = try? JSONEncoder().encode(parsed) else { return nil }
-            let names = parsed.mapValues(\.name)
-            let lookups = Self.buildItemCatalogLookups(from: parsed)
-            let searchIndex = Self.buildItemSearchIndex(from: names)
-            return (parsed, encoded, names, lookups, searchIndex)
+        guard !isItemCatalogFetchInFlight else { return false }
+        let fetchToken = UUID()
+        itemCatalogFetch = (fetchToken, accountSession.identity)
+        defer {
+            if itemCatalogFetch?.token == fetchToken { itemCatalogFetch = nil }
         }
+
+        let result = await requester.fetchDecodable("torn.items", as: TornItemCatalogResponse.self)
         switch result {
-        case .loaded(let payload):
-            defaults.set(payload.encoded, forKey: Self.itemCatalogCacheKey)
+        case .loaded(let response):
+            guard !Task.isCancelled else { return false }
+            let cacheURL = itemCatalogCacheURL
+            let beforeDiskCommit = itemCatalogBeforeDiskCommitHook
+            let payload = await Self.runDetachedCancellable(priority: .utility) { () -> BuiltItemCatalogFetchPayload? in
+                guard !Task.isCancelled else { return nil }
+                let parsed = response.items
+                let encoded = try? JSONEncoder().encode(parsed)
+                let names = parsed.mapValues(\.name)
+                let lookups = Self.buildItemCatalogLookups(from: parsed)
+                let searchIndex = Self.buildItemSearchIndex(from: names)
+                if let beforeDiskCommit {
+                    await beforeDiskCommit()
+                }
+                guard !Task.isCancelled else { return nil }
+                return BuiltItemCatalogFetchPayload(
+                    parsed: parsed,
+                    encoded: encoded,
+                    names: names,
+                    lookups: lookups,
+                    searchIndex: searchIndex
+                )
+            }
+            guard let payload, !Task.isCancelled else { return false }
+
             itemCatalogGeneration &+= 1
+            let commitGeneration = itemCatalogGeneration
+            let duringDiskCommit = itemCatalogDuringDiskCommitHook
+            let wroteFile: Bool
+            if let encoded = payload.encoded {
+                wroteFile = await itemCatalogCacheWriter.write(encoded, to: cacheURL, generation: commitGeneration)
+            } else {
+                wroteFile = false
+            }
+            if let duringDiskCommit {
+                await duringDiskCommit()
+            }
+            guard !Task.isCancelled, itemCatalogGeneration == commitGeneration else { return false }
+
+            if wroteFile {
+                defaults.removeObject(forKey: Self.itemCatalogCacheKey)
+            }
             itemCatalogHydrationTask?.cancel()
             itemCatalogHydrationTask = nil
             isHydratingItemCatalogCache = false
@@ -365,10 +560,13 @@ final class ReferenceCatalogStore {
             cachedExpandedCatalog = payload.parsed
             cachedShopCatalog = nil
             itemCatalogLookups = payload.lookups
+            itemCatalogSnapshotGeneration &+= 1
             let now = time.now
             itemCatalogFetchedAt = now
             itemCatalogCacheExpanded = true
-            defaults.set(now.timeIntervalSince1970, forKey: Self.itemCatalogFetchedAtKey)
+            if wroteFile {
+                defaults.set(now.timeIntervalSince1970, forKey: Self.itemCatalogFetchedAtKey)
+            }
             itemCatalogBackoff.succeed()
             onItemCatalogLoaded?()
             return true
@@ -384,13 +582,13 @@ final class ReferenceCatalogStore {
         if let hydrationTask = itemCatalogHydrationTask {
             await hydrationTask.value
         } else if itemCatalog.isEmpty, cachedExpandedCatalog == nil, cachedShopCatalog == nil,
-                  defaults.data(forKey: Self.itemCatalogCacheKey) != nil {
+                  hasItemCatalogCacheOnDiskOrLegacy {
             loadItemCatalogFromCache()
             await itemCatalogHydrationTask?.value
         }
         let cached = await loadShopItemsOffMainActor()
         guard itemCatalogIsStale else { return .success(cached) }
-        guard !requester.isInFlight("torn.items") else { return .pending(cached) }
+        guard !isItemCatalogFetchInFlight else { return .pending(cached) }
         if let denial = requester.denial("torn.items") {
             return .denied(denial.userExplanation, cached)
         }
@@ -402,48 +600,53 @@ final class ReferenceCatalogStore {
 
     private func loadShopItemsOffMainActor() async -> [ShopItem] {
         if let cached = cachedShopCatalog { return cached }
-        let generation = itemCatalogGeneration
+        let snapshotGeneration = itemCatalogSnapshotGeneration
+        let builder = shopCatalogBuilder
         if let expanded = cachedExpandedCatalog {
-            let built = await Task.detached(priority: .utility) {
-                Self.buildShopItems(from: expanded)
-            }.value
-            if itemCatalogGeneration == generation {
+            let built = await builder(expanded)
+            if itemCatalogSnapshotGeneration == snapshotGeneration {
                 cachedShopCatalog = built
                 return built
             }
-            return cachedShopItems()
+            return await rebuildShopItemsFromMemoryOffMainActor()
         }
-        guard let data = defaults.data(forKey: Self.itemCatalogCacheKey) else { return [] }
+        let cacheURL = itemCatalogCacheURL
+        let fileData = await itemCatalogCacheWriter.read(from: cacheURL)
+        guard let data = fileData else { return [] }
         let decoder = itemCatalogCacheDecoder
         let decoded = await decoder(data)
         guard case .expanded(_, let items, let lookups, _) = decoded else { return [] }
-        let built = await Task.detached(priority: .utility) {
-            Self.buildShopItems(from: items)
-        }.value
-        if itemCatalogGeneration == generation {
+        let built = await builder(items)
+        if itemCatalogSnapshotGeneration == snapshotGeneration {
             cachedExpandedCatalog = items
             cachedShopCatalog = built
             itemCatalogLookups = lookups
             return built
         }
-        return cachedShopItems()
+        return await rebuildShopItemsFromMemoryOffMainActor()
+    }
+
+    private func rebuildShopItemsFromMemoryOffMainActor() async -> [ShopItem] {
+        if let cached = cachedShopCatalog { return cached }
+        guard let expanded = cachedExpandedCatalog else { return [] }
+        let snapshotGeneration = itemCatalogSnapshotGeneration
+        let builder = shopCatalogBuilder
+        let built = await builder(expanded)
+        if itemCatalogSnapshotGeneration == snapshotGeneration {
+            cachedShopCatalog = built
+        }
+        return built
     }
 
     func cachedShopItems() -> [ShopItem] {
         if let cached = cachedShopCatalog { return cached }
-        if let expanded = cachedExpandedCatalog {
-            let built = Self.buildShopItems(from: expanded)
-            cachedShopCatalog = built
-            return built
-        }
-        guard let decoded = cachedCatalogItems() else { return [] }
-        cachedExpandedCatalog = decoded
-        let built = Self.buildShopItems(from: decoded)
+        guard let expanded = cachedExpandedCatalog else { return [] }
+        let built = Self.buildShopItems(from: expanded)
         cachedShopCatalog = built
         return built
     }
 
-    private nonisolated static func buildShopItems(from cached: [Int: CachedCatalogItem]) -> [ShopItem] {
+    nonisolated static func buildShopItems(from cached: [Int: CachedCatalogItem]) -> [ShopItem] {
         cached.compactMap { id, item in
             guard !item.shops.isEmpty else { return nil }
             return ShopItem(
@@ -459,11 +662,6 @@ final class ReferenceCatalogStore {
                 type: item.type
             )
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    private func cachedCatalogItems() -> [Int: CachedCatalogItem]? {
-        guard let data = defaults.data(forKey: Self.itemCatalogCacheKey) else { return nil }
-        return try? JSONDecoder().decode([Int: CachedCatalogItem].self, from: data)
     }
 
     nonisolated static func parseItemCatalog(json: [String: Any], logger: Logger) -> [Int: CachedCatalogItem] {
@@ -605,5 +803,199 @@ final class ReferenceCatalogStore {
     func rebuildItemSearchIndex() {
         itemSearchIndex = Self.buildItemSearchIndex(from: itemCatalog)
         itemSearchIndexDirty = false
+    }
+}
+
+// MARK: - Serialized Item Catalog Cache Writer
+
+private struct BuiltItemCatalogFetchPayload: Sendable {
+    let parsed: [Int: CachedCatalogItem]
+    let encoded: Data?
+    let names: [Int: String]
+    let lookups: ItemCatalogLookups
+    let searchIndex: [ItemSearchIndexEntry]
+}
+
+actor ItemCatalogCacheWriter {
+    private var lastCommittedGeneration: UInt = 0
+
+    func read(from url: URL?) -> Data? {
+        guard !Task.isCancelled, let url else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    func write(_ data: Data, to url: URL?, generation: UInt) -> Bool {
+        guard !Task.isCancelled else { return false }
+        guard generation > lastCommittedGeneration else { return false }
+        let wrote = ReferenceCatalogStore.writeItemCatalogCache(data, to: url)
+        lastCommittedGeneration = generation
+        return wrote
+    }
+}
+
+// MARK: - /v2/torn/items Decodable Models
+
+private struct IgnoredDecodable: Decodable {
+    init(from decoder: Decoder) throws {}
+}
+
+private struct TornCatalogShopRow: Decodable, Sendable {
+    let shop: CachedCatalogShop?
+
+    private enum CodingKeys: String, CodingKey {
+        case country
+        case shop
+        case buyPrice = "buy_price"
+        case sellPrice = "sell_price"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard let country = try? container.decode(String.self, forKey: .country),
+              let shopName = try? container.decode(String.self, forKey: .shop) else {
+            self.shop = nil
+            return
+        }
+        let buyPrice = try? container.decode(Int.self, forKey: .buyPrice)
+        let sellPrice = try? container.decode(Int.self, forKey: .sellPrice)
+        self.shop = CachedCatalogShop(
+            country: country,
+            shop: shopName,
+            buyPrice: buyPrice,
+            sellPrice: sellPrice
+        )
+    }
+}
+
+private struct TornCatalogItemValue: Decodable, Sendable {
+    let marketPrice: Int
+    let shops: [CachedCatalogShop]
+
+    private enum CodingKeys: String, CodingKey {
+        case marketPrice = "market_price"
+        case shops
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.marketPrice = (try? container.decode(Int.self, forKey: .marketPrice)) ?? 0
+        var parsedShops: [CachedCatalogShop] = []
+        if var shopsContainer = try? container.nestedUnkeyedContainer(forKey: .shops) {
+            if let count = shopsContainer.count {
+                parsedShops.reserveCapacity(count)
+            }
+            while !shopsContainer.isAtEnd {
+                let beforeIndex = shopsContainer.currentIndex
+                if (try? shopsContainer.decodeNil()) == true {
+                    continue
+                }
+                if let row = try? shopsContainer.decode(TornCatalogShopRow.self) {
+                    if let shop = row.shop {
+                        parsedShops.append(shop)
+                    }
+                } else {
+                    _ = try? shopsContainer.decode(IgnoredDecodable.self)
+                }
+                if shopsContainer.currentIndex == beforeIndex {
+                    break
+                }
+            }
+        }
+        self.shops = parsedShops
+    }
+}
+
+private struct TornCatalogItemRow: Decodable, Sendable {
+    let id: Int?
+    let item: CachedCatalogItem?
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case type
+        case value
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard let id = try? container.decode(Int.self, forKey: .id),
+              let rawName = try? container.decode(String.self, forKey: .name) else {
+            self.id = nil
+            self.item = nil
+            return
+        }
+        let name = String(
+            rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+                .prefix(WatchlistItem.maximumNameLength)
+        )
+        guard !name.isEmpty else {
+            self.id = nil
+            self.item = nil
+            return
+        }
+        let value = try? container.decode(TornCatalogItemValue.self, forKey: .value)
+        let itemType = (try? container.decode(String.self, forKey: .type))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.id = id
+        self.item = CachedCatalogItem(
+            name: name,
+            marketPrice: value?.marketPrice ?? 0,
+            shops: value?.shops ?? [],
+            type: itemType
+        )
+    }
+}
+
+private struct TornItemCatalogResponse: Decodable, Sendable {
+    let items: [Int: CachedCatalogItem]
+
+    private enum CodingKeys: String, CodingKey {
+        case items
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var arrayContainer: UnkeyedDecodingContainer
+        do {
+            arrayContainer = try container.nestedUnkeyedContainer(forKey: .items)
+        } catch {
+            ReferenceCatalogStore.logger.warning("Item catalog: no 'items' array in response")
+            throw error
+        }
+
+        var result: [Int: CachedCatalogItem] = [:]
+        if let count = arrayContainer.count {
+            result.reserveCapacity(min(count, ReferenceCatalogStore.itemCatalogMaxEntries))
+        }
+
+        while !arrayContainer.isAtEnd {
+            guard result.count < ReferenceCatalogStore.itemCatalogMaxEntries else {
+                ReferenceCatalogStore.logger.warning(
+                    "Item catalog truncated at \(ReferenceCatalogStore.itemCatalogMaxEntries) entries"
+                )
+                break
+            }
+            let beforeIndex = arrayContainer.currentIndex
+            if (try? arrayContainer.decodeNil()) == true {
+                continue
+            }
+            if let row = try? arrayContainer.decode(TornCatalogItemRow.self) {
+                if let id = row.id, let item = row.item {
+                    result[id] = item
+                }
+            } else {
+                _ = try? arrayContainer.decode(IgnoredDecodable.self)
+            }
+            if arrayContainer.currentIndex == beforeIndex {
+                break
+            }
+        }
+
+        guard !result.isEmpty else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: container.codingPath, debugDescription: "Item catalog response contained no valid items")
+            )
+        }
+        self.items = result
     }
 }

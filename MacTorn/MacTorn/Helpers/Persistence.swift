@@ -92,6 +92,42 @@ struct PersistedList<Element: Codable & Equatable> {
     }
 
     mutating func userEdited() { isLocked = false }
+
+    struct BackupState {
+        let rawEntry: UserDefaultsBackupEntry
+        let unreadableEntry: UserDefaultsBackupEntry
+        let storage: PersistedList<Element>
+    }
+
+    func captureBackupState(from defaults: UserDefaults) -> BackupState {
+        BackupState(
+            rawEntry: defaults.captureBackupEntry(forKey: key),
+            unreadableEntry: defaults.captureBackupEntry(forKey: "\(key).unreadable"),
+            storage: self
+        )
+    }
+
+    @discardableResult
+    mutating func writePreEncoded(_ data: Data, elements: [Element], to defaults: UserDefaults) -> Bool {
+        isLocked = false
+        defaults.set(data, forKey: key)
+        lastPersisted = elements
+        lastEncodedData = data
+        return UserDefaults.backupValuesEqual(defaults.object(forKey: key), data)
+    }
+
+    @discardableResult
+    mutating func restoreBackupState(_ state: BackupState, to defaults: UserDefaults) -> Bool {
+        self = state.storage
+        let restoredPrimary = defaults.restoreBackupEntry(state.rawEntry)
+        let restoredUnreadable = defaults.restoreBackupEntry(state.unreadableEntry)
+        return restoredPrimary && restoredUnreadable
+    }
+}
+
+struct UserDefaultsBackupEntry {
+    let key: String
+    let rawValue: Any?
 }
 
 extension UserDefaults {
@@ -101,6 +137,34 @@ extension UserDefaults {
 
     func setEncoded<Value: Encodable>(_ value: Value, forKey key: String) {
         if let data = try? JSONEncoder().encode(value) { set(data, forKey: key) }
+    }
+
+    func captureBackupEntry(forKey key: String) -> UserDefaultsBackupEntry {
+        UserDefaultsBackupEntry(key: key, rawValue: object(forKey: key))
+    }
+
+    @discardableResult
+    func restoreBackupEntry(_ entry: UserDefaultsBackupEntry) -> Bool {
+        if let rawValue = entry.rawValue {
+            set(rawValue, forKey: entry.key)
+        } else {
+            removeObject(forKey: entry.key)
+        }
+        return Self.backupValuesEqual(object(forKey: entry.key), entry.rawValue)
+    }
+
+    static func backupValuesEqual(_ lhs: Any?, _ rhs: Any?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case (.some(let left), .some(let right)):
+            guard let leftObj = left as? NSObject, let rightObj = right as? NSObject else {
+                return false
+            }
+            return leftObj.isEqual(rightObj)
+        default:
+            return false
+        }
     }
 }
 

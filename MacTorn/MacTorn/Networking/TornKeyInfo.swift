@@ -19,12 +19,12 @@ import Foundation
 
 /// The `info` object from `/key/info`. Only the fields MacTorn needs are modelled; the
 /// `access.log` block is intentionally omitted (MacTorn reads no log categories).
-struct TornKeyInfo: Decodable, Equatable, Sendable {
+struct TornKeyInfo: Codable, Equatable, Sendable {
     let access: Access
     let user: User
     let selections: Selections
 
-    struct Access: Decodable, Equatable, Sendable {
+    struct Access: Codable, Equatable, Sendable {
         let level: Int
         /// Raw Torn access-type label, shown verbatim to the user.
         let type: String
@@ -51,7 +51,7 @@ struct TornKeyInfo: Decodable, Equatable, Sendable {
         }
     }
 
-    struct User: Decodable, Equatable, Sendable {
+    struct User: Codable, Equatable, Sendable {
         /// The key owner's own Torn ID. Shown to the user to confirm the right key;
         /// treated as PII — never logged, committed, or put in a diagnostics report.
         let id: Int
@@ -72,7 +72,7 @@ struct TornKeyInfo: Decodable, Equatable, Sendable {
     }
 
     /// Per-category lists of the selection names this key can read.
-    struct Selections: Decodable, Equatable, Sendable {
+    struct Selections: Codable, Equatable, Sendable {
         let user: [String]
         let faction: [String]
         let market: [String]
@@ -122,13 +122,13 @@ struct EndpointAvailability: Equatable, Sendable, Identifiable {
     enum UnavailabilityReason: Equatable, Sendable {
         /// The endpoint requires faction membership and the player is not in a faction.
         case notInFaction
-        /// The endpoint requires company membership and the player is not in a company.
-        case notInCompany
         /// The key's access tier or granted selections/capabilities do not cover this endpoint.
         case keyScope
         /// The player is in a faction, but faction API access is disabled for this key.
         case factionAPIAccessDisabled
-        /// The player is in a company, but company API access (director-only in Torn) is disabled for this key.
+        /// The endpoint requires a company and the player is not in one.
+        case notInCompany
+        /// The player is in a company, but the key has no company API access (directors only).
         case companyAPIAccessDisabled
     }
 
@@ -173,8 +173,6 @@ struct KeyValidationResult: Equatable, Sendable {
     }
 
     /// Endpoints withheld by the key itself (missing scope/tier or disabled faction API access).
-    /// Company membership (`notInCompany`) and director-only company API access (`companyAPIAccessDisabled`)
-    /// are excluded because non-directors and unemployed players cannot unlock `company/*` endpoints with any key.
     var keyLimitedEndpoints: [EndpointAvailability] {
         availability.filter {
             switch $0.unavailabilityReason {
@@ -189,6 +187,15 @@ struct KeyValidationResult: Equatable, Sendable {
     /// Endpoints skipped solely because the player is not currently in a faction.
     var factionUnavailableEndpoints: [EndpointAvailability] {
         availability.filter { $0.unavailabilityReason == .notInFaction }
+    }
+
+    /// Endpoints skipped because the player has no company, or no director access to it.
+    /// No key can unlock these for them, so they never gate Connect.
+    var companyUnavailableEndpoints: [EndpointAvailability] {
+        availability.filter {
+            $0.unavailabilityReason == .notInCompany
+                || $0.unavailabilityReason == .companyAPIAccessDisabled
+        }
     }
 }
 
@@ -218,7 +225,9 @@ enum KeyValidator {
             missing = []
         } else {
             let granted = info.grantedNames(for: endpoint)
-            missing = required.filter { !granted.contains($0) }
+            missing = required.filter {
+                !granted.contains($0) && !endpoint.optionalSelections.contains($0)
+            }
         }
         // Selection-bearing endpoints are governed by the authoritative selection list:
         // a Custom/Minimal key with one readable selection still gets a narrowed request.
@@ -231,16 +240,15 @@ enum KeyValidator {
         let hasDedicatedCompanyAccess = !endpoint.requiresCompanyAPIAccess || info.access.company
         let hasCompany = !endpoint.requiresCompany || info.user.companyId != nil
 
-        // Evaluate faction and company membership/director access before key flags so
-        // factionless, unemployed, or non-director players are never told their key is
-        // missing access for endpoints no key could unlock for them.
+        // Evaluate membership before key flags so factionless or unemployed players are never
+        // told their key is missing access for faction- or company-only endpoints.
         let reason: EndpointAvailability.UnavailabilityReason?
         if !hasFaction {
             reason = .notInFaction
-        } else if !hasDedicatedFactionAccess {
-            reason = .factionAPIAccessDisabled
         } else if !hasCompany {
             reason = .notInCompany
+        } else if !hasDedicatedFactionAccess {
+            reason = .factionAPIAccessDisabled
         } else if !hasDedicatedCompanyAccess {
             reason = .companyAPIAccessDisabled
         } else if !missing.isEmpty || !hasRequiredLevel {

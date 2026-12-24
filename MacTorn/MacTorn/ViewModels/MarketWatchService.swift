@@ -105,6 +105,39 @@ final class MarketWatchService {
         stored.save(items, to: defaults)
     }
 
+    struct BackupState {
+        let items: [WatchlistItem]
+        let persistedList: PersistedList<WatchlistItem>.BackupState
+    }
+
+    func captureBackupState() -> BackupState {
+        BackupState(
+            items: items,
+            persistedList: stored.captureBackupState(from: defaults)
+        )
+    }
+
+    @discardableResult
+    func applyPreEncodedItems(_ newItems: [WatchlistItem], encodedData: Data) -> Bool {
+        allowPersistenceAfterUserEdit()
+        items = newItems
+        return stored.writePreEncoded(encodedData, elements: newItems, to: defaults)
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        isApplyingHydration = true
+        items = state.items
+        isApplyingHydration = false
+        return stored.restoreBackupState(state.persistedList, to: defaults)
+    }
+
+    @discardableResult
+    func replaceItems(_ newItems: [WatchlistItem]) -> Bool {
+        guard let encoded = try? JSONEncoder().encode(newItems) else { return false }
+        return applyPreEncodedItems(newItems, encodedData: encoded)
+    }
+
     private func allowPersistenceAfterUserEdit() {
         hydrationGeneration &+= 1
         stored.userEdited()
@@ -112,7 +145,7 @@ final class MarketWatchService {
 
     /// Upper bound for Torn item ids. Exposed so the UI can tell the user *why* an id
     /// was rejected instead of guessing; see `AppState.WatchlistAddOutcome`.
-    static let maximumItemID = 100_000
+    nonisolated static let maximumItemID = 100_000
 
     func add(itemID: Int, name: String, priceThreshold: Int? = nil) -> Bool {
         guard itemID > 0, itemID < Self.maximumItemID else { return false }

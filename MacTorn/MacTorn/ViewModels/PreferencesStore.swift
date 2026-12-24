@@ -109,6 +109,25 @@ final class PreferencesStore {
         }
     }
 
+    var hiddenStatusIconCategories: Set<StatusIconCategory> {
+        didSet {
+            guard hiddenStatusIconCategories != oldValue else { return }
+            defaults.set(
+                hiddenStatusIconCategories.map(\.rawValue).sorted(),
+                forKey: StoredPreference.hiddenStatusIconCategories
+            )
+        }
+    }
+
+    var foreignStockFilters: ForeignStockFilterPreferences {
+        didSet {
+            guard foreignStockFilters != oldValue else { return }
+            if let encoded = try? JSONEncoder().encode(foreignStockFilters) {
+                defaults.set(encoded, forKey: StoredPreference.foreignStockFilterPreferences)
+            }
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.appearanceMode = defaults.string(forKey: StoredPreference.appearanceMode)
@@ -138,5 +157,85 @@ final class PreferencesStore {
         } else {
             self.travelItemCapacity = ForeignStockLimits.defaultCapacity
         }
+
+        let rawHiddenIcons = defaults.stringArray(forKey: StoredPreference.hiddenStatusIconCategories) ?? []
+        self.hiddenStatusIconCategories = Set(rawHiddenIcons.compactMap(StatusIconCategory.init(rawValue:)))
+        if let filterData = defaults.data(forKey: StoredPreference.foreignStockFilterPreferences),
+           let decodedFilters = try? JSONDecoder().decode(ForeignStockFilterPreferences.self, from: filterData) {
+            self.foreignStockFilters = decodedFilters
+        } else {
+            self.foreignStockFilters = ForeignStockFilterPreferences()
+        }
+    }
+
+    struct BackupState {
+        let appearanceMode: AppearanceMode
+        let reduceTransparency: Bool
+        let preferredBrowser: PreferredBrowser
+        let boosterCooldownTarget: BoosterCooldownTarget
+        let menuBarActiveChain: Bool
+        let menuBarNextEvent: Bool
+        let menuBarStyle: MenuBarStyle
+        let travelFlightMethod: TornDestination.FlightMethod
+        let sentryEnabled: Bool
+        let liveForeignStocksEnabled: Bool
+        let npcLootTimersEnabled: Bool
+        let travelItemCapacity: Int
+        let rawEntries: [UserDefaultsBackupEntry]
+    }
+
+    func captureBackupState() -> BackupState {
+        let keys = [
+            StoredPreference.appearanceMode,
+            StoredPreference.reduceTransparency,
+            StoredPreference.preferredBrowser,
+            StoredPreference.boosterCooldownTarget,
+            StoredPreference.menuBarActiveChain,
+            StoredPreference.menuBarNextEvent,
+            StoredPreference.menuBarStyle,
+            StoredPreference.travelFlightMethod,
+            SentryManager.enabledKey,
+            StoredPreference.liveForeignStocksEnabled,
+            StoredPreference.npcLootTimersEnabled,
+            StoredPreference.travelItemCapacity,
+        ]
+        return BackupState(
+            appearanceMode: appearanceMode,
+            reduceTransparency: reduceTransparency,
+            preferredBrowser: preferredBrowser,
+            boosterCooldownTarget: boosterCooldownTarget,
+            menuBarActiveChain: menuBarActiveChain,
+            menuBarNextEvent: menuBarNextEvent,
+            menuBarStyle: menuBarStyle,
+            travelFlightMethod: travelFlightMethod,
+            sentryEnabled: sentryEnabled,
+            liveForeignStocksEnabled: liveForeignStocksEnabled,
+            npcLootTimersEnabled: npcLootTimersEnabled,
+            travelItemCapacity: travelItemCapacity,
+            rawEntries: keys.map { defaults.captureBackupEntry(forKey: $0) }
+        )
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        appearanceMode = state.appearanceMode
+        reduceTransparency = state.reduceTransparency
+        preferredBrowser = state.preferredBrowser
+        boosterCooldownTarget = state.boosterCooldownTarget
+        menuBarActiveChain = state.menuBarActiveChain
+        menuBarNextEvent = state.menuBarNextEvent
+        menuBarStyle = state.menuBarStyle
+        travelFlightMethod = state.travelFlightMethod
+        sentryEnabled = state.sentryEnabled
+        liveForeignStocksEnabled = state.liveForeignStocksEnabled
+        npcLootTimersEnabled = state.npcLootTimersEnabled
+        travelItemCapacity = state.travelItemCapacity
+        var allRestored = true
+        for entry in state.rawEntries {
+            if !defaults.restoreBackupEntry(entry) {
+                allRestored = false
+            }
+        }
+        return allRestored
     }
 }

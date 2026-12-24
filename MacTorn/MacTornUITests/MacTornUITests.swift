@@ -806,6 +806,62 @@ final class MacTornUITests: XCTestCase {
         )
     }
 
+    /// Settings -> Alerts exposes preset bar chips and inline opt-in actions for
+    /// live foreign stocks, NPC loot timers, and alertable companion modules.
+    func testAlertsTabSupportsBarPresetsAndInlineModuleActivation() throws {
+        let app = launch(fixture: "full", apiKey: "sample-alerts-inline-user")
+        let win = window(app)
+
+        let settings = win.buttons["uitest.openSettings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.click()
+
+        let alertsTab = win.buttons["settings.section.notifications"]
+        XCTAssertTrue(alertsTab.waitForExistence(timeout: 10))
+        alertsTab.click()
+        assertBecomesSelected(alertsTab)
+
+        let lifePreset40 = win.buttons["uitest.alerts.bar.life_low.preset.40"]
+        XCTAssertTrue(lifePreset40.waitForExistence(timeout: 10),
+                      "Life low should offer a 40% preset chip")
+        lifePreset40.click()
+        assertBecomesSelected(lifePreset40)
+
+        let enableLiveStocks = win.buttons["uitest.alerts.enableLiveStocks"]
+        XCTAssertTrue(enableLiveStocks.waitForExistence(timeout: 10),
+                      "Foreign stock restocks should show an inline Enable live stocks button when off")
+        enableLiveStocks.click()
+        assertDisappears(enableLiveStocks)
+
+        let enableNPCLoot = win.buttons["uitest.alerts.enableNPCLootTimers"]
+        XCTAssertTrue(enableNPCLoot.waitForExistence(timeout: 10),
+                      "NPC loot card should show an inline Enable NPC loot timers button when off")
+        enableNPCLoot.click()
+        assertDisappears(enableNPCLoot)
+
+        let enableTrades = win.buttons["uitest.alerts.enableCompanion.trades"]
+        XCTAssertTrue(enableTrades.waitForExistence(timeout: 10),
+                      "Trade monitor alert row should show an inline Enable button when off")
+        enableTrades.click()
+        assertDisappears(enableTrades)
+    }
+
+    private func assertDisappears(_ element: XCUIElement,
+                                  file: StaticString = #filePath,
+                                  line: UInt = #line) {
+        let gone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: element
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [gone], timeout: 3),
+            .completed,
+            "\(element.identifier) should disappear once activated inline",
+            file: file,
+            line: line
+        )
+    }
+
     private func assertContained(_ element: XCUIElement,
                                  in window: XCUIElement,
                                  file: StaticString = #filePath,

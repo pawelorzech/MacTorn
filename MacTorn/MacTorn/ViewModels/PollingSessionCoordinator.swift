@@ -10,7 +10,7 @@ import os.log
 final class PollingSessionCoordinator: AccountResettable {
     private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "PollingSession")
 
-    static let refreshIntervals = [15, 30, 60, 120]
+    nonisolated static let refreshIntervals = [15, 30, 60, 120]
     static let manualRefreshMinInterval: TimeInterval = 3
     static let keyInfoMaxAge: TimeInterval = 3_600
     static let priceAlertPollInterval: TimeInterval = 300
@@ -114,6 +114,24 @@ final class PollingSessionCoordinator: AccountResettable {
         }
     }
 
+    struct BackupState {
+        let refreshInterval: Int
+        let rawEntry: UserDefaultsBackupEntry
+    }
+
+    func captureBackupState() -> BackupState {
+        BackupState(
+            refreshInterval: refreshInterval,
+            rawEntry: defaults.captureBackupEntry(forKey: "refreshInterval")
+        )
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        refreshInterval = state.refreshInterval
+        return defaults.restoreBackupEntry(state.rawEntry)
+    }
+
     private var canTalkToTorn: Bool {
         accountSession.canTalkToTorn(using: connectivity)
     }
@@ -171,9 +189,14 @@ final class PollingSessionCoordinator: AccountResettable {
             return
         }
         installPollingTimer()
-        let needsCapabilities = requester.keyInfo == nil && !accountSession.apiKey.isEmpty && connectivity.isConnected
-        startFirstFetch()
-        if !needsCapabilities { onTriggerReferenceData?() }
+        let hasCapabilities = requester.keyInfo != nil && !accountSession.apiKey.isEmpty && connectivity.isConnected
+        if hasCapabilities {
+            refreshKeyInfoIfNeeded()
+        }
+        let started = startFirstFetch()
+        if hasCapabilities && !started {
+            onTriggerReferenceData?()
+        }
     }
 
     @discardableResult
@@ -280,6 +303,10 @@ final class PollingSessionCoordinator: AccountResettable {
             lastManualRefreshAt = time.now
             lastManualRefreshGeneration = identity.generation
             return
+        }
+
+        if !accountSession.apiKey.isEmpty, connectivity.isConnected {
+            refreshKeyInfoIfNeeded()
         }
 
         guard onFetchData?(false) == true else { return }
@@ -407,6 +434,7 @@ final class PollingSessionCoordinator: AccountResettable {
     }
 
     func handlePermanentKeyError(_ error: TornAPIError) {
+        requester.forgetKeyInfo()
         onResetAccountScopedState?()
         accountSession.isHalted = true
         keyValidation = .failure(error.userMessage)
@@ -452,8 +480,11 @@ final class PollingSessionCoordinator: AccountResettable {
     }
 
     private var keyInfoIsFresh: Bool {
-        guard requester.keyInfo != nil, let loadedAt = requester.keyInfoLoadedAt else { return false }
-        return time.now.timeIntervalSince(loadedAt) < Self.keyInfoMaxAge
+        guard requester.keyInfo != nil,
+              !requester.isKeyInfoFromCache,
+              let loadedAt = requester.keyInfoLoadedAt else { return false }
+        let age = time.now.timeIntervalSince(loadedAt)
+        return age >= 0 && age < Self.keyInfoMaxAge
     }
 
     func loadKeyInfoIfNeeded(

@@ -69,17 +69,12 @@ extension AppState {
         notifications.checkRefillReminder(refills, at: serverNow)
     }
 
-    /// Evaluates configured pre-reset company notification rules (employee addiction,
-    /// director inactive employees, and director low stock) against the latest company state.
+    /// Evaluates the director-only pre-reset company rules (employee addiction, inactive
+    /// employees, low stock) against the latest company state.
     func checkCompanyPreResetAlerts() {
-        let playerId = player.data?.playerId ?? requester.keyInfo?.user.id
-        let selfEmployee = playerId.flatMap { id in
-            companion.companyEmployees.first { $0.id == id }
-        }
         let hasCompanyAccess = requester.keyInfo?.access.company == true
             && requester.keyInfo?.user.companyId != nil
         notifications.checkCompanyPreResetAlerts(
-            selfAddictionPenalty: selfEmployee?.addictionPenalty,
             employees: companion.companyEmployees,
             stock: companion.companyStock,
             hasCompanyAccess: hasCompanyAccess,
@@ -93,6 +88,22 @@ extension AppState {
 
     func updateNotificationRule(id: String, enabled: Bool? = nil, threshold: Int? = nil) {
         notifications.updateNotificationRule(id: id, enabled: enabled, threshold: threshold)
+    }
+
+    var alertSuppressionState: AlertSuppressionState {
+        notifications.suppressionState()
+    }
+
+    func muteAlerts(for preset: QuickMutePreset) {
+        notifications.muteAlerts(for: preset)
+    }
+
+    func resumeAlerts() {
+        notifications.resumeAlerts()
+    }
+
+    func expireAlertMuteIfNeeded() {
+        notifications.expireMuteIfNeeded()
     }
 
     func syncScheduledTravelNotifications() {

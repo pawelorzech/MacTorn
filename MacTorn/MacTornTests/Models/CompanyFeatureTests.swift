@@ -69,24 +69,22 @@ final class CompanyFeatureTests: XCTestCase {
         XCTAssertFalse(result.hasCompanyAccess)
     }
 
+    @MainActor
     func testEndpointGateDeniesCompanyEndpointsWithoutCompanyAPIAccessOrMembership() throws {
         let employeeKey = try makeKeyInfo(companyAccess: false, companyID: 98765)
-        let profileEndpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "company.profile"))
-        let jobPointsEndpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.jobpoints"))
+        let gate = TornEndpointGate()
+        let coordinator = PollingCoordinator()
 
         XCTAssertEqual(
-            TornEndpointGate.check(profileEndpoint, against: employeeKey),
-            .denied(.companyAPIAccessDisabled)
+            gate.denial(for: "company.profile", keyInfo: employeeKey, coordinator: coordinator),
+            .companyAPIAccessDisabled
         )
-        XCTAssertEqual(
-            TornEndpointGate.check(jobPointsEndpoint, against: employeeKey),
-            .allowed
-        )
+        XCTAssertNil(gate.denial(for: "user.jobpoints", keyInfo: employeeKey, coordinator: coordinator))
 
         let unemployedKey = try makeKeyInfo(companyAccess: true, companyID: nil)
         XCTAssertEqual(
-            TornEndpointGate.check(profileEndpoint, against: unemployedKey),
-            .denied(.notInCompany)
+            gate.denial(for: "company.profile", keyInfo: unemployedKey, coordinator: coordinator),
+            .notInCompany
         )
 
         XCTAssertFalse(TornEndpointDenial.companyAPIAccessDisabled.label.isEmpty)
@@ -600,7 +598,6 @@ final class CompanyFeatureTests: XCTestCase {
 
         // Outside pre-reset window -> zero alerts
         store.checkCompanyPreResetAlerts(
-            selfAddictionPenalty: nil,
             employees: employees,
             stock: stock,
             hasCompanyAccess: true,
@@ -610,7 +607,6 @@ final class CompanyFeatureTests: XCTestCase {
 
         // Inside pre-reset window -> 3 alerts fire
         store.checkCompanyPreResetAlerts(
-            selfAddictionPenalty: nil,
             employees: employees,
             stock: stock,
             hasCompanyAccess: true,
@@ -629,7 +625,6 @@ final class CompanyFeatureTests: XCTestCase {
 
         // Second check in same cycle -> deduped
         store.checkCompanyPreResetAlerts(
-            selfAddictionPenalty: nil,
             employees: employees,
             stock: stock,
             hasCompanyAccess: true,
@@ -639,7 +634,6 @@ final class CompanyFeatureTests: XCTestCase {
 
         // Next day's 18:00 TCT cycle -> fires again
         store.checkCompanyPreResetAlerts(
-            selfAddictionPenalty: nil,
             employees: employees,
             stock: stock,
             hasCompanyAccess: true,

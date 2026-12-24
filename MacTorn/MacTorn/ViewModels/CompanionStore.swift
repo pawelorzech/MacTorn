@@ -155,7 +155,7 @@ final class CompanionStore: AccountResettable {
     private(set) var stockReferenceByID: [Int: StockReferenceV2] = [:]
     /// Persisted per-stock price alert rules and unowned watchlist entries, scoped to the active account.
     private(set) var stockPriceAlerts: [Int: StockPriceAlertRule] = [:]
-    @ObservationIgnored private var stockPriceAlertsUnreadable = false
+    @ObservationIgnored private(set) var stockPriceAlertsUnreadable = false
     var competition: CompetitionV2?
     var teams: [EliminationTeam] = []
     var calendarActivities: [(activity: CalendarActivity, isCompetition: Bool)] = [] {
@@ -233,6 +233,143 @@ final class CompanionStore: AccountResettable {
         if value { alerts.insert(feature) } else { alerts.remove(feature) }
         defaults.set(alerts.map(\.rawValue), forKey: "companion.alerts")
         forgetAlertBaseline(feature)
+    }
+
+    struct BackupState {
+        let enabled: Set<Feature>
+        let alerts: Set<Feature>
+        let minimumCPR: Int
+        let stockPriceAlerts: [Int: StockPriceAlertRule]
+        let stockPriceAlertsUnreadable: Bool
+        let enabledEntry: UserDefaultsBackupEntry
+        let alertsEntry: UserDefaultsBackupEntry
+        let minimumCPREntry: UserDefaultsBackupEntry
+        let stockPriceAlertsEntry: UserDefaultsBackupEntry
+    }
+
+    func captureBackupState() -> BackupState {
+        let activeKey = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
+        return BackupState(
+            enabled: enabled,
+            alerts: alerts,
+            minimumCPR: minimumCPR,
+            stockPriceAlerts: stockPriceAlerts,
+            stockPriceAlertsUnreadable: stockPriceAlertsUnreadable,
+            enabledEntry: defaults.captureBackupEntry(forKey: "companion.enabled"),
+            alertsEntry: defaults.captureBackupEntry(forKey: "companion.alerts"),
+            minimumCPREntry: defaults.captureBackupEntry(forKey: "companion.minimumCPR"),
+            stockPriceAlertsEntry: defaults.captureBackupEntry(forKey: activeKey)
+        )
+    }
+
+    @discardableResult
+    func applyPreEncodedBackupSettings(
+        enabled newEnabled: Set<Feature>,
+        alerts newAlerts: Set<Feature>,
+        minimumCPR newMinimumCPR: Int,
+        stockPriceAlerts mappedAlerts: [Int: StockPriceAlertRule],
+        encodedStockAlertsData: Data?,
+        deferInvalidation: Bool = false
+    ) -> Bool {
+        let previousEnabled = enabled
+        let previousAlerts = alerts
+        let clampedCPR = min(100, max(0, newMinimumCPR))
+
+        enabled = newEnabled
+        let enabledValues = enabled.map(\.rawValue).sorted()
+        defaults.set(enabledValues, forKey: "companion.enabled")
+
+        alerts = newAlerts
+        let alertValues = alerts.map(\.rawValue).sorted()
+        defaults.set(alertValues, forKey: "companion.alerts")
+
+        minimumCPR = clampedCPR
+
+        // Remap stock price alerts strictly to the active player account's scoped key.
+        stockPriceAlertsUnreadable = false
+        stockPriceAlerts = mappedAlerts
+        let activeKey = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
+        if let encodedStockAlertsData {
+            defaults.set(encodedStockAlertsData, forKey: activeKey)
+        } else {
+            defaults.removeObject(forKey: activeKey)
+        }
+
+        let verifiedEnabled = UserDefaults.backupValuesEqual(defaults.object(forKey: "companion.enabled"), enabledValues)
+        let verifiedAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: "companion.alerts"), alertValues)
+        let verifiedCPR = defaults.integer(forKey: "companion.minimumCPR") == clampedCPR
+        let verifiedStockAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: activeKey), encodedStockAlertsData)
+        let verified = verifiedEnabled && verifiedAlerts && verifiedCPR && verifiedStockAlerts
+
+        if verified && !deferInvalidation {
+            commitBackupInvalidation(previousEnabled: previousEnabled, previousAlerts: previousAlerts)
+        }
+
+        return verified
+    }
+
+    /// Invalidates in-flight companion fetches and clears persisted notification baselines for
+    /// features whose `enabled` or `alerts` membership changed. Called by `SettingsBackupService`
+    /// only after all nine backup write steps succeed so a rolled-back import never erases
+    /// established `NotificationCoordinator` epochs.
+    func commitBackupInvalidation(
+        previousEnabled: Set<Feature>,
+        previousAlerts: Set<Feature>
+    ) {
+        let changedEnabled = previousEnabled.symmetricDifference(enabled)
+        let changedAlerts = previousAlerts.symmetricDifference(alerts)
+        for feature in changedEnabled {
+            invalidate(feature)
+        }
+        for feature in changedEnabled.union(changedAlerts) {
+            forgetAlertBaseline(feature)
+        }
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        enabled = state.enabled
+        alerts = state.alerts
+        minimumCPR = state.minimumCPR
+        stockPriceAlertsUnreadable = state.stockPriceAlertsUnreadable
+        stockPriceAlerts = state.stockPriceAlerts
+
+        let restoredEnabled = defaults.restoreBackupEntry(state.enabledEntry)
+        let restoredAlerts = defaults.restoreBackupEntry(state.alertsEntry)
+        let restoredCPR = defaults.restoreBackupEntry(state.minimumCPREntry)
+        let restoredStockAlerts = defaults.restoreBackupEntry(state.stockPriceAlertsEntry)
+        return restoredEnabled && restoredAlerts && restoredCPR && restoredStockAlerts
+    }
+
+    @discardableResult
+    func replaceBackupSettings(
+        enabled newEnabled: Set<Feature>,
+        alerts newAlerts: Set<Feature>,
+        minimumCPR newMinimumCPR: Int,
+        stockPriceAlerts newStockAlerts: [StockPriceAlertRule]
+    ) -> Bool {
+        var mappedAlerts: [Int: StockPriceAlertRule] = [:]
+        for rule in newStockAlerts {
+            guard rule.stockId > 0, rule.hasAnyTarget || rule.isWatched else { continue }
+            mappedAlerts[rule.stockId] = rule
+        }
+        let sortedAlerts = mappedAlerts.values.sorted { $0.stockId < $1.stockId }
+        let encodedAlertsData: Data?
+        if sortedAlerts.isEmpty {
+            encodedAlertsData = nil
+        } else {
+            guard let data = try? JSONEncoder().encode(sortedAlerts) else {
+                return false
+            }
+            encodedAlertsData = data
+        }
+        return applyPreEncodedBackupSettings(
+            enabled: newEnabled,
+            alerts: newAlerts,
+            minimumCPR: newMinimumCPR,
+            stockPriceAlerts: mappedAlerts,
+            encodedStockAlertsData: encodedAlertsData
+        )
     }
 
     private func forgetAlertBaseline(_ feature: Feature) {
@@ -321,6 +458,17 @@ final class CompanionStore: AccountResettable {
             return environment.requester.isDue("user.trades")
         case .shops:
             return shopsLoadedAt.map({ environment.time.now.timeIntervalSince($0) >= ReferenceCatalogStore.itemCatalogMaxAge }) ?? true
+        case .company:
+            if environment.requester.isDue("user.jobpoints") || environment.requester.isDue("user.workstats") {
+                return true
+            }
+            let keyInfo = environment.requester.keyInfo
+            if keyInfo?.access.company == true && keyInfo?.user.companyId != nil {
+                return Self.companyAccessDependentEndpointIDs.contains { environment.requester.isDue($0) }
+            }
+            // Access was lost: one more pass is due to clear the director data still held.
+            return companyProfile != nil || !companyEmployees.isEmpty || !companyStock.isEmpty
+                || Self.companyAccessDependentEndpointIDs.contains { fetchedAt[$0] != nil || errors[$0] != nil }
         }
     }
 
@@ -513,7 +661,7 @@ final class CompanionStore: AccountResettable {
 
     // MARK: - Stock Price Alerts & Watchlist
 
-    private static func stockPriceAlertsDefaultsKey(for apiKey: String) -> String {
+    static func stockPriceAlertsDefaultsKey(for apiKey: String) -> String {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return stockPriceAlertsKeyPrefix + "default" }
         let digest = SHA256.hash(data: Data(trimmed.utf8))
@@ -587,6 +735,11 @@ final class CompanionStore: AccountResettable {
 
     func stockPriceAlertRule(for stockId: Int) -> StockPriceAlertRule? {
         stockPriceAlerts[stockId]
+    }
+
+    /// Whether at least one enabled stock price alert rule has a configured buy-below or sell-above target.
+    var hasConfiguredStockPriceTargets: Bool {
+        stockPriceAlerts.values.contains { $0.isEnabled && $0.hasAnyTarget }
     }
 
     /// Watched stock rules excluding any stocks currently owned by the player.
@@ -691,6 +844,29 @@ final class CompanionStore: AccountResettable {
     func unwatchStock(stockId: Int) {
         guard stockPriceAlerts.removeValue(forKey: stockId) != nil else { return }
         persistStockPriceAlertsAfterUserEdit()
+    }
+
+    /// Restores a previously captured stock price alert rule (e.g. after Undo),
+    /// preserving its watched status, targets, and trigger history.
+    ///
+    /// Returns `true` if the rule was restored, or `false` if the rule was invalid or the
+    /// stock's current rule has already changed (e.g. edited or re-added after clearing/removing),
+    /// preventing silent overwrites of newer alerts.
+    @discardableResult
+    func restoreStockPriceAlert(
+        _ rule: StockPriceAlertRule,
+        expectingRemoved: Bool = false
+    ) -> Bool {
+        guard rule.stockId > 0, rule.hasAnyTarget || rule.isWatched else { return false }
+        let current = stockPriceAlerts[rule.stockId]
+        if expectingRemoved || !rule.isWatched {
+            guard current == nil else { return false }
+        } else {
+            guard let current, current.isWatched, !current.hasAnyTarget else { return false }
+        }
+        stockPriceAlerts[rule.stockId] = rule
+        persistStockPriceAlertsAfterUserEdit()
+        return true
     }
 
     /// Searches loaded `stockReferences` by acronym or name, prioritizing acronym prefix matches.
