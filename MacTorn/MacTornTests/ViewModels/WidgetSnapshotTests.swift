@@ -49,9 +49,9 @@ final class WidgetSnapshotTests: XCTestCase {
         app.widgetStore = WidgetSnapshotStore(directory: directory)
         app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
         let recorder = WriteRecorder()
-        app.writeWidgetSnapshotToStore = { store, snapshot in
+        app.writeWidgetSnapshotToStore = { _, _, commit in
             recorder.record(isMainThread: Thread.isMainThread)
-            try store.write(snapshot)
+            return try commit()
         }
         var reloads = 0
         app.reloadWidgetTimelines = { reloads += 1 }
@@ -216,9 +216,9 @@ final class WidgetSnapshotTests: XCTestCase {
         let app = AppState(defaults: .createMockDefaults())
         app.widgetStore = WidgetSnapshotStore(directory: directory)
         let recorder = WriteRecorder()
-        app.writeWidgetSnapshotToStore = { store, snapshot in
+        app.writeWidgetSnapshotToStore = { _, _, commit in
             recorder.record(isMainThread: Thread.isMainThread)
-            try store.write(snapshot)
+            return try commit()
         }
         var reloads = 0
         app.reloadWidgetTimelines = { reloads += 1 }
@@ -256,9 +256,9 @@ final class WidgetSnapshotTests: XCTestCase {
         let app = AppState(defaults: .createMockDefaults(), time: clock)
         app.widgetStore = WidgetSnapshotStore(directory: directory)
         let recorder = WriteRecorder()
-        app.writeWidgetSnapshotToStore = { store, snapshot in
+        app.writeWidgetSnapshotToStore = { _, _, commit in
             recorder.record(isMainThread: Thread.isMainThread)
-            try store.write(snapshot)
+            return try commit()
         }
         var reloads = 0
         app.reloadWidgetTimelines = { reloads += 1 }
@@ -316,9 +316,9 @@ final class WidgetSnapshotTests: XCTestCase {
         app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
         app.player.lastFetchTime = Date(timeIntervalSince1970: 1000)
         let recorder = WriteRecorder()
-        app.writeWidgetSnapshotToStore = { store, snapshot in
+        app.writeWidgetSnapshotToStore = { _, _, commit in
             recorder.record(isMainThread: Thread.isMainThread)
-            try store.write(snapshot)
+            return try commit()
         }
         var reloads = 0
         app.reloadWidgetTimelines = { reloads += 1 }
@@ -343,10 +343,10 @@ final class WidgetSnapshotTests: XCTestCase {
 
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
-        app.writeWidgetSnapshotToStore = { store, snapshot in
+        app.writeWidgetSnapshotToStore = { _, _, commit in
             entered.signal()
             _ = release.wait(timeout: .now() + 2.0)
-            try store.write(snapshot)
+            return try commit()
         }
         var reloads = 0
         app.reloadWidgetTimelines = { reloads += 1 }
@@ -367,7 +367,70 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertNil(app.lastPublishedWidgetSnapshot, "Stale in-flight write must not repopulate lastPublishedWidgetSnapshot")
         XCTAssertNil(app.widgetStore?.read(), "Stale in-flight write must not leave snapshot data on disk after reset")
         XCTAssertNil(app.widgetPublicationTask)
-        XCTAssertEqual(reloads, 2, "Removing the late write must reload widgets again")
+        XCTAssertEqual(reloads, 1, "Blocked stale writer must not commit or trigger another reload after reset")
+    }
+
+    func testBlockedOldWriterReleasedAfterNewAccountPublishesCannotOverwriteSnapshot() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let app = AppState(defaults: .createMockDefaults())
+        app.widgetStore = WidgetSnapshotStore(directory: directory)
+
+        let accountATime = Date(timeIntervalSince1970: 1000)
+        let accountBTime = Date(timeIntervalSince1970: 2000)
+        app.player.lastFetchTime = accountATime
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"energy":{"current":100,"maximum":150},"nerve":{"current":30,"maximum":60},"happy":{"current":1000,"maximum":5000},"life":{"current":500,"maximum":1000}}"#.utf8)
+        )
+
+        let enteredA = DispatchSemaphore(value: 0)
+        let releaseA = DispatchSemaphore(value: 0)
+        app.writeWidgetSnapshotToStore = { _, snapshot, commit in
+            if snapshot.updatedAt == accountATime {
+                enteredA.signal()
+                _ = releaseA.wait(timeout: .now() + 5.0)
+            }
+            return try commit()
+        }
+        var reloads = 0
+        app.reloadWidgetTimelines = { reloads += 1 }
+
+        app.publishWidgets()
+        let accountATask = app.widgetPublicationTask
+        let reachedA = await Task.detached {
+            enteredA.wait(timeout: .now() + 2.0) == .success
+        }.value
+        XCTAssertTrue(reachedA, "Account A writer should be blocked before account switch")
+
+        // Switch accounts and publish Account B while Account A's writer is still blocked.
+        app.resetAccountScopedState()
+        XCTAssertEqual(reloads, 1)
+
+        app.player.lastFetchTime = accountBTime
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"energy":{"current":50,"maximum":150},"nerve":{"current":15,"maximum":60},"happy":{"current":2500,"maximum":5000},"life":{"current":800,"maximum":1000}}"#.utf8)
+        )
+        app.publishWidgets()
+        await app.widgetPublicationTask?.value
+
+        XCTAssertEqual(reloads, 2)
+        let storedBeforeRelease = try XCTUnwrap(app.widgetStore?.read())
+        XCTAssertEqual(storedBeforeRelease.updatedAt, accountBTime)
+        XCTAssertEqual(storedBeforeRelease.meters.first { $0.kind == .energy }?.current, 50)
+        XCTAssertEqual(app.lastPublishedWidgetSnapshot?.updatedAt, accountBTime)
+
+        // Release Account A's blocked writer after Account B has already published.
+        releaseA.signal()
+        await accountATask?.value
+
+        let storedAfterRelease = try XCTUnwrap(app.widgetStore?.read())
+        XCTAssertEqual(storedAfterRelease.updatedAt, accountBTime, "Blocked old writer must not overwrite new account snapshot")
+        XCTAssertEqual(storedAfterRelease.meters.first { $0.kind == .energy }?.current, 50)
+        XCTAssertEqual(app.lastPublishedWidgetSnapshot?.updatedAt, accountBTime)
+        XCTAssertEqual(reloads, 2, "Blocked old writer must not trigger another reload")
     }
 
     func testPublishDuringInFlightWriteSchedulesFollowUpFlush() async throws {
@@ -385,13 +448,13 @@ final class WidgetSnapshotTests: XCTestCase {
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         let recorder = WriteRecorder()
-        app.writeWidgetSnapshotToStore = { store, snapshot in
+        app.writeWidgetSnapshotToStore = { _, _, commit in
             let attempt = recorder.record(isMainThread: Thread.isMainThread)
             if attempt == 1 {
                 entered.signal()
                 _ = release.wait(timeout: .now() + 2.0)
             }
-            try store.write(snapshot)
+            return try commit()
         }
         var reloads = 0
         app.reloadWidgetTimelines = { reloads += 1 }
@@ -433,9 +496,9 @@ final class WidgetSnapshotTests: XCTestCase {
             from: Data(#"{"energy":{"current":150,"maximum":150},"nerve":{"current":60,"maximum":60},"happy":{"current":5000,"maximum":5000},"life":{"current":1000,"maximum":1000}}"#.utf8)
         )
         let recorder = WriteRecorder()
-        app.writeWidgetSnapshotToStore = { store, snapshot in
+        app.writeWidgetSnapshotToStore = { _, _, commit in
             recorder.record(isMainThread: Thread.isMainThread)
-            try store.write(snapshot)
+            return try commit()
         }
         var reloads = 0
         app.reloadWidgetTimelines = { reloads += 1 }
