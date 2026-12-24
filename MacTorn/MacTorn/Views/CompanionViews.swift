@@ -434,10 +434,14 @@ struct StockBonusPanel: View {
         let name = reference?.name ?? metadata?.name ?? "Stock \(stock.id)"
         let price = livePrice(for: stock.id)
         let marketValue = price.map { Double(stock.shares) * $0 }
+        let marketValueText = marketValue.map(money) ?? "Unavailable"
         let profitLoss = marketValue.flatMap { StockProfitLoss.compute(marketValue: $0, costBasis: stock.costBasis) }
+        let plan = reference.flatMap { StockBenefitBlockPlan.compute(stock: stock, reference: $0, livePrice: price) }
         let rule = app.companion.stockPriceAlertRule(for: stock.id)
         let isExpanded = expandedStockId == stock.id
         let sharesText = "\(TornFormatter.formatNumber(stock.shares)) \(stock.shares == 1 ? "share" : "shares")"
+        let priceText = price.map { "\(TornFormatter.formatStockPrice($0))/sh" } ?? "Unavailable"
+        let detailPrefix = price != nil ? "\(sharesText) · \(priceText) · " : "\(sharesText) · "
 
         return VStack(spacing: 0) {
             Button {
@@ -448,37 +452,27 @@ struct StockBonusPanel: View {
                 BoardRow {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .top, spacing: Board.Space.m) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    if let acronym {
-                                        Text(acronym)
-                                            .font(.boardStrong)
-                                            .foregroundStyle(Board.ink)
-                                        Text(name)
-                                            .font(.boardCaption)
-                                            .foregroundStyle(Board.inkSecondary)
-                                            .lineLimit(1)
-                                    } else {
-                                        Text(name)
-                                            .font(.boardStrong)
-                                            .foregroundStyle(Board.ink)
-                                            .lineLimit(1)
-                                    }
-                                }
-
-                                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                    Text(price.map { "\(sharesText) · \(TornFormatter.formatStockPrice($0))/sh ·" } ?? "\(sharesText) ·")
-                                        .font(.boardDetail)
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                if let acronym {
+                                    Text(acronym)
+                                        .font(.boardStrong)
+                                        .foregroundStyle(Board.ink)
+                                    Text(name)
+                                        .font(.boardCaption)
                                         .foregroundStyle(Board.inkSecondary)
-                                        .monospacedDigit()
-                                    bonusState(stock, reference: reference)
+                                        .lineLimit(1)
+                                } else {
+                                    Text(name)
+                                        .font(.boardStrong)
+                                        .foregroundStyle(Board.ink)
+                                        .lineLimit(1)
                                 }
                             }
 
                             Spacer(minLength: Board.Space.s)
 
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text(marketValue.map(money) ?? "Unavailable")
+                                Text(marketValueText)
                                     .font(.figureValue)
                                     .foregroundStyle(Board.ink)
                                     .lineLimit(1)
@@ -498,6 +492,25 @@ struct StockBonusPanel: View {
                             }
                         }
 
+                        (Text(detailPrefix).foregroundStyle(Board.inkSecondary)
+                            + bonusStateText(stock, reference: reference, plan: plan))
+                            .font(.boardDetail)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if let plan, !plan.isMaxed, let progress = plan.progress {
+                            ProgressLine(progress: progress, color: Board.Tone.counting.fill, height: 2)
+                                .padding(.vertical, 3)
+                        }
+
+                        if let nextSummary = plan?.nextBlockSummary {
+                            Text(nextSummary)
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .monospacedDigit()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
                         if let reference {
                             Text("Bonus: \(reference.bonus.description)")
                                 .font(.boardDetail)
@@ -514,11 +527,12 @@ struct StockBonusPanel: View {
                 acronym: acronym,
                 name: name,
                 sharesText: sharesText,
-                price: price,
-                marketValueText: marketValue.map(money) ?? "unavailable",
+                priceText: price.map { "\(TornFormatter.formatStockPrice($0)) per share" } ?? "unavailable",
+                marketValueText: marketValueText,
                 profitLoss: profitLoss,
                 stock: stock,
                 reference: reference,
+                plan: plan,
                 spokenAlert: rule?.spokenTargetSummary
             ))
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
@@ -564,59 +578,95 @@ struct StockBonusPanel: View {
         }
     }
 
+    private func bonusStateText(
+        _ stock: StockV2,
+        reference: StockReferenceV2?,
+        plan: StockBenefitBlockPlan?
+    ) -> Text {
+        if let plan {
+            if plan.isPassive {
+                if plan.isMaxed {
+                    return Text("Passive, active (\(plan.tierBadgeText))")
+                        .foregroundStyle(Board.Tone.ready.ink)
+                }
+                return Text(plan.tierBadgeText)
+                    .foregroundStyle(Board.inkSecondary)
+            }
+
+            let tierText = Text(plan.tierBadgeText)
+                .foregroundStyle(plan.isMaxed ? Board.Tone.ready.ink : Board.inkSecondary)
+            if plan.currentBlocks == 0 {
+                return tierText
+            }
+            let separator = Text(" · ").foregroundStyle(Board.inkSecondary)
+            if stock.bonus.available {
+                return tierText
+                    + separator
+                    + Text("Ready")
+                        .fontWeight(.medium)
+                        .foregroundStyle(Board.Tone.ready.ink)
+            }
+            return tierText
+                + separator
+                + Text("\(stock.bonus.progress) / \(stock.bonus.frequency) d")
+                    .foregroundStyle(Board.inkSecondary)
+        }
+
+        if reference?.bonus.passive == true {
+            return Text(stock.bonus.increment > 0 ? "Passive, active" : "Needs more shares")
+                .foregroundStyle(stock.bonus.increment > 0 ? Board.Tone.ready.ink : Board.inkSecondary)
+        } else if stock.bonus.available {
+            return Text("Ready")
+                .fontWeight(.medium)
+                .foregroundStyle(Board.Tone.ready.ink)
+        } else {
+            return Text("\(stock.bonus.progress) / \(stock.bonus.frequency) d")
+                .foregroundStyle(Board.inkSecondary)
+        }
+    }
+
     private func stockRowAccessibilityLabel(
         acronym: String?,
         name: String,
         sharesText: String,
-        price: Double?,
+        priceText: String,
         marketValueText: String,
         profitLoss: StockProfitLoss?,
         stock: StockV2,
         reference: StockReferenceV2?,
+        plan: StockBenefitBlockPlan?,
         spokenAlert: String?
     ) -> String {
         let title = acronym.map { "\($0) \(name)" } ?? name
-        var parts = [title, sharesText]
-        if let price, price > 0 {
-            parts.append("\(TornFormatter.formatStockPrice(price)) per share")
-        }
-        parts.append("market value \(marketValueText)")
+        var parts = [title, sharesText, "current price \(priceText)", "market value \(marketValueText)"]
         if let profitLoss {
             parts.append("unrealized P/L \(profitLoss.formatted)")
         }
-        if reference?.bonus.passive == true {
-            parts.append(stock.bonus.increment > 0 ? "passive bonus active" : "needs more shares for bonus")
+
+        if let plan {
+            parts.append(plan.accessibilityBlockSummary)
+            if !plan.isPassive && plan.currentBlocks > 0 {
+                if stock.bonus.available {
+                    parts.append("bonus ready")
+                } else {
+                    parts.append("bonus progress \(stock.bonus.progress) of \(stock.bonus.frequency) days")
+                }
+            }
+        } else if reference?.bonus.passive == true {
+            parts.append(stock.bonus.increment > 0 ? "Passive, active" : "Needs more shares")
         } else if stock.bonus.available {
-            parts.append("bonus ready")
+            parts.append("bonus ready, \(stock.bonus.increment) blocks")
         } else {
-            parts.append("bonus progress \(stock.bonus.progress) of \(stock.bonus.frequency) days")
+            parts.append("bonus progress \(stock.bonus.progress) of \(stock.bonus.frequency) days, \(stock.bonus.increment) blocks")
         }
-        if let reference {
-            parts.append("bonus \(reference.bonus.description)")
-        }
+
         if let spokenAlert {
             parts.append("price alert \(spokenAlert)")
         }
-        return parts.joined(separator: ", ")
-    }
-
-    @ViewBuilder
-    private func bonusState(_ stock: StockV2, reference: StockReferenceV2?) -> some View {
-        if reference?.bonus.passive == true {
-            Text(stock.bonus.increment > 0 ? "Passive, active" : "Needs more shares")
-                .font(.boardDetail)
-                .foregroundStyle(stock.bonus.increment > 0 ? Board.Tone.ready.ink : Board.inkSecondary)
-        } else if stock.bonus.available {
-            Text("Ready")
-                .font(.boardDetail.weight(.medium))
-                .foregroundStyle(Board.Tone.ready.ink)
-        } else {
-            Text("\(stock.bonus.progress) / \(stock.bonus.frequency) d")
-                .font(.boardDetail)
-                .monospacedDigit()
-                .foregroundStyle(Board.inkSecondary)
-                .accessibilityLabel("Bonus progress \(stock.bonus.progress) of \(stock.bonus.frequency) days, \(stock.bonus.increment) blocks")
+        if let reference {
+            parts.append("Bonus: \(reference.bonus.description)")
         }
+        return parts.joined(separator: ", ")
     }
 }
 
