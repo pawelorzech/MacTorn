@@ -458,6 +458,27 @@ class AppState {
         notificationStore.onCooldownReleaseAlertPreferencesChanged = { [weak self] in
             self?.syncScheduledCooldownAndReleaseNotifications()
         }
+        notificationStore.externalAlertTypeEnabledProvider = { [weak self] type in
+            guard let self else { return true }
+            switch type {
+            case .ocOpportunity:
+                return self.companion.alerts.contains(.recruiting)
+            case .stockBonus:
+                return self.companion.alerts.contains(.stocks)
+            case .tradeChanged:
+                return self.companion.alerts.contains(.trades)
+            case .stockPriceAlert:
+                return self.companion.hasConfiguredStockPriceTargets
+            case .priceAlert:
+                return self.watchlist.items.contains { $0.priceThreshold != nil }
+            case .forumNewPosts:
+                return self.forumWatch.threads.contains { $0.notificationsEnabled }
+            case .factionNewThread:
+                return self.forumWatch.activeCategoryID != nil
+            default:
+                return true
+            }
+        }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
         }
@@ -632,10 +653,6 @@ class AppState {
                 payload.stocksMetadataCache,
                 expectedGeneration: expectedStocksMetadataGeneration
             )
-            self.notifications.applyHydratedAlertPreferences(
-                payload.alertPreferences,
-                expectedGeneration: expectedAlertPrefsGeneration
-            )
             self.notifications.applyHydratedNotificationRules(
                 payload.notificationRules,
                 expectedGeneration: expectedNotificationRulesGeneration
@@ -643,6 +660,10 @@ class AppState {
             self.notifications.applyHydratedTravelNotificationSettings(
                 payload.travelNotificationSettings,
                 expectedGeneration: expectedTravelSettingsGeneration
+            )
+            self.notifications.applyHydratedAlertPreferences(
+                payload.alertPreferences,
+                expectedGeneration: expectedAlertPrefsGeneration
             )
             self.foreignStocks.applyHydratedWatchRules(
                 payload.foreignStockWatchRules,
