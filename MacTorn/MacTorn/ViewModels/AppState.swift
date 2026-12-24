@@ -206,7 +206,18 @@ class AppState {
     // MARK: - App-level UI State
     var widgetStore: WidgetSnapshotStore?
     @ObservationIgnored var widgetPublicationTask: Task<Void, Never>?
-    @ObservationIgnored var reloadWidgetTimelines: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    @ObservationIgnored var lastPublishedWidgetSnapshot: WidgetSnapshot?
+    @ObservationIgnored let widgetPublicationCoordinator = WidgetPublicationCoordinator()
+    @ObservationIgnored var widgetPublicationPending = false
+    @ObservationIgnored var widgetPublicationBatchDepth = 0
+    @ObservationIgnored var writeWidgetSnapshotToStore: @Sendable (WidgetSnapshotStore, WidgetSnapshot, @Sendable () throws -> Bool) throws -> Bool = { _, _, commit in
+        try commit()
+    }
+    @ObservationIgnored var reloadWidgetTimelines: () -> Void = {
+        Task.detached(priority: .utility) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
     @ObservationIgnored private var hasStartedLaunchServices = false
     @ObservationIgnored var backgroundServicesTask: Task<Void, Never>?
     var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults {
@@ -369,6 +380,7 @@ class AppState {
             factionStore,
             companionStore,
             notificationStore,
+            forumWatchService,
             tornRequester,
             pollingStore,
             resolvedAccountSession,
@@ -433,6 +445,9 @@ class AppState {
             guard let self else { return }
             self.scheduleLiveTimerUpdate()
             self.publishWidgets()
+        }
+        notificationStore.onCooldownReleaseAlertPreferencesChanged = { [weak self] in
+            self?.syncScheduledCooldownAndReleaseNotifications()
         }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast

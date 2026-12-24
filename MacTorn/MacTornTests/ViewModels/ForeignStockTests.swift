@@ -2170,6 +2170,195 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertFalse(hidesMatches([orphan]))
     }
 
+    func testPreclassifiedTimerFilterHidesMatchesMatchesSnapshotOverloadAndNilSnapshotOrphans() throws {
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        let catalogTypes = [258: "Plushie", 260: "Flower", 384: "Plushie", 206: "Drug"]
+        let classified = ForeignStockCatalog.classifyEntries(from: snapshot, catalogTypes: catalogTypes)
+        let entryIDs = Set(snapshot.entries.map(\.id))
+        let orphan = ForeignStockWatchRule(country: .japan, itemId: 998, itemName: "Orphan Japan")
+
+        let queries: [ForeignStockFilterQuery] = [
+            ForeignStockFilterQuery(
+                capacity: 10,
+                flightMethod: .standard,
+                fitsTimerWindow: true,
+                conflictingDestinations: Set(TornDestination.allCases)
+            ),
+            ForeignStockFilterQuery(
+                capacity: 10,
+                flightMethod: .standard,
+                search: "no such item",
+                fitsTimerWindow: true,
+                conflictingDestinations: Set(TornDestination.allCases)
+            ),
+            ForeignStockFilterQuery(
+                capacity: 10,
+                flightMethod: .standard,
+                search: "Orphan",
+                watchedOnly: true,
+                watchedRuleIDs: [orphan.id],
+                fitsTimerWindow: true,
+                conflictingDestinations: Set(TornDestination.allCases)
+            ),
+            ForeignStockFilterQuery(
+                capacity: 10,
+                flightMethod: .standard,
+                fitsTimerWindow: false,
+                conflictingDestinations: Set(TornDestination.allCases)
+            ),
+        ]
+
+        for query in queries {
+            let expected = ForeignStockCatalog.timerFilterHidesMatches(
+                from: snapshot,
+                catalogTypes: catalogTypes,
+                watchRules: [orphan],
+                query: query
+            )
+            let actual = ForeignStockCatalog.timerFilterHidesMatches(
+                from: classified,
+                snapshotEntryIDs: entryIDs,
+                catalogTypes: catalogTypes,
+                watchRules: [orphan],
+                query: query
+            )
+            XCTAssertEqual(actual, expected)
+        }
+
+        // Nil snapshot (empty classified entries) with watchedOnly still checks watchRules.
+        let nilSnapshotQuery = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .standard,
+            watchedOnly: true,
+            watchedRuleIDs: [orphan.id],
+            fitsTimerWindow: true,
+            conflictingDestinations: [.japan]
+        )
+        XCTAssertTrue(
+            ForeignStockCatalog.timerFilterHidesMatches(
+                from: [],
+                snapshotEntryIDs: nil,
+                catalogTypes: catalogTypes,
+                watchRules: [orphan],
+                query: nilSnapshotQuery
+            )
+        )
+    }
+
+    func testCoordinatorTimerFilterHidesMatchesTracksHiddenEntriesOrphansNonMatchingSearchAndClear() async throws {
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        let catalogLookups = ItemCatalogLookups(
+            prices: [258: 20_000, 260: 3_000, 384: 64_000, 206: 830_000],
+            types: [258: "Plushie", 260: "Flower", 384: "Plushie", 206: "Drug"]
+        )
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero)
+
+        // 1. All matching entries hidden by timer filter -> timerFilterHidesMatches is true.
+        let hiddenEntriesQuery = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .standard,
+            fitsTimerWindow: true,
+            conflictingDestinations: Set(TornDestination.allCases)
+        )
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            query: hiddenEntriesQuery,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
+        XCTAssertTrue(coordinator.timerFilterHidesMatches)
+
+        // 2. Non-matching search -> empty due to search, not timer filter.
+        var noMatchQuery = hiddenEntriesQuery
+        noMatchQuery.search = "nonexistent item"
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            query: noMatchQuery,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertFalse(coordinator.timerFilterHidesMatches)
+
+        // 3. Partial conflict leaving visible rows -> timerFilterHidesMatches is false.
+        let partialConflictQuery = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .airstrip,
+            fitsTimerWindow: true,
+            conflictingDestinations: [.uae, .southAfrica]
+        )
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            query: partialConflictQuery,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertEqual(coordinator.rows.count, 2)
+        XCTAssertFalse(coordinator.timerFilterHidesMatches)
+
+        // 4. Hidden orphaned watch rule with snapshot present -> timerFilterHidesMatches is true.
+        let orphan = ForeignStockWatchRule(country: .japan, itemId: 998, itemName: "Orphan Japan")
+        let hiddenOrphanQuery = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .standard,
+            search: "Orphan",
+            watchedOnly: true,
+            watchedRuleIDs: [orphan.id],
+            fitsTimerWindow: true,
+            conflictingDestinations: [.japan]
+        )
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            watchRules: [orphan],
+            query: hiddenOrphanQuery,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
+        XCTAssertTrue(coordinator.timerFilterHidesMatches)
+
+        // 5. Hidden orphaned watch rule with nil snapshot and watchedOnly -> timerFilterHidesMatches is true.
+        coordinator.schedule(
+            snapshot: nil,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            watchRules: [orphan],
+            query: hiddenOrphanQuery,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
+        XCTAssertTrue(coordinator.timerFilterHidesMatches)
+
+        // 6. clear() (triggered by nil snapshot without watchedOnly) resets timerFilterHidesMatches to false.
+        coordinator.schedule(
+            snapshot: nil,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            watchRules: [],
+            query: hiddenEntriesQuery,
+            debounced: false
+        )
+        XCTAssertFalse(coordinator.timerFilterHidesMatches)
+        XCTAssertFalse(coordinator.hasComputedRows)
+    }
+
     func testTimerConflictStateDistinguishesUnavailableNoDeadlinesAndActive() throws {
         let unavailable = ForeignStockPanel.TimerConflictState.unavailable
         XCTAssertFalse(unavailable.isAvailable)

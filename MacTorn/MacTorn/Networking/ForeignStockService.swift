@@ -18,7 +18,7 @@ enum ForeignStockFeedParser {
             return nil
         }
 
-        let topTimestamp = parseInt(root["timestamp"]).map(ForeignStockLimits.validatedTimestamp) ?? 0
+        let topTimestamp = CommunityFeedSupport.parseInt(root["timestamp"]).map(ForeignStockLimits.validatedTimestamp) ?? 0
         var entries: [ForeignStockEntry] = []
         var countryUpdatedAt: [TornDestination: Int] = [:]
         var seenIDs = Set<String>()
@@ -55,9 +55,9 @@ enum ForeignStockFeedParser {
             guard let destination = TornDestination.fromFeedCode(countryKey),
                   let countryDict = rawCountryPayload as? [String: Any] else { continue }
 
-            let rawUpdate = parseInt(countryDict["update"])
-                ?? parseInt(countryDict["updated"])
-                ?? parseInt(countryDict["last_updated"])
+            let rawUpdate = CommunityFeedSupport.parseInt(countryDict["update"])
+                ?? CommunityFeedSupport.parseInt(countryDict["updated"])
+                ?? CommunityFeedSupport.parseInt(countryDict["last_updated"])
                 ?? fallbackTimestamp
             let updatedAt = ForeignStockLimits.validatedTimestamp(rawUpdate)
             if updatedAt > 0 {
@@ -85,7 +85,7 @@ enum ForeignStockFeedParser {
         destination: TornDestination,
         defaultUpdatedAt: Int
     ) -> ForeignStockEntry? {
-        guard let itemId = parseInt(row["id"]) ?? parseInt(row["item_id"]),
+        guard let itemId = CommunityFeedSupport.parseInt(row["id"]) ?? CommunityFeedSupport.parseInt(row["item_id"]),
               itemId > 0 else { return nil }
 
         guard let rawName = row["name"] as? String else { return nil }
@@ -95,16 +95,16 @@ enum ForeignStockFeedParser {
         )
         guard !name.isEmpty else { return nil }
 
-        guard let rawQuantity = parseInt(row["quantity"]) ?? parseInt(row["stock"]),
-              let rawCost = parseInt(row["cost"]) ?? parseInt(row["price"]),
+        guard let rawQuantity = CommunityFeedSupport.parseInt(row["quantity"]) ?? CommunityFeedSupport.parseInt(row["stock"]),
+              let rawCost = CommunityFeedSupport.parseInt(row["cost"]) ?? CommunityFeedSupport.parseInt(row["price"]),
               let validatedPrice = ForeignStockLimits.validatedPrice(rawCost) else {
             return nil
         }
 
         let quantity = ForeignStockLimits.validatedQuantity(rawQuantity)
-        let rowUpdated = parseInt(row["update"])
-            ?? parseInt(row["updated"])
-            ?? parseInt(row["last_updated"])
+        let rowUpdated = CommunityFeedSupport.parseInt(row["update"])
+            ?? CommunityFeedSupport.parseInt(row["updated"])
+            ?? CommunityFeedSupport.parseInt(row["last_updated"])
             ?? defaultUpdatedAt
         let updatedAt = ForeignStockLimits.validatedTimestamp(rowUpdated)
 
@@ -117,38 +117,12 @@ enum ForeignStockFeedParser {
             updatedAt: updatedAt
         )
     }
-
-    private nonisolated static func parseInt(_ raw: Any?) -> Int? {
-        guard let raw else { return nil }
-        // JSONSerialization bridges 0 and 1 to NSNumber, which `is Bool` also matches;
-        // only reject real JSON booleans.
-        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
-        if let intValue = raw as? Int { return intValue }
-        if let doubleValue = raw as? Double {
-            guard doubleValue.isFinite,
-                  doubleValue >= Double(Int.min / 2),
-                  doubleValue <= Double(Int.max / 2) else { return nil }
-            return Int(doubleValue)
-        }
-        if let number = raw as? NSNumber {
-            let doubleValue = number.doubleValue
-            guard doubleValue.isFinite,
-                  doubleValue >= Double(Int.min / 2),
-                  doubleValue <= Double(Int.max / 2) else { return nil }
-            return Int(doubleValue)
-        }
-        if let stringValue = raw as? String {
-            return Int(stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return nil
-    }
 }
 
 /// Fetches public foreign stock snapshots from community feeds in fallback order.
 /// Uses `NetworkSession` directly and never transmits any Torn API key or user data.
 final class ForeignStockService: Sendable {
     private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "ForeignStockService")
-    private static let requestTimeout: TimeInterval = 10
 
     private let session: NetworkSession
     private let providers: [ForeignStockProvider]
@@ -192,12 +166,7 @@ final class ForeignStockService: Sendable {
     }
 
     private func fetch(provider: ForeignStockProvider, now: Date) async -> ForeignStockSnapshot? {
-        var request = URLRequest(url: provider.url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = Self.requestTimeout
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("MacTorn", forHTTPHeaderField: "User-Agent")
+        let request = CommunityFeedSupport.makeAnonymousJSONRequest(url: provider.url)
 
         do {
             let (data, response) = try await session.data(for: request)

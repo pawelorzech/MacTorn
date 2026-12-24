@@ -92,7 +92,7 @@ struct ForeignStockPanel: View {
         guard isPlayerInTorn else {
             return .unavailable
         }
-        let snapshot = app.makeNextActionSnapshot(now: app.time.now)
+        let snapshot = app.makeTravelConflictSnapshot(now: app.time.now)
         let hidden = app.hiddenNextActionCategories
         let activeDeadlines = TravelConflictEvaluator.activeDeadlines(in: snapshot, hidden: hidden)
         guard !activeDeadlines.isEmpty else {
@@ -100,8 +100,7 @@ struct ForeignStockPanel: View {
         }
         let summaries = TravelConflictEvaluator.summariesByDestination(
             method: flightMethod,
-            snapshot: snapshot,
-            hidden: hidden
+            activeDeadlines: activeDeadlines
         )
         return .active(summaries)
     }
@@ -110,12 +109,12 @@ struct ForeignStockPanel: View {
         isPlayerInTorn && fitsTimerWindow
     }
 
-    private var activeConflictingDestinations: Set<TornDestination> {
+    private func activeConflictingDestinations(for conflictState: TimerConflictState) -> Set<TornDestination> {
         guard isTimerFilterActive else { return [] }
-        return Set(timerConflictState.summaries.keys)
+        return Set(conflictState.summaries.keys)
     }
 
-    private var discreteInputs: DiscreteInputs {
+    private func discreteInputs(for conflictState: TimerConflictState) -> DiscreteInputs {
         DiscreteInputs(
             snapshotVersion: app.foreignStocks.snapshotVersion,
             capacity: app.foreignStocks.travelCapacity,
@@ -126,7 +125,7 @@ struct ForeignStockPanel: View {
             watchedOnly: watchedOnly,
             watchedRulesVersion: watchedOnly ? app.foreignStocks.watchRulesVersion : 0,
             fitsTimerWindow: isTimerFilterActive,
-            conflictingDestinations: activeConflictingDestinations,
+            conflictingDestinations: activeConflictingDestinations(for: conflictState),
             selectedSort: selectedSort,
             catalogLookupsVersion: app.referenceCatalog.itemCatalogLookupsVersion,
             watchlistPricesVersion: app.watchlist.lowestPricesVersion
@@ -150,17 +149,17 @@ struct ForeignStockPanel: View {
         .onAppear {
             preselectDestination()
             app.ensureItemCatalogCacheHydratedIfNeeded()
-            scheduleRows(debounced: false)
+            scheduleRows(debounced: false, conflictState: conflictState)
         }
         .onDisappear {
             coordinator.cancel()
             undo.reset()
         }
         .onChange(of: search) { _, _ in
-            scheduleRows(debounced: true)
+            scheduleRows(debounced: true, conflictState: conflictState)
         }
-        .onChange(of: discreteInputs) { _, _ in
-            scheduleRows(debounced: false)
+        .onChange(of: discreteInputs(for: conflictState)) { _, _ in
+            scheduleRows(debounced: false, conflictState: conflictState)
         }
         .task(id: app.foreignStocks.isEnabled) {
             guard app.foreignStocks.isEnabled else { return }
@@ -483,12 +482,7 @@ struct ForeignStockPanel: View {
                         title: "No watched foreign stocks",
                         detail: "Click the bell on any item to get notified when it restocks."
                     )
-                } else if ForeignStockCatalog.timerFilterHidesMatches(
-                    from: snapshot,
-                    catalogTypes: activeCatalogLookups.types,
-                    watchRules: app.foreignStocks.watchRules,
-                    query: currentFilterQuery
-                ) {
+                } else if coordinator.timerFilterHidesMatches {
                     BoardEmptyState(
                         title: "Active timers block matching flights",
                         detail: "Every matching destination overlaps an active timer. Turn off Fits timer window or widen your filters."
@@ -905,7 +899,7 @@ struct ForeignStockPanel: View {
         app.referenceCatalog.itemCatalogLookups
     }
 
-    private var currentFilterQuery: ForeignStockFilterQuery {
+    private func filterQuery(for conflictState: TimerConflictState) -> ForeignStockFilterQuery {
         ForeignStockFilterQuery(
             capacity: app.foreignStocks.travelCapacity,
             flightMethod: flightMethod,
@@ -917,11 +911,11 @@ struct ForeignStockPanel: View {
             watchedOnly: watchedOnly,
             watchedRuleIDs: watchedOnly ? app.foreignStocks.watchedRuleIDs : [],
             fitsTimerWindow: isTimerFilterActive,
-            conflictingDestinations: activeConflictingDestinations
+            conflictingDestinations: activeConflictingDestinations(for: conflictState)
         )
     }
 
-    private func scheduleRows(debounced: Bool) {
+    private func scheduleRows(debounced: Bool, conflictState: TimerConflictState) {
         let catalogLookups = activeCatalogLookups
         let tokens = ForeignStockRowCoordinator.VersionTokens(
             snapshotVersion: app.foreignStocks.snapshotVersion,
@@ -934,7 +928,7 @@ struct ForeignStockPanel: View {
             catalogLookups: catalogLookups,
             watchlistPrices: app.watchlist.lowestPricesByItemID,
             watchRules: watchedOnly ? app.foreignStocks.watchRules : [],
-            query: currentFilterQuery,
+            query: filterQuery(for: conflictState),
             versionTokens: tokens,
             debounced: debounced
         )

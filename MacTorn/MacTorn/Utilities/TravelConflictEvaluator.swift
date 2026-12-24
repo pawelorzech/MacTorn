@@ -191,15 +191,13 @@ enum TravelConflictEvaluator {
         )
     }
 
-    /// Evaluates conflicts across all 11 destinations in a single pass over `snapshot`.
-    /// Conflict-free destinations are omitted from the returned dictionary.
+    /// Evaluates conflicts across all 11 destinations in a single pass over precomputed
+    /// `activeDeadlines` (expected sorted soonest-first). Conflict-free destinations are omitted.
     static func summariesByDestination(
         method: TornDestination.FlightMethod,
-        snapshot: NextActionSnapshot,
-        hidden: Set<NextActionCategory> = [],
+        activeDeadlines deadlines: [TravelTimerConflict],
         includeVarianceMargin: Bool = false
     ) -> [TornDestination: TravelConflictSummary] {
-        let deadlines = activeDeadlines(in: snapshot, hidden: hidden)
         guard !deadlines.isEmpty else { return [:] }
 
         var summaries: [TornDestination: TravelConflictSummary] = [:]
@@ -215,6 +213,22 @@ enum TravelConflictEvaluator {
             }
         }
         return summaries
+    }
+
+    /// Evaluates conflicts across all 11 destinations in a single pass over `snapshot`.
+    /// Conflict-free destinations are omitted from the returned dictionary.
+    static func summariesByDestination(
+        method: TornDestination.FlightMethod,
+        snapshot: NextActionSnapshot,
+        hidden: Set<NextActionCategory> = [],
+        includeVarianceMargin: Bool = false
+    ) -> [TornDestination: TravelConflictSummary] {
+        let deadlines = activeDeadlines(in: snapshot, hidden: hidden)
+        return summariesByDestination(
+            method: method,
+            activeDeadlines: deadlines,
+            includeVarianceMargin: includeVarianceMargin
+        )
     }
 
     /// Set of destinations whose round-trip flight overlaps at least one active deadline.

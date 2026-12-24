@@ -15,8 +15,8 @@ final class StakeoutTargetTests: XCTestCase {
         XCTAssertTrue(decoded.alertOnOkay)
         XCTAssertFalse(decoded.alertOnLanded)
         XCTAssertFalse(decoded.alertOnOnline)
-        XCTAssertNil(decoded.statusState)
-        XCTAssertNil(decoded.statusUntil)
+        XCTAssertNil(decoded.status.state)
+        XCTAssertNil(decoded.status.until)
     }
 
     func testStakeoutTarget_roundTripPreservesLegacyFlatPersistenceKeys() throws {
@@ -80,36 +80,44 @@ final class StakeoutTargetTests: XCTestCase {
         let hospitalTarget = StakeoutTarget(
             id: 1,
             name: "Duke",
-            statusState: "Hospital",
-            statusUntil: 1_700_000_125
+            status: TornPlayerStatus(
+                state: "Hospital",
+                until: 1_700_000_125
+            )
         )
-        XCTAssertTrue(hospitalTarget.hasActiveCountdown(at: now))
-        XCTAssertEqual(hospitalTarget.releaseTimeRemaining(at: now), 125)
+        XCTAssertTrue(hospitalTarget.status.hasActiveCountdown(at: now))
+        XCTAssertEqual(hospitalTarget.status.releaseTimeRemaining(at: now), 125)
         XCTAssertEqual(hospitalTarget.statusText(at: now), "Hospital · \(TornFormatter.clock(125))")
 
         let jailTarget = StakeoutTarget(
             id: 2,
             name: "Tiny",
-            statusState: "Jail",
-            statusUntil: 1_700_000_045
+            status: TornPlayerStatus(
+                state: "Jail",
+                until: 1_700_000_045
+            )
         )
-        XCTAssertTrue(jailTarget.hasActiveCountdown(at: now))
+        XCTAssertTrue(jailTarget.status.hasActiveCountdown(at: now))
         XCTAssertEqual(jailTarget.statusText(at: now), "Jail · \(TornFormatter.clock(45))")
 
         let okayOnline = StakeoutTarget(
             id: 3,
             name: "Chedburn",
-            statusState: "Okay",
-            lastActionStatus: "Online"
+            status: TornPlayerStatus(
+                state: "Okay",
+                lastActionStatus: "Online"
+            )
         )
-        XCTAssertFalse(okayOnline.hasActiveCountdown(at: now))
+        XCTAssertFalse(okayOnline.status.hasActiveCountdown(at: now))
         XCTAssertEqual(okayOnline.statusText(at: now), "Okay · Online")
 
         let traveling = StakeoutTarget(
             id: 4,
             name: "Pilot",
-            statusState: "Traveling",
-            statusDescription: "Traveling to Switzerland"
+            status: TornPlayerStatus(
+                state: "Traveling",
+                description: "Traveling to Switzerland"
+            )
         )
         XCTAssertEqual(traveling.statusText(at: now), "Traveling to Switzerland")
     }
@@ -120,28 +128,34 @@ final class StakeoutTargetTests: XCTestCase {
         let expiredHospital = StakeoutTarget(
             id: 1,
             name: "Duke",
-            statusState: "Hospital",
-            statusUntil: 1_700_000_000
+            status: TornPlayerStatus(
+                state: "Hospital",
+                until: 1_700_000_000
+            )
         )
-        XCTAssertEqual(expiredHospital.releaseTimeRemaining(at: now), 0)
+        XCTAssertEqual(expiredHospital.status.releaseTimeRemaining(at: now), 0)
         XCTAssertEqual(expiredHospital.statusText(at: now), "Hospital · Refreshing")
         XCTAssertEqual(expiredHospital.statusText(at: now, isPaused: true), "Hospital · Stale")
 
         let expiredJail = StakeoutTarget(
             id: 2,
             name: "Tiny",
-            statusState: "Jail",
-            statusUntil: 1_699_999_900
+            status: TornPlayerStatus(
+                state: "Jail",
+                until: 1_699_999_900
+            )
         )
-        XCTAssertEqual(expiredJail.releaseTimeRemaining(at: now), 0)
+        XCTAssertEqual(expiredJail.status.releaseTimeRemaining(at: now), 0)
         XCTAssertEqual(expiredJail.statusText(at: now, isPaused: false), "Jail · Refreshing")
         XCTAssertEqual(expiredJail.statusText(at: now, isPaused: true), "Jail · Stale")
 
         let noUntilHospital = StakeoutTarget(
             id: 3,
             name: "Leslie",
-            statusState: "Hospital",
-            statusUntil: nil
+            status: TornPlayerStatus(
+                state: "Hospital",
+                until: nil
+            )
         )
         XCTAssertEqual(noUntilHospital.statusText(at: now), "Hospital · Refreshing")
         XCTAssertEqual(noUntilHospital.statusText(at: now, isPaused: true), "Hospital · Stale")
@@ -235,11 +249,13 @@ final class StakeoutTargetTests: XCTestCase {
         _ = service.apply(
             StakeoutSnapshot(
                 name: "Alpha",
-                statusState: "Hospital",
-                statusDescription: "In hospital",
-                statusDetails: nil,
-                statusUntil: 1_800_000_100,
-                lastActionStatus: "Offline"
+                status: TornPlayerStatus(
+                    state: "Hospital",
+                    description: "In hospital",
+                    details: nil,
+                    until: 1_800_000_100,
+                    lastActionStatus: "Offline"
+                )
             ),
             to: 101
         )
@@ -298,11 +314,11 @@ final class StakeoutTargetTests: XCTestCase {
 
         let v2 = StakeoutService.decodeProfile(Data(), v2JSON)
         XCTAssertEqual(v2?.name, "Duke")
-        XCTAssertEqual(v2?.statusState, "Hospital")
-        XCTAssertEqual(v2?.statusDescription, "In hospital for 12 mins")
-        XCTAssertEqual(v2?.statusDetails, "Mugged by Someone")
-        XCTAssertEqual(v2?.statusUntil, 1_700_000_720)
-        XCTAssertEqual(v2?.lastActionStatus, "Offline")
+        XCTAssertEqual(v2?.status.state, "Hospital")
+        XCTAssertEqual(v2?.status.description, "In hospital for 12 mins")
+        XCTAssertEqual(v2?.status.details, "Mugged by Someone")
+        XCTAssertEqual(v2?.status.until, 1_700_000_720)
+        XCTAssertEqual(v2?.status.lastActionStatus, "Offline")
 
         let v1JSON: [String: Any] = [
             "name": "Tiny",
@@ -318,9 +334,9 @@ final class StakeoutTargetTests: XCTestCase {
 
         let v1 = StakeoutService.decodeProfile(Data(), v1JSON)
         XCTAssertEqual(v1?.name, "Tiny")
-        XCTAssertEqual(v1?.statusState, "Okay")
-        XCTAssertNil(v1?.statusUntil)
-        XCTAssertEqual(v1?.lastActionStatus, "Online")
+        XCTAssertEqual(v1?.status.state, "Okay")
+        XCTAssertNil(v1?.status.until)
+        XCTAssertEqual(v1?.status.lastActionStatus, "Online")
 
         XCTAssertNil(StakeoutService.decodeProfile(Data(), [:]))
     }
