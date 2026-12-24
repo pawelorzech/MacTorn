@@ -1229,39 +1229,137 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(app.companion.stockPriceAlertRule(for: 2)?.priceFalls, 215.0)
     }
 
-    func testUnreadableStockPriceAlertBlobIsNotOverwritten() throws {
+    func testUnreadableStockPriceAlertBlobIsBackedUpAndSurvivesBackgroundEvaluation() throws {
         let defaults = UserDefaults.createMockDefaults()
         let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
         store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
-        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("companion.stockPriceAlerts.v1.") })
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix("companion.stockPriceAlerts.v1.") && !$0.hasSuffix(".unreadable")
+        })
         let unreadable = Data("not json".utf8)
         defaults.set(unreadable, forKey: key)
 
         store.reset()
         XCTAssertTrue(store.stockPriceAlertsUnreadable)
+        XCTAssertTrue(store.stockPriceAlerts.isEmpty)
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), unreadable,
+                       "unreadable blob must be backed up under <key>.unreadable")
+
+        let triggers = store.evaluateStockPriceAlerts(using: [
+            StockReferenceV2(id: 2, name: "Torn City Times", acronym: "TCT",
+                             market: .init(price: 200.0),
+                             bonus: .init(passive: false, frequency: 31, requirement: 100_000, description: "Cash"))
+        ])
+        XCTAssertTrue(triggers.isEmpty)
+        XCTAssertTrue(store.stockPriceAlertsUnreadable)
+        XCTAssertEqual(defaults.data(forKey: key), unreadable,
+                       "background evaluation must leave an unreadable blob intact")
+    }
+
+    func testPartlyUnreadableStockPriceAlertsAreBackedUpBeforeAnySave() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix("companion.stockPriceAlerts.v1.") && !$0.contains(".unreadable")
+        })
+        // One rule decodes, one does not (its stockId has the wrong type).
+        let original = Data(#"[{"stockId":2,"priceFalls":215,"isWatched":true},{"stockId":"7","priceFalls":690}]"#.utf8)
+        defaults.set(original, forKey: key)
+
+        store.reset()
+        XCTAssertEqual(store.stockPriceAlerts.keys.sorted(), [2])
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), original,
+                       "the raw bytes must be saved before any save can drop the unreadable rule")
+
+        store.watchStock(stockId: 9, acronym: "SYM", name: "Symbiotic", priceFalls: 100.0)
+        XCTAssertNotEqual(defaults.data(forKey: key), original)
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), original)
+
+        // A later failure in the already reduced list gets its own slot and leaves the first one alone.
+        let reduced = Data(#"[{"stockId":2,"priceFalls":215,"isWatched":true},{"stockId":"9"}]"#.utf8)
+        defaults.set(reduced, forKey: key)
+        store.reset()
+        store.reset()
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), original)
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable.2"), reduced)
+        XCTAssertNil(defaults.data(forKey: "\(key).unreadable.3"), "reloading the same bytes adds no copy")
+    }
+
+    func testNoOpStockPriceAlertEditsKeepUnreadableGuardLocked() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix("companion.stockPriceAlerts.v1.") && !$0.hasSuffix(".unreadable")
+        })
+        let unreadable = Data("not json".utf8)
+        defaults.set(unreadable, forKey: key)
+
+        store.reset()
+
+        store.unwatchStock(stockId: 2)
+        store.clearStockPriceTargets(stockId: 2)
+        store.setStockPriceAlert(stockId: 2, priceFalls: nil, priceReaches: nil, isWatched: false)
+
+        XCTAssertTrue(store.stockPriceAlertsUnreadable)
+        XCTAssertEqual(defaults.data(forKey: key), unreadable,
+                       "no-op edits must not clear the unreadable guard or delete the primary key")
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), unreadable)
+    }
+
+    func testExplicitUserEditsTakeOverUnreadableStockPriceAlertStore() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix("companion.stockPriceAlerts.v1.") && !$0.hasSuffix(".unreadable")
+        })
+        let unreadable = Data("not json".utf8)
+        defaults.set(unreadable, forKey: key)
+
+        store.reset()
+        XCTAssertTrue(store.stockPriceAlertsUnreadable)
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), unreadable)
+
         store.watchStock(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0)
+        store.setStockPriceAlert(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: nil, priceReaches: 250.0)
 
-        XCTAssertEqual(defaults.data(forKey: key), unreadable)
-
-        // Resetting unreadable storage clears the flag and persists the current rules cleanly.
-        store.resetUnreadableStockPriceAlerts()
         XCTAssertFalse(store.stockPriceAlertsUnreadable)
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), unreadable,
+                       "backup copy must remain intact after user edits take over the primary key")
         XCTAssertNotEqual(defaults.data(forKey: key), unreadable)
 
-        // Subsequent edits persist across relaunch.
-        store.setStockPriceAlert(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 685.0, priceReaches: 760.0)
-        let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
-        XCTAssertFalse(reloaded.stockPriceAlertsUnreadable)
-        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 7)?.priceFalls, 685.0)
-        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 7)?.priceReaches, 760.0)
+        // Persisted rules survive reset() on the same instance.
+        store.reset()
+        XCTAssertFalse(store.stockPriceAlertsUnreadable)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 7)?.priceFalls, 690.0)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 7)?.isWatched, true)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2)?.priceReaches, 250.0)
+
+        // Persisted rules survive relaunch (fresh CompanionStore instance).
+        let relaunched = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        XCTAssertFalse(relaunched.stockPriceAlertsUnreadable)
+        XCTAssertEqual(relaunched.stockPriceAlertRule(for: 7)?.priceFalls, 690.0)
+        XCTAssertEqual(relaunched.stockPriceAlertRule(for: 7)?.isWatched, true)
+        XCTAssertEqual(relaunched.stockPriceAlertRule(for: 2)?.priceReaches, 250.0)
+
+        // Removing all rules after takeover clears the primary key while keeping the .unreadable backup.
+        relaunched.unwatchStock(stockId: 7)
+        relaunched.clearStockPriceTargets(stockId: 2)
+        XCTAssertNil(defaults.data(forKey: key))
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), unreadable)
     }
 
     func testResetUnreadableStockPriceAlertsWithEmptyRulesRemovesCorruptBlob() throws {
         let defaults = UserDefaults.createMockDefaults()
         let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
         store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
-        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("companion.stockPriceAlerts.v1.") })
-        defaults.set(Data("corrupt".utf8), forKey: key)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix("companion.stockPriceAlerts.v1.") && !$0.hasSuffix(".unreadable")
+        })
+        let corrupt = Data("corrupt".utf8)
+        defaults.set(corrupt, forKey: key)
 
         store.reset()
         XCTAssertTrue(store.stockPriceAlertsUnreadable)
@@ -1270,10 +1368,14 @@ final class CompanionStoreTests: XCTestCase {
         store.resetUnreadableStockPriceAlerts()
         XCTAssertFalse(store.stockPriceAlertsUnreadable)
         XCTAssertNil(defaults.data(forKey: key))
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), corrupt)
 
+        // Subsequent edits persist across relaunch.
+        store.setStockPriceAlert(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 685.0, priceReaches: 760.0)
         let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
         XCTAssertFalse(reloaded.stockPriceAlertsUnreadable)
-        XCTAssertTrue(reloaded.stockPriceAlerts.isEmpty)
+        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 7)?.priceFalls, 685.0)
+        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 7)?.priceReaches, 760.0)
     }
 
     func testRestoreStockPriceAlertRuleRestoresFullRuleAndPersistsAcrossRelaunch() {

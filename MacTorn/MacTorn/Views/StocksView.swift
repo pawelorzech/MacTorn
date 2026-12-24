@@ -238,7 +238,7 @@ struct StocksView: View {
         BoardNotice(
             tone: .alert,
             message: "Saved stock price alerts could not be read",
-            detail: "New alerts and edits will not be saved until alert storage is reset."
+            detail: "A backup was saved. Reset storage or save a new alert to replace the unreadable data."
         ) {
             Button("Reset storage") {
                 appState.companion.resetUnreadableStockPriceAlerts()
