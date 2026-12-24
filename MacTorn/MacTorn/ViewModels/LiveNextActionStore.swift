@@ -374,7 +374,8 @@ final class LiveNextActionStore: AccountResettable {
         if let soonestLease = soonestExpiringPropertyLease(from: player.propertiesData),
            let daysLeft = soonestLease.rentDaysLeft {
             snapshot.propertyRentEndsAt = nowUnix + (daysLeft * 86_400)
-            snapshot.propertyRentTitle = "Property rent · \(soonestLease.displayPropertyType)"
+            let prefix = soonestLease.leaseRole == .rentedToTenant ? "Tenant lease" : "Property rent"
+            snapshot.propertyRentTitle = "\(prefix) · \(soonestLease.displayPropertyType)"
         }
         return snapshot
     }
