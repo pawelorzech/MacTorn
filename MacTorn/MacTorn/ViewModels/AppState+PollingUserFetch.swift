@@ -180,11 +180,6 @@ extension AppState {
             player.serverClock = mergedClock
         }
 
-        checkNotifications(newData: decoded, money: payload.money, properties: payload.properties)
-        if player.data?.equalsIgnoringTimestamps(decoded) != true {
-            player.data = decoded
-        }
-
         let nextCooldownEnds: CooldownEnds?
         if let cooldowns = decoded.cooldowns {
             // Deliberately the raw anchor: a cooldown's `endsAt` only has to agree with the
@@ -198,6 +193,11 @@ extension AppState {
         }
         if player.cooldownEnds != nextCooldownEnds {
             player.cooldownEnds = nextCooldownEnds
+        }
+
+        checkNotifications(newData: decoded, money: payload.money, properties: payload.properties)
+        if player.data?.equalsIgnoringTimestamps(decoded) != true {
+            player.data = decoded
         }
 
         // Travel's alert schedules and cancels local notifications, so it still compares

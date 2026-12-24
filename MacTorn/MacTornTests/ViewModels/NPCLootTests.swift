@@ -762,22 +762,21 @@ final class NPCLootTests: XCTestCase {
     func testTransitionTimestampsEmitSortedDeduplicatedFutureBoundariesAndOmitInvalidOrPast() {
         let now = Self.baseNow
         // Jimmy: in hospital, releases at now + 600 -> all 5 boundaries (hospOut + L2..L5) are in the future.
-        let jimmy = NPCLootEntry(id: 19, name: "Jimmy", hospOut: now + 600, inNextAttack: true, clear: 0)
+        let jimmy = NPCLootEntry(id: 19, name: "Jimmy", hospOut: now + 600, inNextAttack: true)
         // Leslie: at Level III (hospOut = now - 6_000) -> only L4 (+6_600) and L5 (+21_000) are in the future.
-        let leslie = NPCLootEntry(id: 15, name: "Leslie", hospOut: now - 6_000, inNextAttack: true, clear: 0)
+        let leslie = NPCLootEntry(id: 15, name: "Leslie", hospOut: now - 6_000, inNextAttack: true)
         // Duplicate of Jimmy's hospOut to verify deduplication.
-        let tiny = NPCLootEntry(id: 21, name: "Tiny", hospOut: now + 600, inNextAttack: false, clear: 0)
+        let tiny = NPCLootEntry(id: 21, name: "Tiny", hospOut: now + 600, inNextAttack: false)
         // Scrooge: already at Level V -> zero future boundaries.
-        let scrooge = NPCLootEntry(id: 10, name: "Scrooge", hospOut: now - 30_000, inNextAttack: false, clear: 0)
+        let scrooge = NPCLootEntry(id: 10, name: "Scrooge", hospOut: now - 30_000, inNextAttack: false)
         // Invalid timestamps: zero, negative, and exceeding maxTimestamp -> omitted.
-        let zeroHosp = NPCLootEntry(id: 100, name: "Zero", hospOut: 0, inNextAttack: false, clear: 0)
-        let negativeHosp = NPCLootEntry(id: 101, name: "Negative", hospOut: -50, inNextAttack: false, clear: 0)
+        let zeroHosp = NPCLootEntry(id: 100, name: "Zero", hospOut: 0, inNextAttack: false)
+        let negativeHosp = NPCLootEntry(id: 101, name: "Negative", hospOut: -50, inNextAttack: false)
         let overflowHosp = NPCLootEntry(
             id: 102,
             name: "Overflow",
             hospOut: NPCLootLimits.maxTimestamp + 1,
-            inNextAttack: false,
-            clear: 0
+            inNextAttack: false
         )
 
         let rangersAttackAt = now + 2_000
@@ -825,7 +824,7 @@ final class NPCLootTests: XCTestCase {
         let localNow = Date(timeIntervalSince1970: TimeInterval(Self.baseNow))
         let clock = ServerClock(offset: 45)
         let serverNow = clock.serverUnix(localNow)
-        let npc = NPCLootEntry(id: 4, name: "Duke", hospOut: serverNow + 120, inNextAttack: true, clear: 0)
+        let npc = NPCLootEntry(id: 4, name: "Duke", hospOut: serverNow + 120, inNextAttack: true)
         let snapshot = NPCLootSnapshot(
             provider: .lootRangers,
             fetchedAt: localNow,
@@ -844,8 +843,8 @@ final class NPCLootTests: XCTestCase {
 
     func testCountdownTargetAndBoardOrderingAdvanceAcrossBoundariesWithoutNetworkRefresh() {
         let hospOut = Self.baseNow + 600
-        let jimmy = NPCLootEntry(id: 19, name: "Jimmy", hospOut: hospOut, inNextAttack: true, clear: 0)
-        let leslie = NPCLootEntry(id: 15, name: "Leslie", hospOut: hospOut - 5_000, inNextAttack: true, clear: 0)
+        let jimmy = NPCLootEntry(id: 19, name: "Jimmy", hospOut: hospOut, inNextAttack: true)
+        let leslie = NPCLootEntry(id: 15, name: "Leslie", hospOut: hospOut - 5_000, inNextAttack: true)
         let attackAt = hospOut + 100
         let snapshot = NPCLootSnapshot(
             provider: .lootRangers,
@@ -857,12 +856,10 @@ final class NPCLootTests: XCTestCase {
 
         // Before hospital release: hospital target is hospOut, Attack button hidden.
         XCTAssertEqual(jimmy.currentLevel(at: hospOut - 1), .hospital)
-        XCTAssertTrue(jimmy.isInHospital(at: hospOut - 1))
         XCTAssertEqual(jimmy.countdownTarget(at: hospOut - 1), hospOut)
 
         // At hospital release: enters Level I, Attack button visible, target advances to Level IV.
         XCTAssertEqual(jimmy.currentLevel(at: hospOut), .level1)
-        XCTAssertFalse(jimmy.isInHospital(at: hospOut))
         XCTAssertEqual(jimmy.countdownTarget(at: hospOut), jimmy.levelTimestamp(.level4))
 
         // At Loot Rangers start time: upcoming schedule expires.
@@ -876,7 +873,7 @@ final class NPCLootTests: XCTestCase {
 
         // At Level IV: ready, target advances to Level V, and NPC is in top ready bucket.
         XCTAssertEqual(jimmy.currentLevel(at: level4TS), .level4)
-        XCTAssertTrue(jimmy.isLootReady(at: level4TS))
+        XCTAssertGreaterThanOrEqual(jimmy.currentLevel(at: level4TS), .level4)
         XCTAssertEqual(jimmy.countdownTarget(at: level4TS), jimmy.levelTimestamp(.level5))
 
         // Promoting a newly ready NPC above a non-ready NPC on the exact Level IV boundary.
@@ -886,14 +883,14 @@ final class NPCLootTests: XCTestCase {
             fetchedAt: Date(timeIntervalSince1970: TimeInterval(Self.baseNow)),
             feedTimestamp: Self.baseNow,
             npcs: [
-                NPCLootEntry(id: 4, name: "Duke", hospOut: leslie.hospOut + 100, inNextAttack: false, clear: 0),
+                NPCLootEntry(id: 4, name: "Duke", hospOut: leslie.hospOut + 100, inNextAttack: false),
                 leslie,
             ],
             lootRangers: nil
         )
         XCTAssertEqual(beforeReadySnapshot.sortedNPCs(at: level4Leslie).first?.id, leslie.id)
-        XCTAssertTrue(leslie.isLootReady(at: level4Leslie))
-        XCTAssertFalse(beforeReadySnapshot.npc(id: 4)!.isLootReady(at: level4Leslie))
+        XCTAssertGreaterThanOrEqual(leslie.currentLevel(at: level4Leslie), .level4)
+        XCTAssertLessThan(beforeReadySnapshot.npcs.first { $0.id == 4 }!.currentLevel(at: level4Leslie), .level4)
 
         // At Level V: no further countdown target.
         let level5TS = jimmy.levelTimestamp(.level5)
