@@ -77,6 +77,22 @@ extension AppState {
         notifications.updateNotificationRule(id: id, enabled: enabled, threshold: threshold)
     }
 
+    var alertSuppressionState: AlertSuppressionState {
+        notifications.suppressionState()
+    }
+
+    func muteAlerts(for preset: QuickMutePreset) {
+        notifications.muteAlerts(for: preset)
+    }
+
+    func resumeAlerts() {
+        notifications.resumeAlerts()
+    }
+
+    func expireAlertMuteIfNeeded() {
+        notifications.expireMuteIfNeeded()
+    }
+
     func syncScheduledTravelNotifications() {
         notifications.syncScheduledTravelNotifications(
             travel: player.data?.travel,

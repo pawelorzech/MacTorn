@@ -5,7 +5,7 @@ import os.log
 
 private let logger = Logger(subsystem: TornConstants.logSubsystem, category: "NotificationManager")
 
-enum NotificationType: String, CaseIterable {
+enum NotificationType: String, CaseIterable, Sendable {
     case drugReady
     case medicalReady
     case boosterReady
@@ -102,32 +102,49 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
     static let notificationTitleMaxLength = 80
     static let notificationBodyMaxLength = 200
 
-    private nonisolated let snoozeDurationBox = SnoozeDurationBox()
+    private nonisolated let snoozeCoordinator = PendingSnoozeCoordinator()
 
     private override init() {
         super.init()
-        let initialDuration = UserDefaults.standard
-            .decoded(AlertPreferences.self, forKey: NotificationSettingsStore.alertPreferencesKey)?
-            .bannerSnoozeDuration ?? .fiveMinutes
-        snoozeDurationBox.set(initialDuration)
+        let initialPreferences = UserDefaults.standard
+            .decoded(AlertPreferences.self, forKey: NotificationSettingsStore.alertPreferencesKey)
+            ?? AlertPreferences()
+        snoozeCoordinator.updateAlertPreferences(initialPreferences)
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        Self.registerNotificationCategories(using: snoozeDurationBox, on: center)
+        Self.registerNotificationCategories(using: snoozeCoordinator, on: center)
     }
 
     func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) {
-        snoozeDurationBox.set(duration)
-        Self.registerNotificationCategories(using: snoozeDurationBox, on: UNUserNotificationCenter.current())
+        snoozeCoordinator.updateBannerSnoozeDuration(duration)
+        Self.registerNotificationCategories(using: snoozeCoordinator, on: UNUserNotificationCenter.current())
+    }
+
+    func updateAlertPreferences(_ preferences: AlertPreferences) {
+        snoozeCoordinator.updateAlertPreferences(preferences)
+    }
+
+    func reconcilePendingSnoozes(preferences: AlertPreferences, now: Date, calendar: Calendar) {
+        snoozeCoordinator.reconcilePendingSnoozes(
+            preferences: preferences,
+            now: now,
+            calendar: calendar,
+            center: .live(UNUserNotificationCenter.current())
+        ) { removedIdentifiers in
+            logger.info("Cancelled \(removedIdentifiers.count) suppressed pending snooze notification(s)")
+        }
     }
 
     /// The duration is read when the callback runs, so overlapping registrations all
     /// end on the latest setting.
     private nonisolated static func registerNotificationCategories(
-        using durationBox: SnoozeDurationBox,
+        using coordinator: PendingSnoozeCoordinator,
         on center: UNUserNotificationCenter
     ) {
         center.getNotificationCategories { existing in
-            let own = NotificationActionRouter.categories(snoozeDuration: durationBox.get())
+            let own = NotificationActionRouter.categories(
+                snoozeDuration: coordinator.currentPreferences().bannerSnoozeDuration
+            )
             center.setNotificationCategories(NotificationActionRouter.merging(own, into: existing))
         }
     }
@@ -175,7 +192,7 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
     }
 
     func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, url: URL?, sound: NotificationSound) {
-        let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        let components = Calendar.autoupdatingCurrent.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let request = UNNotificationRequest(
             identifier: identifier,
             content: Self.scheduledContent(title: title, body: body, type: type, url: url, sound: sound),
@@ -277,19 +294,21 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         case .openPanel(let url):
             DispatchQueue.main.async { _ = NSWorkspace.shared.open(url) }
         case .snooze(let payload):
-            let duration = snoozeDurationBox.get()
-            let snoozeRequest = NotificationActionRouter.makeSnoozeRequest(
-                from: payload,
-                duration: duration,
-                sound: content.sound
-            )
-            center.removePendingNotificationRequests(withIdentifiers: [snoozeRequest.identifier])
-            center.add(snoozeRequest) { error in
+            let snoozeRequest = snoozeCoordinator.replaceSnooze(
+                payload: payload,
+                sound: content.sound,
+                now: Date(),
+                calendar: .autoupdatingCurrent,
+                center: .live(center)
+            ) { error in
                 if let error {
                     logger.error("Snooze notification error: \(error.localizedDescription)")
                 } else {
-                    logger.info("Snoozed notification '\(snoozeRequest.identifier)' for \(duration.minutes) min")
+                    logger.info("Snoozed notification '\(payload.requestIdentifier)'")
                 }
+            }
+            if snoozeRequest == nil {
+                logger.info("Suppressed snooze notification '\(payload.requestIdentifier)' under active alert suppression policy")
             }
         case .ignore:
             break
@@ -302,21 +321,177 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        let options: UNNotificationPresentationOptions =
-            notification.request.content.sound == nil ? [.banner] : [.banner, .sound]
+        let preferences = snoozeCoordinator.currentPreferences()
+        let options = NotificationActionRouter.presentationOptions(
+            for: notification.request,
+            preferences: preferences,
+            now: Date(),
+            calendar: .autoupdatingCurrent
+        )
         completionHandler(options)
     }
 }
 
-private final class SnoozeDurationBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: BannerSnoozeDuration = .fiveMinutes
+/// Lightweight adapter over the `UNUserNotificationCenter` pending-snooze operations so
+/// `PendingSnoozeCoordinator` can be tested deterministically with delayed/reordered callbacks.
+struct PendingSnoozeCenter: @unchecked Sendable {
+    let getPendingRequests: (@escaping ([UNNotificationRequest]) -> Void) -> Void
+    let removePendingRequests: ([String]) -> Void
+    let addRequest: (UNNotificationRequest, ((Error?) -> Void)?) -> Void
 
-    func get() -> BannerSnoozeDuration {
-        lock.withLock { value }
+    static func live(_ center: UNUserNotificationCenter) -> PendingSnoozeCenter {
+        PendingSnoozeCenter(
+            getPendingRequests: { completion in
+                center.getPendingNotificationRequests(completionHandler: completion)
+            },
+            removePendingRequests: { identifiers in
+                center.removePendingNotificationRequests(withIdentifiers: identifiers)
+            },
+            addRequest: { request, completion in
+                center.add(request, withCompletionHandler: completion)
+            }
+        )
+    }
+}
+
+/// Serializes `AlertPreferences` updates, snooze replacement, and asynchronous pending-snooze
+/// reconciliation against a monotonic version so delayed or reordered
+/// `getPendingNotificationRequests` callbacks never remove currently permitted or replacement
+/// snooze requests under stale state.
+final class PendingSnoozeCoordinator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var preferences = AlertPreferences()
+    private var version: UInt64 = 0
+    private var latestReconcileVersion: UInt64 = 0
+
+    func currentPreferences() -> AlertPreferences {
+        lock.withLock { preferences }
     }
 
-    func set(_ newValue: BannerSnoozeDuration) {
-        lock.withLock { value = newValue }
+    func updateAlertPreferences(_ newValue: AlertPreferences) {
+        lock.withLock {
+            preferences = newValue
+            version &+= 1
+        }
+    }
+
+    func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) {
+        lock.withLock {
+            preferences.bannerSnoozeDuration = duration
+        }
+    }
+
+    /// Replaces any existing pending snooze for `payload.requestIdentifier` under the latest
+    /// serialized policy, bumping `version` so any in-flight reconciliation snapshot is invalidated.
+    @discardableResult
+    func replaceSnooze(
+        payload: NotificationSnoozePayload,
+        sound: UNNotificationSound?,
+        now: Date = Date(),
+        calendar: Calendar = .autoupdatingCurrent,
+        center: PendingSnoozeCenter,
+        addCompletion: ((Error?) -> Void)? = nil
+    ) -> UNNotificationRequest? {
+        lock.withLock {
+            let currentPreferences = preferences
+            let duration = currentPreferences.bannerSnoozeDuration
+            version &+= 1
+            center.removePendingRequests([payload.requestIdentifier])
+            guard let snoozeRequest = NotificationActionRouter.snoozeRequestIfAllowed(
+                from: payload,
+                duration: duration,
+                sound: sound,
+                preferences: currentPreferences,
+                now: now,
+                calendar: calendar
+            ) else {
+                return nil
+            }
+            center.addRequest(snoozeRequest, addCompletion)
+            return snoozeRequest
+        }
+    }
+
+    func reconcilePendingSnoozes(
+        preferences newValue: AlertPreferences,
+        now: Date,
+        calendar: Calendar,
+        center: PendingSnoozeCenter,
+        onRemoved: (([String]) -> Void)? = nil
+    ) {
+        let expectedVersion: UInt64 = lock.withLock {
+            preferences = newValue
+            version &+= 1
+            latestReconcileVersion = version
+            return version
+        }
+
+        enqueueReconcile(
+            expectedVersion: expectedVersion,
+            now: now,
+            calendar: calendar,
+            center: center,
+            onRemoved: onRemoved
+        )
+    }
+
+    private func enqueueReconcile(
+        expectedVersion: UInt64,
+        now: Date,
+        calendar: Calendar,
+        center: PendingSnoozeCenter,
+        onRemoved: (([String]) -> Void)?
+    ) {
+        center.getPendingRequests { [weak self] requests in
+            guard let self else { return }
+
+            enum Outcome {
+                case discard
+                case removed([String])
+                case retry(UInt64)
+            }
+
+            let outcome: Outcome = self.lock.withLock {
+                if self.version != expectedVersion {
+                    // A newer reconciliation was already scheduled; discard this stale callback.
+                    guard self.latestReconcileVersion == expectedVersion else {
+                        return .discard
+                    }
+                    // A policy update or snooze replacement interleaved while this snapshot was in
+                    // flight without starting a new reconciliation; discard the stale snapshot and
+                    // re-query against fresh pending requests and the latest preferences.
+                    self.version &+= 1
+                    self.latestReconcileVersion = self.version
+                    return .retry(self.version)
+                }
+
+                let suppressedIdentifiers = NotificationActionRouter.suppressedPendingSnoozeIdentifiers(
+                    in: requests,
+                    preferences: self.preferences,
+                    now: now,
+                    calendar: calendar
+                )
+                guard !suppressedIdentifiers.isEmpty else {
+                    return .discard
+                }
+                center.removePendingRequests(suppressedIdentifiers)
+                return .removed(suppressedIdentifiers)
+            }
+
+            switch outcome {
+            case .discard:
+                break
+            case .removed(let identifiers):
+                onRemoved?(identifiers)
+            case .retry(let retryVersion):
+                self.enqueueReconcile(
+                    expectedVersion: retryVersion,
+                    now: now,
+                    calendar: calendar,
+                    center: center,
+                    onRemoved: onRemoved
+                )
+            }
+        }
     }
 }

@@ -112,6 +112,8 @@
 		AAA000D3 /* StatusIconStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D3 /* StatusIconStripView.swift */; };
 		AAA000D4 /* StatusIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D4 /* StatusIconTests.swift */; };
 		AAA000C8 /* ModuleStateObservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C8 /* ModuleStateObservationTests.swift */; };
+		AAA0008D /* AlertSuppressionEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008D /* AlertSuppressionEvaluator.swift */; };
+		AAA0008E /* AlertSuppressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008E /* AlertSuppressionTests.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -367,6 +369,8 @@
 		AAA100D3 /* StatusIconStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIconStripView.swift"; sourceTree = "<group>"; };
 		AAA100D4 /* StatusIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIconTests.swift"; sourceTree = "<group>"; };
 		AAA100C8 /* ModuleStateObservationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ModuleStateObservationTests.swift"; sourceTree = "<group>"; };
+		AAA1008D /* AlertSuppressionEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AlertSuppressionEvaluator.swift"; sourceTree = "<group>"; };
+		AAA1008E /* AlertSuppressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AlertSuppressionTests.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -725,6 +729,7 @@
 				AAA10037 /* NextAction.swift */,
 				C0A10002C0A10002C0A10002 /* CommandPaletteEngine.swift */,
 				AAA1008B /* TravelConflictEvaluator.swift */,
+				AAA1008D /* AlertSuppressionEvaluator.swift */,
 				3AF028A1DCFBF9509F0B9E37 /* SentryManager.swift */,
 				C33BF3CCD4185AE63EF64320 /* UpdateManager.swift */,
 				1C3DB98B7075D60768CC8CFC /* BuildInfo.swift */,
@@ -875,6 +880,7 @@
 				BBB10018 /* AppStateForumWatchTests.swift */,
 				BBB10021 /* AppStateStocksMetadataTests.swift */,
 				BBB10026 /* NotificationCoordinatorTests.swift */,
+				AAA1008E /* AlertSuppressionTests.swift */,
 				BBB10027 /* PollingCoordinatorTests.swift */,
 				BBB10028 /* DiagnosticsTests.swift */,
 				BBB10029 /* NextActionTests.swift */,
@@ -1156,6 +1162,7 @@
 				AAA00037 /* NextAction.swift in Sources */,
 				C0A10001C0A10001C0A10001 /* CommandPaletteEngine.swift in Sources */,
 				AAA0008B /* TravelConflictEvaluator.swift in Sources */,
+				AAA0008D /* AlertSuppressionEvaluator.swift in Sources */,
 				AAA00038 /* NextUpSection.swift in Sources */,
 				C0A10003C0A10003C0A10003 /* CommandPaletteView.swift in Sources */,
 				AAA0006B /* Controls.swift in Sources */,
@@ -1279,6 +1286,7 @@
 				BBB00031 /* KeyValidationTests.swift in Sources */,
 				BBB00025 /* TornAPIErrorTests.swift in Sources */,
 				BBB00026 /* NotificationCoordinatorTests.swift in Sources */,
+				AAA0008E /* AlertSuppressionTests.swift in Sources */,
 				BBB00027 /* PollingCoordinatorTests.swift in Sources */,
 				BBB00028 /* DiagnosticsTests.swift in Sources */,
 				BBB00030 /* UITestHarnessTests.swift in Sources */,

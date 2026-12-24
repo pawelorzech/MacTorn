@@ -15,10 +15,14 @@ protocol Notifying: AnyObject {
     func cancelPending(identifiers: [String])
     func play(_ sound: NotificationSound)
     func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration)
+    func updateAlertPreferences(_ preferences: AlertPreferences)
+    func reconcilePendingSnoozes(preferences: AlertPreferences, now: Date, calendar: Calendar)
 }
 
 extension Notifying {
     func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) {}
+    func updateAlertPreferences(_ preferences: AlertPreferences) {}
+    func reconcilePendingSnoozes(preferences: AlertPreferences, now: Date, calendar: Calendar) {}
 
     func send(title: String, body: String, type: NotificationType, url: URL? = nil) {
         send(title: title, body: body, type: type, url: url, sound: .default, identifier: nil)

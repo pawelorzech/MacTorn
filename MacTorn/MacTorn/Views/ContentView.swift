@@ -260,24 +260,28 @@ private struct ContentHeaderView: View {
     let currentTab: AppTab
 
     var body: some View {
-        HStack(alignment: .top, spacing: Board.Space.s) {
+        HStack(alignment: .top, spacing: Board.Space.xs) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(headerTitle)
                     .font(.boardTitle)
                     .foregroundStyle(Board.ink)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                     .accessibilityAddTraits(.isHeader)
                 if currentTab == .status {
                     PlayerStateLine()
                 }
             }
 
-            Spacer(minLength: Board.Space.s)
+            Spacer(minLength: Board.Space.xs)
+
+            AlertMuteHeaderControls()
 
             if let lastUpdated = appState.player.lastUpdated {
                 Text(lastUpdated, formatter: Self.timeFormatter)
                     .font(.boardCaption)
                     .foregroundStyle(Board.inkSecondary)
+                    .fixedSize()
                     .padding(.top, 6)
                     .accessibilityLabel("Updated \(Self.timeFormatter.string(from: lastUpdated))")
             }
@@ -309,6 +313,149 @@ private struct ContentHeaderView: View {
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.timeStyle = .short
+        return formatter
+    }()
+}
+
+/// Compact bell menu and paused-state pill in `ContentHeaderView`.
+/// Kept in its own view with a 30-second `TimelineView` so quiet-hours transitions and
+/// timed mute expirations refresh automatically without invalidating the rest of the header.
+private struct AlertMuteHeaderControls: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let state = appState.notifications.suppressionState(at: context.date)
+            let isPaused = isTemporarilyPaused(state)
+            let isMuted = isTemporarilyMuted(state)
+
+            HStack(alignment: .center, spacing: Board.Space.xs) {
+                if let badgeText = pausedBadgeText(for: state) {
+                    Text(badgeText)
+                        .font(.boardDetail.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Board.Tone.counting.ink)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Board.Tone.counting.wash, in: Capsule())
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(Board.Tone.counting.outline, lineWidth: 1)
+                        }
+                        .accessibilityLabel(pausedBadgeAccessibilityLabel(for: state))
+                        .uiTestID("uitest.header.alertPausedBadge")
+                }
+
+                Menu {
+                    if !appState.alertPreferences.masterEnabled {
+                        Text("Alerts disabled in Settings")
+                        Divider()
+                        Button("Enable alerts") {
+                            appState.alertPreferences.masterEnabled = true
+                        }
+                    } else {
+                        ForEach(QuickMutePreset.allCases) { preset in
+                            Button(preset.menuTitle) {
+                                appState.muteAlerts(for: preset)
+                            }
+                        }
+                        Divider()
+                        Button("Resume alerts") {
+                            appState.resumeAlerts()
+                        }
+                        .disabled(!isMuted)
+                    }
+                } label: {
+                    Image(systemName: state.isSuppressed ? "bell.slash" : "bell")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(isPaused ? Board.Tone.counting.ink : Board.inkSecondary)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            isPaused ? Board.Tone.counting.wash : Color.clear,
+                            in: RoundedRectangle(cornerRadius: Board.Radius.control)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .frame(width: 28, height: 28)
+                .help(tooltip(for: state))
+                .accessibilityLabel("Alert notifications")
+                .accessibilityValue(accessibilityValue(for: state))
+                .accessibilityHint("Mute alerts temporarily or resume notifications")
+                .uiTestID("uitest.header.alertMuteMenu")
+            }
+        }
+    }
+
+    private func isTemporarilyPaused(_ state: AlertSuppressionState) -> Bool {
+        switch state {
+        case .temporaryMute, .quietHours: return true
+        case .active, .masterDisabled: return false
+        }
+    }
+
+    private func isTemporarilyMuted(_ state: AlertSuppressionState) -> Bool {
+        if case .temporaryMute = state { return true }
+        return false
+    }
+
+    private func pausedBadgeText(for state: AlertSuppressionState) -> String? {
+        switch state {
+        case .temporaryMute(let until):
+            return "Muted until \(Self.timeFormatter.string(from: until))"
+        case .quietHours(let until):
+            return "Quiet until \(Self.timeFormatter.string(from: until))"
+        case .active, .masterDisabled:
+            return nil
+        }
+    }
+
+    private func pausedBadgeAccessibilityLabel(for state: AlertSuppressionState) -> String {
+        switch state {
+        case .temporaryMute(let until):
+            return "Alerts muted until \(Self.timeFormatter.string(from: until))"
+        case .quietHours(let until):
+            return "Quiet hours active until \(Self.timeFormatter.string(from: until))"
+        case .active:
+            return "Alerts active"
+        case .masterDisabled:
+            return "Alerts disabled"
+        }
+    }
+
+    private func accessibilityValue(for state: AlertSuppressionState) -> String {
+        switch state {
+        case .active:
+            return "Active"
+        case .masterDisabled:
+            return "Disabled"
+        case .temporaryMute(let until):
+            return "Muted until \(Self.timeFormatter.string(from: until))"
+        case .quietHours(let until):
+            return "Quiet hours until \(Self.timeFormatter.string(from: until))"
+        }
+    }
+
+    private func tooltip(for state: AlertSuppressionState) -> String {
+        switch state {
+        case .active:
+            return "Quick-mute alerts"
+        case .masterDisabled:
+            return "Alerts disabled in Settings"
+        case .temporaryMute(let until):
+            return "Muted until \(Self.timeFormatter.string(from: until))"
+        case .quietHours(let until):
+            return "Quiet hours until \(Self.timeFormatter.string(from: until))"
+        }
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
         return formatter
     }()
 }
