@@ -177,9 +177,9 @@ enum TornEndpointRegistry {
             name: "User (fast poll)",
             version: .v1,
             path: "https://api.torn.com/user/",
-            selections: ["basic", "bars", "cooldowns", "travel", "profile", "money", "battlestats", "properties", "stocks"],
+            selections: ["basic", "bars", "cooldowns", "travel", "profile", "money", "battlestats", "properties", "stocks", "icons"],
             minimumAccessLevel: .limited,
-            purpose: "Live Energy/Nerve/Happy/Life bars, drug/medical/booster cooldowns, travel status, money & net worth, battle stats, properties and stock holdings.",
+            purpose: "Live Energy/Nerve/Happy/Life bars, drug/medical/booster cooldowns, travel status, money & net worth, battle stats, properties, stock holdings and status icons.",
             cadence: "Every refresh interval (default 30s; 15s aggressive)",
             budget: .core,
             critical: true

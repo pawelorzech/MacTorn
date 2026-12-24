@@ -20,6 +20,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(store.liveForeignStocksEnabled)
         XCTAssertFalse(store.npcLootTimersEnabled)
         XCTAssertEqual(store.travelItemCapacity, ForeignStockLimits.defaultCapacity)
+        XCTAssertTrue(store.hiddenStatusIconCategories.isEmpty)
     }
 
     func testRoundTripPersistenceAcrossInstancesForAllManagedKeys() {
@@ -38,6 +39,7 @@ final class PreferencesStoreTests: XCTestCase {
         store.liveForeignStocksEnabled = true
         store.npcLootTimersEnabled = true
         store.travelItemCapacity = 25
+        store.hiddenStatusIconCategories = [.account, .membership]
 
         let reloaded = PreferencesStore(defaults: defaults)
         XCTAssertEqual(reloaded.appearanceMode, .dark)
@@ -52,6 +54,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.liveForeignStocksEnabled)
         XCTAssertTrue(reloaded.npcLootTimersEnabled)
         XCTAssertEqual(reloaded.travelItemCapacity, 25)
+        XCTAssertEqual(reloaded.hiddenStatusIconCategories, [.account, .membership])
     }
 
     func testInvalidStoredRawValuesFallBackToDefaults() {
@@ -61,6 +64,7 @@ final class PreferencesStoreTests: XCTestCase {
         defaults.set("candy", forKey: StoredPreference.boosterCooldownTarget)
         defaults.set("extra-verbose", forKey: StoredPreference.menuBarStyle)
         defaults.set("Teleport", forKey: StoredPreference.travelFlightMethod)
+        defaults.set(["account", "bogusCategory"], forKey: StoredPreference.hiddenStatusIconCategories)
 
         let store = PreferencesStore(defaults: defaults)
         XCTAssertEqual(store.appearanceMode, .system)
@@ -68,6 +72,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(store.boosterCooldownTarget, .boosters)
         XCTAssertEqual(store.menuBarStyle, .compact)
         XCTAssertEqual(store.travelFlightMethod, .standard)
+        XCTAssertEqual(store.hiddenStatusIconCategories, [.account])
     }
 
     func testTravelItemCapacityClampsOnInitAndMutation() {
@@ -106,6 +111,7 @@ final class PreferencesStoreTests: XCTestCase {
         storeA.liveForeignStocksEnabled = true
         storeA.npcLootTimersEnabled = true
         storeA.travelItemCapacity = 24
+        storeA.hiddenStatusIconCategories = [.other]
 
         let storeB = PreferencesStore(defaults: suiteB)
         XCTAssertEqual(storeB.appearanceMode, .system)
@@ -113,6 +119,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(storeB.liveForeignStocksEnabled)
         XCTAssertFalse(storeB.npcLootTimersEnabled)
         XCTAssertEqual(storeB.travelItemCapacity, ForeignStockLimits.defaultCapacity)
+        XCTAssertTrue(storeB.hiddenStatusIconCategories.isEmpty)
     }
 
     func testMenuBarNextEventToggleWritesOnceAndUpdatesAppStateLiveTimer() throws {

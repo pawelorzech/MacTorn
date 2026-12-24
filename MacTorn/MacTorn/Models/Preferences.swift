@@ -15,6 +15,7 @@ enum StoredPreference {
     static let menuBarNextEvent = "menuBarNextEvent"
     static let menuBarStyle = "menuBarStyle"
     static let travelFlightMethod = "travelFlightMethod"
+    static let hiddenStatusIconCategories = "hiddenStatusIconCategories"
 }
 
 /// How much the menu-bar label says when it shows an active chain or the next Next Action event.

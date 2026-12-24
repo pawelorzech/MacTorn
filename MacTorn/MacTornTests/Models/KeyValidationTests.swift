@@ -8,7 +8,7 @@ final class KeyValidationTests: XCTestCase {
 
     private let fullUserSelections = [
         "basic", "bars", "cooldowns", "travel", "profile", "money", "battlestats",
-        "properties", "stocks", "organizedcrime", "refills", "education", "bounties",
+        "properties", "stocks", "icons", "organizedcrime", "refills", "education", "bounties",
         "notifications", "events", "attacks",
     ]
 
