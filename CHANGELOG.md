@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-24
+
+A command palette, a Company tab, quieter alerts and a way to back up your settings. New modules and
+community feeds are off until you turn them on.
+
+### Added
+- **Command palette (`⌘K`).** Jump to any module, setting, running timer or quick link from the keyboard.
+- **Company tab (opt-in, `⌘7`).** Job, job points, work stats and a countdown to the 18:00 TCT reset.
+  Directors whose key has Company access also get employee, stock and pre-reset alerts.
+- **Quiet hours and quick mute.** Mute alerts from the header or set daily quiet hours. What was held
+  back arrives as one summary afterwards; critical alerts can still come through.
+- **Settings backup.** Export settings to a JSON file and restore them. The API key is never included, and
+  the export is refused if the key turns up in, say, a quick link.
+- **NPC loot timers (opt-in)** from a community feed, with alerts.
+- **Stocks:** price targets, watched stocks, unrealized profit and loss, block progress and buy-in cost
+  on each row, undo for alert edits.
+- **Alerts:** advance notice for cooldowns and hospital or jail release, a daily refill reminder, property
+  rent expiry, preset bar thresholds, and snooze and panel buttons on banners.
+- **Travel:** warnings when a timer ends mid-flight and a filter for timers that fit the trip. Foreign
+  stock filters are remembered.
+- Status icon strip on the Status tab, category watch status for forums, and an option to give an active
+  chain priority in the menu bar.
+
+### Changed
+- `⌘7`, `⌘8`, `⌘9` and `⌘0` now open Company, Faction, Watchlist and Forums.
+- Rows in Next Up are clickable and open the matching tab or Torn page.
+- Diagnostics and watchlist price alerts open inline instead of in a sheet or popover.
+- Faster start and lighter refreshes: key permissions are remembered between launches, requests run in
+  parallel, the item catalog lives in a file, and fewer views redraw on each poll.
+- The app asks for one new permission, access to files you pick yourself, used only for settings backup.
+
+### Fixed
+- Switching accounts no longer makes the new account wait for the old one's item catalog request.
+- Forum fetch timestamps reset when the account changes, and the forum timer stops while polling is paused.
+
 ## [2.1.0] - 2026-12-21
 
 Crash reports move off Sentry.io. They are still opt-in and off by default.
