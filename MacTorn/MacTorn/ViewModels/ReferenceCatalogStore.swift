@@ -85,7 +85,11 @@ final class ReferenceCatalogStore {
     @ObservationIgnored var itemCatalogSnapshotGeneration: UInt = 0
     @ObservationIgnored var itemCatalogHydrationTask: Task<Void, Never>?
     @ObservationIgnored var isHydratingItemCatalogCache = false
-    @ObservationIgnored private(set) var isFetchingItemCatalog = false
+    @ObservationIgnored private var itemCatalogFetch: (token: UUID, identity: AccountIdentity)?
+    /// A fetch started for a previous account no longer counts, so the new one need not wait for it.
+    var isFetchingItemCatalog: Bool {
+        itemCatalogFetch.map { accountSession.isCurrent($0.identity) } ?? false
+    }
 
     /// Off-MainActor cache decode closure. Defaults to `Task.detached` running
     /// `ReferenceCatalogStore.decodeItemCatalogCache(from:)`; tests can override it to coordinate timing.
@@ -498,8 +502,11 @@ final class ReferenceCatalogStore {
     @discardableResult
     func fetchItemCatalog() async -> Bool {
         guard !isItemCatalogFetchInFlight else { return false }
-        isFetchingItemCatalog = true
-        defer { isFetchingItemCatalog = false }
+        let fetchToken = UUID()
+        itemCatalogFetch = (fetchToken, accountSession.identity)
+        defer {
+            if itemCatalogFetch?.token == fetchToken { itemCatalogFetch = nil }
+        }
 
         let result = await requester.fetchDecodable("torn.items", as: TornItemCatalogResponse.self)
         switch result {

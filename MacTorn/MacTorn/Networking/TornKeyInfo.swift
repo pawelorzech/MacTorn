@@ -29,6 +29,26 @@ struct TornKeyInfo: Codable, Equatable, Sendable {
         /// Raw Torn access-type label, shown verbatim to the user.
         let type: String
         let faction: Bool
+        let company: Bool
+
+        init(level: Int, type: String, faction: Bool, company: Bool = false) {
+            self.level = level
+            self.type = type
+            self.faction = faction
+            self.company = company
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case level, type, faction, company
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            level = try container.decode(Int.self, forKey: .level)
+            type = try container.decode(String.self, forKey: .type)
+            faction = try container.decode(Bool.self, forKey: .faction)
+            company = try container.decodeIfPresent(Bool.self, forKey: .company) ?? false
+        }
     }
 
     struct User: Codable, Equatable, Sendable {
@@ -36,10 +56,18 @@ struct TornKeyInfo: Codable, Equatable, Sendable {
         /// treated as PII — never logged, committed, or put in a diagnostics report.
         let id: Int
         let factionId: Int?
+        let companyId: Int?
+
+        init(id: Int, factionId: Int? = nil, companyId: Int? = nil) {
+            self.id = id
+            self.factionId = factionId
+            self.companyId = companyId
+        }
 
         enum CodingKeys: String, CodingKey {
             case id
             case factionId = "faction_id"
+            case companyId = "company_id"
         }
     }
 
@@ -98,6 +126,10 @@ struct EndpointAvailability: Equatable, Sendable, Identifiable {
         case keyScope
         /// The player is in a faction, but faction API access is disabled for this key.
         case factionAPIAccessDisabled
+        /// The endpoint requires a company and the player is not in one.
+        case notInCompany
+        /// The player is in a company, but the key has no company API access (directors only).
+        case companyAPIAccessDisabled
     }
 
     var id: String { endpointID }
@@ -118,7 +150,27 @@ struct KeyValidationResult: Equatable, Sendable {
     /// PII — display only; never logged or reported.
     let playerID: Int
     let inFaction: Bool
+    let inCompany: Bool
+    let hasCompanyAccess: Bool
     let availability: [EndpointAvailability]
+
+    init(
+        accessType: String,
+        accessLevel: Int,
+        playerID: Int,
+        inFaction: Bool,
+        inCompany: Bool = false,
+        hasCompanyAccess: Bool = false,
+        availability: [EndpointAvailability]
+    ) {
+        self.accessType = accessType
+        self.accessLevel = accessLevel
+        self.playerID = playerID
+        self.inFaction = inFaction
+        self.inCompany = inCompany
+        self.hasCompanyAccess = hasCompanyAccess
+        self.availability = availability
+    }
 
     /// Endpoints withheld by the key itself (missing scope/tier or disabled faction API access).
     var keyLimitedEndpoints: [EndpointAvailability] {
@@ -126,7 +178,7 @@ struct KeyValidationResult: Equatable, Sendable {
             switch $0.unavailabilityReason {
             case .keyScope, .factionAPIAccessDisabled:
                 return true
-            case .notInFaction, nil:
+            case .notInFaction, .notInCompany, .companyAPIAccessDisabled, nil:
                 return false
             }
         }
@@ -135,6 +187,15 @@ struct KeyValidationResult: Equatable, Sendable {
     /// Endpoints skipped solely because the player is not currently in a faction.
     var factionUnavailableEndpoints: [EndpointAvailability] {
         availability.filter { $0.unavailabilityReason == .notInFaction }
+    }
+
+    /// Endpoints skipped because the player has no company, or no director access to it.
+    /// No key can unlock these for them, so they never gate Connect.
+    var companyUnavailableEndpoints: [EndpointAvailability] {
+        availability.filter {
+            $0.unavailabilityReason == .notInCompany
+                || $0.unavailabilityReason == .companyAPIAccessDisabled
+        }
     }
 }
 
@@ -176,14 +237,20 @@ enum KeyValidator {
             || info.access.level >= endpoint.minimumAccessLevel.rawValue
         let hasDedicatedFactionAccess = !endpoint.requiresFactionAPIAccess || info.access.faction
         let hasFaction = !endpoint.requiresFaction || info.user.factionId != nil
+        let hasDedicatedCompanyAccess = !endpoint.requiresCompanyAPIAccess || info.access.company
+        let hasCompany = !endpoint.requiresCompany || info.user.companyId != nil
 
-        // Evaluate faction membership before key flags so factionless players are never
-        // told their key is missing access for faction-only endpoints.
+        // Evaluate membership before key flags so factionless or unemployed players are never
+        // told their key is missing access for faction- or company-only endpoints.
         let reason: EndpointAvailability.UnavailabilityReason?
         if !hasFaction {
             reason = .notInFaction
+        } else if !hasCompany {
+            reason = .notInCompany
         } else if !hasDedicatedFactionAccess {
             reason = .factionAPIAccessDisabled
+        } else if !hasDedicatedCompanyAccess {
+            reason = .companyAPIAccessDisabled
         } else if !missing.isEmpty || !hasRequiredLevel {
             reason = .keyScope
         } else {
@@ -204,6 +271,8 @@ enum KeyValidator {
             accessLevel: info.access.level,
             playerID: info.user.id,
             inFaction: info.user.factionId != nil,
+            inCompany: info.user.companyId != nil,
+            hasCompanyAccess: info.access.company,
             availability: endpoints.map { availability(of: $0, given: info) }
         )
     }

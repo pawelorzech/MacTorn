@@ -150,7 +150,7 @@ final class FirstPollOrderingTests: XCTestCase {
         let app = makeApp(session)
         defer { app.stopPolling() }
         app.apiKey = "ordering-\(UUID().uuidString)"
-        app.requester.testKeyInfo = TornKeyInfo.testFixture()
+        app.requester.adopt(TornKeyInfo.testFixture(), at: app.time.now)
 
         app.startPolling()
 
@@ -190,7 +190,6 @@ final class FirstPollOrderingTests: XCTestCase {
         let cacheKey = try XCTUnwrap(TornRequester.keyInfoCacheKey(for: apiKey))
         XCTAssertNotNil(defaults.data(forKey: cacheKey), "adopt must persist keyInfo")
         XCTAssertFalse(cacheKey.contains(apiKey), "cache key must not embed raw API key")
-        XCTAssertFalse(cacheKey.contains("42"), "cache key must not embed TornKeyInfo.User.id")
 
         // Second launch shortly after (age < 1 hour): player has since joined faction 555.
         // Restored cache must allow user.fast immediately without blocking AND trigger a

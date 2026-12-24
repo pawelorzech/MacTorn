@@ -329,13 +329,16 @@ final class AlertSuppressionTests: XCTestCase {
 
         // Mute for 30 minutes with critical bypass OFF -> landing reminder at +10m is suppressed.
         store.alertPreferences.allowCriticalAlertsDuringQuietHours = false
+        let scheduledBeforeMute = notifier.scheduled.count
+        let cancelledBeforeMute = notifier.cancelled.count
         store.muteAlerts(for: .thirtyMinutes)
-        XCTAssertTrue(notifier.scheduled.isEmpty)
+        XCTAssertEqual(notifier.scheduled.count, scheduledBeforeMute, "nothing is scheduled while muted")
+        XCTAssertGreaterThan(notifier.cancelled.count, cancelledBeforeMute, "muting cancels the pending reminder")
         XCTAssertGreaterThanOrEqual(travelResyncCount, 1)
 
         // Resume alerts -> didSet triggers resync and schedules the +10m reminder.
         store.resumeAlerts()
-        XCTAssertEqual(notifier.scheduled.count, 1)
+        XCTAssertEqual(notifier.scheduled.count, scheduledBeforeMute + 1)
         XCTAssertEqual(notifier.scheduledEntries.last?.type, .travelApproaching)
 
         // Mute again with critical bypass ON -> .travelApproaching bypasses mute and stays scheduled.
@@ -366,7 +369,7 @@ final class AlertSuppressionTests: XCTestCase {
             fetchedAt: start,
             feedTimestamp: baseUnix,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true, clear: 0),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true),
             ],
             lootRangers: LootRangersSchedule(attackAt: baseUnix + 1_560, order: [15], reason: nil)
         )
@@ -430,7 +433,7 @@ final class AlertSuppressionTests: XCTestCase {
             fetchedAt: start,
             feedTimestamp: baseUnix,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true, clear: 0),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true),
             ],
             lootRangers: nil
         )

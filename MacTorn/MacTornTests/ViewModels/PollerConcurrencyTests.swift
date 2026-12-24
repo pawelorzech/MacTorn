@@ -432,7 +432,8 @@ final class PollerConcurrencyTests: XCTestCase {
         }
         XCTAssertTrue(firstWaveStarted, "user.fast and background key.info must start on returning cold launch")
         await settle(milliseconds: 50)
-        let beforeUserFastSettles = Set(session.snapshotStartedPaths())
+        // The GitHub update check runs on its own schedule and is not part of the poll waves.
+        let beforeUserFastSettles = Set(session.snapshotStartedPaths().filter { !$0.hasSuffix("/releases/latest") })
         XCTAssertEqual(
             beforeUserFastSettles,
             ["/user#fast", "/v2/key/info"],

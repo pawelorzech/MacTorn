@@ -93,7 +93,7 @@ final class SettingsBackupTests: XCTestCase {
         appState.preferences.menuBarActiveChain = false
         appState.preferences.menuBarNextEvent = true
         appState.preferences.menuBarStyle = .verbose
-        appState.preferences.travelFlightMethod = .privateJet
+        appState.preferences.travelFlightMethod = .airstrip
         appState.preferences.sentryEnabled = true
         appState.foreignStocks.setEnabled(true)
         appState.npcLoot.setEnabled(true)
@@ -104,7 +104,7 @@ final class SettingsBackupTests: XCTestCase {
         appState.notifications.updateTravelNotificationSetting(
             TravelNotificationSetting(id: "travel_2min", secondsBefore: 120, enabled: true),
             travel: nil,
-            serverClock: ServerClock()
+            serverClock: .synchronized
         )
         var alerts = appState.notifications.alertPreferences
         alerts.masterEnabled = true
@@ -232,7 +232,7 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertFalse(destState.preferences.menuBarActiveChain)
         XCTAssertTrue(destState.preferences.menuBarNextEvent)
         XCTAssertEqual(destState.preferences.menuBarStyle, .verbose)
-        XCTAssertEqual(destState.preferences.travelFlightMethod, .privateJet)
+        XCTAssertEqual(destState.preferences.travelFlightMethod, .airstrip)
         XCTAssertTrue(destState.preferences.sentryEnabled)
         XCTAssertTrue(destState.preferences.liveForeignStocksEnabled)
         XCTAssertTrue(destState.preferences.npcLootTimersEnabled)

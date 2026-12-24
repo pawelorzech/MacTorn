@@ -399,6 +399,9 @@ class AppState {
         companionEnvironment.hasActiveOrganizedCrimeProvider = { [weak self] in
             self?.player.organizedCrime != nil
         }
+        companionStore.onCompanyDataUpdated = { [weak self] in
+            self?.checkCompanyPreResetAlerts()
+        }
         liveNextActionStore.playerProvider = { [weak self] in
             self?.player ?? PlayerState()
         }

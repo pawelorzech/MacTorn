@@ -35,6 +35,9 @@ enum NotificationType: String, CaseIterable, Sendable {
     case npcLoot
     case lootRangers
     case refillReminder
+    case companyAddiction
+    case companyInactiveEmployees
+    case companyLowStock
     case propertyRentExpiring
 
     var url: URL {
@@ -85,6 +88,8 @@ enum NotificationType: String, CaseIterable, Sendable {
             return TornLink.hospital
         case .refillReminder:
             return TornLink.points
+        case .companyAddiction, .companyInactiveEmployees, .companyLowStock:
+            return TornLink.company
         case .propertyRentExpiring:
             return TornLink.properties
         }

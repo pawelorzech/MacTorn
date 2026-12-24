@@ -92,10 +92,7 @@ struct ContentView: View {
                 Button("") {
                     navigation.toggleCommandPalette()
                 }
-                .keyboardShortcut(
-                    KeyEquivalent(MacTornCommand.commandPalette.keyEquivalent),
-                    modifiers: .command
-                )
+                .optionalCommandShortcut(MacTornCommand.commandPalette.keyEquivalent)
                 .opacity(0)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
@@ -211,6 +208,8 @@ struct ContentView: View {
             PropertiesView()
         case .stocks:
             StocksView()
+        case .company:
+            CompanyView()
         case .attacks:
             AttacksView()
         case .faction:

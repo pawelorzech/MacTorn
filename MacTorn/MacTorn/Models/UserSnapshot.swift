@@ -10,6 +10,7 @@ struct TornResponse: Codable, Equatable {
     let cooldowns: Cooldowns?
     let travel: Travel?
     let status: Status?
+    let job: UserJob?
     let events: [String: TornEvent]?
     let icons: [String: String]?
     /// Server-side Unix epoch at which this response was generated; the anchor for converting relative
@@ -30,29 +31,11 @@ struct TornResponse: Codable, Equatable {
         case name
         case playerId = "player_id"
         case energy, nerve, life, happy
-        case cooldowns, travel, status
+        case cooldowns, travel, status, job
         case events
         case icons
         case serverTimestamp = "server_time"
         case legacyTimestamp = "timestamp"
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        name = try c.decodeIfPresent(String.self, forKey: .name)
-        playerId = try c.decodeIfPresent(Int.self, forKey: .playerId)
-        energy = try c.decodeIfPresent(Bar.self, forKey: .energy)
-        nerve = try c.decodeIfPresent(Bar.self, forKey: .nerve)
-        life = try c.decodeIfPresent(Bar.self, forKey: .life)
-        happy = try c.decodeIfPresent(Bar.self, forKey: .happy)
-        cooldowns = try c.decodeIfPresent(Cooldowns.self, forKey: .cooldowns)
-        travel = try c.decodeIfPresent(Travel.self, forKey: .travel)
-        status = try c.decodeIfPresent(Status.self, forKey: .status)
-        events = try c.decodeIfPresent([String: TornEvent].self, forKey: .events)
-        // Decoration only: an unexpected shape drops the icons, never the snapshot.
-        icons = try? c.decodeIfPresent([String: String].self, forKey: .icons)
-        serverTimestamp = try c.decodeIfPresent(Int.self, forKey: .serverTimestamp)
-        legacyTimestamp = try c.decodeIfPresent(Int.self, forKey: .legacyTimestamp)
     }
 
     init(
@@ -65,6 +48,7 @@ struct TornResponse: Codable, Equatable {
         cooldowns: Cooldowns?,
         travel: Travel?,
         status: Status?,
+        job: UserJob? = nil,
         events: [String: TornEvent]?,
         icons: [String: String]? = nil,
         serverTimestamp: Int?,
@@ -79,10 +63,32 @@ struct TornResponse: Codable, Equatable {
         self.cooldowns = cooldowns
         self.travel = travel
         self.status = status
+        self.job = job
         self.events = events
         self.icons = icons
         self.serverTimestamp = serverTimestamp
         self.legacyTimestamp = legacyTimestamp
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        playerId = try container.decodeIfPresent(Int.self, forKey: .playerId)
+        energy = try container.decodeIfPresent(Bar.self, forKey: .energy)
+        nerve = try container.decodeIfPresent(Bar.self, forKey: .nerve)
+        life = try container.decodeIfPresent(Bar.self, forKey: .life)
+        happy = try container.decodeIfPresent(Bar.self, forKey: .happy)
+        cooldowns = try container.decodeIfPresent(Cooldowns.self, forKey: .cooldowns)
+        travel = try container.decodeIfPresent(Travel.self, forKey: .travel)
+        status = try container.decodeIfPresent(Status.self, forKey: .status)
+        // Leniently decode `job` so any unexpected shape or type mismatch on the fast poll
+        // cannot fail the entire user snapshot.
+        job = try? container.decodeIfPresent(UserJob.self, forKey: .job)
+        events = try container.decodeIfPresent([String: TornEvent].self, forKey: .events)
+        // Decoration only: an unexpected shape drops the icons, never the snapshot.
+        icons = try? container.decodeIfPresent([String: String].self, forKey: .icons)
+        serverTimestamp = try container.decodeIfPresent(Int.self, forKey: .serverTimestamp)
+        legacyTimestamp = try container.decodeIfPresent(Int.self, forKey: .legacyTimestamp)
     }
     
     var bars: Bars? {
@@ -127,8 +133,137 @@ struct TornResponse: Codable, Equatable {
             && cooldowns == other.cooldowns
             && travel == other.travel
             && status == other.status
+            && job == other.job
             && events == other.events
             && icons == other.icons
+    }
+}
+
+/// Player's current job/company summary decoded from `user.fast`'s `profile` selection.
+struct UserJob: Codable, Equatable, Sendable {
+    let job: String?
+    let position: String?
+    let companyId: Int
+    let companyName: String?
+    let companyType: Int?
+    let companyTypeName: String?
+    let rating: Int?
+
+    init(
+        job: String? = nil,
+        position: String? = nil,
+        companyId: Int = 0,
+        companyName: String? = nil,
+        companyType: Int? = nil,
+        companyTypeName: String? = nil,
+        rating: Int? = nil
+    ) {
+        self.job = job
+        self.position = position
+        self.companyId = companyId
+        self.companyName = companyName
+        self.companyType = companyType
+        self.companyTypeName = companyTypeName
+        self.rating = rating
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case job
+        case position
+        case companyId = "company_id"
+        case companyName = "company_name"
+        case companyType = "company_type"
+        case rating
+        case companyRating = "company_rating"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        job = try? container.decodeIfPresent(String.self, forKey: .job)
+        position = try? container.decodeIfPresent(String.self, forKey: .position)
+        if let intId = try? container.decodeIfPresent(Int.self, forKey: .companyId) {
+            companyId = intId
+        } else if let stringId = try? container.decodeIfPresent(String.self, forKey: .companyId),
+                  let parsed = Int(stringId) {
+            companyId = parsed
+        } else {
+            companyId = 0
+        }
+        companyName = try? container.decodeIfPresent(String.self, forKey: .companyName)
+        if let intType = try? container.decodeIfPresent(Int.self, forKey: .companyType) {
+            companyType = intType
+            companyTypeName = CompanyTypeCatalog.name(for: intType)
+        } else if let stringType = try? container.decodeIfPresent(String.self, forKey: .companyType) {
+            if let parsed = Int(stringType) {
+                companyType = parsed
+                companyTypeName = CompanyTypeCatalog.name(for: parsed)
+            } else {
+                companyType = nil
+                companyTypeName = stringType
+            }
+        } else {
+            companyType = nil
+            companyTypeName = nil
+        }
+        let decodedRating = (try? container.decodeIfPresent(Int.self, forKey: .rating))
+            ?? (try? container.decodeIfPresent(Int.self, forKey: .companyRating))
+        rating = decodedRating
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(job, forKey: .job)
+        try container.encodeIfPresent(position, forKey: .position)
+        try container.encode(companyId, forKey: .companyId)
+        try container.encodeIfPresent(companyName, forKey: .companyName)
+        try container.encodeIfPresent(companyType, forKey: .companyType)
+        try container.encodeIfPresent(rating, forKey: .rating)
+    }
+
+    /// True when the player works in a player-run company (`company_id > 0`).
+    var isInPlayerCompany: Bool {
+        companyId > 0
+    }
+
+    /// True when the player has either a player-run company or a Torn city job.
+    var isEmployed: Bool {
+        if isInPlayerCompany { return true }
+        guard let role = (position ?? job)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !role.isEmpty else { return false }
+        return role.caseInsensitiveCompare("None") != .orderedSame
+    }
+
+    /// True when the player is the company's Director.
+    var isDirector: Bool {
+        if let position, position.caseInsensitiveCompare("Director") == .orderedSame { return true }
+        if let job, job.caseInsensitiveCompare("Director") == .orderedSame { return true }
+        return false
+    }
+
+    /// Cleaned company name suitable for display (nil when `"None"` or empty).
+    var displayCompanyName: String? {
+        guard let raw = companyName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              raw.caseInsensitiveCompare("None") != .orderedSame else {
+            return nil
+        }
+        return raw.strippedHTMLAndDecodedEntities.sanitizedForDisplay()
+    }
+
+    /// Cleaned position label (falls back to `job`).
+    var displayPosition: String? {
+        let candidate = position ?? job
+        guard let raw = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              raw.caseInsensitiveCompare("None") != .orderedSame else {
+            return nil
+        }
+        return raw.strippedHTMLAndDecodedEntities.sanitizedForDisplay()
+    }
+
+    /// Displayable company type name, resolved from `companyTypeName` or `CompanyTypeCatalog`.
+    var resolvedCompanyTypeName: String? {
+        companyTypeName ?? companyType.flatMap(CompanyTypeCatalog.name(for:))
     }
 }
 

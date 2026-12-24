@@ -20,6 +20,19 @@ extension TornEndpointRegistry {
                           title: "Active trades", purpose: "Ongoing exchanges and change alerts.", seconds: 120, query: ["cat": "ongoing"]),
         companionEndpoint("user.trade", path: "user/{param}/trade", capability: "trade", level: .limited,
                           title: "Trade details", purpose: "Items offered by each participant in a trade; loaded on demand.", seconds: 30),
+        companionEndpoint("user.jobpoints", path: "user/jobpoints", capability: "jobpoints", level: .minimal,
+                          title: "Job points", purpose: "Current job points across your company and city jobs.", seconds: 300),
+        companionEndpoint("user.workstats", path: "user/workstats", capability: "workstats", level: .minimal,
+                          title: "Work stats", purpose: "Manual labor, intelligence, and endurance for your job.", seconds: 300),
+        companionEndpoint("company.profile", path: "company/profile", capability: "profile", level: .limited,
+                          title: "Company profile", purpose: "Company rating, capacity, and daily income for directors.", seconds: 300,
+                          company: true, companyAPIAccess: true),
+        companionEndpoint("company.employees", path: "company/employees", capability: "employees", level: .limited,
+                          title: "Company employees", purpose: "Employee inactivity, addiction penalties, and effectiveness before daily reset.", seconds: 300,
+                          company: true, companyAPIAccess: true),
+        companionEndpoint("company.stock", path: "company/stock", capability: "stock", level: .limited,
+                          title: "Company stock", purpose: "Company supply inventory and daily sales for low-stock alerts.", seconds: 300,
+                          company: true, companyAPIAccess: true),
     ] + WarfareCategory.allCases.map { category in
         companionEndpoint(category.endpointID, path: "faction/\(category.rawValue)", capability: category.rawValue,
                           level: .publicOnly, title: category.title, purpose: "Conflict history, loaded on demand with bounded pages.",
@@ -29,12 +42,13 @@ extension TornEndpointRegistry {
     private static func companionEndpoint(_ id: String, path: String, capability: String,
         level: TornKeyAccessLevel, title: String, purpose: String, seconds: TimeInterval?,
         query: [String: String] = [:], rows: Int? = nil, budget: TornBudgetCategory = .core,
-        faction: Bool = false) -> TornEndpoint {
+        faction: Bool = false, company: Bool = false, companyAPIAccess: Bool = false) -> TornEndpoint {
         TornEndpoint(id: id, name: title, version: .v2, path: "https://api.torn.com/v2/\(path)",
                      extraQuery: query, minimumAccessLevel: level, purpose: purpose,
                      cadence: seconds.map { "Opt-in; at least \(Int($0))s between background reads" } ?? "On demand",
                      recordLimit: rows, budget: budget,
                      critical: false, requiredCapabilities: [capability], requiresFaction: faction,
+                     requiresCompany: company, requiresCompanyAPIAccess: companyAPIAccess,
                      minimumInterval: seconds)
     }
 }

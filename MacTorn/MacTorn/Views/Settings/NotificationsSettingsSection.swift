@@ -116,6 +116,17 @@ struct NotificationsSettingsSection: View {
                     leadMinutes: $appState.alertPreferences.npcLootLeadMinutes
                 )
 
+                alertGroupHeading("Company (18:00 TCT reset)")
+                companyResetGroup(
+                    addictionEnabled: $appState.alertPreferences.companyAddictionAlertEnabled,
+                    addictionThreshold: $appState.alertPreferences.companyAddictionThreshold,
+                    inactiveEnabled: $appState.alertPreferences.companyInactiveEmployeesAlertEnabled,
+                    inactiveDaysThreshold: $appState.alertPreferences.companyInactiveDaysThreshold,
+                    lowStockEnabled: $appState.alertPreferences.companyLowStockAlertEnabled,
+                    lowStockDaysThreshold: $appState.alertPreferences.companyLowStockDaysThreshold,
+                    leadMinutes: $appState.alertPreferences.companyResetLeadMinutes
+                )
+
                 SettingChoiceRow(
                     title: "Before landing",
                     detail: "Scheduled reminders while flying."
@@ -852,6 +863,145 @@ struct NotificationsSettingsSection: View {
             }
             .disabled(!isFeedEnabled)
             .opacity(isFeedEnabled ? 1 : 0.55)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
+    }
+
+    private func companyResetGroup(
+        addictionEnabled: Binding<Bool>,
+        addictionThreshold: Binding<Int>,
+        inactiveEnabled: Binding<Bool>,
+        inactiveDaysThreshold: Binding<Int>,
+        lowStockEnabled: Binding<Bool>,
+        lowStockDaysThreshold: Binding<Int>,
+        leadMinutes: Binding<Int>
+    ) -> some View {
+        let isModuleEnabled = appState.companion.enabled.contains(.company)
+        let hasAnyAlert = isModuleEnabled && appState.alertPreferences.hasAnyCompanyAlertEnabled
+        let selectedLead = appState.alertPreferences.effectiveCompanyResetLeadMinutes
+
+        return VStack(alignment: .leading, spacing: 0) {
+            if !isModuleEnabled {
+                Text("Enable Company & job in Modules to monitor employees, stock, and pre-reset alerts.")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                SwitchRow(
+                    title: "Employee addiction warning",
+                    detail: "Directors only. Alert before 18:00 TCT when staff exceed the addiction threshold.",
+                    isOn: addictionEnabled
+                )
+                .uiTestID("uitest.alerts.companyAddiction")
+
+                if addictionEnabled.wrappedValue {
+                    BoardRow {
+                        Stepper(
+                            value: addictionThreshold,
+                            in: AlertPreferences.companyAddictionThresholdRange
+                        ) {
+                            Text("Warn at -\(appState.alertPreferences.clampedCompanyAddictionThreshold)+ addiction")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.leading, Board.Space.l)
+                }
+
+                SwitchRow(
+                    title: "Inactive employees",
+                    detail: "Alert before 18:00 TCT when staff have been inactive too long.",
+                    isOn: inactiveEnabled
+                )
+                .uiTestID("uitest.alerts.companyInactive")
+
+                if inactiveEnabled.wrappedValue {
+                    BoardRow {
+                        Stepper(
+                            value: inactiveDaysThreshold,
+                            in: AlertPreferences.companyInactiveDaysThresholdRange
+                        ) {
+                            let days = appState.alertPreferences.clampedCompanyInactiveDaysThreshold
+                            Text("Warn at \(days)+ \(days == 1 ? "day" : "days") inactive")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.leading, Board.Space.l)
+                }
+
+                SwitchRow(
+                    title: "Low company stock",
+                    detail: "Alert before 18:00 TCT when inventory drops below target coverage.",
+                    isOn: lowStockEnabled
+                )
+                .uiTestID("uitest.alerts.companyLowStock")
+
+                if lowStockEnabled.wrappedValue {
+                    BoardRow {
+                        Stepper(
+                            value: lowStockDaysThreshold,
+                            in: AlertPreferences.companyLowStockDaysThresholdRange
+                        ) {
+                            let days = appState.alertPreferences.clampedCompanyLowStockDaysThreshold
+                            Text("Warn below \(days) \(days == 1 ? "day" : "days") of stock")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(.leading, Board.Space.l)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Warn before 18:00 TCT")
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+
+                    HStack(spacing: 4) {
+                        ForEach(AlertPreferences.companyResetLeadOptions, id: \.self) { minutes in
+                            ToggleChip(
+                                title: "\(minutes)m",
+                                isOn: Binding(
+                                    get: { selectedLead == minutes },
+                                    set: { isSelected in
+                                        if isSelected {
+                                            leadMinutes.wrappedValue = minutes
+                                        }
+                                    }
+                                )
+                            )
+                            .accessibilityLabel("Warn \(minutes) minutes before 18:00 TCT reset")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Company reset alert lead time")
+
+                    Text("Fires at most once per 18:00 TCT daily cycle and opens Companies in Torn.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 8)
+                .disabled(!hasAnyAlert)
+                .opacity(hasAnyAlert ? 1 : 0.55)
+            }
+            .disabled(!isModuleEnabled)
+            .opacity(isModuleEnabled ? 1 : 0.55)
         }
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))

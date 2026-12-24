@@ -308,6 +308,72 @@ enum SnapshotFixtures {
           {"position": "Muscle", "position_info": {"id": "muscle", "label": "Muscle #2"}, "checkpoint_pass_rate": 78, "user": null},
           {"position": "Thief", "position_info": {"id": "thief", "label": "Thief #1"}, "checkpoint_pass_rate": 64, "user": null}]}]
         """) ?? []
+        companion.jobPoints = UserJobPoints(
+            jobs: ["army": 12],
+            companies: [
+                CompanyJobPointsEntry(companyTypeId: 35, companyTypeName: "Software Corporation", points: 142)
+            ]
+        )
+        companion.workStats = UserWorkStats(manualLabor: 45_210, intelligence: 88_450, endurance: 62_100)
+        companion.companyProfile = CompanyProfile(
+            id: 98765,
+            name: "Apex Logistics",
+            companyType: 35,
+            rating: 10,
+            directorId: 123_456,
+            employeesHired: 10,
+            employeesCapacity: 10,
+            dailyIncome: 4_850_000,
+            dailyCustomers: 312,
+            weeklyIncome: 33_950_000,
+            weeklyCustomers: 2_184,
+            daysOld: 842
+        )
+        companion.companyEmployees = [
+            CompanyEmployee(
+                id: 123_456,
+                name: "TestPlayer",
+                position: "Director",
+                daysInCompany: 842,
+                wage: 0,
+                effectivenessTotal: 118,
+                addictionPenalty: -6,
+                inactivityPenalty: 0,
+                lastActionTimestamp: now - 120,
+                lastActionStatus: "Online",
+                lastActionRelative: "2 minutes ago"
+            ),
+            CompanyEmployee(
+                id: 500_001,
+                name: "GhostRider",
+                position: "Senior Developer",
+                daysInCompany: 120,
+                wage: 250_000,
+                effectivenessTotal: 84,
+                addictionPenalty: -2,
+                inactivityPenalty: -10,
+                lastActionTimestamp: now - 3 * day - 7_200,
+                lastActionStatus: "Offline",
+                lastActionRelative: "3 days ago"
+            ),
+            CompanyEmployee(
+                id: 500_002,
+                name: "ViperX",
+                position: "Systems Architect",
+                daysInCompany: 95,
+                wage: 225_000,
+                effectivenessTotal: 92,
+                addictionPenalty: -12,
+                inactivityPenalty: 0,
+                lastActionTimestamp: now - 1_800,
+                lastActionStatus: "Idle",
+                lastActionRelative: "30 minutes ago"
+            ),
+        ]
+        companion.companyStock = [
+            CompanyStockItem(name: "Cloud Servers", cost: 12_000, rrp: 24_000, price: 24_000, inStock: 140, onOrder: 200, soldAmount: 100, soldWorth: 2_400_000),
+            CompanyStockItem(name: "Enterprise Licenses", cost: 5_000, rrp: 10_000, price: 10_000, inStock: 820, onOrder: 0, soldAmount: 220, soldWorth: 2_200_000),
+        ]
     }
 }
 #endif

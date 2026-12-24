@@ -520,7 +520,8 @@ final class ReferenceCatalogStoreTests: XCTestCase {
 
         // Missing or empty items array fails cleanly.
         let emptyStore = makeStore(session: MockNetworkSession(mockData: Data(#"{"items":[]}"#.utf8)))
-        XCTAssertFalse(await emptyStore.fetchItemCatalog())
+        let emptyFetchSucceeded = await emptyStore.fetchItemCatalog()
+        XCTAssertFalse(emptyFetchSucceeded)
         XCTAssertTrue(ReferenceCatalogStore.decodeItemCatalogResponse(from: Data(#"{"items":"broken"}"#.utf8)).isEmpty)
     }
 

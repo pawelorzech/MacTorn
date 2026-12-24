@@ -40,6 +40,9 @@ protocol SettingsBackupFilePanelHandling {
 
 @MainActor
 struct NativeSettingsBackupFilePanel: SettingsBackupFilePanelHandling {
+    /// Stateless, so it can be a default argument outside the main actor.
+    nonisolated init() {}
+
     func selectExportURL(suggestedFileName: String) -> URL? {
         let panel = NSSavePanel()
         panel.title = "Export MacTorn Settings"

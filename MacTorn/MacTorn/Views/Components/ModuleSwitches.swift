@@ -13,6 +13,7 @@ extension CompanionStore.Feature {
         case .competition: return "Your side and score in the running competition, and Torn's calendar. Shows in Status."
         case .trades: return "Your open trades and what is being offered. Shows in Money."
         case .shops: return "What every shop sells and for how much. Shows in Travel."
+        case .company: return "Job points, work stats, employee alerts, and stock health. Shows in Company."
         }
     }
 }

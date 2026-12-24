@@ -21,15 +21,18 @@ final class KeyValidationTests: XCTestCase {
                              marketSelections: [String] = ["itemmarket", "bazaar"],
                              tornSelections: [String] = ["stocks"],
                              forumSelections: [String] = [],
+                             companyAccess: Bool = true,
+                             companySelections: [String] = ["profile", "employees", "stock"],
                              playerID: Int = 42,
-                             factionID: Int? = 100) -> [String: Any] {
+                             factionID: Int? = 100,
+                             companyID: Int? = 200) -> [String: Any] {
         [
             "info": [
-                "access": ["level": level, "type": type, "faction": factionAccess, "company": false,
+                "access": ["level": level, "type": type, "faction": factionAccess, "company": companyAccess,
                            "log": ["custom_permissions": false, "available": []]],
                 "user": ["id": playerID,
                          "faction_id": factionID.map { $0 as Any } ?? NSNull(),
-                         "company_id": NSNull()],
+                         "company_id": companyID.map { $0 as Any } ?? NSNull()],
                 "selections": [
                     "user": userSelections,
                     "faction": factionSelections,
@@ -39,7 +42,7 @@ final class KeyValidationTests: XCTestCase {
                     "racing": [],
                     "forum": forumSelections,
                     "key": ["info"],
-                    "company": [],
+                    "company": companySelections,
                 ],
             ],
         ]

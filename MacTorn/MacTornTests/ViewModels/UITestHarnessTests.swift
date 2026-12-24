@@ -298,8 +298,8 @@ final class UITestHarnessTests: XCTestCase {
         let commands = MacTornCommand.navigation
 
         XCTAssertEqual(Set(commands.compactMap(\.tab)), Set(AppTab.allCases))
-        XCTAssertEqual(Set(commands.map(\.keyEquivalent)).count, AppTab.allCases.count)
-        XCTAssertEqual(commands.map(\.keyEquivalent), Array("123456789"))
+        XCTAssertEqual(Set(commands.compactMap(\.keyEquivalent)).count, AppTab.allCases.count)
+        XCTAssertEqual(commands.compactMap(\.keyEquivalent), Array("1234567890"))
     }
 
     /// A module can send the player straight to its own switches, and plain "open

@@ -13,6 +13,7 @@ private struct DiagnosticsModuleFacts {
     static let money = DiagnosticsModuleFacts(endpointIDs: ["user.fast"], staleAfter: 120, requiredUserSelections: ["money"])
     static let properties = DiagnosticsModuleFacts(endpointIDs: ["user.fast"], staleAfter: 120, requiredUserSelections: ["properties"])
     static let stocks = DiagnosticsModuleFacts(endpointIDs: ["user.fast"], staleAfter: 120, requiredUserSelections: ["stocks"])
+    static let company = DiagnosticsModuleFacts(endpointIDs: ["user.fast"], staleAfter: 120, requiredUserSelections: ["profile"])
     static let attacks = DiagnosticsModuleFacts(endpointIDs: ["user.fast", "user.activity"], staleAfter: 360)
     static let faction = DiagnosticsModuleFacts(
         endpointIDs: ["faction.basic", "faction.rankedwars", "faction.news", "user.v2"], staleAfter: 360)
@@ -140,7 +141,7 @@ final class DiagnosticsStore {
         if !hasContent {
             for id in endpointIDs {
                 switch requester.denial(id) {
-                case .keyLacksSelections, .keyAccessLevelTooLow, .factionAPIAccessDisabled:
+                case .keyLacksSelections, .keyAccessLevelTooLow, .factionAPIAccessDisabled, .companyAPIAccessDisabled:
                     return ModulePresentationState(
                         kind: .permission,
                         hasContent: false,
@@ -267,6 +268,7 @@ final class DiagnosticsStore {
         case .money: facts = .money
         case .properties: facts = .properties
         case .stocks: facts = .stocks
+        case .company: facts = .company
         case .attacks: facts = .attacks
         case .faction: facts = .faction
         case .watchlist: return watchlistPresentationState

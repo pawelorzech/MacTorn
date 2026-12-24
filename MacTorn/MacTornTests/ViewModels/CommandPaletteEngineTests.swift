@@ -37,11 +37,11 @@ final class CommandPaletteEngineTests: XCTestCase {
 
         XCTAssertEqual(results, catalog)
 
-        // All 9 AppTab modules with Cmd+1..Cmd+9 hints and AppGroup subtitles.
+        // All 10 AppTab modules with Cmd+1..Cmd+9 and Cmd+0 hints and AppGroup subtitles.
         let moduleItems = results.filter { $0.section == .modules }
         XCTAssertEqual(moduleItems.count, AppTab.allCases.count)
         XCTAssertEqual(moduleItems.map(\.title), AppTab.inNavigationOrder.map(\.rawValue))
-        XCTAssertEqual(moduleItems.map(\.shortcutHint), (1...9).map { "Cmd+\($0)" })
+        XCTAssertEqual(moduleItems.map(\.shortcutHint), (1...9).map { "Cmd+\($0)" } + ["Cmd+0"])
         XCTAssertEqual(moduleItems.map(\.subtitle), AppTab.inNavigationOrder.map(\.group.rawValue))
 
         // All 5 Settings sections.

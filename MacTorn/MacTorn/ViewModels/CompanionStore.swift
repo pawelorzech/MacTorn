@@ -87,7 +87,7 @@ private final class FeatureRefreshCell {
 @MainActor @Observable
 final class CompanionStore: AccountResettable {
     enum Feature: String, CaseIterable {
-        case recruiting, stocks, competition, trades, shops
+        case recruiting, stocks, competition, trades, shops, company
         var title: String {
             switch self {
             case .recruiting: return "Find open OC slots"
@@ -95,6 +95,7 @@ final class CompanionStore: AccountResettable {
             case .competition: return "Competition tracker"
             case .trades: return "Trade monitor"
             case .shops: return "Travel shop prices"
+            case .company: return "Company & job"
             }
         }
 
@@ -106,6 +107,7 @@ final class CompanionStore: AccountResettable {
             case .competition: return ["user.competition", "torn.elimination", "torn.calendar", "user.calendar"]
             case .trades: return ["user.trades"]
             case .shops: return ["torn.items"]
+            case .company: return ["user.jobpoints", "user.workstats", "company.profile", "company.employees", "company.stock"]
             }
         }
 
@@ -117,7 +119,7 @@ final class CompanionStore: AccountResettable {
             case .recruiting: return AlertKey.companionRecruiting
             case .stocks: return AlertKey.companionStockBonuses
             case .trades: return AlertKey.companionTrades
-            case .competition, .shops: return nil
+            case .competition, .shops, .company: return nil
             }
         }
 
@@ -192,6 +194,12 @@ final class CompanionStore: AccountResettable {
     var tradeDetails: [Int: [TradeDetailItem]] = [:]
     var warfare: [WarfareCategory: [WarfareEntry]] = [:]
     var nextWarPage: [WarfareCategory: Int] = [:]
+    var jobPoints: UserJobPoints?
+    var workStats: UserWorkStats?
+    var companyProfile: CompanyProfile?
+    var companyEmployees: [CompanyEmployee] = []
+    var companyStock: [CompanyStockItem] = []
+    @ObservationIgnored var onCompanyDataUpdated: (() -> Void)?
     var errors: [String: String] = [:]
     var fetchedAt: [String: Date] = [:]
     @ObservationIgnored private(set) var featureTasks: [Feature: Task<Void, Never>] = [:]
@@ -422,6 +430,7 @@ final class CompanionStore: AccountResettable {
         recruiting = []; stocks = []; stockReferences = []; competition = nil
         calendarActivities = []; calendarStartTime = nil; notAvailable = [:]
         teams = []; trades = []; tradeDetails = [:]; shops = []; warfare = [:]; nextWarPage = [:]
+        jobPoints = nil; workStats = nil; companyProfile = nil; companyEmployees = []; companyStock = []
         errors = [:]; fetchedAt = [:]
         reloadStockPriceAlerts()
     }
@@ -449,6 +458,17 @@ final class CompanionStore: AccountResettable {
             return environment.requester.isDue("user.trades")
         case .shops:
             return shopsLoadedAt.map({ environment.time.now.timeIntervalSince($0) >= ReferenceCatalogStore.itemCatalogMaxAge }) ?? true
+        case .company:
+            if environment.requester.isDue("user.jobpoints") || environment.requester.isDue("user.workstats") {
+                return true
+            }
+            let keyInfo = environment.requester.keyInfo
+            if keyInfo?.access.company == true && keyInfo?.user.companyId != nil {
+                return Self.companyAccessDependentEndpointIDs.contains { environment.requester.isDue($0) }
+            }
+            // Access was lost: one more pass is due to clear the director data still held.
+            return companyProfile != nil || !companyEmployees.isEmpty || !companyStock.isEmpty
+                || Self.companyAccessDependentEndpointIDs.contains { fetchedAt[$0] != nil || errors[$0] != nil }
         }
     }
 
@@ -515,7 +535,91 @@ final class CompanionStore: AccountResettable {
             await refreshTrades(token: token, resetToken: resetToken)
         case .shops:
             await refreshShopsFeature(token: token, resetToken: resetToken)
+        case .company:
+            await refreshCompany(token: token, resetToken: resetToken)
         }
+    }
+
+    private static let companyAccessDependentEndpointIDs = [
+        "company.profile",
+        "company.employees",
+        "company.stock",
+    ]
+
+    private func clearCompanyAccessDependentState() {
+        companyProfile = nil
+        companyEmployees = []
+        companyStock = []
+        for id in Self.companyAccessDependentEndpointIDs {
+            errors[id] = nil
+            notAvailable[id] = nil
+            fetchedAt[id] = nil
+        }
+        environment.requester.makeDue(Self.companyAccessDependentEndpointIDs)
+    }
+
+    private func refreshCompany(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.company, token: token, resetToken: resetToken) else { return }
+        let keyInfo = environment.requester.keyInfo
+        let canQueryCompany = keyInfo?.access.company == true && keyInfo?.user.companyId != nil
+
+        async let jobPointsTask: Void = refreshJobPoints(token: token, resetToken: resetToken)
+        async let workStatsTask: Void = refreshWorkStats(token: token, resetToken: resetToken)
+        if canQueryCompany {
+            async let profileTask: Void = refreshCompanyProfile(token: token, resetToken: resetToken)
+            async let employeesTask: Void = refreshCompanyEmployees(token: token, resetToken: resetToken)
+            async let stockTask: Void = refreshCompanyStock(token: token, resetToken: resetToken)
+            _ = await (jobPointsTask, workStatsTask, profileTask, employeesTask, stockTask)
+        } else {
+            // Clear stale director data, errors, and freshness when the active key lacks
+            // company access so role loss on the same account never leaves old director
+            // information or notifications visible.
+            clearCompanyAccessDependentState()
+            _ = await (jobPointsTask, workStatsTask)
+        }
+
+        guard isFeatureActive(.company, token: token, resetToken: resetToken) else { return }
+        onCompanyDataUpdated?()
+    }
+
+    private func refreshJobPoints(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.company, token: token, resetToken: resetToken),
+              environment.requester.isDue("user.jobpoints"),
+              let value: JobPointsResponse = await request("user.jobpoints", feature: .company),
+              isFeatureActive(.company, token: token, resetToken: resetToken) else { return }
+        jobPoints = value.jobpoints
+    }
+
+    private func refreshWorkStats(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.company, token: token, resetToken: resetToken),
+              environment.requester.isDue("user.workstats"),
+              let value: WorkStatsResponse = await request("user.workstats", feature: .company),
+              isFeatureActive(.company, token: token, resetToken: resetToken) else { return }
+        workStats = value.workstats
+    }
+
+    private func refreshCompanyProfile(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.company, token: token, resetToken: resetToken),
+              environment.requester.isDue("company.profile"),
+              let value: CompanyProfileResponse = await request("company.profile", feature: .company),
+              isFeatureActive(.company, token: token, resetToken: resetToken) else { return }
+        companyProfile = value.company
+    }
+
+    private func refreshCompanyEmployees(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.company, token: token, resetToken: resetToken),
+              environment.requester.isDue("company.employees"),
+              let value: CompanyEmployeesResponse = await request("company.employees", feature: .company),
+              isFeatureActive(.company, token: token, resetToken: resetToken) else { return }
+        companyEmployees = value.employees
+    }
+
+    private func refreshCompanyStock(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.company, token: token, resetToken: resetToken),
+              environment.requester.isDue("company.stock"),
+              let value: CompanyStockResponse = await request("company.stock", feature: .company),
+              isFeatureActive(.company, token: token, resetToken: resetToken) else { return }
+        companyStock = value.stock
     }
 
     private func refreshRecruiting(token: UInt, resetToken: UInt) async {

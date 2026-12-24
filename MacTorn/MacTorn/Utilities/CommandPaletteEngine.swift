@@ -207,17 +207,18 @@ struct CommandPaletteEngine: Sendable {
 
         var catalog: [CommandPaletteItem] = []
 
-        // 1. All 9 AppTab modules with AppGroup subtitle and Cmd+1..Cmd+9 hints.
-        for (index, tab) in AppTab.inNavigationOrder.enumerated() {
+        // 1. Every AppTab module with its AppGroup subtitle and the shortcut the menu registers.
+        for tab in AppTab.inNavigationOrder {
+            let shortcut = MacTornCommand.go(tab).keyEquivalent.map { "Cmd+\($0)" }
             catalog.append(
                 CommandPaletteItem(
                     id: "module.\(tab.rawValue.lowercased())",
                     section: .modules,
                     title: tab.rawValue,
                     subtitle: tab.group.rawValue,
-                    keywords: [tab.group.rawValue, "tab", "module", "cmd+\(index + 1)"],
+                    keywords: [tab.group.rawValue, "tab", "module"] + (shortcut.map { [$0.lowercased()] } ?? []),
                     systemImage: tab.icon,
-                    shortcutHint: "Cmd+\(index + 1)",
+                    shortcutHint: shortcut,
                     action: .selectTab(tab)
                 )
             )

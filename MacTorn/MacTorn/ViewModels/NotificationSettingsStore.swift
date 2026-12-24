@@ -552,6 +552,9 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .newMessage: return alertPreferences.newMessagesEnabled
         case .newEvent: return alertPreferences.newEventsEnabled
         case .refillReminder: return alertPreferences.refillReminderEnabled
+        case .companyAddiction: return alertPreferences.companyAddictionAlertEnabled
+        case .companyInactiveEmployees: return alertPreferences.companyInactiveEmployeesAlertEnabled
+        case .companyLowStock: return alertPreferences.companyLowStockAlertEnabled
         case .propertyRentExpiring: return alertPreferences.propertyRentExpiringEnabled
         default: return true
         }
@@ -815,6 +818,103 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             type: .refillReminder,
             identifier: NotificationType.refillReminder.rawValue
         )
+    }
+
+    // MARK: - Company pre-reset alerts (18:00 TCT daily tick)
+
+    /// Evaluates enabled pre-reset company rules (employee addiction penalty, inactive
+    /// employees, and low company stock) within the configured pre-reset window before
+    /// 18:00 TCT. Director-only. Each rule fires at most once per daily cycle.
+    func checkCompanyPreResetAlerts(
+        employees: [CompanyEmployee],
+        stock: [CompanyStockItem],
+        hasCompanyAccess: Bool,
+        at serverNow: Date
+    ) {
+        // Director-only: every rule needs data that only a company-access key can read.
+        guard alertPreferences.masterEnabled, hasCompanyAccess else { return }
+        let leadMinutes = alertPreferences.effectiveCompanyResetLeadMinutes
+        guard CompanyResetSchedule.isWithinPreResetWindow(at: serverNow, leadMinutes: leadMinutes) else {
+            return
+        }
+
+        let cycleKey = CompanyResetSchedule.cycleKey(for: serverNow)
+
+        coordinator.batched {
+            // 1. Employee addiction warning
+            if alertPreferences.companyAddictionAlertEnabled {
+                let threshold = alertPreferences.clampedCompanyAddictionThreshold
+                let addicted = employees
+                    .filter { $0.addictionMagnitude >= threshold }
+                    .sorted { $0.addictionMagnitude > $1.addictionMagnitude }
+                if !addicted.isEmpty,
+                   coordinator.shouldFireOnce(AlertKey.companyAddiction, epoch: cycleKey) {
+                    let preview = addicted.prefix(3)
+                        .map { "\($0.name) (-\($0.addictionMagnitude))" }
+                        .joined(separator: ", ")
+                    let extra = addicted.count > 3 ? " +\(addicted.count - 3) more" : ""
+                    sendAlert(
+                        title: addicted.count == 1
+                            ? "Employee Addiction Penalty"
+                            : "\(addicted.count) Staff Addiction Warnings",
+                        body: "\(preview)\(extra) before 18:00 TCT reset.",
+                        type: .companyAddiction,
+                        url: TornLink.company,
+                        identifier: NotificationType.companyAddiction.rawValue
+                    )
+                }
+            }
+
+            // 2. Inactive employees warning
+            if alertPreferences.companyInactiveEmployeesAlertEnabled {
+                let minDays = alertPreferences.clampedCompanyInactiveDaysThreshold
+                let inactive = employees
+                    .map { (employee: $0, days: $0.inactiveDays(at: serverNow)) }
+                    .filter { $0.days >= minDays }
+                    .sorted { $0.days > $1.days }
+                if !inactive.isEmpty,
+                   coordinator.shouldFireOnce(AlertKey.companyInactiveEmployees, epoch: cycleKey) {
+                    let preview = inactive.prefix(3)
+                        .map { "\($0.employee.name) (\($0.days)d)" }
+                        .joined(separator: ", ")
+                    let extra = inactive.count > 3 ? " +\(inactive.count - 3) more" : ""
+                    sendAlert(
+                        title: inactive.count == 1
+                            ? "Inactive Company Employee"
+                            : "\(inactive.count) Inactive Company Employees",
+                        body: "\(preview)\(extra) inactive before 18:00 TCT reset.",
+                        type: .companyInactiveEmployees,
+                        url: TornLink.company,
+                        identifier: NotificationType.companyInactiveEmployees.rawValue
+                    )
+                }
+            }
+
+            // 3. Low company stock warning
+            if alertPreferences.companyLowStockAlertEnabled {
+                let minDays = alertPreferences.clampedCompanyLowStockDaysThreshold
+                let lowItems = stock.filter { $0.isLow(minimumDays: minDays) }
+                if !lowItems.isEmpty,
+                   coordinator.shouldFireOnce(AlertKey.companyLowStock, epoch: cycleKey) {
+                    let preview = lowItems.prefix(3).map { item -> String in
+                        if let days = item.daysRemaining {
+                            return String(format: "%@ (%.1fd)", item.name, days)
+                        }
+                        return "\(item.name) (empty)"
+                    }.joined(separator: ", ")
+                    let extra = lowItems.count > 3 ? " +\(lowItems.count - 3) more" : ""
+                    sendAlert(
+                        title: lowItems.count == 1
+                            ? "Low Company Stock"
+                            : "\(lowItems.count) Low Company Stock Items",
+                        body: "\(preview)\(extra) before 18:00 TCT reset.",
+                        type: .companyLowStock,
+                        url: TornLink.company,
+                        identifier: NotificationType.companyLowStock.rawValue
+                    )
+                }
+            }
+        }
     }
 
     static func refillReminderBanner(unclaimed: [String]) -> (title: String, body: String) {

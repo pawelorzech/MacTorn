@@ -334,6 +334,14 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var stakeoutEnabled: Bool = true
     static let refillReminderHourRange: ClosedRange<Int> = 16...23
     static let defaultRefillReminderHourTCT: Int = 22
+    static let companyResetLeadOptions: [Int] = [30, 60, 120, 180]
+    static let defaultCompanyResetLeadMinutes: Int = 120
+    static let companyAddictionThresholdRange: ClosedRange<Int> = 1...30
+    static let defaultCompanyAddictionThreshold: Int = 5
+    static let companyInactiveDaysThresholdRange: ClosedRange<Int> = 1...14
+    static let defaultCompanyInactiveDaysThreshold: Int = 2
+    static let companyLowStockDaysThresholdRange: ClosedRange<Int> = 1...7
+    static let defaultCompanyLowStockDaysThreshold: Int = 2
     static let propertyRentLeadDayOptions: [Int] = [1, 3, 7]
     static let defaultPropertyRentLeadDays: Int = 3
     static let cooldownLeadSecondOptions: [Int] = [0, 60, 120, 300, 600]
@@ -444,6 +452,13 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var refillNerveEnabled: Bool = true
     var refillTokenEnabled: Bool = false
     var refillReminderHourTCT: Int = AlertPreferences.defaultRefillReminderHourTCT
+    var companyAddictionAlertEnabled: Bool = false
+    var companyAddictionThreshold: Int = AlertPreferences.defaultCompanyAddictionThreshold
+    var companyInactiveEmployeesAlertEnabled: Bool = false
+    var companyInactiveDaysThreshold: Int = AlertPreferences.defaultCompanyInactiveDaysThreshold
+    var companyLowStockAlertEnabled: Bool = false
+    var companyLowStockDaysThreshold: Int = AlertPreferences.defaultCompanyLowStockDaysThreshold
+    var companyResetLeadMinutes: Int = AlertPreferences.defaultCompanyResetLeadMinutes
 
     /// Enabled chain thresholds sorted descending (e.g. 180, 120, 60, 30) so higher
     /// stepped warnings are evaluated in chronological countdown order.
@@ -473,6 +488,42 @@ struct AlertPreferences: Codable, Equatable, Sendable {
 
     static func normalizedMinutesOfDay(_ minutes: Int) -> Int {
         min(minutesPerDay - 1, max(0, minutes))
+    }
+
+    var hasAnyCompanyAlertEnabled: Bool {
+        companyAddictionAlertEnabled || companyInactiveEmployeesAlertEnabled || companyLowStockAlertEnabled
+    }
+
+    var clampedCompanyAddictionThreshold: Int {
+        Self.clampCompanyAddictionThreshold(companyAddictionThreshold)
+    }
+
+    var clampedCompanyInactiveDaysThreshold: Int {
+        Self.clampCompanyInactiveDaysThreshold(companyInactiveDaysThreshold)
+    }
+
+    var clampedCompanyLowStockDaysThreshold: Int {
+        Self.clampCompanyLowStockDaysThreshold(companyLowStockDaysThreshold)
+    }
+
+    var effectiveCompanyResetLeadMinutes: Int {
+        Self.validatedCompanyResetLeadMinutes(companyResetLeadMinutes)
+    }
+
+    static func clampCompanyAddictionThreshold(_ value: Int) -> Int {
+        min(companyAddictionThresholdRange.upperBound, max(companyAddictionThresholdRange.lowerBound, value))
+    }
+
+    static func clampCompanyInactiveDaysThreshold(_ value: Int) -> Int {
+        min(companyInactiveDaysThresholdRange.upperBound, max(companyInactiveDaysThresholdRange.lowerBound, value))
+    }
+
+    static func clampCompanyLowStockDaysThreshold(_ value: Int) -> Int {
+        min(companyLowStockDaysThresholdRange.upperBound, max(companyLowStockDaysThresholdRange.lowerBound, value))
+    }
+
+    static func validatedCompanyResetLeadMinutes(_ value: Int) -> Int {
+        companyResetLeadOptions.contains(value) ? value : defaultCompanyResetLeadMinutes
     }
 }
 
@@ -546,6 +597,21 @@ extension AlertPreferences {
         let decodedRefillHour = try container.decodeIfPresent(Int.self, forKey: .refillReminderHourTCT)
             ?? Self.defaultRefillReminderHourTCT
         refillReminderHourTCT = Self.clampRefillReminderHourTCT(decodedRefillHour)
+        companyAddictionAlertEnabled = try container.decodeIfPresent(Bool.self, forKey: .companyAddictionAlertEnabled) ?? false
+        let decodedAddictionThreshold = try container.decodeIfPresent(Int.self, forKey: .companyAddictionThreshold)
+            ?? Self.defaultCompanyAddictionThreshold
+        companyAddictionThreshold = Self.clampCompanyAddictionThreshold(decodedAddictionThreshold)
+        companyInactiveEmployeesAlertEnabled = try container.decodeIfPresent(Bool.self, forKey: .companyInactiveEmployeesAlertEnabled) ?? false
+        let decodedInactiveDays = try container.decodeIfPresent(Int.self, forKey: .companyInactiveDaysThreshold)
+            ?? Self.defaultCompanyInactiveDaysThreshold
+        companyInactiveDaysThreshold = Self.clampCompanyInactiveDaysThreshold(decodedInactiveDays)
+        companyLowStockAlertEnabled = try container.decodeIfPresent(Bool.self, forKey: .companyLowStockAlertEnabled) ?? false
+        let decodedLowStockDays = try container.decodeIfPresent(Int.self, forKey: .companyLowStockDaysThreshold)
+            ?? Self.defaultCompanyLowStockDaysThreshold
+        companyLowStockDaysThreshold = Self.clampCompanyLowStockDaysThreshold(decodedLowStockDays)
+        let decodedCompanyLead = try container.decodeIfPresent(Int.self, forKey: .companyResetLeadMinutes)
+            ?? Self.defaultCompanyResetLeadMinutes
+        companyResetLeadMinutes = Self.validatedCompanyResetLeadMinutes(decodedCompanyLead)
         propertyRentExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .propertyRentExpiringEnabled) ?? true
         let rawPropertyRentLeadDays = try container.decodeIfPresent(Int.self, forKey: .propertyRentLeadDays)
             ?? Self.defaultPropertyRentLeadDays

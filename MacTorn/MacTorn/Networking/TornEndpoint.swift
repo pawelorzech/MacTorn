@@ -108,6 +108,11 @@ struct TornEndpoint: Identifiable, Equatable, Sendable {
     /// `/key/info` exposes this separately as `access.faction`; faction membership alone
     /// does not grant it.
     var requiresFactionAPIAccess: Bool = false
+    /// true when the endpoint only returns data for a key whose owner belongs to a company.
+    /// `/key/info` reports `user.company_id`, so MacTorn skips these for unemployed players.
+    var requiresCompany: Bool = false
+    /// true when Torn requires the key's dedicated company-API permission (`access.company`).
+    var requiresCompanyAPIAccess: Bool = false
 
     /// Shortest gap between two sends, for endpoints MacTorn reads on its own schedule
     /// rather than every poll. `nil` = every time it is asked.
