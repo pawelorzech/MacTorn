@@ -52,7 +52,8 @@ struct WidgetSnapshot: Codable, Equatable, Sendable {
         let title: String
         let symbol: String
         let date: Date
-        /// Stays in the list after `date` has passed (a ready refill is still worth showing).
+        /// Stays in the list after `date` has passed so ready-now actionable events
+        /// (refills, stock bonuses, matured City Bank investments, finished races) remain visible.
         var persistsPastDate = false
     }
     let updatedAt: Date
