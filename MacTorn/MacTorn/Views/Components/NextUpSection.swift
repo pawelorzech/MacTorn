@@ -186,7 +186,7 @@ struct NextUpSection: View {
                             NextUpRow(
                                 event: event,
                                 serverClock: appState.player.serverClock,
-                                detail: Self.when(
+                                detail: event.category == .propertyRent ? nil : Self.when(
                                     appState.player.serverClock.localDate(forServerTimestamp: event.fireAt),
                                     from: now
                                 ),
@@ -414,7 +414,7 @@ struct NextUpSection: View {
 private struct NextUpRow: View {
     let event: NextEvent
     let serverClock: ServerClock
-    let detail: String
+    let detail: String?
     let staticProgress: Double?
     let travelBounds: (arrival: Int, departure: Int)?
     let anchorDate: Date
@@ -439,9 +439,7 @@ private struct NextUpRow: View {
 
     @ViewBuilder
     private func rowContent(remaining: Int) -> some View {
-        let value = remaining < NextUpSchedule.coarseThresholdSeconds
-            ? TornFormatter.clock(remaining)
-            : TornFormatter.coarseDuration(remaining)
+        let value = formattedValue(for: remaining)
         let row = CountdownRow(
             tone: tone(for: remaining),
             title: event.title,
@@ -449,26 +447,65 @@ private struct NextUpRow: View {
             value: value,
             progress: progress(for: remaining)
         )
-        if event.category == .racing {
+        if let destinationURL {
             Button {
-                BrowserManager.shared.open(TornLink.racing)
+                BrowserManager.shared.open(destinationURL)
             } label: {
                 row.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(event.title), in \(TornFormatter.spokenDuration(remaining))")
-            .accessibilityHint("Opens Torn Racing in your browser")
+            .accessibilityLabel(accessibilityLabel(for: remaining))
+            .accessibilityHint(accessibilityActionHint)
         } else {
             row
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(event.title), in \(TornFormatter.spokenDuration(remaining))")
+                .accessibilityLabel(accessibilityLabel(for: remaining))
         }
+    }
+
+    private var destinationURL: URL? {
+        switch event.category {
+        case .racing: return TornLink.racing
+        case .propertyRent: return TornLink.properties
+        default: return nil
+        }
+    }
+
+    private var accessibilityActionHint: String {
+        switch event.category {
+        case .racing: return "Opens Torn Racing in your browser"
+        case .propertyRent: return "Opens Torn Properties in your browser"
+        default: return "Opens Torn in your browser"
+        }
+    }
+
+    private func formattedValue(for remaining: Int) -> String {
+        if event.category == .propertyRent {
+            let days = propertyRentDaysLeft(for: remaining)
+            return "\(days)d left"
+        }
+        return remaining < NextUpSchedule.coarseThresholdSeconds
+            ? TornFormatter.clock(remaining)
+            : TornFormatter.coarseDuration(remaining)
+    }
+
+    private func accessibilityLabel(for remaining: Int) -> String {
+        if event.category == .propertyRent {
+            let days = propertyRentDaysLeft(for: remaining)
+            return "\(event.title), \(days == 1 ? "1 day" : "\(days) days") left"
+        }
+        return "\(event.title), in \(TornFormatter.spokenDuration(remaining))"
+    }
+
+    private func propertyRentDaysLeft(for remaining: Int) -> Int {
+        max(1, (remaining + 43_200) / 86_400)
     }
 
     private func tone(for remaining: Int) -> Board.Tone {
         switch event.category {
         case .hospital, .jail: return .alert
+        case .propertyRent: return remaining <= 86_400 ? .alert : .counting
         default: return remaining >= NextUpSchedule.coarseThresholdSeconds ? .idle : .counting
         }
     }

@@ -39,6 +39,12 @@ struct MoneyData: Equatable {
 //   the property. We deliberately do NOT show these — labeling them is too easy to mistake
 //   for current debt or unconditional cost.
 // - `rented`: object|null in API. Non-null means RENTED OUT to another player.
+enum PropertyLeaseRole: Equatable, Sendable {
+    case none
+    case rentedByPlayer
+    case rentedToTenant
+}
+
 struct PropertyInfo: Identifiable, Equatable {
     let id: Int
     let propertyType: String
@@ -58,6 +64,39 @@ struct PropertyInfo: Identifiable, Equatable {
         self.happy = happy
         self.rented = rented
         self.rentDaysLeft = rentDaysLeft
+    }
+
+    /// Distinguishes the player's own rented lease (`"Rented from ..."`) from a property
+    /// owned by the player and rented out to a tenant (`"Owned by you and rented to ..."` or
+    /// `rented == true` without a `"Rented from"` status).
+    var leaseRole: PropertyLeaseRole {
+        let normalizedStatus = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalizedStatus.hasPrefix("rented from") || normalizedStatus.contains("rented from") {
+            return .rentedByPlayer
+        }
+        if normalizedStatus.contains("rented to") || rented {
+            return .rentedToTenant
+        }
+        return .none
+    }
+
+    var displayPropertyType: String {
+        let trimmed = propertyType.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Property" : trimmed
+    }
+
+    func isEligibleForRentAlert(leadDays: Int, includeTenants: Bool) -> Bool {
+        guard let daysLeft = rentDaysLeft, daysLeft > 0, daysLeft <= leadDays else {
+            return false
+        }
+        switch leaseRole {
+        case .rentedByPlayer:
+            return true
+        case .rentedToTenant:
+            return includeTenants
+        case .none:
+            return false
+        }
     }
 }
 

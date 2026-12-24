@@ -374,4 +374,117 @@ final class ForumCategoryWatchTests: XCTestCase {
         XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 1)
         XCTAssertEqual(recording.writeCount(forKey: "forumWatchedThreads"), 0)
     }
+
+    // MARK: - Explicit category input commit
+
+    func testCommitCategoryInputAcceptsRawIDsAndCategoryURLs() {
+        let recording = UserDefaults.createRecordingDefaults()
+        let service = ForumWatchService(defaults: recording)
+        recording.resetWriteCounts()
+
+        XCTAssertEqual(service.commitCategoryInput(" 46 "), .saved(46))
+        XCTAssertEqual(service.config.factionForumCategoryId, 46)
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 1)
+
+        // Re-committing an equivalent category URL performs zero additional writes.
+        XCTAssertEqual(
+            service.commitCategoryInput("https://www.torn.com/forums.php#/p=forums&f=46"),
+            .saved(46)
+        )
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 1)
+
+        // Committing a different category URL updates the category and writes once.
+        XCTAssertEqual(
+            service.commitCategoryInput("https://www.torn.com/forums.php#/p=forums&f=999&b=1&a=12345"),
+            .saved(999)
+        )
+        XCTAssertEqual(service.config.factionForumCategoryId, 999)
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 2)
+    }
+
+    func testCommitCategoryInputRejectsInvalidValuesWithoutMutatingConfig() {
+        let recording = UserDefaults.createRecordingDefaults()
+        let service = ForumWatchService(defaults: recording)
+        service.setCategory(4)
+        apply(service, [1, 2, 3], category: 4)
+        recording.resetWriteCounts()
+
+        let invalidInputs = [
+            "https://www.torn.com/forums.php#/p=threads&t=12345",
+            "not-a-category",
+            "0",
+            "-12",
+            "https://www.torn.com/forums.php",
+        ]
+
+        for invalid in invalidInputs {
+            XCTAssertEqual(
+                service.commitCategoryInput(invalid),
+                .invalid(ForumWatchService.invalidCategoryMessage),
+                "Expected validation error for '\(invalid)'"
+            )
+            XCTAssertEqual(service.config.factionForumCategoryId, 4)
+            XCTAssertEqual(Set(service.config.seenFactionThreadIds), [1, 2, 3])
+            XCTAssertTrue(service.config.hasSeededFactionThreads)
+            XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 0)
+        }
+    }
+
+    func testCommitCategoryInputClearsActiveCategoryOnEmptyInput() {
+        let recording = UserDefaults.createRecordingDefaults()
+        let service = ForumWatchService(defaults: recording)
+        service.setCategory(4)
+        apply(service, [1, 2, 3], category: 4)
+        recording.resetWriteCounts()
+
+        XCTAssertEqual(service.commitCategoryInput("   "), .cleared)
+        XCTAssertNil(service.config.factionForumCategoryId)
+        XCTAssertTrue(service.config.seenFactionThreadIds.isEmpty)
+        XCTAssertNil(service.config.seededCategoryId)
+        XCTAssertFalse(service.config.hasSeededFactionThreads)
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 1)
+
+        // Clearing when already empty does not write config again.
+        XCTAssertEqual(service.commitCategoryInput(""), .cleared)
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 1)
+    }
+
+    func testExplicitCommitAvoidsIntermediateWritesForMultiDigitEntry() {
+        let recording = UserDefaults.createRecordingDefaults()
+        let service = ForumWatchService(defaults: recording)
+        service.setCategory(7)
+        apply(service, [10, 11], category: 7)
+        recording.resetWriteCounts()
+
+        // While typing "4" -> "46", drafts differ from stored #7 without mutating config or seen threads.
+        XCTAssertTrue(service.hasUnsavedCategoryInput("4"))
+        XCTAssertEqual(service.config.factionForumCategoryId, 7)
+        XCTAssertEqual(Set(service.config.seenFactionThreadIds), [10, 11])
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 0)
+
+        // Committing the finished multi-digit ID writes config and forgets seen threads once.
+        XCTAssertEqual(service.commitCategoryInput("46"), .saved(46))
+        XCTAssertEqual(service.config.factionForumCategoryId, 46)
+        XCTAssertTrue(service.config.seenFactionThreadIds.isEmpty)
+        XCTAssertFalse(service.config.hasSeededFactionThreads)
+        XCTAssertEqual(recording.writeCount(forKey: "forumWatchConfig"), 1)
+    }
+
+    func testHasUnsavedCategoryInputMatchesStoredCategorySemantics() {
+        let service = makeService(watching: nil)
+
+        XCTAssertFalse(service.hasUnsavedCategoryInput(""))
+        XCTAssertFalse(service.hasUnsavedCategoryInput("   "))
+        XCTAssertTrue(service.hasUnsavedCategoryInput("4"))
+        XCTAssertTrue(service.hasUnsavedCategoryInput("invalid"))
+        XCTAssertTrue(service.hasUnsavedCategoryInput("https://www.torn.com/forums.php#/p=threads&t=12345"))
+
+        service.setCategory(4)
+        XCTAssertFalse(service.hasUnsavedCategoryInput("4"))
+        XCTAssertFalse(service.hasUnsavedCategoryInput(" 4 "))
+        XCTAssertFalse(service.hasUnsavedCategoryInput("https://www.torn.com/forums.php#/p=forums&f=4"))
+        XCTAssertTrue(service.hasUnsavedCategoryInput(""))
+        XCTAssertTrue(service.hasUnsavedCategoryInput("46"))
+        XCTAssertTrue(service.hasUnsavedCategoryInput("invalid"))
+    }
 }

@@ -300,6 +300,8 @@ enum EnemyRosterFilter: String, CaseIterable, Identifiable, Sendable {
 
 /// Single-pass counts for all `EnemyRosterFilter` buckets without allocating temporary arrays.
 struct EnemyRosterFilterCounts: Equatable, Sendable {
+    static let empty = EnemyRosterFilterCounts(members: [])
+
     let all: Int
     let okay: Int
     let hospital: Int
@@ -376,11 +378,26 @@ enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
             .filter { $0 > now }
     }
 
+    /// Precomputes a deterministic tie-break rank per member ID matching `nameAndIDOrder(_:_:)`,
+    /// avoiding repeated ICU `localizedCaseInsensitiveCompare` calls during sorting.
+    static func nameTieBreakRanks(for members: [EnemyFactionMember]) -> [Int: Int] {
+        guard !members.isEmpty else { return [:] }
+        let ordered = members.sorted { nameAndIDOrder($0, $1) }
+        var ranks: [Int: Int] = Dictionary(minimumCapacity: ordered.count)
+        for (index, member) in ordered.enumerated() where ranks[member.id] == nil {
+            ranks[member.id] = index
+        }
+        return ranks
+    }
+
     /// Filters and sorts `members` deterministically at `now` (Torn server time).
+    /// Pass precomputed `nameRanks` from `nameTieBreakRanks(for:)` to avoid repeated
+    /// `localizedCaseInsensitiveCompare` calls during tie-breaking.
     static func filteredAndSorted(
         _ members: [EnemyFactionMember],
         filter: EnemyRosterFilter,
         sort: EnemyRosterSort,
+        nameRanks: [Int: Int]? = nil,
         at now: Date
     ) -> [EnemyFactionMember] {
         let filtered = members.filter { filter.matches($0) }
@@ -399,7 +416,7 @@ enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
                     let rhsRemaining = rhs.releaseTimeRemaining(at: now)
                     if lhsRemaining != rhsRemaining { return lhsRemaining < rhsRemaining }
                 }
-                return tieBreak(lhs, rhs)
+                return tieBreak(lhs, rhs, nameRanks: nameRanks)
 
             case .hospitalTimer:
                 let lhsRemaining = lhs.releaseTimeRemaining(at: now)
@@ -410,12 +427,12 @@ enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
                 if lhsBucket == 0, lhsRemaining != rhsRemaining {
                     return lhsRemaining < rhsRemaining
                 }
-                return tieBreak(lhs, rhs)
+                return tieBreak(lhs, rhs, nameRanks: nameRanks)
 
             case .level:
                 if lhs.level != rhs.level { return lhs.level > rhs.level }
                 if lhs.isOkay != rhs.isOkay { return lhs.isOkay }
-                return nameAndIDOrder(lhs, rhs)
+                return nameAndIDOrder(lhs, rhs, nameRanks: nameRanks)
             }
         }
     }
@@ -441,8 +458,26 @@ enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    private static func tieBreak(_ lhs: EnemyFactionMember, _ rhs: EnemyFactionMember) -> Bool {
+    private static func tieBreak(
+        _ lhs: EnemyFactionMember,
+        _ rhs: EnemyFactionMember,
+        nameRanks: [Int: Int]?
+    ) -> Bool {
         if lhs.level != rhs.level { return lhs.level > rhs.level }
+        return nameAndIDOrder(lhs, rhs, nameRanks: nameRanks)
+    }
+
+    private static func nameAndIDOrder(
+        _ lhs: EnemyFactionMember,
+        _ rhs: EnemyFactionMember,
+        nameRanks: [Int: Int]?
+    ) -> Bool {
+        if let nameRanks,
+           let lhsRank = nameRanks[lhs.id],
+           let rhsRank = nameRanks[rhs.id],
+           lhsRank != rhsRank {
+            return lhsRank < rhsRank
+        }
         return nameAndIDOrder(lhs, rhs)
     }
 

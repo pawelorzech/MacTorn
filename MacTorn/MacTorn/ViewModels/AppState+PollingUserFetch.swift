@@ -165,13 +165,16 @@ extension AppState {
                 self.triggerReferenceDataFetchIfNeeded()
             }
 
-            // The snapshot above already refreshed the live timer. The secondary reads below share
-            // one rebuild once they have all landed.
+            // The snapshot above already refreshed the live timer and widget state. The secondary
+            // reads below share one rebuild and at most one widget check once they have all landed.
             self.liveNextAction.beginLiveTimerBatch()
+            self.beginWidgetPublicationBatch()
             defer {
-                self.liveNextAction.endLiveTimerBatch(
-                    flush: !Task.isCancelled && self.accountSession.isCurrent(identity) && !self.accountSession.isHalted
-                )
+                let shouldFlush = !Task.isCancelled
+                    && self.accountSession.isCurrent(identity)
+                    && !self.accountSession.isHalted
+                self.liveNextAction.endLiveTimerBatch(flush: shouldFlush)
+                self.endWidgetPublicationBatch(flush: shouldFlush)
             }
             async let faction: Void = self.fetchFactionData()
             async let userV2: Void = self.fetchUserV2Data()
@@ -198,7 +201,7 @@ extension AppState {
             player.serverClock = mergedClock
         }
 
-        checkNotifications(newData: decoded, money: payload.money)
+        checkNotifications(newData: decoded, money: payload.money, properties: payload.properties)
         if player.data?.equalsIgnoringTimestamps(decoded) != true {
             player.data = decoded
         }

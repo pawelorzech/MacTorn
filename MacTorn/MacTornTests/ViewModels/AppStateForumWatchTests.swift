@@ -200,7 +200,8 @@ final class ForumWatchKeyHaltTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        app.stopForumPolling()
+        app.polling.keyResumeTask?.cancel()
+        app.stopPolling()
         app = nil
         mockSession = nil
         try await super.tearDown()
@@ -245,5 +246,133 @@ final class ForumWatchKeyHaltTests: XCTestCase {
 
         XCTAssertFalse(app.forumTimer.isRunning)
         XCTAssertTrue(forumRequests.isEmpty)
+    }
+
+    func testStopPollingStopsForumTimer() {
+        app.startForumPolling()
+        XCTAssertTrue(app.forumTimer.isRunning)
+
+        app.stopPolling()
+
+        XCTAssertFalse(app.forumTimer.isRunning,
+                       "stopPolling() must stop forumTimer alongside all other polling timers")
+    }
+
+    func testRecoverableKeyErrorStopsAndResumesForumTimerWhenActive() async {
+        app.polling.keyResumeSleep = { _ in }
+        app.startForumPolling()
+        XCTAssertTrue(app.forumTimer.isRunning)
+
+        app.polling.handleRecoverableKeyError(.rateLimit(code: 5, message: "Too many requests"))
+
+        XCTAssertFalse(app.forumTimer.isRunning,
+                       "recoverable API cool-off must stop forumTimer immediately")
+        await app.polling.keyResumeTask?.value
+
+        XCTAssertTrue(app.pollTimer.isRunning)
+        XCTAssertTrue(app.forumTimer.isRunning,
+                      "forumTimer must resume after recoverable cool-off when it was running before the pause")
+    }
+
+    func testOverlappingRecoverableKeyErrorsStillResumeForumTimer() async {
+        app.polling.keyResumeSleep = { _ in
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        app.startForumPolling()
+        XCTAssertTrue(app.forumTimer.isRunning)
+
+        app.polling.handleRecoverableKeyError(.rateLimit(code: 5, message: "Too many requests"))
+        XCTAssertFalse(app.forumTimer.isRunning)
+
+        // A second recoverable error arrives while forumTimer is already stopped by the first.
+        app.polling.handleRecoverableKeyError(.temporaryKey(code: 13, message: "Temporarily disabled"))
+        XCTAssertFalse(app.forumTimer.isRunning)
+
+        await app.polling.keyResumeTask?.value
+
+        XCTAssertTrue(app.forumTimer.isRunning,
+                      "overlapping recoverable errors must preserve the intent to resume forumTimer")
+    }
+
+    func testRecoverableKeyErrorDoesNotStartForumTimerWhenInactiveBeforePause() async {
+        app.polling.keyResumeSleep = { _ in }
+        XCTAssertFalse(app.forumTimer.isRunning)
+
+        app.polling.handleRecoverableKeyError(.rateLimit(code: 5, message: "Too many requests"))
+        await app.polling.keyResumeTask?.value
+
+        XCTAssertTrue(app.pollTimer.isRunning)
+        XCTAssertFalse(app.forumTimer.isRunning,
+                       "cool-off resume must not activate forumTimer if it was inactive before the error")
+    }
+
+    func testRecoverableKeyErrorDoesNotResumeForumTimerWhenHaltedOrKeyCleared() async {
+        app.polling.keyResumeSleep = { _ in
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        app.startForumPolling()
+        XCTAssertTrue(app.forumTimer.isRunning)
+
+        app.polling.handleRecoverableKeyError(.rateLimit(code: 5, message: "Too many requests"))
+        let resumeTask = app.polling.keyResumeTask
+        app.keyHalted = true
+        await resumeTask?.value
+
+        XCTAssertFalse(app.forumTimer.isRunning,
+                       "cool-off resume must not restart forumTimer if the account became halted")
+
+        app.keyHalted = false
+        app.startForumPolling()
+        XCTAssertTrue(app.forumTimer.isRunning)
+
+        app.polling.handleRecoverableKeyError(.rateLimit(code: 5, message: "Too many requests"))
+        let secondResumeTask = app.polling.keyResumeTask
+        app.apiKey = ""
+        await secondResumeTask?.value
+
+        XCTAssertFalse(app.forumTimer.isRunning,
+                       "cool-off resume must not restart forumTimer after the API key is cleared")
+    }
+
+    func testNonEmptyAPIKeySwitchStopsForumTimerAndClearsFetchTimestamps() {
+        let clock = MutableTimeSource()
+        let switchedApp = AppState(
+            session: mockSession,
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: clock
+        )
+        defer {
+            switchedApp.stopPolling()
+        }
+
+        switchedApp.apiKey = "account-a-key"
+        switchedApp.forumWatch.config.pollingIntervalSeconds = 120
+        var forumRefreshCount = 0
+        switchedApp.polling.onRefreshForumWatch = { forumRefreshCount += 1 }
+
+        switchedApp.startForumPolling()
+        XCTAssertTrue(switchedApp.forumTimer.isRunning)
+        XCTAssertEqual(forumRefreshCount, 1)
+
+        switchedApp.lastForumFetchAt = clock.now
+        switchedApp.lastStakeoutFetchAt = clock.now
+
+        // Switching to another non-empty key must stop forumTimer and clear per-account fetch timestamps.
+        switchedApp.apiKey = "account-b-key"
+
+        XCTAssertFalse(switchedApp.forumTimer.isRunning,
+                       "non-empty API key switch must stop forumTimer")
+        XCTAssertNil(switchedApp.lastForumFetchAt,
+                     "non-empty API key switch must clear lastForumFetchAt")
+        XCTAssertNil(switchedApp.lastStakeoutFetchAt,
+                     "non-empty API key switch must clear lastStakeoutFetchAt")
+
+        // Starting forum polling for Account B immediately after the switch must not be skipped
+        // by Account A's stale lastForumFetchAt timestamp.
+        switchedApp.startForumPolling()
+        XCTAssertTrue(switchedApp.forumTimer.isRunning)
+        XCTAssertEqual(forumRefreshCount, 2,
+                       "Account B initial forum refresh must not be skipped by stale Account A timestamp")
     }
 }

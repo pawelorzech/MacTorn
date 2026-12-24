@@ -53,6 +53,25 @@ final class MenuBarNextEventTests: XCTestCase {
     }
 
     @MainActor
+    func testPropertyRentStaysInNextUpButOutOfMenuBarAndWidgets() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let app = try makeApp(optedIn: true, clock: clock)
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"energy":{"current":150,"maximum":150},"nerve":{"current":150,"maximum":150},"life":{"current":150,"maximum":150},"happy":{"current":150,"maximum":150}}"#.utf8))
+        app.player.propertiesData = [
+            PropertyInfo(id: 1, propertyType: "Private Island", status: "Rented from Alice", rented: true, rentDaysLeft: 1)
+        ]
+        app.tick()
+
+        XCTAssertTrue(app.nextEvents(now: clock.now).contains { $0.category == .propertyRent })
+        XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
+        let widget = try XCTUnwrap(app.makeWidgetSnapshot())
+        XCTAssertFalse(widget.events.contains { $0.title.hasPrefix("Property rent") })
+        app.liveTimer.stop()
+    }
+
+    @MainActor
     func testHiddenCategoriesAreNotShown() throws {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
         let app = try makeApp(optedIn: true, clock: clock)
@@ -213,6 +232,7 @@ final class MenuBarNextEventTests: XCTestCase {
         ]
 
         let defaults = UserDefaults.createMockDefaults()
+        defaults.set(false, forKey: StoredPreference.menuBarActiveChain)
         defaults.set(true, forKey: StoredPreference.menuBarNextEvent)
         let app = AppState(
             session: session,
@@ -346,6 +366,7 @@ final class MenuBarNextEventTests: XCTestCase {
         ]
 
         let defaults = UserDefaults.createMockDefaults()
+        defaults.set(false, forKey: StoredPreference.menuBarActiveChain)
         defaults.set(true, forKey: StoredPreference.menuBarNextEvent)
         let app = AppState(
             session: session,
@@ -405,6 +426,7 @@ final class MenuBarNextEventTests: XCTestCase {
     func testEqualityGuardsSuppressDuplicateWritesWhileRealScheduleMutationsStillRebuild() throws {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
         let app = try makeApp(optedIn: true, clock: clock)
+        app.menuBarActiveChainEnabled = false
         defer { app.liveTimer.stop() }
         app.manageLiveTimer()
 
