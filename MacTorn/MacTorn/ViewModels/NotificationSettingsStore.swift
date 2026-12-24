@@ -1006,6 +1006,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             cancelCooldownAndReleaseAdvanceAlerts()
             return
         }
+        // Before the first poll there is nothing to compare with, so pending alerts stay as they are.
+        guard cooldownEnds != nil || status != nil else { return }
 
         let now = time.now
         let sound = alertPreferences.sound

@@ -126,7 +126,7 @@ enum SnapshotRunner {
         }
     }
 
-    /// The panel for tabs and Settings; the sheet, the credits page and the two modal prompts
+    /// The panel for tabs and Settings; the diagnostics and credits pages and the two modal prompts
     /// are drawn directly, on the surface they sit on in the app.
     private static func rootView(for screen: Screen, appState: AppState, navigation: AppNavigationState) -> AnyView {
         switch screen {
@@ -135,7 +135,8 @@ enum SnapshotRunner {
                 .macTornRoot(appState, navigation: navigation)
                 .frame(height: UITestConfiguration.windowHeight))
         case .diagnostics:
-            return AnyView(DiagnosticsView(appState: appState)
+            return AnyView(DiagnosticsView(appState: appState, showDiagnostics: .constant(true))
+                .frame(width: Board.panelWidth, height: Board.panelHeight)
                 .macTornRoot(appState, navigation: navigation)
                 .background(Board.surface))
         case .credits:
