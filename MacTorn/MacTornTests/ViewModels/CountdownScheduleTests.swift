@@ -292,8 +292,10 @@ final class CountdownScheduleTests: XCTestCase {
             StakeoutTarget(
                 id: idx,
                 name: "Target\(idx)",
-                statusState: idx % 2 == 0 ? "Okay" : "Traveling",
-                statusUntil: nil
+                status: TornPlayerStatus(
+                    state: idx % 2 == 0 ? "Okay" : "Traveling",
+                    until: nil
+                )
             )
         }
         // 15th target is in Hospital for 120 seconds.
@@ -301,16 +303,18 @@ final class CountdownScheduleTests: XCTestCase {
             StakeoutTarget(
                 id: 15,
                 name: "HospitalTarget",
-                statusState: "Hospital",
-                statusUntil: nowUnix + 120
+                status: TornPlayerStatus(
+                    state: "Hospital",
+                    until: nowUnix + 120
+                )
             )
         )
 
         var activeTickingRows = 0
         var totalTicksInFirstMinute = 0
         for target in targets {
-            let countdownTarget: Int? = (target.isConfined && (target.statusUntil ?? 0) > 0)
-                ? target.statusUntil
+            let countdownTarget: Int? = (target.status.isConfined && (target.status.until ?? 0) > 0)
+                ? target.status.until
                 : nil
             let schedule = CountdownSchedule(
                 targetTimestamp: countdownTarget,
@@ -343,8 +347,10 @@ final class CountdownScheduleTests: XCTestCase {
                 id: idx,
                 name: "Static\(idx)",
                 level: 60,
-                statusState: idx % 3 == 0 ? "Traveling" : (idx % 5 == 0 ? "Abroad" : "Okay"),
-                statusUntil: nil
+                status: TornPlayerStatus(
+                    state: idx % 3 == 0 ? "Traveling" : (idx % 5 == 0 ? "Abroad" : "Okay"),
+                    until: nil
+                )
             )
         }
         members.append(contentsOf: (86...90).map { idx in
@@ -352,8 +358,10 @@ final class CountdownScheduleTests: XCTestCase {
                 id: idx,
                 name: "Expired\(idx)",
                 level: 70,
-                statusState: "Hospital",
-                statusUntil: nowUnix - 10
+                status: TornPlayerStatus(
+                    state: "Hospital",
+                    until: nowUnix - 10
+                )
             )
         })
         members.append(
@@ -361,8 +369,10 @@ final class CountdownScheduleTests: XCTestCase {
                 id: 91,
                 name: "ShortTimer",
                 level: 75,
-                statusState: "Jail",
-                statusUntil: nowUnix + 15
+                status: TornPlayerStatus(
+                    state: "Jail",
+                    until: nowUnix + 15
+                )
             )
         )
         members.append(contentsOf: (92...100).map { idx in
@@ -370,16 +380,18 @@ final class CountdownScheduleTests: XCTestCase {
                 id: idx,
                 name: "LongTimer\(idx)",
                 level: 80,
-                statusState: "Hospital",
-                statusUntil: nowUnix + 180
+                status: TornPlayerStatus(
+                    state: "Hospital",
+                    until: nowUnix + 180
+                )
             )
         })
 
         var activeTickingRows = 0
         var totalTicksInFirstMinute = 0
         for member in members {
-            let countdownTarget: Int? = (member.isConfined && (member.statusUntil ?? 0) > 0)
-                ? member.statusUntil
+            let countdownTarget: Int? = (member.status.isConfined && (member.status.until ?? 0) > 0)
+                ? member.status.until
                 : nil
             let schedule = CountdownSchedule(
                 targetTimestamp: countdownTarget,
@@ -530,7 +542,7 @@ final class CountdownScheduleTests: XCTestCase {
         let nowUnix = clock.serverUnix(now)
 
         // NPC in hospital: releases in 600s, then transitions at L2, L3, L4, L5.
-        let hospNPC = NPCLootEntry(id: 4, name: "Duke", hospOut: nowUnix + 600, inNextAttack: true, clear: 0)
+        let hospNPC = NPCLootEntry(id: 4, name: "Duke", hospOut: nowUnix + 600, inNextAttack: true)
         let hospTransitions = NPCLootRow.levelTransitionDates(for: hospNPC, serverClock: clock, now: now)
         XCTAssertEqual(hospTransitions.count, 5)
 
@@ -543,7 +555,7 @@ final class CountdownScheduleTests: XCTestCase {
         }
 
         // NPC already at Level II: only L3, L4, L5 remain.
-        let level2NPC = NPCLootEntry(id: 15, name: "Leslie", hospOut: nowUnix - 2_000, inNextAttack: true, clear: 0)
+        let level2NPC = NPCLootEntry(id: 15, name: "Leslie", hospOut: nowUnix - 2_000, inNextAttack: true)
         let level2Transitions = NPCLootRow.levelTransitionDates(for: level2NPC, serverClock: clock, now: now)
         XCTAssertEqual(level2Transitions.count, 3)
         XCTAssertEqual(level2NPC.currentLevel(at: clock.serverUnix(level2Transitions[0])), .level3)
@@ -551,17 +563,17 @@ final class CountdownScheduleTests: XCTestCase {
         XCTAssertEqual(level2NPC.currentLevel(at: clock.serverUnix(level2Transitions[2])), .level5)
 
         // NPC already at Level IV: only L5 remains.
-        let level4NPC = NPCLootEntry(id: 19, name: "Jimmy", hospOut: nowUnix - 13_000, inNextAttack: true, clear: 0)
+        let level4NPC = NPCLootEntry(id: 19, name: "Jimmy", hospOut: nowUnix - 13_000, inNextAttack: true)
         let level4Transitions = NPCLootRow.levelTransitionDates(for: level4NPC, serverClock: clock, now: now)
         XCTAssertEqual(level4Transitions.count, 1)
         XCTAssertEqual(level4NPC.currentLevel(at: clock.serverUnix(level4Transitions[0])), .level5)
 
         // NPC already at Level V: zero future transitions (anchor only).
-        let level5NPC = NPCLootEntry(id: 20, name: "Fernando", hospOut: nowUnix - 30_000, inNextAttack: false, clear: 0)
+        let level5NPC = NPCLootEntry(id: 20, name: "Fernando", hospOut: nowUnix - 30_000, inNextAttack: false)
         XCTAssertEqual(NPCLootRow.levelScheduleDates(for: level5NPC, serverClock: clock, now: now), [now])
 
         // Invalid hospOut == 0: zero future transitions (anchor only).
-        let invalidNPC = NPCLootEntry(id: 21, name: "Tiny", hospOut: 0, inNextAttack: false, clear: 0)
+        let invalidNPC = NPCLootEntry(id: 21, name: "Tiny", hospOut: 0, inNextAttack: false)
         XCTAssertEqual(NPCLootRow.levelScheduleDates(for: invalidNPC, serverClock: clock, now: now), [now])
     }
 
@@ -574,13 +586,13 @@ final class CountdownScheduleTests: XCTestCase {
         // 7 tracked NPCs across typical steady-state loot windows (no level boundary within the next 60s):
         // 1 in hospital, 4 in Levels I-III, 1 in Level IV, 1 in Level V.
         let npcs: [NPCLootEntry] = [
-            NPCLootEntry(id: 4, name: "Duke", hospOut: nowUnix + 1_200, inNextAttack: true, clear: 0),
-            NPCLootEntry(id: 7, name: "Amanda", hospOut: nowUnix - 300, inNextAttack: true, clear: 0),
-            NPCLootEntry(id: 10, name: "Scrooge", hospOut: nowUnix - 2_400, inNextAttack: true, clear: 0),
-            NPCLootEntry(id: 15, name: "Leslie", hospOut: nowUnix - 6_000, inNextAttack: true, clear: 0),
-            NPCLootEntry(id: 17, name: "Easter Bunny", hospOut: nowUnix - 9_000, inNextAttack: true, clear: 0),
-            NPCLootEntry(id: 19, name: "Jimmy", hospOut: nowUnix - 14_000, inNextAttack: true, clear: 0),
-            NPCLootEntry(id: 20, name: "Fernando", hospOut: nowUnix - 30_000, inNextAttack: false, clear: 0),
+            NPCLootEntry(id: 4, name: "Duke", hospOut: nowUnix + 1_200, inNextAttack: true),
+            NPCLootEntry(id: 7, name: "Amanda", hospOut: nowUnix - 300, inNextAttack: true),
+            NPCLootEntry(id: 10, name: "Scrooge", hospOut: nowUnix - 2_400, inNextAttack: true),
+            NPCLootEntry(id: 15, name: "Leslie", hospOut: nowUnix - 6_000, inNextAttack: true),
+            NPCLootEntry(id: 17, name: "Easter Bunny", hospOut: nowUnix - 9_000, inNextAttack: true),
+            NPCLootEntry(id: 19, name: "Jimmy", hospOut: nowUnix - 14_000, inNextAttack: true),
+            NPCLootEntry(id: 20, name: "Fernando", hospOut: nowUnix - 30_000, inNextAttack: false),
         ]
 
         // Baseline: wrapping every active NPCLootRow in a 1 Hz TimelineView evaluated 6 active rows * 60s = 360 full rows/min

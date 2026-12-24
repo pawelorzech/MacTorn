@@ -20,36 +20,35 @@ struct PlayerStateLine: View {
         }
     }
 
-    /// Hospital and jail tick against Torn's clock (issue #46), like every other countdown.
-    /// Only the clock `Text` leaf runs inside a bounded `CountdownSchedule` so `StateDot` and
-    /// the confinement label stay static and ticks stop immediately at expiry.
+    /// Hospital and jail tick against Torn's clock (issue #46), like every other countdown. The bounded
+    /// `CountdownSchedule` stops the ticks at expiry. The whole line sits inside it because VoiceOver reads
+    /// one label with the state and the time left; a combined element exposes no label for plain texts.
     private func confinement(_ status: Status, word: String, spoken: String, id: String, place: Travel?) -> some View {
         let serverClock = appState.player.serverClock
         let abroad = place.flatMap { $0.isAbroad ? $0.destination : nil }
 
-        return HStack(spacing: 6) {
-            StateDot(tone: .alert)
-            Text(abroad.map { "\(word) in \($0)" } ?? word)
-                .font(.boardCaption)
-                .foregroundStyle(Board.Tone.alert.ink)
-                .accessibilityLabel(spoken)
-            TimelineView(
-                CountdownSchedule(
-                    targetTimestamp: status.until,
-                    serverClock: serverClock,
-                    precision: .perSecond
-                )
-            ) { context in
-                let remaining = status.timeRemaining(at: serverClock.serverNow(context.date))
+        return TimelineView(
+            CountdownSchedule(
+                targetTimestamp: status.until,
+                serverClock: serverClock,
+                precision: .perSecond
+            )
+        ) { context in
+            let remaining = status.timeRemaining(at: serverClock.serverNow(context.date))
+            HStack(spacing: 6) {
+                StateDot(tone: .alert)
+                Text(abroad.map { "\(word) in \($0)" } ?? word)
+                    .font(.boardCaption)
+                    .foregroundStyle(Board.Tone.alert.ink)
                 Text(TornFormatter.clock(remaining, zeroText: "0:00"))
                     .font(.figure(13))
                     .foregroundStyle(Board.Tone.alert.ink)
-                    .accessibilityLabel("\(TornFormatter.spokenDuration(remaining)) remaining")
             }
             .transaction { $0.animation = nil }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(spoken), \(TornFormatter.spokenDuration(remaining)) remaining")
+            .uiTestID(id)
         }
-        .accessibilityElement(children: .combine)
-        .uiTestID(id)
     }
 
     private func line(tone: Board.Tone, text: String) -> some View {
