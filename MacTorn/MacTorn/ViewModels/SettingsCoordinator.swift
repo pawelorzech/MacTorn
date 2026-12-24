@@ -13,6 +13,11 @@ final class SettingsCoordinator {
     @ObservationIgnored private let backupFilePanel: any SettingsBackupFilePanelHandling
     @ObservationIgnored private var hasLoadedGeneralSystemState = false
 
+    enum BackupOperation: Equatable, Sendable {
+        case exporting
+        case restoring
+    }
+
     struct BackupNotice: Equatable, Sendable {
         enum Kind: Equatable, Sendable {
             case success
@@ -46,7 +51,11 @@ final class SettingsCoordinator {
     private(set) var notificationAuthStatus: String?
     private(set) var pendingBackupImport: SettingsBackupImportPreview?
     private(set) var backupNotice: BackupNotice?
-    private(set) var isBackupOperationInFlight = false
+    private(set) var activeBackupOperation: BackupOperation?
+
+    var isBackupOperationInFlight: Bool {
+        activeBackupOperation != nil
+    }
 
     var isBackupControlsDisabled: Bool {
         appState.isHydratingPersistedState
@@ -283,8 +292,8 @@ final class SettingsCoordinator {
 
     func exportSettings(now: Date = Date()) async {
         guard !isBackupOperationInFlight else { return }
-        isBackupOperationInFlight = true
-        defer { isBackupOperationInFlight = false }
+        activeBackupOperation = .exporting
+        defer { activeBackupOperation = nil }
 
         await appState.waitForHydration()
         guard !Task.isCancelled else { return }
@@ -378,8 +387,8 @@ final class SettingsCoordinator {
         rollbackStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil
     ) async {
         guard !isBackupOperationInFlight, let preview = pendingBackupImport else { return }
-        isBackupOperationInFlight = true
-        defer { isBackupOperationInFlight = false }
+        activeBackupOperation = .restoring
+        defer { activeBackupOperation = nil }
 
         await appState.waitForHydration()
         guard !Task.isCancelled else { return }

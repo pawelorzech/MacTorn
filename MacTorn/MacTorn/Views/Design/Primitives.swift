@@ -4,33 +4,64 @@ import SwiftUI
 
 // MARK: - Page
 
+/// Identifies an anchor inside a `BoardPage` scroll view to bring into view.
+struct BoardScrollRequest: Equatable {
+    let id: AnyHashable
+    let anchor: UnitPoint
+    let token: UUID
+
+    init(id: AnyHashable, anchor: UnitPoint = .bottom, token: UUID = UUID()) {
+        self.id = id
+        self.anchor = anchor
+        self.token = token
+    }
+}
+
 /// A module's scrolling body: one column, sections separated by generous space.
 /// An optional bottom banner stays pinned outside the scroll view via `safeAreaInset`.
 struct BoardPage<Banner: View, Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let showsBanner: Bool
+    private let scrollRequest: BoardScrollRequest?
     @ViewBuilder var content: () -> Content
     @ViewBuilder var banner: () -> Banner
 
     init(
         showsBanner: Bool = true,
+        scrollRequest: BoardScrollRequest? = nil,
         @ViewBuilder content: @escaping () -> Content,
         @ViewBuilder banner: @escaping () -> Banner
     ) {
         self.showsBanner = showsBanner
+        self.scrollRequest = scrollRequest
         self.content = content
         self.banner = banner
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                content()
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    content()
+                }
+                .padding(.horizontal, Board.gutter)
+                .padding(.top, 2)
+                .padding(.bottom, Board.Space.l)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, Board.gutter)
-            .padding(.top, 2)
-            .padding(.bottom, Board.Space.l)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: scrollRequest) { _, request in
+                guard let request else { return }
+                let shouldReduceMotion = reduceMotion
+                DispatchQueue.main.async {
+                    if shouldReduceMotion {
+                        proxy.scrollTo(request.id, anchor: request.anchor)
+                    } else {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            proxy.scrollTo(request.id, anchor: request.anchor)
+                        }
+                    }
+                }
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showsBanner {
@@ -51,8 +82,16 @@ struct BoardPage<Banner: View, Content: View>: View {
 }
 
 extension BoardPage where Banner == EmptyView {
-    init(@ViewBuilder content: @escaping () -> Content) {
-        self.init(showsBanner: false, content: content, banner: { EmptyView() })
+    init(
+        scrollRequest: BoardScrollRequest? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(
+            showsBanner: false,
+            scrollRequest: scrollRequest,
+            content: content,
+            banner: { EmptyView() }
+        )
     }
 }
 

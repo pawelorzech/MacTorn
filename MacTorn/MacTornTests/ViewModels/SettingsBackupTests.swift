@@ -877,4 +877,152 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(appState.preferences.appearanceMode, .dark)
         XCTAssertEqual(appState.apiKey, "TEST_COORDINATOR_KEY")
     }
+
+    func testFirstRunRestoreSucceedsWithEmptyAPIKeyAndLeavesKeychainEmpty() async throws {
+        let (sourceState, _, _) = makeAppState(apiKey: "TEST_SOURCE_KEY")
+        populateAllStores(on: sourceState)
+
+        let snapshot = await SettingsBackupService.captureSnapshot(from: sourceState, appVersion: "2.4.0")
+        let data = try SettingsBackupService.encode(snapshot, excluding: sourceState.apiKey)
+
+        let (firstRunState, firstRunDefaults, firstRunKeyStore) = makeAppState(apiKey: "")
+        XCTAssertTrue(firstRunState.apiKey.isEmpty)
+        XCTAssertNil(firstRunKeyStore.get())
+
+        let coordinator = SettingsCoordinator(
+            appState: firstRunState,
+            preferences: firstRunState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+
+        coordinator.prepareImport(from: data, fileName: "migration-backup.json")
+        XCTAssertNotNil(coordinator.pendingBackupImport)
+
+        await coordinator.confirmPendingBackupImport()
+
+        XCTAssertNil(coordinator.pendingBackupImport)
+        XCTAssertNil(coordinator.activeBackupOperation)
+        XCTAssertFalse(coordinator.isBackupOperationInFlight)
+        XCTAssertEqual(coordinator.backupNotice?.kind, .success)
+
+        // API key remains empty and untouched in Keychain.
+        XCTAssertTrue(firstRunState.apiKey.isEmpty)
+        XCTAssertNil(firstRunKeyStore.get())
+
+        // Restored local preference domains are applied and persisted.
+        XCTAssertEqual(firstRunState.preferences.appearanceMode, .dark)
+        XCTAssertEqual(firstRunState.polling.refreshInterval, 60)
+        XCTAssertEqual(firstRunState.watchlist.items.map(\.id), [206, 330])
+        XCTAssertEqual(firstRunState.foreignStocks.watchRules.map(\.itemId), [277])
+        XCTAssertEqual(firstRunState.stakeouts.targets.map(\.id), [1001])
+        XCTAssertEqual(firstRunState.forumWatch.threads.map(\.id), [16234567])
+        XCTAssertEqual(firstRunState.quickLinks.map(\.id), ["custom_gym", "custom_hub"])
+
+        let (reloadedState, _, _) = makeAppState(apiKey: "", defaults: firstRunDefaults)
+        XCTAssertEqual(reloadedState.preferences.appearanceMode, .dark)
+        XCTAssertEqual(reloadedState.polling.refreshInterval, 60)
+        XCTAssertEqual(reloadedState.watchlist.items.map(\.id), [206, 330])
+        XCTAssertEqual(reloadedState.quickLinks.map(\.id), ["custom_gym", "custom_hub"])
+    }
+
+    func testActiveBackupOperationTransitionsAndCancelGuardWhileRestoring() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let (seedState, _, _) = makeAppState(apiKey: "TEST_OP_KEY", defaults: defaults)
+        populateAllStores(on: seedState)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactorn-active-op-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. Export transitions: nil -> .exporting -> nil
+        let exportGate = BackupHydrationGate()
+        let exportSnapshotInput = StartupHydrationSnapshot(defaults: defaults)
+        let (exportApp, _, _) = makeAppState(
+            apiKey: "TEST_OP_KEY",
+            defaults: defaults,
+            hydratePersistedStateSynchronously: false,
+            startupHydrationDecoder: { _ in
+                await exportGate.wait()
+            }
+        )
+        defer { exportApp.stopPolling() }
+
+        let exportFile = tempDir.appendingPathComponent("op-export.json")
+        let exportPanel = MockBackupFilePanel()
+        exportPanel.exportURL = exportFile
+        let exportCoordinator = SettingsCoordinator(
+            appState: exportApp,
+            preferences: exportApp.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: exportPanel
+        )
+
+        XCTAssertNil(exportCoordinator.activeBackupOperation)
+        XCTAssertFalse(exportCoordinator.isBackupOperationInFlight)
+
+        let exportTask = Task { @MainActor in
+            await exportCoordinator.exportSettings()
+        }
+        await Task.yield()
+
+        XCTAssertEqual(exportCoordinator.activeBackupOperation, .exporting)
+        XCTAssertTrue(exportCoordinator.isBackupOperationInFlight)
+
+        exportGate.resume(returning: StartupHydrationCoordinator.decodeSynchronously(exportSnapshotInput))
+        await exportTask.value
+
+        XCTAssertNil(exportCoordinator.activeBackupOperation)
+        XCTAssertFalse(exportCoordinator.isBackupOperationInFlight)
+        XCTAssertEqual(exportCoordinator.backupNotice?.kind, .success)
+
+        // 2. Restore transitions: nil -> .restoring -> nil, and cancelPendingBackupImport() is guarded in flight.
+        let restoreDefaults = UserDefaults.createMockDefaults()
+        let restoreGate = BackupHydrationGate()
+        let restoreSnapshotInput = StartupHydrationSnapshot(defaults: restoreDefaults)
+        let (restoreApp, _, _) = makeAppState(
+            apiKey: "",
+            defaults: restoreDefaults,
+            hydratePersistedStateSynchronously: false,
+            startupHydrationDecoder: { _ in
+                await restoreGate.wait()
+            }
+        )
+        defer { restoreApp.stopPolling() }
+
+        let restoreCoordinator = SettingsCoordinator(
+            appState: restoreApp,
+            preferences: restoreApp.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+        let exportedData = try Data(contentsOf: exportFile)
+        restoreCoordinator.prepareImport(from: exportedData, fileName: exportFile.lastPathComponent)
+        XCTAssertNotNil(restoreCoordinator.pendingBackupImport)
+        XCTAssertNil(restoreCoordinator.activeBackupOperation)
+
+        let restoreTask = Task { @MainActor in
+            await restoreCoordinator.confirmPendingBackupImport()
+        }
+        await Task.yield()
+
+        XCTAssertEqual(restoreCoordinator.activeBackupOperation, .restoring)
+        XCTAssertTrue(restoreCoordinator.isBackupOperationInFlight)
+
+        // Attempting to cancel while restore is in flight must be ignored.
+        restoreCoordinator.cancelPendingBackupImport()
+        XCTAssertNotNil(restoreCoordinator.pendingBackupImport)
+        XCTAssertEqual(restoreCoordinator.activeBackupOperation, .restoring)
+
+        restoreGate.resume(returning: StartupHydrationCoordinator.decodeSynchronously(restoreSnapshotInput))
+        await restoreTask.value
+
+        XCTAssertNil(restoreCoordinator.activeBackupOperation)
+        XCTAssertFalse(restoreCoordinator.isBackupOperationInFlight)
+        XCTAssertNil(restoreCoordinator.pendingBackupImport)
+        XCTAssertEqual(restoreCoordinator.backupNotice?.kind, .success)
+        XCTAssertEqual(restoreApp.preferences.appearanceMode, .dark)
+        XCTAssertEqual(restoreApp.polling.refreshInterval, 60)
+    }
 }
