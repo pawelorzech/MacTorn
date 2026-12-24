@@ -312,4 +312,218 @@ final class CommandPaletteEngineTests: XCTestCase {
             .openSettings(.account)
         )
     }
+
+    // MARK: - Unified Module-Backed Timer Routing
+
+    func testModuleBackedNextUpTimersRouteToInAppTabsMatchingNextUpDestination() throws {
+        let now = 1_700_000_000
+        let expected: [(NextActionCategory, AppTab)] = [
+            (.travel, .travel),
+            (.organizedCrime, .faction),
+            (.cityBank, .money),
+            (.stockBonus, .stocks),
+            (.propertyRent, .properties),
+            (.chain, .faction),
+        ]
+
+        let events = expected.enumerated().map { idx, pair in
+            NextEvent(
+                category: pair.0,
+                title: pair.0.label,
+                fireAt: now + 600 + (idx * 60),
+                eta: 600 + (idx * 60)
+            )
+        }
+        let catalog = engine.items(from: CommandPaletteInput(hasAPIKey: true, upcomingEvents: events))
+
+        for (category, expectedTab) in expected {
+            let item = try XCTUnwrap(
+                catalog.first { $0.id == "nextUp.\(category.rawValue)" },
+                "Missing Next up item for \(category)"
+            )
+            XCTAssertEqual(item.action, .selectTab(expectedTab), "Unexpected action for \(category)")
+            XCTAssertFalse(item.isExternalLink, "Module-backed timer \(category) must not be an external link")
+            XCTAssertEqual(item.subtitle, "Open \(expectedTab.rawValue) tab")
+            XCTAssertEqual(
+                CommandPaletteEngine.accessibilityHint(for: item),
+                "Opens \(expectedTab.rawValue) tab in MacTorn"
+            )
+
+            // Confirm parity with shared NextUpDestination resolver.
+            let destination = try XCTUnwrap(NextUpDestination.resolve(for: category))
+            XCTAssertEqual(destination.action(hasNavigation: true), .selectTab(expectedTab))
+        }
+
+        // Searching "bank" and "travel" surfaces the corresponding in-app Next up timers.
+        let bankResults = engine.search(query: "bank", in: catalog)
+        XCTAssertTrue(bankResults.contains { $0.id == "nextUp.cityBank" && $0.action == .selectTab(.money) })
+
+        let travelResults = engine.search(query: "travel", in: catalog)
+        XCTAssertTrue(travelResults.contains { $0.id == "nextUp.travel" && $0.action == .selectTab(.travel) })
+    }
+
+    func testWebOnlyNextUpTimersRemainExternalBrowserLinks() throws {
+        let now = 1_700_000_000
+        let events = [
+            NextEvent(category: .energy, title: "Energy full", fireAt: now + 300, eta: 300),
+            NextEvent(category: .virus, title: "Virus ready", fireAt: now + 600, eta: 600),
+            NextEvent(category: .npcLoot, title: "Duke loot", fireAt: now + 900, eta: 900, targetNPCID: 4),
+        ]
+        let catalog = engine.items(from: CommandPaletteInput(hasAPIKey: true, upcomingEvents: events))
+
+        let energy = try XCTUnwrap(catalog.first { $0.id == "nextUp.energy" })
+        XCTAssertTrue(energy.isExternalLink)
+        XCTAssertEqual(energy.action, .openURL(TornLink.gym))
+        XCTAssertEqual(CommandPaletteEngine.accessibilityHint(for: energy), "Opens in your browser")
+
+        let virus = try XCTUnwrap(catalog.first { $0.id == "nextUp.virus" })
+        XCTAssertTrue(virus.isExternalLink)
+        XCTAssertEqual(virus.action, .openURL(TornLink.computer))
+
+        let npc = try XCTUnwrap(catalog.first { $0.id == "nextUp.npcLoot" })
+        XCTAssertTrue(npc.isExternalLink)
+        XCTAssertEqual(npc.action, .openURL(TornLink.attack(4)))
+    }
+
+    // MARK: - VoiceOver Announcements & Expired Selection Feedback
+
+    func testSelectionAnnouncementIncludesTitleDetailDestinationHintAndPosition() throws {
+        let now = 1_700_000_000
+        let catalog = engine.items(
+            from: CommandPaletteInput(
+                hasAPIKey: true,
+                upcomingEvents: [
+                    NextEvent(category: .travel, title: "Landing", fireAt: now + 300, eta: 300),
+                    NextEvent(category: .energy, title: "Energy full", fireAt: now + 900, eta: 900),
+                ]
+            )
+        )
+
+        let travelItem = try XCTUnwrap(catalog.first { $0.id == "nextUp.travel" })
+        let travelAnnouncement = CommandPaletteEngine.selectionAnnouncement(for: travelItem, index: 0, total: 2)
+        XCTAssertTrue(travelAnnouncement.contains("Landing"))
+        XCTAssertTrue(travelAnnouncement.contains("Open Travel tab"))
+        XCTAssertTrue(travelAnnouncement.contains("Opens Travel tab in MacTorn"))
+        XCTAssertTrue(travelAnnouncement.contains("1 of 2"))
+
+        let energyItem = try XCTUnwrap(catalog.first { $0.id == "nextUp.energy" })
+        let energyAnnouncement = CommandPaletteEngine.selectionAnnouncement(for: energyItem, index: 1, total: 2)
+        XCTAssertTrue(energyAnnouncement.contains("Energy full"))
+        XCTAssertTrue(energyAnnouncement.contains("Open Gym"))
+        XCTAssertTrue(energyAnnouncement.contains("Opens in your browser"))
+        XCTAssertTrue(energyAnnouncement.contains("2 of 2"))
+    }
+
+    func testExpiredSelectionAnnouncementAndStateTracking() {
+        let now = 1_700_000_000
+        let before = engine.items(
+            from: CommandPaletteInput(
+                hasAPIKey: true,
+                upcomingEvents: [
+                    NextEvent(category: .energy, title: "Energy full", fireAt: now + 5, eta: 5),
+                ]
+            )
+        ).filter { $0.id == "nextUp.energy" || $0.id == "command.quit" }
+        let after = before.filter { $0.id == "command.quit" }
+
+        // Path 1: reconcile(with:) detects expired timer and records its title.
+        var selection = CommandPaletteSelectionState()
+        selection.reset(with: before)
+        XCTAssertFalse(selection.reconcile(with: before))
+        XCTAssertNil(selection.expiredItemTitle)
+
+        XCTAssertTrue(selection.reconcile(with: after))
+        XCTAssertNil(selection.selectedID)
+        XCTAssertEqual(selection.expiredItemTitle, "Energy full")
+
+        let noticeWithRemaining = CommandPaletteEngine.expiredSelectionAnnouncement(
+            expiredTitle: selection.expiredItemTitle,
+            remainingCount: after.count
+        )
+        XCTAssertEqual(noticeWithRemaining, "Energy full expired. Press Down to select another command.")
+
+        let noticeEmpty = CommandPaletteEngine.expiredSelectionAnnouncement(
+            expiredTitle: nil,
+            remainingCount: 0
+        )
+        XCTAssertEqual(noticeEmpty, "Selected timer expired. No matching commands remain.")
+
+        // Pressing Down clears expiredItemTitle and selects the remaining item.
+        selection.moveSelection(by: 1)
+        XCTAssertNil(selection.expiredItemTitle)
+        XCTAssertEqual(selection.selectedID, "command.quit")
+
+        // Path 2: resolveSelectedForActivation(in:) records expiredItemTitle when timer vanishes right before Return.
+        selection.reset(with: before)
+        XCTAssertNil(selection.resolveSelectedForActivation(in: after))
+        XCTAssertNil(selection.selectedID)
+        XCTAssertEqual(selection.expiredItemTitle, "Energy full")
+    }
+
+    // MARK: - Quick Mute, Resume Alerts & Settings Keywords
+
+    func testQuickMuteAndResumeAlertsCommandsRespectSetupAndMasterToggle() {
+        // Alerts enabled, not currently muted: Quick Mute presets indexed, Resume alerts omitted.
+        let enabledCatalog = engine.items(
+            from: CommandPaletteInput(hasAPIKey: true, alertsEnabled: true, isAlertsTemporarilyMuted: false)
+        )
+        let mute30 = engine.search(query: "mute 30", in: enabledCatalog)
+        XCTAssertEqual(mute30.first?.action, .muteAlerts(.thirtyMinutes))
+        XCTAssertEqual(mute30.first?.title, QuickMutePreset.thirtyMinutes.menuTitle)
+        XCTAssertFalse(enabledCatalog.contains { $0.action == .resumeAlerts })
+        for preset in QuickMutePreset.allCases {
+            XCTAssertTrue(enabledCatalog.contains { $0.action == .muteAlerts(preset) })
+        }
+
+        // Alerts enabled and temporarily muted: Resume alerts indexed and searchable.
+        let mutedCatalog = engine.items(
+            from: CommandPaletteInput(hasAPIKey: true, alertsEnabled: true, isAlertsTemporarilyMuted: true)
+        )
+        let resumeResults = engine.search(query: "resume", in: mutedCatalog)
+        XCTAssertEqual(resumeResults.first?.action, .resumeAlerts)
+        XCTAssertEqual(resumeResults.first?.title, "Resume alerts")
+
+        // Alerts master toggle disabled: hide Quick Mute and Resume alerts.
+        let disabledCatalog = engine.items(
+            from: CommandPaletteInput(hasAPIKey: true, alertsEnabled: false, isAlertsTemporarilyMuted: true)
+        )
+        XCTAssertFalse(disabledCatalog.contains {
+            if case .muteAlerts = $0.action { return true }
+            return $0.action == .resumeAlerts
+        })
+
+        // Before API key setup: hide Quick Mute and Resume alerts even if alertsEnabled is true.
+        let firstRunCatalog = engine.items(
+            from: CommandPaletteInput(hasAPIKey: false, alertsEnabled: true, isAlertsTemporarilyMuted: true)
+        )
+        XCTAssertEqual(firstRunCatalog.map(\.action), [.openSettings(.account), .quit])
+    }
+
+    func testSettingsKeywordsMatchBackupRestoreQuietHoursAndCompany() {
+        let catalog = engine.items(from: CommandPaletteInput(hasAPIKey: true, alertsEnabled: true))
+
+        for query in ["backup", "restore", "export", "import", "json", "privacy"] {
+            let results = engine.search(query: query, in: catalog)
+            XCTAssertEqual(
+                results.first?.action,
+                .openSettings(.account),
+                "Expected Account settings at top for query '\(query)'"
+            )
+        }
+
+        for query in ["quiet", "quiet hours", "pause", "snooze"] {
+            let results = engine.search(query: query, in: catalog)
+            XCTAssertTrue(
+                results.contains { $0.action == .openSettings(.notifications) },
+                "Expected Alerts settings for query '\(query)'"
+            )
+        }
+
+        let quietHoursResults = engine.search(query: "quiet hours", in: catalog)
+        XCTAssertEqual(quietHoursResults.first?.action, .openSettings(.notifications))
+
+        let companyResults = engine.search(query: "company", in: catalog)
+        XCTAssertTrue(companyResults.contains { $0.action == .selectTab(.company) })
+        XCTAssertTrue(companyResults.contains { $0.action == .openSettings(.notifications) })
+    }
 }

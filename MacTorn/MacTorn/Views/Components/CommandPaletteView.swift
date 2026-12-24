@@ -12,6 +12,8 @@ struct CommandPaletteView: View {
     @State private var query = ""
     @State private var selection = CommandPaletteSelectionState()
     @State private var hoveredID: String?
+    @State private var statusNotice: String?
+    @State private var lastExpiredAnnouncementAt: Date?
     @FocusState private var isSearchFocused: Bool
 
     private let engine = CommandPaletteEngine()
@@ -35,6 +37,10 @@ struct CommandPaletteView: View {
             CommandPaletteReadyItem(id: $0.id, title: $0.title, spoken: $0.spoken, url: $0.url)
         }
         let upcomingEvents = events.filter { !$0.isReady }
+        let isTemporarilyMuted: Bool = {
+            if case .temporaryMute = appState.alertSuppressionState { return true }
+            return false
+        }()
 
         return engine.items(
             from: CommandPaletteInput(
@@ -42,7 +48,9 @@ struct CommandPaletteView: View {
                 upcomingEvents: upcomingEvents,
                 readyItems: readyItems,
                 quickLinks: appState.quickLinks,
-                boosterTarget: preferences.boosterCooldownTarget
+                boosterTarget: preferences.boosterCooldownTarget,
+                alertsEnabled: appState.alertPreferences.masterEnabled,
+                isAlertsTemporarilyMuted: isTemporarilyMuted
             )
         )
     }
@@ -59,6 +67,10 @@ struct CommandPaletteView: View {
 
         VStack(spacing: 0) {
             searchHeader
+
+            if let notice = statusNotice {
+                statusNoticeBanner(notice)
+            }
 
             if displayedResults.isEmpty {
                 emptyState
@@ -77,6 +89,8 @@ struct CommandPaletteView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: Board.Radius.control))
         .onAppear {
+            statusNotice = nil
+            lastExpiredAnnouncementAt = nil
             selection.reset(with: computeResults())
             isSearchFocused = true
         }
@@ -86,19 +100,22 @@ struct CommandPaletteView: View {
             isSearchFocused = true
         }
         .onChange(of: query) { _, _ in
+            statusNotice = nil
             let updated = computeResults()
             selection.reset(with: updated)
             announceResultCount(updated.count)
         }
         .onChange(of: liveResults) { _, updated in
-            selection.reconcile(with: updated)
+            if selection.reconcile(with: updated) {
+                presentExpiredSelectionFeedback(remainingCount: updated.count)
+            }
         }
         .onKeyPress(.upArrow) {
-            selection.moveSelection(by: -1)
+            moveSelectionAndAnnounce(by: -1)
             return .handled
         }
         .onKeyPress(.downArrow) {
-            selection.moveSelection(by: 1)
+            moveSelectionAndAnnounce(by: 1)
             return .handled
         }
         .onKeyPress(.escape) {
@@ -236,9 +253,31 @@ struct CommandPaletteView: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel(for: item))
-        .accessibilityHint(item.isExternalLink ? "Opens in your browser" : "Activates command")
+        .accessibilityHint(CommandPaletteEngine.accessibilityHint(for: item))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .uiTestID("uitest.commandPalette.row.\(item.id)")
+    }
+
+    private func statusNoticeBanner(_ notice: String) -> some View {
+        HStack(spacing: Board.Space.xs) {
+            Image(systemName: "clock.badge.exclamationmark")
+                .font(.boardDetail)
+                .foregroundStyle(Board.Tone.counting.ink)
+                .accessibilityHidden(true)
+
+            Text(notice)
+                .font(.boardDetail)
+                .foregroundStyle(Board.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, Board.Space.m)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Board.Tone.counting.wash)
+        .overlay(alignment: .bottom) {
+            Board.hairline.frame(height: 1)
+        }
+        .uiTestID("uitest.commandPalette.statusNotice")
     }
 
     @ViewBuilder
@@ -254,6 +293,11 @@ struct CommandPaletteView: View {
                     .fixedSize()
                 if item.isExternalLink {
                     Image(systemName: "arrow.up.right.square")
+                        .font(.boardDetail)
+                        .foregroundStyle(isSelected ? Board.accent : Board.inkSecondary)
+                        .accessibilityHidden(true)
+                } else if case .selectTab = item.action {
+                    Image(systemName: "chevron.right")
                         .font(.boardDetail)
                         .foregroundStyle(isSelected ? Board.accent : Board.inkSecondary)
                         .accessibilityHidden(true)
@@ -305,6 +349,7 @@ struct CommandPaletteView: View {
 
             Button("Clear Search") {
                 query = ""
+                statusNotice = nil
                 selection.reset(with: computeResults())
                 isSearchFocused = true
             }
@@ -345,9 +390,14 @@ struct CommandPaletteView: View {
         // the palette, so the second arrival finds it closed and does nothing.
         guard navigation.isShowingCommandPalette else { return }
         let liveResults = computeResults()
+        let hadSelection = selection.selectedID != nil
         guard let item = selection.resolveSelectedForActivation(in: liveResults) else {
+            if hadSelection || selection.expiredItemTitle != nil {
+                presentExpiredSelectionFeedback(remainingCount: liveResults.count)
+            }
             return
         }
+        statusNotice = nil
         execute(item)
     }
 
@@ -357,6 +407,12 @@ struct CommandPaletteView: View {
             navigation.select(tab)
         case .openSettings(let section):
             navigation.showSettings(section)
+        case .muteAlerts(let preset):
+            navigation.dismissCommandPalette()
+            appState.muteAlerts(for: preset)
+        case .resumeAlerts:
+            navigation.dismissCommandPalette()
+            appState.resumeAlerts()
         case .refresh:
             navigation.dismissCommandPalette()
             appState.refreshNow()
@@ -367,6 +423,38 @@ struct CommandPaletteView: View {
             navigation.dismissCommandPalette()
             BrowserManager.shared.open(url)
         }
+    }
+
+    private func moveSelectionAndAnnounce(by delta: Int) {
+        let previousID = selection.selectedID
+        selection.moveSelection(by: delta)
+        statusNotice = nil
+        guard let newID = selection.selectedID,
+              newID != previousID,
+              let index = selection.displayedItems.firstIndex(where: { $0.id == newID }) else {
+            return
+        }
+        let item = selection.displayedItems[index]
+        let message = CommandPaletteEngine.selectionAnnouncement(
+            for: item,
+            index: index,
+            total: selection.displayedItems.count
+        )
+        AccessibilityNotification.Announcement(message).post()
+    }
+
+    private func presentExpiredSelectionFeedback(remainingCount: Int) {
+        let message = CommandPaletteEngine.expiredSelectionAnnouncement(
+            expiredTitle: selection.expiredItemTitle,
+            remainingCount: remainingCount
+        )
+        statusNotice = message
+        let now = Date()
+        if let last = lastExpiredAnnouncementAt, now.timeIntervalSince(last) < 0.25 {
+            return
+        }
+        lastExpiredAnnouncementAt = now
+        AccessibilityNotification.Announcement(message).post()
     }
 
     private func dismiss() {
