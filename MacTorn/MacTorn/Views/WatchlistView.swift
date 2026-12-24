@@ -6,6 +6,7 @@ struct WatchlistView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddItem = false
+    @State private var expandedItemID: Int?
     @State private var itemIdInput = ""
     @State private var thresholdInput = ""
     @State private var addItemError: String?
@@ -47,13 +48,25 @@ struct WatchlistView: View {
                     )
                 } else {
                     ForEach(appState.watchlist.items) { item in
-                        WatchlistPriceRow(item: item) {
-                            openTorn(TornLink.itemMarket(itemID: item.id))
-                        } onRemove: {
-                            removeWithUndo(item)
-                        } onSetThreshold: { threshold in
-                            setThreshold(threshold, for: item)
-                        }
+                        WatchlistPriceRow(
+                            item: item,
+                            isExpanded: expandedItemID == item.id,
+                            onOpen: {
+                                openTorn(TornLink.itemMarket(itemID: item.id))
+                            },
+                            onRemove: {
+                                removeWithUndo(item)
+                            },
+                            onToggleAlertEditor: {
+                                toggleExpanded(item.id)
+                            },
+                            onCollapseAlertEditor: {
+                                collapseEditor(for: item.id)
+                            },
+                            onSetThreshold: { threshold in
+                                setThreshold(threshold, for: item)
+                            }
+                        )
                     }
                 }
             }
@@ -89,6 +102,7 @@ struct WatchlistView: View {
             appState.refreshWatchlistPrices()
         }
         .onDisappear {
+            expandedItemID = nil
             undo.reset()
         }
     }
@@ -310,6 +324,19 @@ struct WatchlistView: View {
         }
     }
 
+    private func toggleExpanded(_ itemID: Int) {
+        withAnimation(reduceMotion ? nil : .default) {
+            expandedItemID = expandedItemID == itemID ? nil : itemID
+        }
+    }
+
+    private func collapseEditor(for itemID: Int) {
+        guard expandedItemID == itemID else { return }
+        withAnimation(reduceMotion ? nil : .default) {
+            expandedItemID = nil
+        }
+    }
+
     private func removeWithUndo(_ item: WatchlistItem) {
         guard let index = appState.watchlist.items.firstIndex(where: { $0.id == item.id }) else {
             return
@@ -318,12 +345,32 @@ struct WatchlistView: View {
 
         scheduleUndo(.itemRemoved(item: removedItem, index: index)) {
             appState.watchlist.remove(itemID: item.id)
+            if expandedItemID == removedItem.id {
+                expandedItemID = nil
+            }
         }
     }
 
     /// Clearing a price-alert threshold offers Undo like item removal; setting one
     /// (a non-nil value) skips it, since that isn't destructive.
     private func setThreshold(_ threshold: Int?, for item: WatchlistItem) {
+        Self.applyThreshold(
+            threshold,
+            for: item,
+            in: appState,
+            undo: undo,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    @MainActor
+    static func applyThreshold(
+        _ threshold: Int?,
+        for item: WatchlistItem,
+        in appState: AppState,
+        undo: UndoController<PendingWatchlistUndo>,
+        reduceMotion: Bool
+    ) {
         guard let index = appState.watchlist.items.firstIndex(where: { $0.id == item.id }) else {
             return
         }
@@ -333,14 +380,21 @@ struct WatchlistView: View {
             return
         }
 
-        let previousThreshold = appState.watchlist.items[index].priceThreshold
+        guard let previousThreshold = appState.watchlist.items[index].priceThreshold else {
+            return
+        }
         let previousAlertedPrice = appState.watchlist.items[index].lastAlertedPrice
-        scheduleUndo(.thresholdCleared(
+        let pending = PendingWatchlistUndo.thresholdCleared(
             itemId: item.id,
             name: item.name,
             threshold: previousThreshold,
             lastAlertedPrice: previousAlertedPrice
-        )) {
+        )
+        undo.schedule(
+            pending,
+            reduceMotion: reduceMotion,
+            announcement: pending.scheduleAnnouncement
+        ) {
             appState.setWatchlistThreshold(nil, for: item.id)
         }
     }
@@ -367,9 +421,9 @@ struct WatchlistView: View {
 }
 
 /// The two destructive watchlist actions that can be undone.
-private enum PendingWatchlistUndo {
+enum PendingWatchlistUndo: Equatable {
     case itemRemoved(item: WatchlistItem, index: Int)
-    case thresholdCleared(itemId: Int, name: String, threshold: Int?, lastAlertedPrice: Int?)
+    case thresholdCleared(itemId: Int, name: String, threshold: Int, lastAlertedPrice: Int?)
 
     var message: String {
         switch self {
@@ -401,17 +455,12 @@ private enum PendingWatchlistUndo {
 /// last and quiet.
 struct WatchlistPriceRow: View {
     let item: WatchlistItem
+    let isExpanded: Bool
     let onOpen: () -> Void
     let onRemove: () -> Void
+    let onToggleAlertEditor: () -> Void
+    let onCollapseAlertEditor: () -> Void
     let onSetThreshold: (Int?) -> Void
-
-    @State private var showThresholdPopover = false
-    @State private var thresholdText = ""
-    @State private var thresholdError: String?
-
-    private var thresholdValue: Int? {
-        TornPriceInput.value(from: thresholdText)
-    }
 
     /// The lowest price is at or under the alert the player set.
     private var thresholdMet: Bool {
@@ -420,7 +469,7 @@ struct WatchlistPriceRow: View {
     }
 
     var body: some View {
-        BoardRow {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 // What it is and what is known about it on the left; the price and the two
                 // things you can do to the row on the right, so a row is two lines, not four.
@@ -444,6 +493,22 @@ struct WatchlistPriceRow: View {
                         .accessibilityLabel("Price update error: \(error)")
                 }
             }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isExpanded {
+                WatchlistPriceAlertEditor(
+                    item: item,
+                    onSetThreshold: { threshold in
+                        onSetThreshold(threshold)
+                        onCollapseAlertEditor()
+                    },
+                    onCancel: onCollapseAlertEditor
+                )
+                .id(item.id)
+            }
+
+            Board.hairline.frame(height: 1)
         }
     }
 
@@ -527,15 +592,10 @@ struct WatchlistPriceRow: View {
                 systemImage: item.priceThreshold != nil ? "bell.fill" : "bell",
                 label: item.priceThreshold != nil
                     ? "Edit price alert for \(item.name)"
-                    : "Set price alert for \(item.name)"
-            ) {
-                thresholdText = item.priceThreshold.map { String($0) } ?? ""
-                thresholdError = nil
-                showThresholdPopover = true
-            }
-            .popover(isPresented: $showThresholdPopover) {
-                thresholdPopover
-            }
+                    : "Set price alert for \(item.name)",
+                action: onToggleAlertEditor
+            )
+            .accessibilityHint(isExpanded ? "Collapse price alert editor" : "Expand price alert editor")
 
             IconButton(
                 systemImage: "xmark",
@@ -543,68 +603,6 @@ struct WatchlistPriceRow: View {
                 action: onRemove
             )
         }
-    }
-
-    private var thresholdPopover: some View {
-        VStack(alignment: .leading, spacing: Board.Space.s) {
-            Text("Alert when at or under")
-                .font(.boardStrong)
-                .foregroundStyle(Board.ink)
-
-            TextField("Price (e.g. $800k)", text: $thresholdText)
-                .accessibilityLabel("Price alert threshold")
-                .textFieldStyle(.board)
-                .frame(width: 176)
-                .onChange(of: thresholdText) { _, newValue in
-                    thresholdError = TornPriceInput.errorMessage(for: newValue)
-                }
-                .onSubmit {
-                    submitThreshold()
-                }
-
-            if item.lowestPrice > 0 {
-                HStack(spacing: 4) {
-                    ForEach([5, 10, 15], id: \.self) { percent in
-                        if let preset = TornPriceInput.discountedPrice(from: item.lowestPrice, percentOff: percent) {
-                            Button("-\(percent)%") {
-                                thresholdText = String(preset)
-                                thresholdError = nil
-                            }
-                            .buttonStyle(.boardFill)
-                            .accessibilityLabel(
-                                "Set threshold to \(percent) percent below current price, \(TornFormatter.formatMoney(preset))"
-                            )
-                        }
-                    }
-                }
-                .frame(width: 176)
-            }
-
-            if let thresholdError {
-                Text(thresholdError)
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.Tone.alert.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 176, alignment: .leading)
-                    .accessibilityLabel("Price threshold error: \(thresholdError)")
-            }
-
-            HStack(spacing: 6) {
-                Button("Clear") {
-                    onSetThreshold(nil)
-                    showThresholdPopover = false
-                }
-                .buttonStyle(.boardFill)
-
-                Button("Set") {
-                    submitThreshold()
-                }
-                .buttonStyle(.boardPrimary)
-                .disabled(thresholdValue == nil)
-            }
-            .frame(width: 176)
-        }
-        .padding(Board.Space.m)
     }
 
     private func formatPrice(_ price: Int) -> String {
@@ -615,6 +613,110 @@ struct WatchlistPriceRow: View {
         }
         return "$\(price)"
     }
+}
+
+/// Recessed inline editor for configuring a watched item's price-alert threshold.
+private struct WatchlistPriceAlertEditor: View {
+    let item: WatchlistItem
+    let onSetThreshold: (Int?) -> Void
+    let onCancel: () -> Void
+
+    @State private var thresholdText: String
+    @State private var thresholdError: String?
+
+    init(
+        item: WatchlistItem,
+        onSetThreshold: @escaping (Int?) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.item = item
+        self.onSetThreshold = onSetThreshold
+        self.onCancel = onCancel
+        _thresholdText = State(initialValue: item.priceThreshold.map(String.init) ?? "")
+    }
+
+    private var thresholdValue: Int? {
+        TornPriceInput.value(from: thresholdText)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Board.hairline.frame(height: 1)
+
+            VStack(alignment: .leading, spacing: Board.Space.s) {
+                Text("Alert when at or under")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+
+                TextField("Price (e.g. $800k)", text: $thresholdText)
+                    .accessibilityLabel("Price alert threshold")
+                    .textFieldStyle(.board)
+                    .monospacedDigit()
+                    .onChange(of: thresholdText) { _, newValue in
+                        thresholdError = TornPriceInput.errorMessage(for: newValue)
+                    }
+                    .onSubmit {
+                        submitThreshold()
+                    }
+
+                if item.lowestPrice > 0 {
+                    HStack(spacing: 4) {
+                        ForEach([5, 10, 15], id: \.self) { percent in
+                            if let preset = TornPriceInput.discountedPrice(from: item.lowestPrice, percentOff: percent) {
+                                Button("-\(percent)%") {
+                                    thresholdText = String(preset)
+                                    thresholdError = nil
+                                }
+                                .buttonStyle(.boardFill)
+                                .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+                                .accessibilityLabel(
+                                    "Set threshold to \(percent) percent below current price, \(TornFormatter.formatMoney(preset))"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if let thresholdError {
+                    Text(thresholdError)
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.Tone.alert.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityLabel("Price threshold error: \(thresholdError)")
+                }
+
+                HStack(spacing: Board.Space.m) {
+                    Button("Set") {
+                        submitThreshold()
+                    }
+                    .buttonStyle(.boardPrimary)
+                    .disabled(thresholdValue == nil)
+
+                    Button("Clear") {
+                        onSetThreshold(nil)
+                    }
+                    .buttonStyle(.boardInline)
+                    .disabled(item.priceThreshold == nil)
+
+                    Spacer(minLength: 0)
+
+                    Button("Cancel") {
+                        onCancel()
+                    }
+                    .buttonStyle(.boardInline)
+                }
+            }
+            .padding(.horizontal, Board.Space.s)
+            .padding(.vertical, Board.Space.s)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Board.well)
+        }
+        .onChange(of: item.priceThreshold) { _, newValue in
+            thresholdText = newValue.map(String.init) ?? ""
+            thresholdError = nil
+        }
+    }
 
     private func submitThreshold() {
         guard let thresholdValue else {
@@ -622,8 +724,7 @@ struct WatchlistPriceRow: View {
             return
         }
 
-        onSetThreshold(thresholdValue)
         thresholdError = nil
-        showThresholdPopover = false
+        onSetThreshold(thresholdValue)
     }
 }
