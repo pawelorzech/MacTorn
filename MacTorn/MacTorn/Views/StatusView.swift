@@ -6,12 +6,29 @@ struct StatusView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     var body: some View {
         BoardPage {
-            ModuleStateView(
-                state: appState.presentationState(for: .status, hasContent: appState.player.data != nil),
+            let _ = recordBodyEvaluation()
+            TabModuleStateView(
+                tab: .status,
+                hasContent: appState.player.data != nil,
                 onRetry: appState.refreshNow,
-                detail: appState.errorMsg
+                showsGlobalErrorDetail: true
             )
 
             if let bars = appState.player.data?.bars {

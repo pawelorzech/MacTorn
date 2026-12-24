@@ -111,6 +111,7 @@
 		AAA000D2 /* StatusIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D2 /* StatusIcon.swift */; };
 		AAA000D3 /* StatusIconStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D3 /* StatusIconStripView.swift */; };
 		AAA000D4 /* StatusIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D4 /* StatusIconTests.swift */; };
+		AAA000C8 /* ModuleStateObservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C8 /* ModuleStateObservationTests.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -362,6 +363,7 @@
 		AAA100D2 /* StatusIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIcon.swift"; sourceTree = "<group>"; };
 		AAA100D3 /* StatusIconStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIconStripView.swift"; sourceTree = "<group>"; };
 		AAA100D4 /* StatusIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIconTests.swift"; sourceTree = "<group>"; };
+		AAA100C8 /* ModuleStateObservationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ModuleStateObservationTests.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -846,6 +848,7 @@
 			isa = PBXGroup;
 			children = (
 				AAA100C7 /* CommunityFeedSupportTests.swift */,
+				AAA100C8 /* ModuleStateObservationTests.swift */,
 				AAA10082 /* UndoControllerTests.swift */,
 				AAA10081 /* PollerConcurrencyTests.swift */,
 				AAA10080 /* CountdownScheduleTests.swift */,
@@ -1214,6 +1217,7 @@
 				AAA000C7 /* CommunityFeedSupportTests.swift in Sources */,
 				AAA000D1 /* StockBenefitBlockPlanTests.swift in Sources */,
 				AAA000D4 /* StatusIconTests.swift in Sources */,
+				AAA000C8 /* ModuleStateObservationTests.swift in Sources */,
 				AAA0008A /* NotificationActionRouterTests.swift in Sources */,
 				AAA0008C /* TravelConflictEvaluatorTests.swift in Sources */,
 				AAA00088 /* StockPriceAlertTests.swift in Sources */,
