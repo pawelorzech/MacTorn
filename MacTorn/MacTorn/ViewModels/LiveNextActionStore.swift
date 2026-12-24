@@ -370,6 +370,7 @@ final class LiveNextActionStore: AccountResettable {
         if let lootAction = npcLootNextActionProvider(nowUnix), lootAction.fireAt > nowUnix {
             snapshot.npcLootAt = lootAction.fireAt
             snapshot.npcLootTitle = lootAction.title
+            snapshot.npcLootTargetID = lootAction.targetNPCID
         }
         if let soonestLease = soonestExpiringPropertyLease(from: player.propertiesData),
            let daysLeft = soonestLease.rentDaysLeft {

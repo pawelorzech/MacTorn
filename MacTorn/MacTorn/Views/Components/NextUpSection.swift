@@ -145,13 +145,16 @@ enum NextUpDestination: Equatable {
 
     static func resolve(
         for category: NextActionCategory,
-        boosterTarget: BoosterCooldownTarget = .boosters
-    ) -> NextUpDestination {
+        boosterTarget: BoosterCooldownTarget = .boosters,
+        npcID: Int? = nil
+    ) -> NextUpDestination? {
         switch category {
         case .travel:
             return .tab(.travel, fallbackURL: TornLink.travelAgency, pageName: "Torn Travel Agency")
         case .npcLoot:
-            return .tab(.attacks, fallbackURL: TornLink.hospital, pageName: "Torn Hospital")
+            // Same page as the loot notification; without an NPC there is nothing to open.
+            guard let npcID else { return nil }
+            return .web(TornLink.attack(npcID), pageName: "Torn Attack")
         case .organizedCrime:
             return .tab(.faction, fallbackURL: TornLink.factionCrimes, pageName: "Torn Faction Crimes")
         case .cityBank:
@@ -304,7 +307,8 @@ struct NextUpSection: View {
                                 anchorDate: now,
                                 destination: NextUpDestination.resolve(
                                     for: event.category,
-                                    boosterTarget: preferences.boosterCooldownTarget
+                                    boosterTarget: preferences.boosterCooldownTarget,
+                                    npcID: event.targetNPCID
                                 ),
                                 onSelectTab: onSelectTab
                             )
@@ -532,11 +536,12 @@ private struct NextUpRow: View {
     let staticProgress: Double?
     let travelBounds: (arrival: Int, departure: Int)?
     let anchorDate: Date
-    let destination: NextUpDestination
+    let destination: NextUpDestination?
     let onSelectTab: ((AppTab) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         let initialRemaining = max(0, event.fireAt - serverClock.serverUnix(anchorDate))
@@ -566,19 +571,40 @@ private struct NextUpRow: View {
             detail: detail,
             value: value,
             progress: progress(for: remaining),
-            destinationCue: destination.cue(hasNavigation: hasNavigation)
+            destinationCue: destination?.cue(hasNavigation: hasNavigation)
         )
+        if let destination {
+            destinationButton(row, to: destination, remaining: remaining)
+        } else {
+            row
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabel(for: remaining))
+        }
+    }
+
+    private func destinationButton(
+        _ row: CountdownRow,
+        to destination: NextUpDestination,
+        remaining: Int
+    ) -> some View {
         Button {
-            activateDestination()
+            activate(destination)
         } label: {
             row
                 .background(
                     isHovered ? Board.well : Color.clear,
                     in: RoundedRectangle(cornerRadius: Board.Radius.small)
                 )
+                .overlay {
+                    if isFocused {
+                        RoundedRectangle(cornerRadius: Board.Radius.small)
+                            .strokeBorder(Board.accent, lineWidth: 1)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focused($isFocused)
         .onHover { hovering in
             if reduceMotion {
                 isHovered = hovering
@@ -590,10 +616,10 @@ private struct NextUpRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel(for: remaining))
-        .accessibilityHint(destination.accessibilityHint(hasNavigation: hasNavigation))
+        .accessibilityHint(destination.accessibilityHint(hasNavigation: onSelectTab != nil))
     }
 
-    private func activateDestination() {
+    private func activate(_ destination: NextUpDestination) {
         switch destination.action(hasNavigation: onSelectTab != nil) {
         case .selectTab(let tab):
             onSelectTab?(tab)

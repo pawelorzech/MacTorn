@@ -11,6 +11,7 @@ struct TornResponse: Codable, Equatable {
     let travel: Travel?
     let status: Status?
     let events: [String: TornEvent]?
+    let icons: [String: String]?
     /// Server-side Unix epoch at which this response was generated; the anchor for converting relative
     /// durations (e.g. cooldowns) into absolute end-timestamps, so countdowns match torn.com regardless
     /// of Mac↔server clock skew.
@@ -31,8 +32,57 @@ struct TornResponse: Codable, Equatable {
         case energy, nerve, life, happy
         case cooldowns, travel, status
         case events
+        case icons
         case serverTimestamp = "server_time"
         case legacyTimestamp = "timestamp"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        playerId = try c.decodeIfPresent(Int.self, forKey: .playerId)
+        energy = try c.decodeIfPresent(Bar.self, forKey: .energy)
+        nerve = try c.decodeIfPresent(Bar.self, forKey: .nerve)
+        life = try c.decodeIfPresent(Bar.self, forKey: .life)
+        happy = try c.decodeIfPresent(Bar.self, forKey: .happy)
+        cooldowns = try c.decodeIfPresent(Cooldowns.self, forKey: .cooldowns)
+        travel = try c.decodeIfPresent(Travel.self, forKey: .travel)
+        status = try c.decodeIfPresent(Status.self, forKey: .status)
+        events = try c.decodeIfPresent([String: TornEvent].self, forKey: .events)
+        // Decoration only: an unexpected shape drops the icons, never the snapshot.
+        icons = try? c.decodeIfPresent([String: String].self, forKey: .icons)
+        serverTimestamp = try c.decodeIfPresent(Int.self, forKey: .serverTimestamp)
+        legacyTimestamp = try c.decodeIfPresent(Int.self, forKey: .legacyTimestamp)
+    }
+
+    init(
+        name: String?,
+        playerId: Int?,
+        energy: Bar?,
+        nerve: Bar?,
+        life: Bar?,
+        happy: Bar?,
+        cooldowns: Cooldowns?,
+        travel: Travel?,
+        status: Status?,
+        events: [String: TornEvent]?,
+        icons: [String: String]? = nil,
+        serverTimestamp: Int?,
+        legacyTimestamp: Int?
+    ) {
+        self.name = name
+        self.playerId = playerId
+        self.energy = energy
+        self.nerve = nerve
+        self.life = life
+        self.happy = happy
+        self.cooldowns = cooldowns
+        self.travel = travel
+        self.status = status
+        self.events = events
+        self.icons = icons
+        self.serverTimestamp = serverTimestamp
+        self.legacyTimestamp = legacyTimestamp
     }
     
     var bars: Bars? {
@@ -78,6 +128,7 @@ struct TornResponse: Codable, Equatable {
             && travel == other.travel
             && status == other.status
             && events == other.events
+            && icons == other.icons
     }
 }
 

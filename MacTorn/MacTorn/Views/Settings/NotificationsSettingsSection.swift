@@ -43,13 +43,15 @@ struct NotificationsSettingsSection: View {
                 }
 
                 alertGroupHeading("Cooldowns & status")
-                SwitchRow(title: "Drug ready", isOn: $appState.alertPreferences.drugReadyEnabled)
-                SwitchRow(title: "Medical ready", isOn: $appState.alertPreferences.medicalReadyEnabled)
-                SwitchRow(title: "Booster ready", isOn: $appState.alertPreferences.boosterReadyEnabled)
-                SwitchRow(
-                    title: "Released",
-                    detail: "When hospital or jail ends.",
-                    isOn: $appState.alertPreferences.releasedEnabled
+                cooldownsAndReleaseGroup(
+                    drugReadyEnabled: $appState.alertPreferences.drugReadyEnabled,
+                    drugReadyLeadSeconds: $appState.alertPreferences.drugReadyLeadSeconds,
+                    medicalReadyEnabled: $appState.alertPreferences.medicalReadyEnabled,
+                    medicalReadyLeadSeconds: $appState.alertPreferences.medicalReadyLeadSeconds,
+                    boosterReadyEnabled: $appState.alertPreferences.boosterReadyEnabled,
+                    boosterReadyLeadSeconds: $appState.alertPreferences.boosterReadyLeadSeconds,
+                    releasedEnabled: $appState.alertPreferences.releasedEnabled,
+                    releasedLeadSeconds: $appState.alertPreferences.releasedLeadSeconds
                 )
                 SwitchRow(
                     title: "Landed",
@@ -209,6 +211,135 @@ struct NotificationsSettingsSection: View {
                 }
                 .disabled(appState.alertPreferences.sound == .none)
             }
+        }
+    }
+
+    private func cooldownsAndReleaseGroup(
+        drugReadyEnabled: Binding<Bool>,
+        drugReadyLeadSeconds: Binding<Int>,
+        medicalReadyEnabled: Binding<Bool>,
+        medicalReadyLeadSeconds: Binding<Int>,
+        boosterReadyEnabled: Binding<Bool>,
+        boosterReadyLeadSeconds: Binding<Int>,
+        releasedEnabled: Binding<Bool>,
+        releasedLeadSeconds: Binding<Int>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            BoardRow {
+                cooldownOrReleaseAlertRow(
+                    title: "Drug ready",
+                    detail: nil,
+                    isOn: drugReadyEnabled,
+                    leadSeconds: drugReadyLeadSeconds,
+                    selectedLeadSeconds: appState.alertPreferences.effectiveDrugReadyLeadSeconds,
+                    options: AlertPreferences.cooldownLeadSecondOptions,
+                    uiTestID: "uitest.alerts.drugReady"
+                )
+            }
+
+            BoardRow {
+                cooldownOrReleaseAlertRow(
+                    title: "Medical ready",
+                    detail: nil,
+                    isOn: medicalReadyEnabled,
+                    leadSeconds: medicalReadyLeadSeconds,
+                    selectedLeadSeconds: appState.alertPreferences.effectiveMedicalReadyLeadSeconds,
+                    options: AlertPreferences.cooldownLeadSecondOptions,
+                    uiTestID: "uitest.alerts.medicalReady"
+                )
+            }
+
+            BoardRow {
+                cooldownOrReleaseAlertRow(
+                    title: "Booster ready",
+                    detail: nil,
+                    isOn: boosterReadyEnabled,
+                    leadSeconds: boosterReadyLeadSeconds,
+                    selectedLeadSeconds: appState.alertPreferences.effectiveBoosterReadyLeadSeconds,
+                    options: AlertPreferences.cooldownLeadSecondOptions,
+                    uiTestID: "uitest.alerts.boosterReady"
+                )
+            }
+
+            cooldownOrReleaseAlertRow(
+                title: "Released",
+                detail: "When hospital or jail ends.",
+                isOn: releasedEnabled,
+                leadSeconds: releasedLeadSeconds,
+                selectedLeadSeconds: appState.alertPreferences.effectiveReleasedLeadSeconds,
+                options: AlertPreferences.releaseLeadSecondOptions,
+                uiTestID: "uitest.alerts.released"
+            )
+            .padding(.vertical, 8)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
+    }
+
+    private func cooldownOrReleaseAlertRow(
+        title: String,
+        detail: String?,
+        isOn: Binding<Bool>,
+        leadSeconds: Binding<Int>,
+        selectedLeadSeconds: Int,
+        options: [Int],
+        uiTestID: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: isOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+                    if let detail {
+                        Text(detail)
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .uiTestID(uiTestID)
+
+            HStack(spacing: Board.Space.s) {
+                Text("Warn before")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                HStack(spacing: 4) {
+                    ForEach(options, id: \.self) { seconds in
+                        ToggleChip(
+                            title: AlertPreferences.leadTimeShortLabel(seconds),
+                            isOn: Binding(
+                                get: { selectedLeadSeconds == seconds },
+                                set: { isSelected in
+                                    if isSelected {
+                                        leadSeconds.wrappedValue = seconds
+                                    }
+                                }
+                            )
+                        )
+                        .accessibilityLabel(
+                            seconds == 0
+                                ? "\(title) advance warning off"
+                                : "Warn \(AlertPreferences.leadTimeSpokenLabel(seconds)) before \(title.lowercased())"
+                        )
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("\(title) advance warning lead time")
+            }
+            .disabled(!isOn.wrappedValue)
+            .opacity(isOn.wrappedValue ? 1 : 0.55)
         }
     }
 
@@ -682,7 +813,7 @@ struct NotificationsSettingsSection: View {
                     Stepper("", value: Binding(
                         get: { appState.notificationRules.first { $0.id == rule.id }?.threshold ?? rule.threshold },
                         set: { appState.updateNotificationRule(id: rule.id, threshold: $0) }
-                    ), in: 1...100, step: 5)
+                    ), in: 1...100)
                         .labelsHidden()
                         .controlSize(.small)
                         .accessibilityLabel("\(rule.displayTitle) threshold")

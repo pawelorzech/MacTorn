@@ -455,6 +455,74 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertEqual(byUpdated.last?.entry.country, .southAfrica)
     }
 
+    func testPlushiesAndFlowersCategoryMatchesBothPlushiesAndFlowers() throws {
+        XCTAssertTrue(ForeignStockItemType.all.matches(.plushie))
+        XCTAssertTrue(ForeignStockItemType.all.matches(.flower))
+        XCTAssertTrue(ForeignStockItemType.all.matches(.drug))
+
+        XCTAssertTrue(ForeignStockItemType.plushiesAndFlowers.matches(.plushie))
+        XCTAssertTrue(ForeignStockItemType.plushiesAndFlowers.matches(.flower))
+        XCTAssertFalse(ForeignStockItemType.plushiesAndFlowers.matches(.drug))
+        XCTAssertFalse(ForeignStockItemType.plushiesAndFlowers.matches(.weapon))
+        XCTAssertFalse(ForeignStockItemType.plushiesAndFlowers.matches(.armor))
+        XCTAssertFalse(ForeignStockItemType.plushiesAndFlowers.matches(.other))
+
+        XCTAssertTrue(ForeignStockItemType.plushie.matches(.plushie))
+        XCTAssertFalse(ForeignStockItemType.plushie.matches(.flower))
+
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        let catalogPrices = [258: 20_000, 260: 3_000, 384: 64_000, 206: 830_000]
+        let catalogTypes = [258: "Plushie", 260: "Flower", 384: "Plushie", 206: "Drug"]
+
+        let combined = ForeignStockCatalog.rows(
+            from: snapshot,
+            catalogPrices: catalogPrices,
+            watchlistPrices: [:],
+            catalogTypes: catalogTypes,
+            capacity: 10,
+            flightMethod: .standard,
+            itemType: .plushiesAndFlowers,
+            sort: .quantity
+        )
+        XCTAssertEqual(combined.map(\.entry.itemId), [258, 384, 260])
+
+        let inStockCombined = ForeignStockCatalog.rows(
+            from: snapshot,
+            catalogPrices: catalogPrices,
+            watchlistPrices: [:],
+            catalogTypes: catalogTypes,
+            capacity: 10,
+            flightMethod: .standard,
+            itemType: .plushiesAndFlowers,
+            inStockOnly: true,
+            sort: .quantity
+        )
+        XCTAssertEqual(inStockCombined.map(\.entry.itemId), [258, 384])
+
+        // Orphaned watch rules also respect the combined Plushies & Flowers category.
+        let orphanedRules = [
+            ForeignStockWatchRule(country: .japan, itemId: 277, itemName: "Cherry Blossom"),
+            ForeignStockWatchRule(country: .canada, itemId: 261, itemName: "Wolverine Plushie"),
+            ForeignStockWatchRule(country: .switzerland, itemId: 196, itemName: "Cannabis"),
+        ]
+        let query = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .standard,
+            itemType: .plushiesAndFlowers,
+            watchedOnly: true,
+            watchedRuleIDs: Set(orphanedRules.map(\.id))
+        )
+        let matchingOrphans = ForeignStockCatalog.orphanedWatchRules(
+            from: orphanedRules,
+            snapshot: snapshot,
+            catalogTypes: [277: "Flower", 261: "Plushie", 196: "Drug"],
+            query: query
+        )
+        XCTAssertEqual(matchingOrphans.map(\.itemId), [277, 261])
+    }
+
     // MARK: - Off-MainActor Classification, Sorting, Debounce & Cold-Cache Hydration
 
     func testCoordinatorMatchesDirectRowsAcrossAllFiltersSortsAndPriceSources() async throws {
@@ -482,6 +550,7 @@ final class ForeignStockTests: XCTestCase {
 
         let queries: [ForeignStockFilterQuery] = [
             ForeignStockFilterQuery(capacity: 10, flightMethod: .standard, country: nil, search: "", itemType: .all, inStockOnly: false, sort: .profitPerHour),
+            ForeignStockFilterQuery(capacity: 20, flightMethod: .airstrip, country: nil, search: "", itemType: .plushiesAndFlowers, inStockOnly: false, sort: .profitPerHour),
             ForeignStockFilterQuery(capacity: 20, flightMethod: .airstrip, country: nil, search: "", itemType: .all, inStockOnly: true, sort: .profitPerTrip),
             ForeignStockFilterQuery(capacity: 15, flightMethod: .standard, country: .mexico, search: "jag", itemType: .plushie, inStockOnly: false, sort: .quantity),
             ForeignStockFilterQuery(capacity: 10, flightMethod: .airstrip, country: nil, search: "japan", itemType: .weapon, inStockOnly: true, sort: .updateAge),
@@ -659,23 +728,31 @@ final class ForeignStockTests: XCTestCase {
 
     func testColdCatalogCacheHydratesOffMainActorWithoutSyncDecodeAndRefreshesProfits() async throws {
         let defaults = UserDefaults.createMockDefaults()
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacTornForeignStockTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: cacheDir)
+        }
+        let cacheURL = cacheDir.appendingPathComponent("item-catalog-cache.json", isDirectory: false)
         let app = AppState(
             session: MockNetworkSession(),
             connectivity: ControllableConnectivity(),
             defaults: defaults,
-            time: MutableTimeSource()
+            time: MutableTimeSource(),
+            itemCatalogCacheURL: cacheURL
         )
         XCTAssertTrue(app.companion.shops.isEmpty)
         XCTAssertTrue(app.addToWatchlist(itemId: 258, name: "Jaguar Plushie"))
         app.watchlist.items[0].lowestPrice = 22_000
 
-        // Seed a cold itemCatalogCache after init and hold the off-MainActor decoder open.
+        // Seed a cold item-catalog-cache.json after init and hold the off-MainActor decoder open.
         let coldCatalog: [Int: CachedCatalogItem] = [
             258: CachedCatalogItem(name: "Jaguar Plushie", marketPrice: 18_000, shops: [], type: "Plushie"),
             384: CachedCatalogItem(name: "Camel Plushie", marketPrice: 64_000, shops: [], type: "Plushie"),
             206: CachedCatalogItem(name: "Xanax", marketPrice: 830_000, shops: [], type: "Drug"),
         ]
-        defaults.set(try JSONEncoder().encode(coldCatalog), forKey: "itemCatalogCache")
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(coldCatalog).write(to: cacheURL, options: .atomic)
         defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
 
         let decodeGate = SuspendedCatalogHydrationGate()
@@ -2357,6 +2434,80 @@ final class ForeignStockTests: XCTestCase {
         )
         XCTAssertFalse(coordinator.timerFilterHidesMatches)
         XCTAssertFalse(coordinator.hasComputedRows)
+    }
+
+    func testTimerConflictStateDistinguishesUnavailableNoDeadlinesAndActive() throws {
+        let unavailable = ForeignStockPanel.TimerConflictState.unavailable
+        XCTAssertFalse(unavailable.isAvailable)
+        XCTAssertFalse(unavailable.hasActiveDeadlines)
+        XCTAssertTrue(unavailable.summaries.isEmpty)
+        XCTAssertEqual(unavailable.toggleHelpText, "Timer filtering applies only while in Torn.")
+        XCTAssertEqual(unavailable.toggleAccessibilityHint, "Timer filtering applies only while in Torn")
+
+        let noDeadlines = ForeignStockPanel.TimerConflictState.noActiveDeadlines
+        XCTAssertTrue(noDeadlines.isAvailable)
+        XCTAssertFalse(noDeadlines.hasActiveDeadlines)
+        XCTAssertTrue(noDeadlines.summaries.isEmpty)
+        XCTAssertEqual(noDeadlines.toggleHelpText, "No active bar, cooldown, or OC timers right now.")
+        XCTAssertEqual(
+            noDeadlines.toggleAccessibilityHint,
+            "No active bar, cooldown, or Organized Crime timers right now"
+        )
+
+        let now = 1_700_000_000
+        var snapshot = NextActionSnapshot(now: now)
+        snapshot.drugReadyAt = now + 30 * 60
+        let summary = try XCTUnwrap(
+            TravelConflictEvaluator.summary(for: .mexico, method: .standard, snapshot: snapshot)
+        )
+        let active = ForeignStockPanel.TimerConflictState.active([.mexico: summary])
+        XCTAssertTrue(active.isAvailable)
+        XCTAssertTrue(active.hasActiveDeadlines)
+        XCTAssertEqual(active.summaries[.mexico], summary)
+        XCTAssertEqual(
+            active.toggleHelpText,
+            "Hide flights whose round trip overlaps an active bar, cooldown, or OC timer."
+        )
+        XCTAssertEqual(
+            active.toggleAccessibilityHint,
+            "Hides destinations whose round-trip flight overlaps an active bar, cooldown, or Organized Crime timer"
+        )
+    }
+
+    func testSecondaryFilterCountExcludesTimerFilterWhenAwayFromTorn() {
+        XCTAssertEqual(
+            ForeignStockPanel.secondaryFilterCount(
+                selectedCountry: nil,
+                selectedItemType: .all,
+                inStockOnly: false,
+                watchedOnly: false,
+                fitsTimerWindow: true,
+                isTimerFilterAvailable: true
+            ),
+            1
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.secondaryFilterCount(
+                selectedCountry: nil,
+                selectedItemType: .all,
+                inStockOnly: false,
+                watchedOnly: false,
+                fitsTimerWindow: true,
+                isTimerFilterAvailable: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.secondaryFilterCount(
+                selectedCountry: .mexico,
+                selectedItemType: .plushie,
+                inStockOnly: true,
+                watchedOnly: true,
+                fitsTimerWindow: true,
+                isTimerFilterAvailable: false
+            ),
+            4
+        )
     }
 
     // MARK: - Watch Rule Undo & VoiceOver Announcements

@@ -115,14 +115,7 @@ final class SettingsCoordinator {
     /// True when the key itself withholds features. Endpoints that need a faction are skipped
     /// for a player without one: no key can unlock those, so they must not gate Connect.
     private static func hasKeyScopeLimits(_ result: KeyValidationResult) -> Bool {
-        result.availability.contains { entry in
-            guard !entry.available else { return false }
-            if !result.inFaction,
-               TornEndpointRegistry.endpoint(id: entry.endpointID)?.requiresFaction == true {
-                return false
-            }
-            return true
-        }
+        !result.keyLimitedEndpoints.isEmpty
     }
 
     func confirmLimitedKeyAndConnect() async {
