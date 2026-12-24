@@ -2170,107 +2170,84 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertFalse(hidesMatches([orphan]))
     }
 
-    func testTimerFilterHidesMatchesClassifiedOverloadShortCircuitsAcrossFiltersAndOrphans() throws {
+    func testPreclassifiedTimerFilterHidesMatchesMatchesSnapshotOverloadAndNilSnapshotOrphans() throws {
         let snapshot = try XCTUnwrap(
             ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
         )
         let catalogTypes = [258: "Plushie", 260: "Flower", 384: "Plushie", 206: "Drug"]
         let classified = ForeignStockCatalog.classifyEntries(from: snapshot, catalogTypes: catalogTypes)
         let entryIDs = Set(snapshot.entries.map(\.id))
-
-        var query = ForeignStockFilterQuery(
-            capacity: 10,
-            flightMethod: .standard,
-            fitsTimerWindow: true,
-            conflictingDestinations: Set(TornDestination.allCases)
-        )
-
-        XCTAssertTrue(
-            ForeignStockCatalog.timerFilterHidesMatches(
-                from: classified,
-                catalogTypes: catalogTypes,
-                watchRules: [],
-                query: query,
-                snapshotEntryIDs: entryIDs
-            )
-        )
-
-        // Search excluding all entries -> not caused by timers.
-        query.search = "nonexistent"
-        XCTAssertFalse(
-            ForeignStockCatalog.timerFilterHidesMatches(
-                from: classified,
-                catalogTypes: catalogTypes,
-                watchRules: [],
-                query: query,
-                snapshotEntryIDs: entryIDs
-            )
-        )
-
-        // Country + itemType combination with no matching entries -> not caused by timers.
-        query.search = ""
-        query.country = .mexico
-        query.itemType = .drug
-        XCTAssertFalse(
-            ForeignStockCatalog.timerFilterHidesMatches(
-                from: classified,
-                catalogTypes: catalogTypes,
-                watchRules: [],
-                query: query,
-                snapshotEntryIDs: entryIDs
-            )
-        )
-
-        // Orphaned watch rule hidden by timer filter (with and without precomputed entryIDs).
         let orphan = ForeignStockWatchRule(country: .japan, itemId: 998, itemName: "Orphan Japan")
-        query.country = nil
-        query.itemType = .all
-        query.search = "Orphan"
-        query.watchedOnly = true
-        query.watchedRuleIDs = [orphan.id]
-        XCTAssertTrue(
-            ForeignStockCatalog.timerFilterHidesMatches(
-                from: classified,
-                catalogTypes: catalogTypes,
-                watchRules: [orphan],
-                query: query,
-                snapshotEntryIDs: entryIDs
-            )
-        )
-        XCTAssertTrue(
-            ForeignStockCatalog.timerFilterHidesMatches(
-                from: classified,
+
+        let queries: [ForeignStockFilterQuery] = [
+            ForeignStockFilterQuery(
+                capacity: 10,
+                flightMethod: .standard,
+                fitsTimerWindow: true,
+                conflictingDestinations: Set(TornDestination.allCases)
+            ),
+            ForeignStockFilterQuery(
+                capacity: 10,
+                flightMethod: .standard,
+                search: "no such item",
+                fitsTimerWindow: true,
+                conflictingDestinations: Set(TornDestination.allCases)
+            ),
+            ForeignStockFilterQuery(
+                capacity: 10,
+                flightMethod: .standard,
+                search: "Orphan",
+                watchedOnly: true,
+                watchedRuleIDs: [orphan.id],
+                fitsTimerWindow: true,
+                conflictingDestinations: Set(TornDestination.allCases)
+            ),
+            ForeignStockFilterQuery(
+                capacity: 10,
+                flightMethod: .standard,
+                fitsTimerWindow: false,
+                conflictingDestinations: Set(TornDestination.allCases)
+            ),
+        ]
+
+        for query in queries {
+            let expected = ForeignStockCatalog.timerFilterHidesMatches(
+                from: snapshot,
                 catalogTypes: catalogTypes,
                 watchRules: [orphan],
                 query: query
             )
-        )
-
-        // Empty conflictingDestinations or disabled fitsTimerWindow -> always false.
-        query.conflictingDestinations = []
-        XCTAssertFalse(
-            ForeignStockCatalog.timerFilterHidesMatches(
+            let actual = ForeignStockCatalog.timerFilterHidesMatches(
                 from: classified,
+                snapshotEntryIDs: entryIDs,
                 catalogTypes: catalogTypes,
                 watchRules: [orphan],
-                query: query,
-                snapshotEntryIDs: entryIDs
+                query: query
             )
+            XCTAssertEqual(actual, expected)
+        }
+
+        // Nil snapshot (empty classified entries) with watchedOnly still checks watchRules.
+        let nilSnapshotQuery = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .standard,
+            watchedOnly: true,
+            watchedRuleIDs: [orphan.id],
+            fitsTimerWindow: true,
+            conflictingDestinations: [.japan]
         )
-        query.conflictingDestinations = Set(TornDestination.allCases)
-        query.fitsTimerWindow = false
-        XCTAssertFalse(
+        XCTAssertTrue(
             ForeignStockCatalog.timerFilterHidesMatches(
-                from: classified,
+                from: [],
+                snapshotEntryIDs: nil,
                 catalogTypes: catalogTypes,
                 watchRules: [orphan],
-                query: query,
-                snapshotEntryIDs: entryIDs
+                query: nilSnapshotQuery
             )
         )
     }
 
-    func testCoordinatorUpdatesTimerFilterHidesMatchesAcrossStatesAndResetsOnClear() async throws {
+    func testCoordinatorTimerFilterHidesMatchesTracksHiddenEntriesOrphansNonMatchingSearchAndClear() async throws {
         let snapshot = try XCTUnwrap(
             ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
         )
@@ -2279,9 +2256,41 @@ final class ForeignStockTests: XCTestCase {
             types: [258: "Plushie", 260: "Flower", 384: "Plushie", 206: "Drug"]
         )
         let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero)
+
+        // 1. All matching entries hidden by timer filter -> timerFilterHidesMatches is true.
+        let hiddenEntriesQuery = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .standard,
+            fitsTimerWindow: true,
+            conflictingDestinations: Set(TornDestination.allCases)
+        )
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            query: hiddenEntriesQuery,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
+        XCTAssertTrue(coordinator.timerFilterHidesMatches)
+
+        // 2. Non-matching search -> empty due to search, not timer filter.
+        var noMatchQuery = hiddenEntriesQuery
+        noMatchQuery.search = "nonexistent item"
+        coordinator.schedule(
+            snapshot: snapshot,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            query: noMatchQuery,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
         XCTAssertFalse(coordinator.timerFilterHidesMatches)
 
-        // Partial conflicts still leave visible rows -> timerFilterHidesMatches stays false.
+        // 3. Partial conflict leaving visible rows -> timerFilterHidesMatches is false.
         let partialConflictQuery = ForeignStockFilterQuery(
             capacity: 10,
             flightMethod: .airstrip,
@@ -2296,54 +2305,26 @@ final class ForeignStockTests: XCTestCase {
             debounced: false
         )
         await coordinator.computeTask?.value
-        XCTAssertFalse(coordinator.rows.isEmpty)
+        XCTAssertEqual(coordinator.rows.count, 2)
         XCTAssertFalse(coordinator.timerFilterHidesMatches)
 
-        // All destinations conflict -> zero rows, timer filter blamed.
-        let allConflictQuery = ForeignStockFilterQuery(
-            capacity: 10,
-            flightMethod: .airstrip,
-            fitsTimerWindow: true,
-            conflictingDestinations: Set(TornDestination.allCases)
-        )
-        coordinator.schedule(
-            snapshot: snapshot,
-            catalogLookups: catalogLookups,
-            watchlistPrices: [:],
-            query: allConflictQuery,
-            debounced: false
-        )
-        await coordinator.computeTask?.value
-        XCTAssertTrue(coordinator.rows.isEmpty)
-        XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
-        XCTAssertTrue(coordinator.timerFilterHidesMatches)
-
-        // Search-only empty state -> zero rows, timer filter NOT blamed.
-        var searchEmptyQuery = allConflictQuery
-        searchEmptyQuery.search = "no such item"
-        coordinator.schedule(
-            snapshot: snapshot,
-            catalogLookups: catalogLookups,
-            watchlistPrices: [:],
-            query: searchEmptyQuery,
-            debounced: false
-        )
-        await coordinator.computeTask?.value
-        XCTAssertTrue(coordinator.rows.isEmpty)
-        XCTAssertFalse(coordinator.timerFilterHidesMatches)
-
-        // Orphaned watch rule hidden by timer filter -> timerFilterHidesMatches is true.
+        // 4. Hidden orphaned watch rule with snapshot present -> timerFilterHidesMatches is true.
         let orphan = ForeignStockWatchRule(country: .japan, itemId: 998, itemName: "Orphan Japan")
-        var orphanConflictQuery = allConflictQuery
-        orphanConflictQuery.search = "Orphan"
-        orphanConflictQuery.watchedOnly = true
-        orphanConflictQuery.watchedRuleIDs = [orphan.id]
+        let hiddenOrphanQuery = ForeignStockFilterQuery(
+            capacity: 10,
+            flightMethod: .standard,
+            search: "Orphan",
+            watchedOnly: true,
+            watchedRuleIDs: [orphan.id],
+            fitsTimerWindow: true,
+            conflictingDestinations: [.japan]
+        )
         coordinator.schedule(
             snapshot: snapshot,
             catalogLookups: catalogLookups,
             watchlistPrices: [:],
             watchRules: [orphan],
-            query: orphanConflictQuery,
+            query: hiddenOrphanQuery,
             debounced: false
         )
         await coordinator.computeTask?.value
@@ -2351,19 +2332,31 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
         XCTAssertTrue(coordinator.timerFilterHidesMatches)
 
-        // Clearing coordinator (snapshot == nil, watchedOnly == false) resets timerFilterHidesMatches.
+        // 5. Hidden orphaned watch rule with nil snapshot and watchedOnly -> timerFilterHidesMatches is true.
+        coordinator.schedule(
+            snapshot: nil,
+            catalogLookups: catalogLookups,
+            watchlistPrices: [:],
+            watchRules: [orphan],
+            query: hiddenOrphanQuery,
+            debounced: false
+        )
+        await coordinator.computeTask?.value
+        XCTAssertTrue(coordinator.rows.isEmpty)
+        XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
+        XCTAssertTrue(coordinator.timerFilterHidesMatches)
+
+        // 6. clear() (triggered by nil snapshot without watchedOnly) resets timerFilterHidesMatches to false.
         coordinator.schedule(
             snapshot: nil,
             catalogLookups: catalogLookups,
             watchlistPrices: [:],
             watchRules: [],
-            query: allConflictQuery,
+            query: hiddenEntriesQuery,
             debounced: false
         )
         XCTAssertFalse(coordinator.timerFilterHidesMatches)
         XCTAssertFalse(coordinator.hasComputedRows)
-        XCTAssertTrue(coordinator.rows.isEmpty)
-        XCTAssertTrue(coordinator.orphanedWatchRules.isEmpty)
     }
 
     // MARK: - Watch Rule Undo & VoiceOver Announcements

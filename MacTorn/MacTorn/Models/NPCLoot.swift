@@ -6,15 +6,14 @@ enum NPCLootLimits {
     static let maxOrderEntries = 64
     static let maxNameLength = 60
     /// 2100-01-01T00:00:00Z — upper bound so absurd timestamps cannot overflow date math.
-    static let maxTimestamp = 4_102_444_800
+    static let maxTimestamp = CommunityFeedSupport.maxTimestamp
     static let maxNPCID = 100_000_000
 
     static let leadTimeOptions: [Int] = [3, 6, 10]
     static let defaultLeadMinutes = 6
 
     static func validatedTimestamp(_ raw: Int) -> Int {
-        guard raw > 0, raw <= maxTimestamp else { return 0 }
-        return raw
+        CommunityFeedSupport.validatedTimestamp(raw)
     }
 
     static func validatedNPCID(_ raw: Int) -> Int? {
@@ -111,10 +110,6 @@ enum NPCLootLevel: Int, Comparable, CaseIterable, Sendable {
         case .level5: return "Loot Level V"
         }
     }
-
-    var next: NPCLootLevel? {
-        NPCLootLevel(rawValue: rawValue + 1)
-    }
 }
 
 /// A single Torn lootable NPC decoded from a community feed.
@@ -137,8 +132,6 @@ struct NPCLootEntry: Identifiable, Equatable, Sendable {
     let hospOut: Int
     /// Whether Loot Rangers includes this NPC in the next planned attack.
     let inNextAttack: Bool
-    /// Optional clear timestamp reported by Loot Rangers (0 when active).
-    let clear: Int
 
     /// Absolute Unix timestamp when this NPC reaches `level`, or `0` if `hospOut` is invalid.
     func levelTimestamp(_ level: NPCLootLevel) -> Int {
@@ -158,26 +151,27 @@ struct NPCLootEntry: Identifiable, Equatable, Sendable {
         return .level1
     }
 
-    /// Next upcoming level transition and its Unix timestamp, or `nil` once at Level V.
-    func nextMilestone(at nowUnix: Int) -> (level: NPCLootLevel, timestamp: Int)? {
-        guard hospOut > 0 else { return nil }
-        let current = currentLevel(at: nowUnix)
-        guard let next = current.next else { return nil }
-        let ts = levelTimestamp(next)
-        guard ts > nowUnix else { return nil }
-        return (level: next, timestamp: ts)
-    }
-
-    func isInHospital(at nowUnix: Int) -> Bool {
-        currentLevel(at: nowUnix) == .hospital
-    }
-
-    func isLootReady(at nowUnix: Int) -> Bool {
-        currentLevel(at: nowUnix) >= .level4
-    }
-
     func remainingSeconds(until targetTimestamp: Int, at nowUnix: Int) -> Int {
         NumericSafety.remaining(until: targetTimestamp, now: nowUnix) ?? 0
+    }
+
+    /// Next countdown target timestamp displayed on `NPCLootRow` at `nowUnix`:
+    /// `hospOut` while in hospital, Level IV while in Levels I–III, Level V while in Level IV,
+    /// and `nil` once at Level V or when timestamps are invalid.
+    func countdownTarget(at nowUnix: Int) -> Int? {
+        switch currentLevel(at: nowUnix) {
+        case .hospital:
+            let ts = levelTimestamp(.level1)
+            return ts > 0 ? ts : nil
+        case .level1, .level2, .level3:
+            let ts = levelTimestamp(.level4)
+            return ts > 0 ? ts : nil
+        case .level4:
+            let ts = levelTimestamp(.level5)
+            return ts > 0 ? ts : nil
+        case .level5:
+            return nil
+        }
     }
 }
 
@@ -209,10 +203,6 @@ struct NPCLootSnapshot: Equatable, Sendable {
     let feedTimestamp: Int
     let npcs: [NPCLootEntry]
     let lootRangers: LootRangersSchedule?
-
-    func npc(id: Int) -> NPCLootEntry? {
-        npcs.first { $0.id == id }
-    }
 
     /// NPCs participating in the planned Loot Rangers attack, in attack order.
     func orderedLootRangersNPCs() -> [NPCLootEntry] {
@@ -297,6 +287,53 @@ struct NPCLootSnapshot: Equatable, Sendable {
         }
 
         return best
+    }
+
+    /// Sorted, deduplicated future server Unix timestamps (`> nowUnix`) at which any NPC changes
+    /// loot level (hospital release through Level V) or an upcoming Loot Rangers attack begins.
+    func transitionTimestamps(after nowUnix: Int) -> [Int] {
+        var timestamps: [Int] = []
+        timestamps.reserveCapacity(npcs.count * 5 + 1)
+
+        let transitionLevels: [NPCLootLevel] = [.level1, .level2, .level3, .level4, .level5]
+        for npc in npcs {
+            for level in transitionLevels {
+                let ts = npc.levelTimestamp(level)
+                if ts > 0, ts > nowUnix {
+                    timestamps.append(ts)
+                }
+            }
+        }
+
+        if let schedule = lootRangers,
+           schedule.isUpcoming(at: nowUnix),
+           schedule.attackAt <= NPCLootLimits.maxTimestamp {
+            timestamps.append(schedule.attackAt)
+        }
+
+        timestamps.sort()
+        var unique: [Int] = []
+        unique.reserveCapacity(timestamps.count)
+        for ts in timestamps where unique.last != ts {
+            unique.append(ts)
+        }
+        return unique
+    }
+
+    /// Full explicit `TimelineView` schedule for `NPCLootBoardContent`, anchored at `now`
+    /// followed by each future transition boundary converted through `serverClock`.
+    func boardScheduleDates(serverClock: ServerClock, now: Date) -> [Date] {
+        let nowUnix = serverClock.serverUnix(now)
+        let transitions = transitionTimestamps(after: nowUnix)
+        var dates: [Date] = [now]
+        dates.reserveCapacity(transitions.count + 1)
+        for ts in transitions {
+            let date = serverClock.localDate(forServerTimestamp: ts)
+            if date > now, dates.last != date {
+                dates.append(date)
+            }
+        }
+        return dates
     }
 
     private func sortBucket(for level: NPCLootLevel) -> Int {
