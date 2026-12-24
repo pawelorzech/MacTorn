@@ -46,23 +46,108 @@ struct ChainView: View {
         }
     }
 
+    /// Future local dates (`> now`), sorted ascending, at which `ChainUrgency` changes
+    /// (`remaining < 180` -> `.warning`, `remaining < 60` -> `.critical`).
+    static func urgencyTransitionDates(
+        for chain: Chain,
+        serverClock: ServerClock,
+        now: Date
+    ) -> [Date] {
+        guard let timeout = chain.timeout, timeout > 0 else { return [] }
+        // `ChainUrgency` uses `< 180` (.warning) and `< 60` (.critical), so the first server
+        // seconds in those buckets are `timeout - 179` and `timeout - 59`.
+        let thresholds = [180, 60]
+        var dates: [Date] = []
+        dates.reserveCapacity(thresholds.count)
+        for threshold in thresholds {
+            let (ts, overflow) = timeout.subtractingReportingOverflow(threshold - 1)
+            guard !overflow, ts > 0 else { continue }
+            let date = serverClock.localDate(forServerTimestamp: ts)
+            if date > now {
+                dates.append(date)
+            }
+        }
+        return dates
+    }
+
+    /// Full explicit schedule for `ChainView.activeRow` urgency transitions, anchored at `now`.
+    static func urgencyScheduleDates(
+        for chain: Chain,
+        serverClock: ServerClock,
+        now: Date
+    ) -> [Date] {
+        [now] + urgencyTransitionDates(for: chain, serverClock: serverClock, now: now)
+    }
+
     private var activeRow: some View {
-        TimelineView(.periodic(from: fetchTime ?? .now, by: 1.0)) { context in
+        let anchorNow = fetchTime ?? Date()
+        let scheduleDates = Self.urgencyScheduleDates(
+            for: chain,
+            serverClock: serverClock,
+            now: anchorNow
+        )
+
+        return TimelineView(.explicit(scheduleDates)) { context in
             let remaining = chain.timeoutRemaining(at: serverClock.serverNow(context.date))
             let urgency = ChainUrgency(remaining: remaining)
+            let tone = Self.tone(for: urgency)
+            let valueColor = Self.valueColor(for: tone)
 
-            CountdownRow(
-                tone: Self.tone(for: urgency),
-                title: "Chain",
-                detail: "\(hits) hits, breaks at zero",
-                value: TornFormatter.minutesSeconds(remaining)
-            )
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(
-                "Chain \(hits), \(urgency.spokenDescription), \(TornFormatter.spokenDuration(remaining, cadence: .urgent)) remaining"
-            )
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: Board.Space.s) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Chain")
+                            .font(.boardStrong)
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
+                        Text("\(hits) hits, breaks at zero")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(1)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Chain \(hits), \(urgency.spokenDescription)")
+
+                    Spacer(minLength: Board.Space.s)
+
+                    TimelineView(
+                        CountdownSchedule(
+                            targetTimestamp: chain.timeout,
+                            serverClock: serverClock,
+                            precision: .perSecond
+                        )
+                    ) { tick in
+                        let tickRemaining = chain.timeoutRemaining(at: serverClock.serverNow(tick.date))
+                        Text(TornFormatter.minutesSeconds(tickRemaining))
+                            .font(.figureRow)
+                            .foregroundStyle(valueColor)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .accessibilityLabel(
+                                "\(TornFormatter.spokenDuration(tickRemaining, cadence: .urgent)) remaining"
+                            )
+                    }
+                    .transaction { $0.animation = nil }
+                }
+                .padding(.leading, 13)
+                .padding(.vertical, 8)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(tone.fill)
+                        .frame(width: 3)
+                        .padding(.vertical, 8)
+                        .accessibilityHidden(true)
+                }
+
+                Board.hairline
+                    .frame(height: 1)
+                    .accessibilityHidden(true)
+            }
+            .transaction { $0.animation = nil }
+            .accessibilityElement(children: .combine)
             .uiTestID("uitest.chain")
         }
+        .transaction { $0.animation = nil }
     }
 
     private static func tone(for urgency: ChainUrgency) -> Board.Tone {
@@ -70,6 +155,13 @@ struct ChainView: View {
         case .critical: return .alert
         case .warning: return .counting
         case .healthy: return .ready
+        }
+    }
+
+    private static func valueColor(for tone: Board.Tone) -> Color {
+        switch tone {
+        case .counting: return Board.ink
+        case .ready, .alert, .idle: return tone.ink
         }
     }
 }

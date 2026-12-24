@@ -105,6 +105,9 @@
 		AAA0008C /* TravelConflictEvaluatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008C /* TravelConflictEvaluatorTests.swift */; };
 		AAA0008D /* AlertSuppressionEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008D /* AlertSuppressionEvaluator.swift */; };
 		AAA0008E /* AlertSuppressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008E /* AlertSuppressionTests.swift */; };
+		AAA000C5 /* CommunityFeedSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C5 /* CommunityFeedSupport.swift */; };
+		AAA000C6 /* CommunityFeedRefreshController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C6 /* CommunityFeedRefreshController.swift */; };
+		AAA000C7 /* CommunityFeedSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C7 /* CommunityFeedSupportTests.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -350,6 +353,9 @@
 		AAA1008C /* TravelConflictEvaluatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TravelConflictEvaluatorTests.swift"; sourceTree = "<group>"; };
 		AAA1008D /* AlertSuppressionEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AlertSuppressionEvaluator.swift"; sourceTree = "<group>"; };
 		AAA1008E /* AlertSuppressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AlertSuppressionTests.swift"; sourceTree = "<group>"; };
+		AAA100C5 /* CommunityFeedSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedSupport.swift"; sourceTree = "<group>"; };
+		AAA100C6 /* CommunityFeedRefreshController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedRefreshController.swift"; sourceTree = "<group>"; };
+		AAA100C7 /* CommunityFeedSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedSupportTests.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -579,6 +585,7 @@
 		AAA30004 /* ViewModels */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C6 /* CommunityFeedRefreshController.swift */,
 				AAA10072 /* StakeoutService.swift */,
 				AAA10073 /* AppState+Stakeouts.swift */,
 				AAA10076 /* PollingSessionCoordinator.swift */,
@@ -711,6 +718,7 @@
 		AAA30008 /* Networking */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C5 /* CommunityFeedSupport.swift */,
 				AAA100C2 /* NPCLootService.swift */,
 				AAA1006D /* ForeignStockService.swift */,
 				AAA10062 /* CompanionEndpoints.swift */,
@@ -827,6 +835,7 @@
 		BBB30004 /* ViewModels */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C7 /* CommunityFeedSupportTests.swift */,
 				AAA10082 /* UndoControllerTests.swift */,
 				AAA10081 /* PollerConcurrencyTests.swift */,
 				AAA10080 /* CountdownScheduleTests.swift */,
@@ -1053,6 +1062,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA000C6 /* CommunityFeedRefreshController.swift in Sources */,
+				AAA000C5 /* CommunityFeedSupport.swift in Sources */,
 				AAA00089 /* NotificationActionRouter.swift in Sources */,
 				AAA00087 /* StockPriceAlert.swift in Sources */,
 				AAA00085 /* PlayerStatusBadge.swift in Sources */,
@@ -1189,6 +1200,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA000C7 /* CommunityFeedSupportTests.swift in Sources */,
 				AAA0008A /* NotificationActionRouterTests.swift in Sources */,
 				AAA0008C /* TravelConflictEvaluatorTests.swift in Sources */,
 				AAA00088 /* StockPriceAlertTests.swift in Sources */,

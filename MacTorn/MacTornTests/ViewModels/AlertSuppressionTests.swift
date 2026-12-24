@@ -365,7 +365,7 @@ final class AlertSuppressionTests: XCTestCase {
             fetchedAt: start,
             feedTimestamp: baseUnix,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true, clear: 0),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true),
             ],
             lootRangers: LootRangersSchedule(attackAt: baseUnix + 1_560, order: [15], reason: nil)
         )
@@ -429,7 +429,7 @@ final class AlertSuppressionTests: XCTestCase {
             fetchedAt: start,
             feedTimestamp: baseUnix,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true, clear: 0),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true),
             ],
             lootRangers: nil
         )
