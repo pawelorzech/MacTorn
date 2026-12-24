@@ -43,13 +43,15 @@ struct NotificationsSettingsSection: View {
                 }
 
                 alertGroupHeading("Cooldowns & status")
-                SwitchRow(title: "Drug ready", isOn: $appState.alertPreferences.drugReadyEnabled)
-                SwitchRow(title: "Medical ready", isOn: $appState.alertPreferences.medicalReadyEnabled)
-                SwitchRow(title: "Booster ready", isOn: $appState.alertPreferences.boosterReadyEnabled)
-                SwitchRow(
-                    title: "Released",
-                    detail: "When hospital or jail ends.",
-                    isOn: $appState.alertPreferences.releasedEnabled
+                cooldownsAndReleaseGroup(
+                    drugReadyEnabled: $appState.alertPreferences.drugReadyEnabled,
+                    drugReadyLeadSeconds: $appState.alertPreferences.drugReadyLeadSeconds,
+                    medicalReadyEnabled: $appState.alertPreferences.medicalReadyEnabled,
+                    medicalReadyLeadSeconds: $appState.alertPreferences.medicalReadyLeadSeconds,
+                    boosterReadyEnabled: $appState.alertPreferences.boosterReadyEnabled,
+                    boosterReadyLeadSeconds: $appState.alertPreferences.boosterReadyLeadSeconds,
+                    releasedEnabled: $appState.alertPreferences.releasedEnabled,
+                    releasedLeadSeconds: $appState.alertPreferences.releasedLeadSeconds
                 )
                 SwitchRow(
                     title: "Landed",
@@ -67,11 +69,7 @@ struct NotificationsSettingsSection: View {
                     isOn: $appState.alertPreferences.racingIdleEnabled
                 )
                 SwitchRow(title: "Bounty on you", isOn: $appState.alertPreferences.bountyOnMeEnabled)
-                SwitchRow(
-                    title: "Foreign stock restocks",
-                    detail: "When a watched foreign item restocks.",
-                    isOn: $appState.alertPreferences.foreignStockRestockEnabled
-                )
+                foreignStockRestockRow(isOn: $appState.alertPreferences.foreignStockRestockEnabled)
                 SwitchRow(
                     title: "Player stakeouts",
                     detail: "When a watched player becomes okay, lands, or comes online.",
@@ -214,58 +212,177 @@ struct NotificationsSettingsSection: View {
         }
     }
 
+    private func cooldownsAndReleaseGroup(
+        drugReadyEnabled: Binding<Bool>,
+        drugReadyLeadSeconds: Binding<Int>,
+        medicalReadyEnabled: Binding<Bool>,
+        medicalReadyLeadSeconds: Binding<Int>,
+        boosterReadyEnabled: Binding<Bool>,
+        boosterReadyLeadSeconds: Binding<Int>,
+        releasedEnabled: Binding<Bool>,
+        releasedLeadSeconds: Binding<Int>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            BoardRow {
+                cooldownOrReleaseAlertRow(
+                    title: "Drug ready",
+                    detail: nil,
+                    isOn: drugReadyEnabled,
+                    leadSeconds: drugReadyLeadSeconds,
+                    selectedLeadSeconds: appState.alertPreferences.effectiveDrugReadyLeadSeconds,
+                    options: AlertPreferences.cooldownLeadSecondOptions,
+                    uiTestID: "uitest.alerts.drugReady"
+                )
+            }
+
+            BoardRow {
+                cooldownOrReleaseAlertRow(
+                    title: "Medical ready",
+                    detail: nil,
+                    isOn: medicalReadyEnabled,
+                    leadSeconds: medicalReadyLeadSeconds,
+                    selectedLeadSeconds: appState.alertPreferences.effectiveMedicalReadyLeadSeconds,
+                    options: AlertPreferences.cooldownLeadSecondOptions,
+                    uiTestID: "uitest.alerts.medicalReady"
+                )
+            }
+
+            BoardRow {
+                cooldownOrReleaseAlertRow(
+                    title: "Booster ready",
+                    detail: nil,
+                    isOn: boosterReadyEnabled,
+                    leadSeconds: boosterReadyLeadSeconds,
+                    selectedLeadSeconds: appState.alertPreferences.effectiveBoosterReadyLeadSeconds,
+                    options: AlertPreferences.cooldownLeadSecondOptions,
+                    uiTestID: "uitest.alerts.boosterReady"
+                )
+            }
+
+            cooldownOrReleaseAlertRow(
+                title: "Released",
+                detail: "When hospital or jail ends.",
+                isOn: releasedEnabled,
+                leadSeconds: releasedLeadSeconds,
+                selectedLeadSeconds: appState.alertPreferences.effectiveReleasedLeadSeconds,
+                options: AlertPreferences.releaseLeadSecondOptions,
+                uiTestID: "uitest.alerts.released"
+            )
+            .padding(.vertical, 8)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
+    }
+
+    private func cooldownOrReleaseAlertRow(
+        title: String,
+        detail: String?,
+        isOn: Binding<Bool>,
+        leadSeconds: Binding<Int>,
+        selectedLeadSeconds: Int,
+        options: [Int],
+        uiTestID: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: isOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+                    if let detail {
+                        Text(detail)
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .uiTestID(uiTestID)
+
+            HStack(spacing: Board.Space.s) {
+                Text("Warn before")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                HStack(spacing: 4) {
+                    ForEach(options, id: \.self) { seconds in
+                        ToggleChip(
+                            title: AlertPreferences.leadTimeShortLabel(seconds),
+                            isOn: Binding(
+                                get: { selectedLeadSeconds == seconds },
+                                set: { isSelected in
+                                    if isSelected {
+                                        leadSeconds.wrappedValue = seconds
+                                    }
+                                }
+                            )
+                        )
+                        .accessibilityLabel(
+                            seconds == 0
+                                ? "\(title) advance warning off"
+                                : "Warn \(AlertPreferences.leadTimeSpokenLabel(seconds)) before \(title.lowercased())"
+                        )
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("\(title) advance warning lead time")
+            }
+            .disabled(!isOn.wrappedValue)
+            .opacity(isOn.wrappedValue ? 1 : 0.55)
+        }
+    }
+
     private func propertyRentGroup(
         propertyRentExpiringEnabled: Binding<Bool>,
         propertyRentLeadDays: Binding<Int>,
         propertyRentIncludeTenants: Binding<Bool>
     ) -> some View {
-        let selectedLeadDays = appState.alertPreferences.effectivePropertyRentLeadDays
+        let leadDaysSelection = Binding<Int>(
+            get: { appState.alertPreferences.effectivePropertyRentLeadDays },
+            set: { propertyRentLeadDays.wrappedValue = $0 }
+        )
 
         return VStack(alignment: .leading, spacing: 0) {
             SwitchRow(
                 title: "Property rent expiring",
-                detail: "Alert before a rented property lease lapses.",
+                detail: "Send a macOS banner before a rented property lease lapses.",
                 isOn: propertyRentExpiringEnabled
             )
             .uiTestID("uitest.alerts.propertyRentExpiring")
 
-            VStack(alignment: .leading, spacing: 0) {
-                BoardRow {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Warn before expiry")
-                            .font(.boardBody)
-                            .foregroundStyle(Board.ink)
-
-                        HStack(spacing: 4) {
-                            ForEach(AlertPreferences.propertyRentLeadDayOptions, id: \.self) { days in
-                                ToggleChip(
-                                    title: "\(days)d",
-                                    isOn: Binding(
-                                        get: { selectedLeadDays == days },
-                                        set: { isSelected in
-                                            if isSelected {
-                                                propertyRentLeadDays.wrappedValue = days
-                                            }
-                                        }
-                                    )
-                                )
-                                .accessibilityLabel("Warn \(days) \(days == 1 ? "day" : "days") before expiry")
-                            }
-                        }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("Property rent warning lead time")
+            SettingChoiceRow(
+                title: "Warn before expiry",
+                detail: "Applies to macOS banners and Next Up."
+            ) {
+                Picker("Warn before expiry", selection: leadDaysSelection) {
+                    ForEach(AlertPreferences.propertyRentLeadDayOptions, id: \.self) { days in
+                        Text("\(days)d")
+                            .accessibilityLabel("Warn \(days) \(days == 1 ? "day" : "days") before expiry")
+                            .tag(days)
                     }
                 }
-
-                SwitchRow(
-                    title: "Include rented-out properties",
-                    detail: "Also warn when a tenant lease nears expiry.",
-                    isOn: propertyRentIncludeTenants
-                )
-                .uiTestID("uitest.alerts.propertyRentIncludeTenants")
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Property rent warning lead time")
+                .uiTestID("uitest.alerts.propertyRentLeadDays")
             }
-            .disabled(!appState.alertPreferences.propertyRentExpiringEnabled)
-            .opacity(appState.alertPreferences.propertyRentExpiringEnabled ? 1 : 0.55)
+
+            SwitchRow(
+                title: "Include rented-out properties",
+                detail: "Show tenant leases nearing expiry in banners and Next Up.",
+                isOn: propertyRentIncludeTenants
+            )
+            .uiTestID("uitest.alerts.propertyRentIncludeTenants")
         }
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
@@ -478,15 +595,26 @@ struct NotificationsSettingsSection: View {
     ) -> some View {
         let isFeedEnabled = appState.npcLoot.isEnabled
         let hasAnyAlert = isFeedEnabled && appState.alertPreferences.hasAnyNPCLootAlertEnabled
-        let selectedLead = appState.alertPreferences.effectiveNPCLootLeadMinutes
+        let leadMinutesSelection = Binding<Int>(
+            get: { appState.alertPreferences.effectiveNPCLootLeadMinutes },
+            set: { leadMinutes.wrappedValue = $0 }
+        )
 
         return VStack(alignment: .leading, spacing: 0) {
             if !isFeedEnabled {
-                Text("Enable NPC loot timers in Modules to fetch community feeds and schedule alerts.")
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
+                HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                    Text("Enable NPC loot timers in Polling & Modules to fetch community feeds and schedule alerts.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Board.Space.s)
+                    Button("Modules") {
+                        openSettings(.modules)
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Open Polling & Modules to enable NPC loot timers")
+                }
+                .padding(.top, 8)
             }
 
             VStack(alignment: .leading, spacing: 0) {
@@ -511,36 +639,23 @@ struct NotificationsSettingsSection: View {
                 )
                 .uiTestID("uitest.alerts.lootRangers")
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Alert before")
-                        .font(.boardBody)
-                        .foregroundStyle(Board.ink)
-
-                    HStack(spacing: 4) {
+                SettingChoiceRow(
+                    title: "Alert before",
+                    detail: "Clicking a delivered banner opens the target NPC's attack page in Torn."
+                ) {
+                    Picker("Alert before", selection: leadMinutesSelection) {
                         ForEach(NPCLootLimits.leadTimeOptions, id: \.self) { minutes in
-                            ToggleChip(
-                                title: "\(minutes)m",
-                                isOn: Binding(
-                                    get: { selectedLead == minutes },
-                                    set: { isSelected in
-                                        if isSelected {
-                                            leadMinutes.wrappedValue = minutes
-                                        }
-                                    }
-                                )
-                            )
-                            .accessibilityLabel("Alert \(minutes) minutes before NPC loot")
+                            Text("\(minutes)m")
+                                .accessibilityLabel("Alert \(minutes) \(minutes == 1 ? "minute" : "minutes") before NPC loot")
+                                .tag(minutes)
                         }
                     }
-                    .accessibilityElement(children: .contain)
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
                     .accessibilityLabel("NPC loot alert lead time")
-
-                    Text("Clicking a delivered banner opens the target NPC's attack page in Torn.")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .uiTestID("uitest.alerts.npcLootLeadMinutes")
                 }
-                .padding(.vertical, 8)
                 .disabled(!hasAnyAlert)
                 .opacity(hasAnyAlert ? 1 : 0.55)
             }
@@ -554,6 +669,48 @@ struct NotificationsSettingsSection: View {
                 .strokeBorder(Board.hairline, lineWidth: 1)
         }
         .padding(.bottom, Board.Space.xs)
+    }
+
+    @ViewBuilder
+    private func foreignStockRestockRow(isOn: Binding<Bool>) -> some View {
+        if appState.foreignStocks.isEnabled {
+            SwitchRow(
+                title: "Foreign stock restocks",
+                detail: "When a watched foreign item restocks.",
+                isOn: isOn
+            )
+        } else {
+            BoardRow {
+                HStack(spacing: Board.Space.s) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Foreign stock restocks")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+                        Text("Enable Live foreign stocks in Polling & Modules to receive alerts.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .opacity(0.55)
+
+                    Spacer(minLength: Board.Space.s)
+
+                    Button("Modules") {
+                        openSettings(.modules)
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Open Polling & Modules to enable Live foreign stocks")
+
+                    Toggle("", isOn: isOn)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                        .accessibilityLabel("Foreign stock restocks alert")
+                        .disabled(true)
+                        .opacity(0.55)
+                }
+            }
+        }
     }
 
     @ViewBuilder

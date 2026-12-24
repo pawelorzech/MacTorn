@@ -454,6 +454,10 @@ enum WatchStockSubmission {
             }
             return .error("No stock matches \u{201C}\(trimmed)\u{201D}.")
         }
+        // With nothing typed, the first of several stocks is not a choice anyone made.
+        if trimmed.isEmpty && candidates.count > 1 {
+            return .error("Type a stock name or pick one from the list.")
+        }
         switch StockTargetPriceInput.validatePair(
             buyBelow: buyBelow,
             sellAbove: sellAbove,

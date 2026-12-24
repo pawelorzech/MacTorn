@@ -280,9 +280,18 @@ final class StockPriceAlertTests: XCTestCase {
             buyBelow: "",
             sellAbove: "",
             hasCatalog: true,
-            candidates: ["FHG", "SYMP"]
+            candidates: ["FHG"]
         )
         XCTAssertEqual(validWithoutTargets, .ready(candidate: "FHG", priceFalls: nil, priceReaches: nil))
+
+        let emptySearchSeveralCandidates = WatchStockSubmission.resolve(
+            query: "   ",
+            buyBelow: "",
+            sellAbove: "",
+            hasCatalog: true,
+            candidates: ["FHG", "SYMP"]
+        )
+        XCTAssertEqual(emptySearchSeveralCandidates, .error("Type a stock name or pick one from the list."))
 
         let noCatalog = WatchStockSubmission.resolve(
             query: "TCT",

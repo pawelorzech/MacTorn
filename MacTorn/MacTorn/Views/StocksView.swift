@@ -293,19 +293,11 @@ struct StocksView: View {
             message: "Price alerts are muted",
             detail: "All notifications are turned off in Settings."
         ) {
-            VStack(alignment: .trailing, spacing: 4) {
-                Button("Turn on") {
-                    appState.alertPreferences.masterEnabled = true
-                }
-                .buttonStyle(.boardInline)
-                .accessibilityLabel("Turn on all notifications")
-
-                Button("Settings") {
-                    openSettings(.notifications)
-                }
-                .buttonStyle(.boardInline)
-                .accessibilityLabel("Open notification settings")
+            Button("Settings") {
+                openSettings(.notifications)
             }
+            .buttonStyle(.boardInline)
+            .accessibilityLabel("Open notification settings")
         }
     }
 
