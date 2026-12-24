@@ -56,14 +56,19 @@ final class SettingsBackupTests: XCTestCase {
     private func makeAppState(
         apiKey: String = "TEST_KEY_DEFAULT",
         defaults: UserDefaults? = nil,
+        session: MockNetworkSession? = nil,
+        connectivity: ControllableConnectivity? = nil,
+        notifier: RecordingNotifier? = nil,
+        time: MutableTimeSource? = nil,
         hydratePersistedStateSynchronously: Bool = true,
         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil
     ) -> (AppState, UserDefaults, InMemoryAPIKeyStore) {
         let resolvedDefaults = defaults ?? UserDefaults.createMockDefaults()
         let preferences = PreferencesStore(defaults: resolvedDefaults)
-        let session = MockNetworkSession()
-        let connectivity = ControllableConnectivity(connected: true)
-        let notifier = RecordingNotifier()
+        let resolvedSession = session ?? MockNetworkSession()
+        let resolvedConnectivity = connectivity ?? ControllableConnectivity(connected: true)
+        let resolvedNotifier = notifier ?? RecordingNotifier()
+        let resolvedTime = time ?? MutableTimeSource()
         let keyStore = InMemoryAPIKeyStore(apiKey.isEmpty ? nil : apiKey)
         let account = AccountSessionStore(
             defaults: resolvedDefaults,
@@ -71,21 +76,28 @@ final class SettingsBackupTests: XCTestCase {
             hydrateSynchronously: true
         )
         let appState = AppState(
-            session: session,
-            connectivity: connectivity,
+            session: resolvedSession,
+            connectivity: resolvedConnectivity,
             defaults: resolvedDefaults,
             preferences: preferences,
-            time: MutableTimeSource(),
+            time: resolvedTime,
             accountSession: account,
-            notifier: notifier,
+            notifier: resolvedNotifier,
             hydratePersistedStateSynchronously: hydratePersistedStateSynchronously,
             startupHydrationDecoder: startupHydrationDecoder
         )
         return (appState, resolvedDefaults, keyStore)
     }
 
+    private func waitForCompanion(_ app: AppState) async {
+        let tasks = Array(app.companion.featureTasks.values)
+        for task in tasks {
+            await task.value
+        }
+    }
+
     private func populateAllStores(on appState: AppState) {
-        // 1. PreferencesStore (all 12 keys)
+        // 1. PreferencesStore (all 14 keys)
         appState.preferences.appearanceMode = .dark
         appState.preferences.reduceTransparency = true
         appState.preferences.preferredBrowser = .firefox
@@ -98,6 +110,14 @@ final class SettingsBackupTests: XCTestCase {
         appState.foreignStocks.setEnabled(true)
         appState.npcLoot.setEnabled(true)
         appState.preferences.travelItemCapacity = 29
+        appState.preferences.hiddenStatusIconCategories = [.account, .membership]
+        appState.preferences.foreignStockFilters = ForeignStockFilterPreferences(
+            itemType: .flower,
+            inStockOnly: true,
+            watchedOnly: true,
+            fitsTimerWindow: true,
+            sort: .profitPerTrip
+        )
 
         // 2. NotificationSettingsStore
         appState.notifications.updateNotificationRule(id: "energy_full", enabled: false, threshold: 95)
@@ -210,7 +230,7 @@ final class SettingsBackupTests: XCTestCase {
             data: data,
             fileName: "mactorn-backup-2026-12-22.json"
         )
-        XCTAssertEqual(preview.summary.preferencesCount, 12)
+        XCTAssertEqual(preview.summary.preferencesCount, 14)
         XCTAssertEqual(preview.summary.watchlistCount, 2)
         XCTAssertEqual(preview.summary.foreignStockRuleCount, 1)
         XCTAssertEqual(preview.summary.stakeoutCount, 1)
@@ -237,6 +257,17 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertTrue(destState.preferences.liveForeignStocksEnabled)
         XCTAssertTrue(destState.preferences.npcLootTimersEnabled)
         XCTAssertEqual(destState.preferences.travelItemCapacity, 29)
+        XCTAssertEqual(destState.preferences.hiddenStatusIconCategories, [.account, .membership])
+        XCTAssertEqual(
+            destState.preferences.foreignStockFilters,
+            ForeignStockFilterPreferences(
+                itemType: .flower,
+                inStockOnly: true,
+                watchedOnly: true,
+                fitsTimerWindow: true,
+                sort: .profitPerTrip
+            )
+        )
 
         // NotificationSettingsStore
         let restoredEnergyRule = destState.notifications.notificationRules.first { $0.id == "energy_full" }
@@ -284,6 +315,17 @@ final class SettingsBackupTests: XCTestCase {
         // Verify persistence survives reloading a fresh AppState against the same defaults & destKey
         let (reloadedState, _, _) = makeAppState(apiKey: destKey, defaults: destDefaults)
         XCTAssertEqual(reloadedState.preferences.appearanceMode, .dark)
+        XCTAssertEqual(reloadedState.preferences.hiddenStatusIconCategories, [.account, .membership])
+        XCTAssertEqual(
+            reloadedState.preferences.foreignStockFilters,
+            ForeignStockFilterPreferences(
+                itemType: .flower,
+                inStockOnly: true,
+                watchedOnly: true,
+                fitsTimerWindow: true,
+                sort: .profitPerTrip
+            )
+        )
         XCTAssertEqual(reloadedState.polling.refreshInterval, 60)
         XCTAssertEqual(reloadedState.watchlist.items.map(\.id), [206, 330])
         XCTAssertEqual(reloadedState.companion.stockPriceAlertRule(for: 2)?.acronym, "TSB")
@@ -344,7 +386,8 @@ final class SettingsBackupTests: XCTestCase {
             appVersion: "2.4.0",
             preferences: PreferencesBackup(
                 appearanceMode: "UltraNeon",
-                travelItemCapacity: 999
+                travelItemCapacity: 999,
+                hiddenStatusIconCategories: ["health", "bogusCategory", "health", "account"]
             ),
             polling: PollingBackup(refreshInterval: 7),
             watchlist: [
@@ -377,6 +420,7 @@ final class SettingsBackupTests: XCTestCase {
 
         XCTAssertEqual(sanitized.preferences.appearanceMode, AppearanceMode.system.rawValue)
         XCTAssertEqual(sanitized.preferences.travelItemCapacity, ForeignStockLimits.maxCapacity)
+        XCTAssertEqual(sanitized.preferences.hiddenStatusIconCategories, ["account", "health"])
         XCTAssertEqual(sanitized.polling.refreshInterval, 30)
         XCTAssertEqual(sanitized.watchlist.count, 1)
         XCTAssertEqual(sanitized.watchlist.first?.lowestPrice, 0)
@@ -876,5 +920,330 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(coordinator.backupNotice?.kind, .success)
         XCTAssertEqual(appState.preferences.appearanceMode, .dark)
         XCTAssertEqual(appState.apiKey, "TEST_COORDINATOR_KEY")
+    }
+
+    // MARK: - Legacy v1 Preference Compatibility & Filter Rollback
+
+    func testLegacyV1BackupOmittingFilterFieldsPreservesLocalValues() async throws {
+        let (appState, _, _) = makeAppState(apiKey: "TEST_LEGACY_V1")
+        let localHidden: Set<StatusIconCategory> = [.health, .financial]
+        let localFilters = ForeignStockFilterPreferences(
+            itemType: .plushie,
+            inStockOnly: true,
+            watchedOnly: false,
+            fitsTimerWindow: true,
+            sort: .quantity
+        )
+        appState.preferences.appearanceMode = .light
+        appState.preferences.hiddenStatusIconCategories = localHidden
+        appState.preferences.foreignStockFilters = localFilters
+
+        let legacyJSON = """
+        {
+          "schemaVersion": 1,
+          "appVersion": "2.2.0",
+          "preferences": {
+            "appearanceMode": "Dark",
+            "travelItemCapacity": 24
+          }
+        }
+        """
+        let preview = try SettingsBackupService.validateAndDecode(
+            data: Data(legacyJSON.utf8),
+            fileName: "legacy-v1.json"
+        )
+        XCTAssertNil(preview.snapshot.preferences.hiddenStatusIconCategories)
+        XCTAssertNil(preview.snapshot.preferences.foreignStockFilters)
+
+        try await SettingsBackupService.apply(preview.snapshot, to: appState)
+
+        XCTAssertEqual(appState.preferences.appearanceMode, .dark)
+        XCTAssertEqual(appState.preferences.travelItemCapacity, 24)
+        XCTAssertEqual(appState.preferences.hiddenStatusIconCategories, localHidden)
+        XCTAssertEqual(appState.preferences.foreignStockFilters, localFilters)
+    }
+
+    func testForeignStockFiltersTolerantDecodingDefaultsUnknownValues() throws {
+        let json = """
+        {
+          "schemaVersion": 1,
+          "preferences": {
+            "hiddenStatusIconCategories": ["membership", "unknown_cat", "membership"],
+            "foreignStockFilters": {
+              "itemType": "UnknownType",
+              "inStockOnly": true,
+              "sort": "BogusSort"
+            }
+          }
+        }
+        """
+        let preview = try SettingsBackupService.validateAndDecode(data: Data(json.utf8))
+        XCTAssertEqual(preview.snapshot.preferences.hiddenStatusIconCategories, ["membership"])
+        XCTAssertEqual(
+            preview.snapshot.preferences.foreignStockFilters,
+            ForeignStockFilterPreferences(
+                itemType: .all,
+                inStockOnly: true,
+                watchedOnly: false,
+                fitsTimerWindow: false,
+                sort: .profitPerHour
+            )
+        )
+    }
+
+    func testRollbackRestoresFilterPreferencesAndRawDefaultsEntries() async throws {
+        let (appState, defaults, _) = makeAppState(apiKey: "TEST_FILTER_ROLLBACK")
+        // Start with absent UserDefaults entries for both new preference keys.
+        XCTAssertNil(defaults.object(forKey: StoredPreference.hiddenStatusIconCategories))
+        XCTAssertNil(defaults.object(forKey: StoredPreference.foreignStockFilterPreferences))
+
+        let incoming = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: Date(),
+            appVersion: "2.4.0",
+            preferences: PreferencesBackup(
+                hiddenStatusIconCategories: ["health", "other"],
+                foreignStockFilters: ForeignStockFilterPreferences(
+                    itemType: .drug,
+                    inStockOnly: true,
+                    watchedOnly: true,
+                    fitsTimerWindow: false,
+                    sort: .updateAge
+                )
+            )
+        )
+
+        var didThrow = false
+        do {
+            try await SettingsBackupService.apply(incoming, to: appState, writeStepHook: { step in
+                if step == .watchlist {
+                    throw SettingsBackupError.persistenceFailed("simulated failure after preferences")
+                }
+            })
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+
+        XCTAssertTrue(appState.preferences.hiddenStatusIconCategories.isEmpty)
+        XCTAssertEqual(appState.preferences.foreignStockFilters, ForeignStockFilterPreferences())
+        XCTAssertNil(defaults.object(forKey: StoredPreference.hiddenStatusIconCategories))
+        XCTAssertNil(defaults.object(forKey: StoredPreference.foreignStockFilterPreferences))
+
+        // Now populate both keys before import and verify rollback restores exact prior values.
+        let priorHidden: Set<StatusIconCategory> = [.activities]
+        let priorFilters = ForeignStockFilterPreferences(
+            itemType: .flower,
+            inStockOnly: false,
+            watchedOnly: true,
+            fitsTimerWindow: true,
+            sort: .profitPerTrip
+        )
+        appState.preferences.hiddenStatusIconCategories = priorHidden
+        appState.preferences.foreignStockFilters = priorFilters
+        let priorFiltersRaw = defaults.data(forKey: StoredPreference.foreignStockFilterPreferences)
+
+        didThrow = false
+        do {
+            try await SettingsBackupService.apply(incoming, to: appState, writeStepHook: { step in
+                if step == .watchlist {
+                    throw SettingsBackupError.persistenceFailed("simulated failure after preferences")
+                }
+            })
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+
+        XCTAssertEqual(appState.preferences.hiddenStatusIconCategories, priorHidden)
+        XCTAssertEqual(appState.preferences.foreignStockFilters, priorFilters)
+        XCTAssertEqual(
+            defaults.stringArray(forKey: StoredPreference.hiddenStatusIconCategories),
+            ["activities"]
+        )
+        XCTAssertEqual(
+            defaults.data(forKey: StoredPreference.foreignStockFilterPreferences),
+            priorFiltersRaw
+        )
+    }
+
+    // MARK: - Companion Resync on Restore & Rollback
+
+    func testApplyStartsEnabledCompanionModulesImmediatelyWhenTornAccessAvailable() async throws {
+        let recruitingPayload = Data(
+            #"{"organizedcrimes":[{"id":1,"name":"Test crime","status":"Recruiting","slots":[{"position":"Muscle","position_info":{"id":"P1","label":"Muscle #1"},"checkpoint_pass_rate":90,"user":null}]}]}"#.utf8
+        )
+        let onlineSession = MockNetworkSession(mockData: recruitingPayload)
+        let (onlineState, _, _) = makeAppState(apiKey: "TEST_COMPANION_ONLINE", session: onlineSession)
+
+        let snapshot = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: Date(),
+            appVersion: "2.4.0",
+            companion: CompanionBackup(
+                enabledFeatures: [CompanionStore.Feature.recruiting.rawValue],
+                alertFeatures: [],
+                minimumCPR: 80,
+                stockPriceAlerts: []
+            )
+        )
+
+        try await SettingsBackupService.apply(snapshot, to: onlineState)
+        await waitForCompanion(onlineState)
+
+        XCTAssertEqual(onlineState.companion.enabled, [.recruiting])
+        XCTAssertEqual(onlineState.companion.recruiting.map(\.id), [1])
+        XCTAssertTrue(
+            onlineSession.seenURLs.contains { $0.path == "/v2/user/organizedcrimes" },
+            "Restore should start newly enabled companion module immediately"
+        )
+
+        // Signed-out state must NOT trigger companion network requests.
+        let signedOutSession = MockNetworkSession(mockData: recruitingPayload)
+        let (signedOutState, _, _) = makeAppState(apiKey: "", session: signedOutSession)
+        try await SettingsBackupService.apply(snapshot, to: signedOutState)
+        await waitForCompanion(signedOutState)
+        XCTAssertEqual(signedOutState.companion.enabled, [.recruiting])
+        XCTAssertTrue(signedOutSession.seenURLs.isEmpty)
+
+        // Offline state must NOT trigger companion network requests.
+        let offlineSession = MockNetworkSession(mockData: recruitingPayload)
+        let (offlineState, _, _) = makeAppState(
+            apiKey: "TEST_COMPANION_OFFLINE",
+            session: offlineSession,
+            connectivity: ControllableConnectivity(connected: false)
+        )
+        try await SettingsBackupService.apply(snapshot, to: offlineState)
+        await waitForCompanion(offlineState)
+        XCTAssertEqual(offlineState.companion.enabled, [.recruiting])
+        XCTAssertTrue(offlineSession.seenURLs.isEmpty)
+    }
+
+    func testRollbackRestartsPreviouslyEnabledCompanionModules() async throws {
+        let session = MockNetworkSession(mockData: Data(#"{"trades":[]}"#.utf8))
+        let (appState, _, _) = makeAppState(apiKey: "TEST_COMPANION_ROLLBACK", session: session)
+        appState.companion.setEnabled(.trades, true)
+        XCTAssertTrue(session.seenURLs.isEmpty)
+
+        let incoming = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: Date(),
+            appVersion: "2.4.0",
+            companion: CompanionBackup(
+                enabledFeatures: [],
+                alertFeatures: [],
+                minimumCPR: 0,
+                stockPriceAlerts: []
+            )
+        )
+
+        var didThrow = false
+        do {
+            try await SettingsBackupService.apply(incoming, to: appState, writeStepHook: { step in
+                if step == .quickLinks {
+                    throw SettingsBackupError.persistenceFailed("simulated failure after companion")
+                }
+            })
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+
+        await waitForCompanion(appState)
+        XCTAssertEqual(appState.companion.enabled, [.trades])
+        XCTAssertTrue(
+            session.seenURLs.contains { $0.path == "/v2/user/trades" },
+            "Rollback resync should restart previously enabled companion modules"
+        )
+    }
+
+    // MARK: - Tracked Custom Travel Alert Cancellation
+
+    func testImportedCustomTravelAlertsAreCancelledOnMuteLandingReplaceAndSignOut() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let start = Date(timeIntervalSince1970: 1_797_955_200)
+        let clock = MutableTimeSource(start)
+        let notifier = RecordingNotifier()
+        let (appState, _, _) = makeAppState(
+            apiKey: "TEST_CUSTOM_TRAVEL",
+            defaults: defaults,
+            notifier: notifier,
+            time: clock
+        )
+
+        let customSetting = TravelNotificationSetting(
+            id: "travel_custom_90s",
+            secondsBefore: 90,
+            enabled: true
+        )
+        let customID = customSetting.notificationIdentifier
+        var alertPrefs = AlertPreferences()
+        alertPrefs.masterEnabled = true
+        alertPrefs.allowCriticalAlertsDuringQuietHours = false
+        let incoming = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: start,
+            appVersion: "2.4.0",
+            notifications: NotificationsBackup(
+                notificationRules: NotificationRule.defaults,
+                travelNotificationSettings: [customSetting],
+                alertPreferences: alertPrefs
+            )
+        )
+        try await SettingsBackupService.apply(incoming, to: appState)
+
+        let arrivalUnix = Int(start.addingTimeInterval(15 * 60).timeIntervalSince1970)
+        let activeTravel = makeTravel(
+            destination: "Japan",
+            timestamp: arrivalUnix,
+            departed: Int(start.timeIntervalSince1970),
+            timeLeft: 15 * 60
+        )
+
+        // 1. Scheduling persists the custom identifier in UserDefaults.
+        appState.notifications.scheduleTravelNotifications(for: activeTravel, serverClock: .synchronized)
+        XCTAssertTrue(notifier.scheduled.contains(customID))
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), [customID])
+
+        // 2. Muting alerts cancels the custom identifier and clears the persisted registry.
+        appState.notifications.onTravelNotificationSettingsChanged = { [weak notifications = appState.notifications] in
+            notifications?.syncScheduledTravelNotifications(travel: activeTravel, serverClock: .synchronized)
+        }
+        let cancelledBeforeMute = notifier.cancelled.count
+        appState.muteAlerts(for: .thirtyMinutes)
+        let muteCancelled = notifier.cancelled.dropFirst(cancelledBeforeMute).flatMap { $0 }
+        XCTAssertTrue(muteCancelled.contains(customID), "Muting must cancel custom imported travel alerts")
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+
+        // 3. Resume & re-schedule, then landing cancels the custom identifier.
+        appState.resumeAlerts()
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), [customID])
+        let cancelledBeforeLand = notifier.cancelled.count
+        appState.notifications.syncScheduledTravelNotifications(
+            travel: makeTravel(destination: "Torn", timestamp: 0, departed: 0, timeLeft: 0),
+            serverClock: .synchronized
+        )
+        let landCancelled = notifier.cancelled.dropFirst(cancelledBeforeLand).flatMap { $0 }
+        XCTAssertTrue(landCancelled.contains(customID), "Landing must cancel custom imported travel alerts")
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+
+        // 4. Re-schedule custom alert, then simulate relaunch + sign-out (resetForAccountChange).
+        appState.notifications.scheduleTravelNotifications(for: activeTravel, serverClock: .synchronized)
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), [customID])
+
+        let relaunchedNotifier = RecordingNotifier()
+        let relaunchedStore = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: relaunchedNotifier,
+            time: clock
+        )
+        // Even if settings are replaced with defaults before sign-out, persisted registry keeps customID cancellable.
+        relaunchedStore.travelNotificationSettings = TravelNotificationSetting.defaults
+        relaunchedStore.resetForAccountChange()
+        XCTAssertTrue(
+            relaunchedNotifier.cancelled.flatMap { $0 }.contains(customID),
+            "Sign-out after relaunch must cancel persisted custom travel alerts"
+        )
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
     }
 }

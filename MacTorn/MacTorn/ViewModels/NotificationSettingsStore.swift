@@ -194,6 +194,20 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onCooldownReleaseAlertPreferencesChanged: (() -> Void)?
+    private static var scheduledTravelKey: String { "travelScheduledAlerts" }
+    /// Pending landing alert identifiers. Persisted because the system keeps pending
+    /// notifications across relaunches and custom/imported travel settings must stay cancellable.
+    private var scheduledTravelAlertIdentifiers: [String] {
+        get { defaults.stringArray(forKey: Self.scheduledTravelKey) ?? [] }
+        set {
+            let normalized = Array(Set(newValue)).sorted()
+            if normalized.isEmpty {
+                defaults.removeObject(forKey: Self.scheduledTravelKey)
+            } else if normalized != scheduledTravelAlertIdentifiers {
+                defaults.set(normalized, forKey: Self.scheduledTravelKey)
+            }
+        }
+    }
     private static var scheduledNPCLootKey: String { "npcLootScheduledAlerts" }
     /// Pending NPC loot requests (identifier to dedup key). Persisted because the system keeps
     /// pending notifications across relaunches and they must stay cancellable.
@@ -1140,7 +1154,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     func syncScheduledTravelNotifications(travel: Travel?, serverClock: ServerClock) {
         if let travel, travel.isTraveling {
             scheduleTravelNotifications(for: travel, serverClock: serverClock)
-        } else if !alertPreferences.masterEnabled {
+        } else if travel != nil || !alertPreferences.masterEnabled {
             cancelLandingAlerts()
         }
     }
@@ -1285,7 +1299,11 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     }
 
     func cancelLandingAlerts() {
-        notifier.cancelPending(identifiers: TravelNotificationSetting.defaults.map(\.notificationIdentifier))
+        var identifiers = Set(scheduledTravelAlertIdentifiers)
+        identifiers.formUnion(travelNotificationSettings.map(\.notificationIdentifier))
+        identifiers.formUnion(TravelNotificationSetting.defaults.map(\.notificationIdentifier))
+        notifier.cancelPending(identifiers: identifiers.sorted())
+        scheduledTravelAlertIdentifiers = []
     }
 
     // MARK: - NPC Loot Advance Scheduling
@@ -1572,6 +1590,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         guard travel.isTraveling, let arrival = travel.timestamp, arrival > 0 else { return }
         let arrivalDate = serverClock.localDate(forServerTimestamp: arrival)
 
+        var scheduledIdentifiers: [String] = []
         for setting in travelNotificationSettings where setting.enabled {
             let notificationDate = arrivalDate.addingTimeInterval(-Double(setting.secondsBefore))
 
@@ -1598,7 +1617,9 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                     identifier: identifier,
                     sound: alertPreferences.sound
                 )
+                scheduledIdentifiers.append(identifier)
             }
         }
+        scheduledTravelAlertIdentifiers = scheduledIdentifiers
     }
 }
