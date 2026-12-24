@@ -74,6 +74,14 @@ final class DefaultCompanionEnvironment: CompanionEnvironment {
     }
 }
 
+/// Per-feature `@Observable` cell so views checking `isRefreshing(_:)` for one companion
+/// module are not invalidated when unrelated modules start or finish refreshing.
+@MainActor
+@Observable
+private final class FeatureRefreshCell {
+    var isRefreshing: Bool = false
+}
+
 /// Optional modules share the application's request pipeline and account boundary.
 /// Only preferences and alert deduplication keys persist; private responses are session scoped.
 @MainActor @Observable
@@ -186,8 +194,11 @@ final class CompanionStore: AccountResettable {
     var nextWarPage: [WarfareCategory: Int] = [:]
     var errors: [String: String] = [:]
     var fetchedAt: [String: Date] = [:]
-    private(set) var featureTasks: [Feature: Task<Void, Never>] = [:]
-    var isRefreshing: Bool { !featureTasks.isEmpty }
+    @ObservationIgnored private(set) var featureTasks: [Feature: Task<Void, Never>] = [:]
+    @ObservationIgnored private var featureRefreshCells: [Feature: FeatureRefreshCell] = [:]
+    var isRefreshing: Bool {
+        Feature.allCases.contains { featureRefreshCell(for: $0).isRefreshing }
+    }
     @ObservationIgnored private var featureGenerations: [Feature: UInt] = [:]
     @ObservationIgnored private var resetGeneration: UInt = 0
     @ObservationIgnored private let concurrencyGate = ConcurrencyLimiter(limit: ConcurrencyLimiter.defaultLimit)
@@ -229,9 +240,26 @@ final class CompanionStore: AccountResettable {
         featureGenerations[feature, default: 0] &+= 1
     }
 
+    private func featureRefreshCell(for feature: Feature) -> FeatureRefreshCell {
+        if let existing = featureRefreshCells[feature] {
+            return existing
+        }
+        let created = FeatureRefreshCell()
+        featureRefreshCells[feature] = created
+        return created
+    }
+
+    private func setRefreshing(_ active: Bool, for feature: Feature) {
+        let cell = featureRefreshCell(for: feature)
+        if cell.isRefreshing != active {
+            cell.isRefreshing = active
+        }
+    }
+
     private func invalidate(_ feature: Feature) {
         bumpGeneration(for: feature)
         featureTasks.removeValue(forKey: feature)?.cancel()
+        setRefreshing(false, for: feature)
         if feature == .shops { shopsLoadedAt = nil }
         environment.requester.makeDue(feature.endpointIDs)
     }
@@ -247,6 +275,9 @@ final class CompanionStore: AccountResettable {
         }
         let running = featureTasks.values
         featureTasks.removeAll()
+        for cell in featureRefreshCells.values where cell.isRefreshing {
+            cell.isRefreshing = false
+        }
         for task in running {
             task.cancel()
         }
@@ -265,8 +296,30 @@ final class CompanionStore: AccountResettable {
         }
     }
 
+    private func hasDueWork(for feature: Feature) -> Bool {
+        switch feature {
+        case .recruiting:
+            return !environment.hasActiveOrganizedCrime && environment.requester.isDue("user.recruiting")
+        case .stocks:
+            return environment.requester.isDue("torn.stocksv2") || environment.requester.isDue("user.stocksv2")
+        case .competition:
+            let cadence: TimeInterval = competition.map { $0.isElimination ? 60 : 300 } ?? 3600
+            return environment.requester.isDue("user.competition", every: cadence)
+                || (competition?.isElimination == true && environment.requester.isDue("torn.elimination"))
+                || environment.requester.isDue("torn.calendar")
+                || environment.requester.isDue("user.calendar")
+        case .trades:
+            return environment.requester.isDue("user.trades")
+        case .shops:
+            return shopsLoadedAt.map({ environment.time.now.timeIntervalSince($0) >= ReferenceCatalogStore.itemCatalogMaxAge }) ?? true
+        }
+    }
+
     private func start(_ feature: Feature) {
-        guard featureTasks[feature] == nil, enabled.contains(feature), environment.canTalkToTorn else { return }
+        guard featureTasks[feature] == nil,
+              enabled.contains(feature),
+              environment.canTalkToTorn,
+              hasDueWork(for: feature) else { return }
         let token = generation(for: feature)
         let resetToken = resetGeneration
         featureTasks[feature] = Task { [weak self] in
@@ -274,8 +327,10 @@ final class CompanionStore: AccountResettable {
             await self.refresh(feature, token: token, resetToken: resetToken)
             if self.resetGeneration == resetToken && self.generation(for: feature) == token {
                 self.featureTasks[feature] = nil
+                self.setRefreshing(false, for: feature)
             }
         }
+        setRefreshing(true, for: feature)
     }
 
     /// Seeds without alerting; only edges since a successful prior read are announced.
@@ -292,7 +347,7 @@ final class CompanionStore: AccountResettable {
     }
 
     func isRefreshing(_ feature: Feature) -> Bool {
-        featureTasks[feature] != nil
+        featureRefreshCell(for: feature).isRefreshing
     }
 
     func isLoading(_ feature: Feature) -> Bool {
@@ -332,7 +387,9 @@ final class CompanionStore: AccountResettable {
               environment.requester.isDue("user.recruiting"),
               let value: RecruitingResponse = await request("user.recruiting", feature: .recruiting),
               isFeatureActive(.recruiting, token: token, resetToken: resetToken) else { return }
-        recruiting = value.organizedcrimes
+        if recruiting != value.organizedcrimes {
+            recruiting = value.organizedcrimes
+        }
         let fresh = newlyAvailable(Set(eligibleSlots.map { "\($0.crime.id):\($0.slot.positionInfo.id)" }), feature: .recruiting)
         if alerts.contains(.recruiting), !fresh.isEmpty {
             environment.alertDispatcher.sendAlert(
@@ -355,7 +412,9 @@ final class CompanionStore: AccountResettable {
               environment.requester.isDue("torn.stocksv2"),
               let value: StockReferencesResponse = await request("torn.stocksv2", feature: .stocks),
               isFeatureActive(.stocks, token: token, resetToken: resetToken) else { return }
-        stockReferences = value.stocks
+        if stockReferences != value.stocks {
+            stockReferences = value.stocks
+        }
         evaluateStockPriceAlerts(using: value.stocks)
     }
 
@@ -385,7 +444,12 @@ final class CompanionStore: AccountResettable {
         let key = stockPriceAlertsDefaultsKey(for: accountKey)
         guard let data = defaults.data(forKey: key) else { return [:] }
         guard let decoded = try? JSONDecoder().decode([LossyStockPriceAlertRule].self, from: data) else {
+            backUpStockPriceAlerts(data, forKey: key, in: defaults)
             return nil
+        }
+        // A single rule that does not decode is dropped here, and the next save would lose it.
+        if decoded.contains(where: { $0.value == nil }) {
+            backUpStockPriceAlerts(data, forKey: key, in: defaults)
         }
         var rules: [Int: StockPriceAlertRule] = [:]
         for entry in decoded {
@@ -395,8 +459,22 @@ final class CompanionStore: AccountResettable {
         return rules
     }
 
+    /// Copies bytes that could not be fully read to the first free `.unreadable` slot. A backup is
+    /// never overwritten: a later, already reduced list must not replace the one that still has
+    /// every rule.
+    private static func backUpStockPriceAlerts(_ data: Data, forKey key: String, in defaults: UserDefaults) {
+        var slot = "\(key).unreadable"
+        var number = 1
+        while let existing = defaults.data(forKey: slot) {
+            guard existing != data else { return }
+            number += 1
+            slot = "\(key).unreadable.\(number)"
+        }
+        defaults.set(data, forKey: slot)
+    }
+
     private func persistStockPriceAlerts() {
-        // Never overwrite a blob that could not be read.
+        // Never overwrite an unreadable blob during background saves; explicit user edits clear the guard first.
         guard !stockPriceAlertsUnreadable else { return }
         let key = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
         let sorted = stockPriceAlerts.values.sorted { $0.stockId < $1.stockId }
@@ -407,6 +485,11 @@ final class CompanionStore: AccountResettable {
         if let data = try? JSONEncoder().encode(sorted) {
             defaults.set(data, forKey: key)
         }
+    }
+
+    private func persistStockPriceAlertsAfterUserEdit() {
+        stockPriceAlertsUnreadable = false
+        persistStockPriceAlerts()
     }
 
     func stockPriceAlertRule(for stockId: Int) -> StockPriceAlertRule? {
@@ -467,11 +550,12 @@ final class CompanionStore: AccountResettable {
         }
 
         if !updated.hasAnyTarget && !updated.isWatched {
+            guard existing != nil else { return }
             stockPriceAlerts.removeValue(forKey: stockId)
         } else {
             stockPriceAlerts[stockId] = updated
         }
-        persistStockPriceAlerts()
+        persistStockPriceAlertsAfterUserEdit()
     }
 
     /// Clears buy-below and sell-above targets for a stock, removing the rule unless it is watched.
@@ -488,7 +572,7 @@ final class CompanionStore: AccountResettable {
         } else {
             stockPriceAlerts.removeValue(forKey: stockId)
         }
-        persistStockPriceAlerts()
+        persistStockPriceAlertsAfterUserEdit()
     }
 
     /// Adds an unowned stock to the Watched stocks list with optional buy-below / sell-above targets.
@@ -513,7 +597,7 @@ final class CompanionStore: AccountResettable {
     /// Removes a stock from the Watched stocks list and clears its unowned alert rule.
     func unwatchStock(stockId: Int) {
         guard stockPriceAlerts.removeValue(forKey: stockId) != nil else { return }
-        persistStockPriceAlerts()
+        persistStockPriceAlertsAfterUserEdit()
     }
 
     /// Searches loaded `stockReferences` by acronym or name, prioritizing acronym prefix matches.
@@ -591,7 +675,9 @@ final class CompanionStore: AccountResettable {
               environment.requester.isDue("user.stocksv2"),
               let value: StocksV2Response = await request("user.stocksv2", feature: .stocks),
               isFeatureActive(.stocks, token: token, resetToken: resetToken) else { return }
-        stocks = value.stocks
+        if stocks != value.stocks {
+            stocks = value.stocks
+        }
         let fresh = newlyAvailable(Set(stocks.filter { $0.bonus.available }.map { String($0.id) }), feature: .stocks)
         if alerts.contains(.stocks), !fresh.isEmpty {
             environment.alertDispatcher.sendAlert(
@@ -643,22 +729,37 @@ final class CompanionStore: AccountResettable {
 
     private func applyCompetitionStatus(_ value: CompetitionResponse?) {
         if let value {
-            competition = value.competition
-            if competition?.isElimination != true { teams = [] }
+            if competition != value.competition {
+                competition = value.competition
+            }
+            if competition?.isElimination != true, !teams.isEmpty {
+                teams = []
+            }
         } else if notAvailable["user.competition"] == Self.noCompetitionCode {
-            competition = nil
-            teams = []
+            if competition != nil {
+                competition = nil
+            }
+            if !teams.isEmpty {
+                teams = []
+            }
         }
     }
 
     private func applyEliminationStandings(_ value: EliminationResponse?) {
         if let value {
             if competition?.isElimination == true {
-                teams = value.elimination.sorted { $0.position < $1.position }
+                let sortedTeams = value.elimination.sorted { $0.position < $1.position }
+                if teams != sortedTeams {
+                    teams = sortedTeams
+                }
             }
         } else if notAvailable["torn.elimination"] == Self.noCompetitionCode {
-            competition = nil
-            teams = []
+            if competition != nil {
+                competition = nil
+            }
+            if !teams.isEmpty {
+                teams = []
+            }
         }
     }
 
@@ -667,7 +768,11 @@ final class CompanionStore: AccountResettable {
               environment.requester.isDue("torn.calendar"),
               let value: TornCalendarResponse = await request("torn.calendar", feature: .competition),
               isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
-        calendarActivities = value.calendar.competitions.map { ($0, true) } + value.calendar.events.map { ($0, false) }
+        let updated = value.calendar.competitions.map { (activity: $0, isCompetition: true) }
+            + value.calendar.events.map { (activity: $0, isCompetition: false) }
+        if !calendarActivities.elementsEqual(updated, by: { $0.activity == $1.activity && $0.isCompetition == $1.isCompetition }) {
+            calendarActivities = updated
+        }
     }
 
     private func refreshUserCalendar(token: UInt, resetToken: UInt) async {
@@ -676,7 +781,9 @@ final class CompanionStore: AccountResettable {
               environment.requester.isDue("user.calendar"),
               let value: UserCalendarResponse = await request("user.calendar", feature: .competition),
               isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
-        calendarStartTime = value.calendar.startTime
+        if calendarStartTime != value.calendar.startTime {
+            calendarStartTime = value.calendar.startTime
+        }
     }
 
     private func refreshTrades(token: UInt, resetToken: UInt) async {
@@ -694,8 +801,12 @@ final class CompanionStore: AccountResettable {
                 )
             }
         }
-        trades = value.trades
-        tradeDetails = [:] // Details are point-in-time; refetch after trade changes.
+        if trades != value.trades {
+            trades = value.trades
+            if !tradeDetails.isEmpty {
+                tradeDetails = [:] // Details are point-in-time; refetch after trade changes.
+            }
+        }
     }
 
     private static func tradesSnapshotDigest(for trades: [TradeV2]) -> String {
