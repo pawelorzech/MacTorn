@@ -5,10 +5,11 @@ import AppKit
 /// the API budget and per-endpoint health, and copies a PII-safe report to the clipboard.
 struct DiagnosticsView: View {
     let appState: AppState
-    @Environment(\.dismiss) private var dismiss
+    @Binding var showDiagnostics: Bool
 
     @State private var report: DiagnosticsReport?
     @State private var copied = false
+    @State private var copyResetTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -18,12 +19,15 @@ struct DiagnosticsView: View {
                     .foregroundStyle(Board.ink)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: Board.Space.s)
-                Button("Refresh") { Task { await load() } }
-                    .buttonStyle(.board)
-                    .accessibilityIdentifier("diagnostics.refresh")
-                Button("Done") { dismiss() }
-                    .buttonStyle(.board)
-                    .accessibilityIdentifier("diagnostics.done")
+                IconButton(systemImage: "arrow.clockwise", label: "Refresh diagnostics") {
+                    Task { await load() }
+                }
+                .accessibilityIdentifier("diagnostics.refresh")
+                Button("Back to Settings") {
+                    showDiagnostics = false
+                }
+                .buttonStyle(.board)
+                .accessibilityIdentifier("diagnostics.done")
             }
             .padding(.horizontal, Board.gutter)
             .padding(.top, Board.Space.m)
@@ -97,9 +101,7 @@ struct DiagnosticsView: View {
                 Board.hairline.frame(height: 1)
 
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(report.sanitizedText(), forType: .string)
-                    copied = true
+                    copyReport(report)
                 } label: {
                     Label(copied ? "Copied" : "Copy sanitized report", systemImage: "doc.on.clipboard")
                 }
@@ -113,28 +115,48 @@ struct DiagnosticsView: View {
                     .task { await load() }
             }
         }
-        .frame(width: Board.panelWidth, height: 560)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Board.surface)
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
+        }
     }
 
     // MARK: - Data
 
     private func load() async {
-        report = await appState.makeDiagnosticsReport()
+        copyResetTask?.cancel()
+        copyResetTask = nil
         copied = false
+        report = await appState.makeDiagnosticsReport()
+    }
+
+    private func copyReport(_ report: DiagnosticsReport) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(report.sanitizedText(), forType: .string)
+        copied = true
+        copyResetTask?.cancel()
+        copyResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            copied = false
+            copyResetTask = nil
+        }
     }
 
     // MARK: - Rows
 
-    /// One endpoint: a state dot, its id, and how the last call went, in words as well as tone.
+    /// One endpoint: a state dot, its name, and how the last call went, in words as well as tone.
     private func endpointRow(_ e: EndpointHealth) -> some View {
         let tone = tone(for: e.outcome)
+        let name = TornEndpointRegistry.endpoint(id: e.endpointID)?.name ?? e.endpointID
         return BoardRow {
             HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
                 StateDot(tone: tone)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(e.endpointID)
+                    Text(name)
                         .font(.boardBody)
                         .foregroundStyle(Board.ink)
                     Text("\(label(for: e.outcome)), \(e.latencyMs) ms, \(byteText(e.responseBytes))")
@@ -145,7 +167,7 @@ struct DiagnosticsView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(e.endpointID): \(e.outcome.rawValue), \(e.latencyMs) milliseconds")
+        .accessibilityLabel("\(name): \(e.outcome.rawValue), \(e.latencyMs) milliseconds")
     }
 
     private func lastRefreshText(_ date: Date?) -> String {
