@@ -145,7 +145,7 @@ final class ModuleStateObservationTests: XCTestCase {
             (
                 "FactionView",
                 { onEval in AnyView(FactionView(onBodyEvaluation: onEval)) },
-                { app in app.factionData = FactionData(name: "Updated Faction", factionId: 42, respect: 25_000) }
+                { app in app.faction.basic = FactionData(name: "Updated Faction", factionId: 42, respect: 25_000) }
             ),
         ]
 
@@ -360,7 +360,7 @@ final class ModuleStateObservationTests: XCTestCase {
         app.apiKey = "valid_key"
         let initialPayload = try makeSteadyStatePayload(serverTime: Int(clock.now.timeIntervalSince1970))
         app.publishSnapshot(initialPayload, receivedAt: clock.now)
-        app.factionData = FactionData(name: "Test Faction", factionId: 42, respect: 10_000)
+        app.faction.basic = FactionData(name: "Test Faction", factionId: 42, respect: 10_000)
 
         for endpointID in Self.primaryTabEndpoints {
             app.requester.health.record(endpointID: endpointID, outcome: .ok, latencyMs: 15, responseBytes: 1024)

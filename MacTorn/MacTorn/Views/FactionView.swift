@@ -654,7 +654,7 @@ private struct EnemyMemberRow: View {
 
     var body: some View {
         let tone = member.statusTone
-        let attackStyle: BoardButtonStyle = member.isOkay ? .board(.ready, fillsWidth: false) : .board
+        let attackStyle: BoardButtonStyle = member.status.isOkay ? .board(.ready, fillsWidth: false) : .board
 
         BoardRow {
             HStack(alignment: .center, spacing: Board.Space.s) {
@@ -704,13 +704,13 @@ private struct EnemyMemberRow: View {
 
 extension EnemyFactionMember {
     var statusTone: Board.Tone {
-        if statusState == "Fallen" || statusState == "Federal" {
+        if status.state == "Fallen" || status.state == "Federal" {
             return .alert
         }
-        if isOkay {
+        if status.isOkay {
             return .ready
         }
-        if isConfined {
+        if status.isConfined {
             return .counting
         }
         return .idle
