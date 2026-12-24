@@ -60,6 +60,84 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    /// Canonical Torn destination URL for this timer category.
+    /// `.booster` follows the user's `BoosterCooldownTarget` preference to match `readyActions`.
+    /// `.npcLoot` opens the same attack page as its notification, so without an NPC ID
+    /// there is nowhere to go.
+    func destinationURL(boosterTarget: BoosterCooldownTarget = .boosters, npcID: Int? = nil) -> URL? {
+        switch self {
+        case .energy: return TornLink.gym
+        case .nerve: return TornLink.crimes
+        case .happy: return TornLink.gym
+        case .life: return TornLink.hospital
+        case .drug: return TornLink.drugItems
+        case .medical: return TornLink.medicalItems
+        case .booster: return boosterTarget.itemsURL
+        case .travel: return TornLink.travelAgency
+        case .hospital: return TornLink.hospital
+        case .jail: return TornLink.jail
+        case .education: return TornLink.education
+        case .organizedCrime: return TornLink.factionCrimes
+        case .chain: return TornLink.factionWars
+        case .refills: return TornLink.points
+        case .virus: return TornLink.computer
+        case .stockBonus: return TornLink.stocks
+        case .cityBank: return TornLink.bank
+        case .racing: return TornLink.racing
+        case .npcLoot: return npcID.map(TornLink.attack)
+        case .propertyRent: return TornLink.properties
+        }
+    }
+
+    /// Short destination label used in the Command Palette (e.g. "Open Gym", "Open Items").
+    var destinationLabel: String {
+        switch self {
+        case .energy, .happy: return "Open Gym"
+        case .nerve: return "Open Crimes"
+        case .virus: return "Open Computer"
+        case .life, .hospital: return "Open Hospital"
+        case .npcLoot: return "Open Attack"
+        case .drug, .medical, .booster: return "Open Items"
+        case .travel: return "Open Travel"
+        case .jail: return "Open Jail"
+        case .education: return "Open Education"
+        case .organizedCrime: return "Open Faction Crimes"
+        case .chain: return "Open Faction Wars"
+        case .refills: return "Open Points"
+        case .stockBonus: return "Open Stocks"
+        case .cityBank: return "Open City Bank"
+        case .racing: return "Open Racing"
+        case .propertyRent: return "Open Properties"
+        }
+    }
+
+    /// Category-specific VoiceOver hint describing where activating the row navigates.
+    func accessibilityActionHint(boosterTarget: BoosterCooldownTarget = .boosters) -> String {
+        switch self {
+        case .energy, .happy: return "Opens Torn Gym in your browser"
+        case .nerve: return "Opens Torn Crimes in your browser"
+        case .virus: return "Opens Torn Computer in your browser"
+        case .life, .hospital: return "Opens Torn Hospital in your browser"
+        case .npcLoot: return "Opens Torn Attack in your browser"
+        case .drug: return "Opens Torn Drugs in your browser"
+        case .medical: return "Opens Torn Medical Items in your browser"
+        case .booster:
+            return boosterTarget == .alcohol
+                ? "Opens Torn Alcohol Items in your browser"
+                : "Opens Torn Boosters in your browser"
+        case .travel: return "Opens Torn Travel Agency in your browser"
+        case .jail: return "Opens Torn Jail in your browser"
+        case .education: return "Opens Torn Education in your browser"
+        case .organizedCrime: return "Opens Torn Faction Crimes in your browser"
+        case .chain: return "Opens Torn Faction Wars in your browser"
+        case .refills: return "Opens Torn Points Building in your browser"
+        case .stockBonus: return "Opens Torn Stock Market in your browser"
+        case .cityBank: return "Opens Torn City Bank in your browser"
+        case .racing: return "Opens Torn Racing in your browser"
+        case .propertyRent: return "Opens Torn Properties in your browser"
+        }
+    }
+
     /// Stable ordering for tie-breaks when two events share a fire time.
     var order: Int { Self.orderIndex[self] ?? 0 }
 
@@ -75,10 +153,17 @@ struct NextEvent: Identifiable, Equatable, Sendable {
     let title: String
     let fireAt: Int
     let eta: Int
+    /// The NPC an `.npcLoot` event is about, when the feed names one.
+    var targetNPCID: Int? = nil
 
     var id: String { category.rawValue }
     var systemImage: String { category.systemImage }
     var isReady: Bool { eta <= 0 }
+
+    /// Where activating this event leads, or `nil` when there is nowhere to go.
+    func destinationURL(boosterTarget: BoosterCooldownTarget = .boosters) -> URL? {
+        category.destinationURL(boosterTarget: boosterTarget, npcID: targetNPCID)
+    }
 }
 
 /// Decoupled input the engine turns into a timeline. Absolute Unix timestamps; `nil`
@@ -105,6 +190,7 @@ struct NextActionSnapshot: Equatable {
     var racingReady = false
     var npcLootAt: Int?
     var npcLootTitle: String?
+    var npcLootTargetID: Int?
     var propertyRentEndsAt: Int?
     var propertyRentTitle: String?
     var stockBonusReady = false
@@ -148,7 +234,8 @@ struct NextActionEngine {
                 category: .npcLoot,
                 title: s.npcLootTitle ?? NextActionCategory.npcLoot.label,
                 fireAt: at,
-                eta: at - s.now
+                eta: at - s.now,
+                targetNPCID: s.npcLootTargetID
             ))
         }
         if let at = s.propertyRentEndsAt, at > s.now, !hidden.contains(.propertyRent) {

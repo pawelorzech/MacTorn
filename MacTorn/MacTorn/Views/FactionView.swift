@@ -6,17 +6,31 @@ struct FactionView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openMacTornSettings) private var openSettings
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     var body: some View {
         BoardPage {
-            ModuleStateView(
-                state: appState.presentationState(
-                    for: .faction,
-                    hasContent: appState.factionData != nil
-                        || appState.player.organizedCrime != nil
-                        || appState.player.organizedCrimeUnavailableReason != nil
-                        || !appState.faction.wars.isEmpty
-                        || !appState.faction.news.isEmpty
-                ),
+            let _ = recordBodyEvaluation()
+            TabModuleStateView(
+                tab: .faction,
+                hasContent: appState.factionData != nil
+                    || appState.player.organizedCrime != nil
+                    || appState.player.organizedCrimeUnavailableReason != nil
+                    || !appState.faction.wars.isEmpty
+                    || !appState.faction.news.isEmpty,
                 onRetry: appState.refreshNow
             )
 
@@ -640,7 +654,7 @@ private struct EnemyMemberRow: View {
 
     var body: some View {
         let tone = member.statusTone
-        let attackStyle: BoardButtonStyle = member.isOkay ? .board(.ready, fillsWidth: false) : .board
+        let attackStyle: BoardButtonStyle = member.status.isOkay ? .board(.ready, fillsWidth: false) : .board
 
         BoardRow {
             HStack(alignment: .center, spacing: Board.Space.s) {
@@ -690,13 +704,13 @@ private struct EnemyMemberRow: View {
 
 extension EnemyFactionMember {
     var statusTone: Board.Tone {
-        if statusState == "Fallen" || statusState == "Federal" {
+        if status.state == "Fallen" || status.state == "Federal" {
             return .alert
         }
-        if isOkay {
+        if status.isOkay {
             return .ready
         }
-        if isConfined {
+        if status.isConfined {
             return .counting
         }
         return .idle

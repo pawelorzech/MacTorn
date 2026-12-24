@@ -6,6 +6,7 @@ extension AppState {
             newData: newData,
             money: money,
             properties: properties,
+            cooldownEnds: player.cooldownEnds,
             previousTravel: player.previousTravel,
             serverClock: player.serverClock
         )
@@ -95,6 +96,14 @@ extension AppState {
     func syncScheduledTravelNotifications() {
         notifications.syncScheduledTravelNotifications(
             travel: player.data?.travel,
+            serverClock: player.serverClock
+        )
+    }
+
+    func syncScheduledCooldownAndReleaseNotifications() {
+        notifications.syncScheduledCooldownAndReleaseNotifications(
+            cooldownEnds: player.cooldownEnds,
+            status: player.data?.status,
             serverClock: player.serverClock
         )
     }

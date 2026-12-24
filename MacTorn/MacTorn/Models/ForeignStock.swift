@@ -82,8 +82,9 @@ enum ForeignStockProvider: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum ForeignStockItemType: String, CaseIterable, Identifiable, Sendable {
+enum ForeignStockItemType: String, Codable, CaseIterable, Identifiable, Sendable {
     case all = "All types"
+    case plushiesAndFlowers = "Plushies & Flowers"
     case plushie = "Plushies"
     case flower = "Flowers"
     case drug = "Drugs"
@@ -92,6 +93,17 @@ enum ForeignStockItemType: String, CaseIterable, Identifiable, Sendable {
     case other = "Other"
 
     var id: String { rawValue }
+
+    func matches(_ classifiedType: ForeignStockItemType) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .plushiesAndFlowers:
+            return classifiedType == .plushie || classifiedType == .flower
+        case .plushie, .flower, .drug, .weapon, .armor, .other:
+            return classifiedType == self
+        }
+    }
 
     private static let knownFlowerNames: Set<String> = [
         "african violet",
@@ -141,7 +153,7 @@ enum ForeignStockItemType: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum ForeignStockSort: String, CaseIterable, Identifiable, Sendable {
+enum ForeignStockSort: String, Codable, CaseIterable, Identifiable, Sendable {
     case profitPerHour = "Profit / hr"
     case profitPerTrip = "Profit / trip"
     case quantity = "Stock"
@@ -377,6 +389,51 @@ enum ForeignStockCatalog {
         }
     }
 
+    private static func matchesEntry(
+        _ classified: ClassifiedForeignStockEntry,
+        query: ForeignStockFilterQuery,
+        trimmedSearch: String
+    ) -> Bool {
+        let entry = classified.entry
+        if let country = query.country, entry.country != country { return false }
+        if query.inStockOnly && entry.quantity <= 0 { return false }
+        if query.watchedOnly && !query.watchedRuleIDs.contains(entry.id) { return false }
+        if query.fitsTimerWindow && query.conflictingDestinations.contains(entry.country) { return false }
+        if !query.itemType.matches(classified.itemType) { return false }
+
+        if !trimmedSearch.isEmpty {
+            let matchesName = entry.name.localizedCaseInsensitiveContains(trimmedSearch)
+            let matchesCountry = entry.country.rawValue.localizedCaseInsensitiveContains(trimmedSearch)
+            guard matchesName || matchesCountry else { return false }
+        }
+        return true
+    }
+
+    private static func matchesOrphanedWatchRule(
+        _ rule: ForeignStockWatchRule,
+        presentEntryIDs: Set<String>,
+        catalogTypes: [Int: String],
+        query: ForeignStockFilterQuery,
+        trimmedSearch: String
+    ) -> Bool {
+        guard !presentEntryIDs.contains(rule.id) else { return false }
+        if let country = query.country, rule.country != country { return false }
+        if query.fitsTimerWindow && query.conflictingDestinations.contains(rule.country) { return false }
+        if query.itemType != .all {
+            let itemType = ForeignStockItemType.classify(
+                catalogType: catalogTypes[rule.itemId],
+                itemName: rule.itemName
+            )
+            if !query.itemType.matches(itemType) { return false }
+        }
+        if !trimmedSearch.isEmpty {
+            let matchesName = rule.itemName.localizedCaseInsensitiveContains(trimmedSearch)
+            let matchesCountry = rule.country.rawValue.localizedCaseInsensitiveContains(trimmedSearch)
+            guard matchesName || matchesCountry else { return false }
+        }
+        return true
+    }
+
     static func rows(
         from classifiedEntries: [ClassifiedForeignStockEntry],
         catalogPrices: [Int: Int],
@@ -386,18 +443,10 @@ enum ForeignStockCatalog {
         let trimmedSearch = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let built: [ForeignStockProfitRow] = classifiedEntries.compactMap { classified in
-            let entry = classified.entry
-            if let country = query.country, entry.country != country { return nil }
-            if query.inStockOnly && entry.quantity <= 0 { return nil }
-            if query.watchedOnly && !query.watchedRuleIDs.contains(entry.id) { return nil }
-            if query.fitsTimerWindow && query.conflictingDestinations.contains(entry.country) { return nil }
-            if query.itemType != .all && classified.itemType != query.itemType { return nil }
-
-            if !trimmedSearch.isEmpty {
-                let matchesName = entry.name.localizedCaseInsensitiveContains(trimmedSearch)
-                let matchesCountry = entry.country.rawValue.localizedCaseInsensitiveContains(trimmedSearch)
-                guard matchesName || matchesCountry else { return nil }
+            guard matchesEntry(classified, query: query, trimmedSearch: trimmedSearch) else {
+                return nil
             }
+            let entry = classified.entry
 
             let marketPrice: Int?
             let source: ForeignStockMarketPriceSource
@@ -501,27 +550,51 @@ enum ForeignStockCatalog {
         let trimmedSearch = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return watchRules.filter { rule in
-            guard !presentEntryIDs.contains(rule.id) else { return false }
-            if let country = query.country, rule.country != country { return false }
-            if query.fitsTimerWindow && query.conflictingDestinations.contains(rule.country) { return false }
-            if query.itemType != .all {
-                let itemType = ForeignStockItemType.classify(
-                    catalogType: catalogTypes[rule.itemId],
-                    itemName: rule.itemName
-                )
-                if itemType != query.itemType { return false }
-            }
-            if !trimmedSearch.isEmpty {
-                let matchesName = rule.itemName.localizedCaseInsensitiveContains(trimmedSearch)
-                let matchesCountry = rule.country.rawValue.localizedCaseInsensitiveContains(trimmedSearch)
-                guard matchesName || matchesCountry else { return false }
-            }
-            return true
+            matchesOrphanedWatchRule(
+                rule,
+                presentEntryIDs: presentEntryIDs,
+                catalogTypes: catalogTypes,
+                query: query,
+                trimmedSearch: trimmedSearch
+            )
         }
         .sorted { lhs, rhs in
             let nameOrder = lhs.itemName.localizedCaseInsensitiveCompare(rhs.itemName)
             if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
             return lhs.country.rawValue < rhs.country.rawValue
+        }
+    }
+
+    /// True when preclassified entries or orphaned watch rules would match `query` with
+    /// "Fits timer window" off, using a short-circuiting linear scan without building or sorting rows.
+    static func timerFilterHidesMatches(
+        from classifiedEntries: [ClassifiedForeignStockEntry],
+        snapshotEntryIDs: Set<String>?,
+        catalogTypes: [Int: String],
+        watchRules: [ForeignStockWatchRule],
+        query: ForeignStockFilterQuery
+    ) -> Bool {
+        guard query.fitsTimerWindow, !query.conflictingDestinations.isEmpty else { return false }
+        var unfiltered = query
+        unfiltered.fitsTimerWindow = false
+        let trimmedSearch = unfiltered.search.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if classifiedEntries.contains(where: {
+            matchesEntry($0, query: unfiltered, trimmedSearch: trimmedSearch)
+        }) {
+            return true
+        }
+
+        guard unfiltered.watchedOnly, !watchRules.isEmpty else { return false }
+        let presentEntryIDs = snapshotEntryIDs ?? Set(classifiedEntries.map(\.entry.id))
+        return watchRules.contains { rule in
+            matchesOrphanedWatchRule(
+                rule,
+                presentEntryIDs: presentEntryIDs,
+                catalogTypes: catalogTypes,
+                query: unfiltered,
+                trimmedSearch: trimmedSearch
+            )
         }
     }
 
@@ -534,20 +607,14 @@ enum ForeignStockCatalog {
         query: ForeignStockFilterQuery
     ) -> Bool {
         guard query.fitsTimerWindow, !query.conflictingDestinations.isEmpty else { return false }
-        var unfiltered = query
-        unfiltered.fitsTimerWindow = false
-        let matchingRows = rows(
-            from: classifyEntries(from: snapshot, catalogTypes: catalogTypes),
-            catalogPrices: [:],
-            watchlistPrices: [:],
-            query: unfiltered
-        )
-        return !matchingRows.isEmpty || !orphanedWatchRules(
-            from: watchRules,
-            snapshot: snapshot,
+        let classified = classifyEntries(from: snapshot, catalogTypes: catalogTypes)
+        return timerFilterHidesMatches(
+            from: classified,
+            snapshotEntryIDs: nil,
             catalogTypes: catalogTypes,
-            query: unfiltered
-        ).isEmpty
+            watchRules: watchRules,
+            query: query
+        )
     }
 
     private static func compareOptionalDescending(_ lhs: Int?, _ rhs: Int?) -> Bool {

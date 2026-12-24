@@ -682,6 +682,186 @@ final class MacTornUITests: XCTestCase {
                       "Confirming a limited key should open the Status dashboard")
     }
 
+    // MARK: - Alerts settings
+
+    /// Turning off macOS property rent banners must leave the lead-time segmented picker
+    /// and tenant-lease toggle enabled and interactive because both still drive Next Up.
+    func testPropertyRentLeadTimeAndTenantControlsStayEnabledWhenBannersOff() throws {
+        let app = launch(fixture: "full", apiKey: "sample-property-rent-alerts-user")
+        let win = window(app)
+
+        win.buttons["uitest.openSettings"].click()
+        let alertsSection = win.buttons["settings.section.notifications"]
+        XCTAssertTrue(alertsSection.waitForExistence(timeout: 10))
+        alertsSection.click()
+        XCTAssertTrue(
+            win.descendants(matching: .any)["uitest.settingsContent.notifications"]
+                .waitForExistence(timeout: 10)
+        )
+
+        let settingsScroll = win.scrollViews.firstMatch
+        let rentExpiring = scrollToHittable(
+            { self.toggleControl("uitest.alerts.propertyRentExpiring", in: win) },
+            in: settingsScroll
+        )
+        XCTAssertTrue(rentExpiring.exists, "Property rent expiring toggle should exist")
+        XCTAssertTrue(rentExpiring.isEnabled, "Property rent expiring toggle should be enabled")
+        XCTAssertEqual(toggleBoolValue(rentExpiring), true,
+                       "Property rent expiring should start enabled by default")
+
+        rentExpiring.click()
+        assertToggleValue(rentExpiring, equals: false)
+
+        let leadDaysPicker = scrollToHittable(
+            { win.radioGroups["uitest.alerts.propertyRentLeadDays"] },
+            in: settingsScroll
+        )
+        XCTAssertTrue(leadDaysPicker.exists, "Warn before expiry segmented picker should exist")
+        XCTAssertTrue(leadDaysPicker.isEnabled,
+                      "Warn before expiry segmented picker must stay enabled when banners are off")
+        XCTAssertEqual(leadDaysPicker.radioButtons.count, 3,
+                       "Warn before expiry should expose 1d, 3d, and 7d radio segments")
+
+        let oneDaySegment = leadDaysPicker.radioButtons.element(boundBy: 0)
+        XCTAssertTrue(oneDaySegment.isEnabled, "1d segment should remain enabled")
+        oneDaySegment.click()
+        assertSegmentSelected(oneDaySegment)
+
+        let includeTenants = scrollToHittable(
+            { self.toggleControl("uitest.alerts.propertyRentIncludeTenants", in: win) },
+            in: settingsScroll
+        )
+        XCTAssertTrue(includeTenants.exists, "Include rented-out properties toggle should exist")
+        XCTAssertTrue(includeTenants.isEnabled,
+                      "Include rented-out properties must stay enabled when banners are off")
+        XCTAssertEqual(toggleBoolValue(includeTenants), false,
+                       "Include rented-out properties should start off by default")
+
+        includeTenants.click()
+        assertToggleValue(includeTenants, equals: true)
+    }
+
+    private func toggleControl(_ identifier: String, in window: XCUIElement) -> XCUIElement {
+        let checkBox = window.checkBoxes[identifier]
+        if checkBox.exists { return checkBox }
+        let toggleSwitch = window.switches[identifier]
+        if toggleSwitch.exists { return toggleSwitch }
+        return window.descendants(matching: .any)[identifier].firstMatch
+    }
+
+    private func scrollToHittable(_ elementProvider: () -> XCUIElement,
+                                  in scrollView: XCUIElement,
+                                  maxSwipes: Int = 25) -> XCUIElement {
+        var element = elementProvider()
+        if element.waitForExistence(timeout: 2), element.isHittable { return element }
+        guard scrollView.waitForExistence(timeout: 5) else { return element }
+        for _ in 0..<maxSwipes {
+            scrollView.swipeUp()
+            element = elementProvider()
+            if element.exists && element.isHittable { return element }
+        }
+        return elementProvider()
+    }
+
+    private func toggleBoolValue(_ element: XCUIElement) -> Bool? {
+        (element.value as? NSNumber)?.boolValue
+    }
+
+    private func assertToggleValue(_ element: XCUIElement,
+                                   equals expected: Bool,
+                                   file: StaticString = #filePath,
+                                   line: UInt = #line) {
+        let matched = XCTNSPredicateExpectation(
+            predicate: NSPredicate { evaluated, _ in
+                guard let el = evaluated as? XCUIElement else { return false }
+                return (el.value as? NSNumber)?.boolValue == expected
+            },
+            object: element
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [matched], timeout: 3),
+            .completed,
+            "\(element.identifier) should have toggle value \(expected)",
+            file: file,
+            line: line
+        )
+    }
+
+    private func assertSegmentSelected(_ segment: XCUIElement,
+                                       file: StaticString = #filePath,
+                                       line: UInt = #line) {
+        let selected = XCTNSPredicateExpectation(
+            predicate: NSPredicate { evaluated, _ in
+                guard let el = evaluated as? XCUIElement else { return false }
+                return el.isSelected || (el.value as? NSNumber)?.boolValue == true
+            },
+            object: segment
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [selected], timeout: 3),
+            .completed,
+            "Segmented picker option '\(segment.label)' should become selected",
+            file: file,
+            line: line
+        )
+    }
+
+    /// Settings -> Alerts exposes preset bar chips and inline opt-in actions for
+    /// live foreign stocks, NPC loot timers, and alertable companion modules.
+    func testAlertsTabSupportsBarPresetsAndInlineModuleActivation() throws {
+        let app = launch(fixture: "full", apiKey: "sample-alerts-inline-user")
+        let win = window(app)
+
+        let settings = win.buttons["uitest.openSettings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.click()
+
+        let alertsTab = win.buttons["settings.section.notifications"]
+        XCTAssertTrue(alertsTab.waitForExistence(timeout: 10))
+        alertsTab.click()
+        assertBecomesSelected(alertsTab)
+
+        let lifePreset40 = win.buttons["uitest.alerts.bar.life_low.preset.40"]
+        XCTAssertTrue(lifePreset40.waitForExistence(timeout: 10),
+                      "Life low should offer a 40% preset chip")
+        lifePreset40.click()
+        assertBecomesSelected(lifePreset40)
+
+        let enableLiveStocks = win.buttons["uitest.alerts.enableLiveStocks"]
+        XCTAssertTrue(enableLiveStocks.waitForExistence(timeout: 10),
+                      "Foreign stock restocks should show an inline Enable live stocks button when off")
+        enableLiveStocks.click()
+        assertDisappears(enableLiveStocks)
+
+        let enableNPCLoot = win.buttons["uitest.alerts.enableNPCLootTimers"]
+        XCTAssertTrue(enableNPCLoot.waitForExistence(timeout: 10),
+                      "NPC loot card should show an inline Enable NPC loot timers button when off")
+        enableNPCLoot.click()
+        assertDisappears(enableNPCLoot)
+
+        let enableTrades = win.buttons["uitest.alerts.enableCompanion.trades"]
+        XCTAssertTrue(enableTrades.waitForExistence(timeout: 10),
+                      "Trade monitor alert row should show an inline Enable button when off")
+        enableTrades.click()
+        assertDisappears(enableTrades)
+    }
+
+    private func assertDisappears(_ element: XCUIElement,
+                                  file: StaticString = #filePath,
+                                  line: UInt = #line) {
+        let gone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: element
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [gone], timeout: 3),
+            .completed,
+            "\(element.identifier) should disappear once activated inline",
+            file: file,
+            line: line
+        )
+    }
+
     private func assertContained(_ element: XCUIElement,
                                  in window: XCUIElement,
                                  file: StaticString = #filePath,

@@ -62,7 +62,7 @@ final class SettingsCoordinatorTests: XCTestCase {
         XCTAssertEqual(appState.keyValidation, .idle)
     }
 
-    static func fullAccessKeyInfoJSON() -> [String: Any] {
+    static func fullAccessKeyInfoJSON(factionID: Int? = 6789, factionAccess: Bool = true) -> [String: Any] {
         var granted: [String: [String]] = [:]
         for category in TornKeyInfo.Category.allCases {
             granted[category.rawValue] = []
@@ -78,20 +78,20 @@ final class SettingsCoordinatorTests: XCTestCase {
         granted["key"] = ["info"]
         return [
             "info": [
-                "access": ["level": 4, "type": "Full Access", "faction": true, "company": false,
+                "access": ["level": 4, "type": "Full Access", "faction": factionAccess, "company": false,
                            "log": ["custom_permissions": false, "available": []]],
-                "user": ["id": 12345, "faction_id": 6789, "company_id": NSNull()],
+                "user": ["id": 12345, "faction_id": factionID.map { $0 as Any } ?? NSNull(), "company_id": NSNull()],
                 "selections": granted,
             ],
         ]
     }
 
-    private func limitedAccessKeyInfoJSON() -> [String: Any] {
+    private func limitedAccessKeyInfoJSON(factionID: Int? = 6789) -> [String: Any] {
         [
             "info": [
                 "access": ["level": 2, "type": "Minimal Access", "faction": false, "company": false,
                            "log": ["custom_permissions": false, "available": []]],
-                "user": ["id": 12345, "faction_id": 6789, "company_id": NSNull()],
+                "user": ["id": 12345, "faction_id": factionID.map { $0 as Any } ?? NSNull(), "company_id": NSNull()],
                 "selections": [
                     "user": ["basic", "bars", "cooldowns", "travel", "profile"],
                     "faction": [],
@@ -227,6 +227,80 @@ final class SettingsCoordinatorTests: XCTestCase {
         XCTAssertNil(coordinator.pendingLimitedKey)
         XCTAssertFalse(coordinator.isAwaitingLimitedKeyConfirmation)
         XCTAssertEqual(appState.keyValidation, .idle)
+    }
+
+    func testSaveAndConnectAllowsFactionlessFullAccessKeyWithoutConfirmation() async throws {
+        let (appState, _, coordinator, session, _) = makeHarness()
+        try session.setSuccessResponse(json: Self.fullAccessKeyInfoJSON(factionID: nil, factionAccess: false))
+
+        coordinator.inputKey = "factionless_full_key"
+        await coordinator.saveAndConnect()
+        await appState.backgroundServicesTask?.value
+
+        XCTAssertEqual(appState.apiKey, "factionless_full_key")
+        XCTAssertNil(coordinator.pendingLimitedKey)
+        XCTAssertFalse(coordinator.isAwaitingLimitedKeyConfirmation)
+
+        appState.stopPolling()
+        appState.stopForumPolling()
+        appState.stopStakeoutPolling()
+        appState.polling.firstFetchTask?.cancel()
+
+        // Updating apiKey resets keyValidation on first-run connect, so re-test to inspect validation copy.
+        await coordinator.testConnection()
+        guard case .success(let result) = appState.keyValidation else {
+            return XCTFail("Expected validation success, got \(appState.keyValidation)")
+        }
+        XCTAssertTrue(result.keyLimitedEndpoints.isEmpty)
+        XCTAssertFalse(result.factionUnavailableEndpoints.isEmpty)
+        let presentation = KeyValidationPresentation(result: result)
+        XCTAssertEqual(presentation.tone, .ready)
+        XCTAssertFalse(presentation.hasKeyLimits)
+        XCTAssertTrue(presentation.detail.contains("You are not in a faction"))
+    }
+
+    func testSaveAndConnectPausesForFactionlessLimitedKeyWithoutBlamingFactionEndpoints() async throws {
+        let (appState, _, coordinator, session, _) = makeHarness()
+        try session.setSuccessResponse(json: limitedAccessKeyInfoJSON(factionID: nil))
+
+        coordinator.inputKey = "factionless_limited_key"
+        await coordinator.saveAndConnect()
+
+        XCTAssertEqual(appState.apiKey, "")
+        XCTAssertEqual(coordinator.pendingLimitedKey, "factionless_limited_key")
+        XCTAssertTrue(coordinator.isAwaitingLimitedKeyConfirmation)
+        guard case .success(let result) = appState.keyValidation else {
+            return XCTFail("Expected validation success, got \(appState.keyValidation)")
+        }
+        XCTAssertFalse(result.keyLimitedEndpoints.isEmpty)
+        XCTAssertFalse(result.factionUnavailableEndpoints.isEmpty)
+        let presentation = KeyValidationPresentation(result: result)
+        XCTAssertEqual(presentation.tone, .counting)
+        XCTAssertTrue(presentation.hasKeyLimits)
+        XCTAssertTrue(presentation.detail.contains("Limited by your key."))
+        XCTAssertTrue(presentation.detail.contains("You are not in a faction, so faction features are skipped."))
+    }
+
+    func testSaveAndConnectPausesForInFactionKeyWithDisabledFactionAPIAccess() async throws {
+        let (appState, _, coordinator, session, _) = makeHarness()
+        try session.setSuccessResponse(json: Self.fullAccessKeyInfoJSON(factionID: 6789, factionAccess: false))
+
+        coordinator.inputKey = "no_faction_api_key"
+        await coordinator.saveAndConnect()
+
+        XCTAssertEqual(appState.apiKey, "")
+        XCTAssertEqual(coordinator.pendingLimitedKey, "no_faction_api_key")
+        XCTAssertTrue(coordinator.isAwaitingLimitedKeyConfirmation)
+        guard case .success(let result) = appState.keyValidation else {
+            return XCTFail("Expected validation success, got \(appState.keyValidation)")
+        }
+        XCTAssertEqual(result.keyLimitedEndpoints.map(\.endpointID), ["faction.news"])
+        XCTAssertTrue(result.factionUnavailableEndpoints.isEmpty)
+        let presentation = KeyValidationPresentation(result: result)
+        XCTAssertEqual(presentation.tone, .counting)
+        XCTAssertTrue(presentation.hasKeyLimits)
+        XCTAssertTrue(presentation.detail.contains("Faction API access is disabled for this key."))
+        XCTAssertFalse(presentation.detail.contains("Use a key with higher access"))
     }
 
     func testLoadGeneralSystemStateIfNeededPreservesInstalledBrowser() async {
@@ -369,6 +443,57 @@ final class SettingsCoordinatorTests: XCTestCase {
         coordinator.stakeoutPollingPaused = true
         XCTAssertTrue(appState.stakeouts.config.isPaused)
         XCTAssertTrue(coordinator.stakeoutPollingPaused)
+    }
+
+    func testBarRuleThresholdPresetsMatchRisingAndFallingRules() {
+        let risingRules = NotificationRule.defaults.filter { !$0.isFallingThreshold }
+        let fallingRules = NotificationRule.defaults.filter(\.isFallingThreshold)
+
+        XCTAssertEqual(risingRules.count, 4)
+        for rule in risingRules {
+            XCTAssertEqual(rule.thresholdPresets, [80, 90, 95, 100])
+        }
+
+        XCTAssertEqual(fallingRules.map(\.id), ["life_low"])
+        for rule in fallingRules {
+            XCTAssertEqual(rule.thresholdPresets, [10, 20, 40, 60])
+        }
+    }
+
+    func testInlineAlertModuleActivationOptInDefaultsAndEnablesInPlace() {
+        let (appState, preferences, coordinator, _, _) = makeHarness(apiKey: "valid_key")
+
+        // External feeds and optional modules stay opt-in by default.
+        XCTAssertFalse(coordinator.npcLootTimersEnabled)
+        XCTAssertFalse(coordinator.liveForeignStocksEnabled)
+        XCTAssertFalse(preferences.npcLootTimersEnabled)
+        XCTAssertFalse(preferences.liveForeignStocksEnabled)
+        XCTAssertFalse(appState.companion.enabled.contains(.trades))
+
+        // Enabling inline from Alerts activates and persists each backing module.
+        coordinator.npcLootTimersEnabled = true
+        XCTAssertTrue(appState.npcLoot.isEnabled)
+        XCTAssertTrue(preferences.npcLootTimersEnabled)
+
+        coordinator.liveForeignStocksEnabled = true
+        XCTAssertTrue(appState.foreignStocks.isEnabled)
+        XCTAssertTrue(preferences.liveForeignStocksEnabled)
+
+        appState.companion.setEnabled(.trades, true)
+        appState.companion.start()
+        XCTAssertTrue(appState.companion.enabled.contains(.trades))
+        XCTAssertFalse(appState.companion.alerts.contains(.trades))
+
+        // Updating a bar rule via preset persists cleanly while keeping 1...100 clamping.
+        appState.updateNotificationRule(id: "life_low", threshold: 40)
+        appState.updateNotificationRule(id: "life_low", enabled: true)
+        let lifeRule = appState.notificationRules.first { $0.id == "life_low" }
+        XCTAssertEqual(lifeRule?.threshold, 40)
+        XCTAssertEqual(lifeRule?.enabled, true)
+
+        appState.npcLoot.setEnabled(false)
+        appState.foreignStocks.setEnabled(false)
+        appState.companion.setEnabled(.trades, false)
     }
 }
 

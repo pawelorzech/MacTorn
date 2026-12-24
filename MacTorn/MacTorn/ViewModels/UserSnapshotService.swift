@@ -281,7 +281,7 @@ private struct RawUserSnapshotEnvelope: Decodable {
     private enum Keys: String, CodingKey {
         case name, playerId = "player_id"
         case energy, nerve, life, happy
-        case cooldowns, travel, properties, stocks, attacks
+        case cooldowns, travel, properties, stocks, attacks, icons
         case money, moneyOnhand = "money_onhand", vaultAmount = "vault_amount"
         case propertyVault = "property_vault", points, donator, caymanBank = "cayman_bank", cityBank = "city_bank", networth
         case strength, defense, speed, dexterity
@@ -360,6 +360,8 @@ private struct RawUserSnapshotEnvelope: Decodable {
             return isJSONObject(c, key: .properties)
         case "stocks":
             return isJSONObject(c, key: .stocks)
+        case "icons":
+            return isJSONObject(c, key: .icons)
         case "money":
             return c.contains(.moneyOnhand) || c.contains(.points) || c.contains(.caymanBank)
                 || c.contains(.cityBank) || c.contains(.vaultAmount) || c.contains(.propertyVault)

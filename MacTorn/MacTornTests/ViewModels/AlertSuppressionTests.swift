@@ -287,16 +287,17 @@ final class AlertSuppressionTests: XCTestCase {
         store.checkInboxNotifications(TornNotifications(messages: 4, events: 0))
         XCTAssertTrue(notifier.sent.isEmpty)
 
-        // Resume alerts and poll the same unread count (4): no stale banner storm!
+        // Resuming delivers the held-back alert as one digest, and polling the same unread
+        // count (4) adds nothing: no stale banner storm!
         store.resumeAlerts()
         store.checkInboxNotifications(TornNotifications(messages: 4, events: 0))
-        XCTAssertTrue(notifier.sent.isEmpty)
+        XCTAssertEqual(notifier.sent.map(\.identifier), [NotificationSettingsStore.suppressedDigestIdentifier])
 
         // A genuinely new message (5) fires normally.
         store.checkInboxNotifications(TornNotifications(messages: 5, events: 0))
-        XCTAssertEqual(notifier.sent.count, 1)
-        XCTAssertEqual(notifier.sent.first?.type, .newMessage)
-        XCTAssertEqual(notifier.sent.first?.title, "1 new message")
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent.last?.type, .newMessage)
+        XCTAssertEqual(notifier.sent.last?.title, "1 new message")
     }
 
     func testScheduledTravelNotificationsRespectSuppressionAndResyncOnResume() {
@@ -365,7 +366,7 @@ final class AlertSuppressionTests: XCTestCase {
             fetchedAt: start,
             feedTimestamp: baseUnix,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true, clear: 0),
             ],
             lootRangers: LootRangersSchedule(attackAt: baseUnix + 1_560, order: [15], reason: nil)
         )
@@ -429,7 +430,7 @@ final class AlertSuppressionTests: XCTestCase {
             fetchedAt: start,
             feedTimestamp: baseUnix,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true, clear: 0),
             ],
             lootRangers: nil
         )
@@ -928,6 +929,115 @@ final class AlertSuppressionTests: XCTestCase {
         fakeCenter.completeCallback(at: 0)
         XCTAssertTrue(fakeCenter.removedBatches.isEmpty)
         XCTAssertEqual(fakeCenter.pendingIdentifiers, ["snooze.chainExpiring"])
+    }
+
+    // MARK: - Suppressed alert digest
+
+    private func makeDigestStore(
+        defaults: UserDefaults,
+        notifier: RecordingNotifier,
+        clock: MutableTimeSource
+    ) -> NotificationSettingsStore {
+        NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: clock,
+            calendar: makeCalendar(timeZoneID: "UTC")
+        )
+    }
+
+    func testSuppressedAlertsArriveAsOneDigestWhenMuteEnds() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let notifier = RecordingNotifier()
+        let store = makeDigestStore(defaults: .createMockDefaults(), notifier: notifier, clock: clock)
+
+        store.muteAlerts(for: .thirtyMinutes)
+        store.sendAlert(title: "Drug Ready", body: "Ready", type: .drugReady)
+        store.sendAlert(title: "Drug Ready", body: "Ready", type: .drugReady)
+        store.sendAlert(title: "1 new message", body: "Inbox", type: .newMessage, identifier: "newMessage")
+        store.sendAlert(title: "2 new messages", body: "Inbox", type: .newMessage, identifier: "newMessage")
+        XCTAssertTrue(notifier.sent.isEmpty)
+        XCTAssertEqual(store.suppressedAlerts.map(\.title), ["Drug Ready", "2 new messages"])
+
+        clock.advance(30 * 60 + 1)
+        store.handleSuppressionWindowEnd()
+
+        XCTAssertEqual(notifier.sent.map(\.title), ["2 alerts while muted"])
+        XCTAssertEqual(notifier.sent.first?.body, "2 new messages, Drug Ready")
+        XCTAssertTrue(store.suppressedAlerts.isEmpty)
+        store.handleSuppressionWindowEnd()
+        XCTAssertEqual(notifier.sent.count, 1, "the digest is delivered once")
+    }
+
+    func testQuietHoursQueueSurvivesRelaunchAndIsDeliveredAfterTheyEnd() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 23, minute: 30, calendar: utc))
+        let defaults = UserDefaults.createMockDefaults()
+        let store = makeDigestStore(defaults: defaults, notifier: RecordingNotifier(), clock: clock)
+        store.alertPreferences.quietHoursEnabled = true
+        store.sendAlert(title: "Drug Ready", body: "Ready", type: .drugReady)
+
+        clock.set(makeDate(year: 2026, month: 6, day: 11, hour: 7, minute: 1, calendar: utc))
+        let notifier = RecordingNotifier()
+        let relaunched = makeDigestStore(defaults: defaults, notifier: notifier, clock: clock)
+
+        XCTAssertEqual(notifier.sent.map(\.title), ["1 alert while muted"])
+        XCTAssertTrue(relaunched.suppressedAlerts.isEmpty)
+    }
+
+    func testDisabledAlertsAreNeverQueuedAndTheQueueIsCappedAndCleared() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let notifier = RecordingNotifier()
+        let store = makeDigestStore(defaults: .createMockDefaults(), notifier: notifier, clock: clock)
+        store.alertPreferences.stakeoutEnabled = false
+        store.muteAlerts(for: .oneHour)
+
+        store.sendAlert(title: "Target", body: "Okay", type: .stakeout)
+        XCTAssertTrue(store.suppressedAlerts.isEmpty)
+
+        for index in 0..<(NotificationSettingsStore.suppressedAlertsLimit + 5) {
+            store.sendAlert(title: "Forum \(index)", body: "New", type: .forumNewPosts)
+        }
+        XCTAssertEqual(store.suppressedAlerts.count, NotificationSettingsStore.suppressedAlertsLimit)
+        XCTAssertEqual(store.suppressedAlerts.first?.title, "Forum 5")
+
+        store.resetDeduplicationForAPIKeyChange()
+        XCTAssertTrue(store.suppressedAlerts.isEmpty, "a new account never sees the old one's alerts")
+        store.resumeAlerts()
+        XCTAssertTrue(notifier.sent.isEmpty)
+    }
+
+    func testAdvanceAlertsRespectSuppressionAtTheirFireDateAndResync() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let notifier = RecordingNotifier()
+        let store = makeDigestStore(defaults: .createMockDefaults(), notifier: notifier, clock: clock)
+        let ends = CooldownEnds(
+            drugEndsAt: Int(start.timeIntervalSince1970) + 20 * 60,
+            boosterEndsAt: 0,
+            medicalEndsAt: 0
+        )
+        store.onCooldownReleaseAlertPreferencesChanged = { [weak store] in
+            store?.syncScheduledCooldownAndReleaseNotifications(
+                cooldownEnds: ends,
+                status: nil,
+                serverClock: .synchronized
+            )
+        }
+        let identifier = NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug)
+
+        store.alertPreferences.drugReadyLeadSeconds = 60
+        XCTAssertEqual(notifier.scheduled, [identifier])
+
+        store.muteAlerts(for: .thirtyMinutes)
+        XCTAssertTrue(notifier.cancelled.flatMap { $0 }.contains(identifier))
+        XCTAssertEqual(notifier.scheduled, [identifier])
+
+        store.resumeAlerts()
+        XCTAssertEqual(notifier.scheduled, [identifier, identifier])
     }
 }
 

@@ -19,19 +19,19 @@ import Foundation
 
 /// The `info` object from `/key/info`. Only the fields MacTorn needs are modelled; the
 /// `access.log` block is intentionally omitted (MacTorn reads no log categories).
-struct TornKeyInfo: Decodable, Equatable, Sendable {
+struct TornKeyInfo: Codable, Equatable, Sendable {
     let access: Access
     let user: User
     let selections: Selections
 
-    struct Access: Decodable, Equatable, Sendable {
+    struct Access: Codable, Equatable, Sendable {
         let level: Int
         /// Raw Torn access-type label, shown verbatim to the user.
         let type: String
         let faction: Bool
     }
 
-    struct User: Decodable, Equatable, Sendable {
+    struct User: Codable, Equatable, Sendable {
         /// The key owner's own Torn ID. Shown to the user to confirm the right key;
         /// treated as PII — never logged, committed, or put in a diagnostics report.
         let id: Int
@@ -44,7 +44,7 @@ struct TornKeyInfo: Decodable, Equatable, Sendable {
     }
 
     /// Per-category lists of the selection names this key can read.
-    struct Selections: Decodable, Equatable, Sendable {
+    struct Selections: Codable, Equatable, Sendable {
         let user: [String]
         let faction: [String]
         let market: [String]
@@ -90,13 +90,25 @@ struct TornKeyInfo: Decodable, Equatable, Sendable {
 
 /// Whether one registered endpoint is reachable with the validated key, and if not, why.
 struct EndpointAvailability: Equatable, Sendable, Identifiable {
+    /// Why an endpoint cannot be called with the validated key.
+    enum UnavailabilityReason: Equatable, Sendable {
+        /// The endpoint requires faction membership and the player is not in a faction.
+        case notInFaction
+        /// The key's access tier or granted selections/capabilities do not cover this endpoint.
+        case keyScope
+        /// The player is in a faction, but faction API access is disabled for this key.
+        case factionAPIAccessDisabled
+    }
+
     var id: String { endpointID }
     let endpointID: String
     let name: String
     let critical: Bool
-    let available: Bool
+    let unavailabilityReason: UnavailabilityReason?
     /// Selection names the endpoint needs that the key lacks (empty when available).
     let missingSelections: [String]
+
+    var available: Bool { unavailabilityReason == nil }
 }
 
 /// The outcome of a successful `/key/info` call, ready for the onboarding UI.
@@ -107,6 +119,23 @@ struct KeyValidationResult: Equatable, Sendable {
     let playerID: Int
     let inFaction: Bool
     let availability: [EndpointAvailability]
+
+    /// Endpoints withheld by the key itself (missing scope/tier or disabled faction API access).
+    var keyLimitedEndpoints: [EndpointAvailability] {
+        availability.filter {
+            switch $0.unavailabilityReason {
+            case .keyScope, .factionAPIAccessDisabled:
+                return true
+            case .notInFaction, nil:
+                return false
+            }
+        }
+    }
+
+    /// Endpoints skipped solely because the player is not currently in a faction.
+    var factionUnavailableEndpoints: [EndpointAvailability] {
+        availability.filter { $0.unavailabilityReason == .notInFaction }
+    }
 }
 
 /// UI state for the onboarding "Test Connection" flow. `failure` carries an
@@ -135,7 +164,9 @@ enum KeyValidator {
             missing = []
         } else {
             let granted = info.grantedNames(for: endpoint)
-            missing = required.filter { !granted.contains($0) }
+            missing = required.filter {
+                !granted.contains($0) && !endpoint.optionalSelections.contains($0)
+            }
         }
         // Selection-bearing endpoints are governed by the authoritative selection list:
         // a Custom/Minimal key with one readable selection still gets a narrowed request.
@@ -145,11 +176,24 @@ enum KeyValidator {
             || info.access.level >= endpoint.minimumAccessLevel.rawValue
         let hasDedicatedFactionAccess = !endpoint.requiresFactionAPIAccess || info.access.faction
         let hasFaction = !endpoint.requiresFaction || info.user.factionId != nil
+
+        // Evaluate faction membership before key flags so factionless players are never
+        // told their key is missing access for faction-only endpoints.
+        let reason: EndpointAvailability.UnavailabilityReason?
+        if !hasFaction {
+            reason = .notInFaction
+        } else if !hasDedicatedFactionAccess {
+            reason = .factionAPIAccessDisabled
+        } else if !missing.isEmpty || !hasRequiredLevel {
+            reason = .keyScope
+        } else {
+            reason = nil
+        }
+
         return EndpointAvailability(endpointID: endpoint.id,
                                     name: endpoint.name,
                                     critical: endpoint.critical,
-                                    available: missing.isEmpty && hasRequiredLevel
-                                        && hasDedicatedFactionAccess && hasFaction,
+                                    unavailabilityReason: reason,
                                     missingSelections: missing)
     }
 

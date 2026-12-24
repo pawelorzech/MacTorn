@@ -85,9 +85,9 @@ extension NotificationType {
     /// MacTorn panel tab opened by the banner's panel action.
     var panelTab: AppTab {
         switch self {
-        case .stakeout, .priceAlert:
+        case .priceAlert:
             return .watchlist
-        case .bountyOnMe, .npcLoot, .lootRangers:
+        case .stakeout, .bountyOnMe, .npcLoot, .lootRangers:
             return .attacks
         case .chainExpiring, .ocReady, .ocOpportunity:
             return .faction

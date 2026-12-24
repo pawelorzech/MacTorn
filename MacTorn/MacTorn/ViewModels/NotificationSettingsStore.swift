@@ -44,6 +44,14 @@ enum ForeignStockAlertDeliveryState: Equatable, Sendable {
     }
 }
 
+/// One alert held back by mute or quiet hours, waiting for the digest.
+struct SuppressedAlert: Codable, Equatable, Sendable {
+    /// The notification identifier, or type and title; a repeat replaces the earlier entry.
+    let key: String
+    let type: String
+    let title: String
+}
+
 /// Owns alert preferences, bar/travel notification rules, persistent alert deduplication
 /// (`NotificationCoordinator`), scheduled landing notifications, and chain danger latches.
 @MainActor
@@ -53,6 +61,9 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     private static var travelSettingsKey: String { "travelNotificationSettings" }
     nonisolated static let alertPreferencesKey = "alertPreferences"
     static let chainWarningThreshold = 60
+    nonisolated static let suppressedAlertsKey = "suppressedAlertDigestQueue"
+    nonisolated static let suppressedDigestIdentifier = "suppressedAlertDigest"
+    static let suppressedAlertsLimit = 50
 
     var notificationRules: [NotificationRule] = NotificationRule.defaults {
         didSet {
@@ -85,9 +96,6 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.quietHoursStartMinutes != oldValue.quietHoursStartMinutes
                 || alertPreferences.quietHoursEndMinutes != oldValue.quietHoursEndMinutes
                 || alertPreferences.allowCriticalAlertsDuringQuietHours != oldValue.allowCriticalAlertsDuringQuietHours
-            if alertPreferences.mutedUntil != oldValue.mutedUntil {
-                scheduleMuteExpiryTimerIfNeeded()
-            }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
                 || alertPreferences.sound != oldValue.sound
                 || suppressionChanged {
@@ -115,6 +123,19 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.propertyRentIncludeTenants != oldValue.propertyRentIncludeTenants {
                 onPropertyRentAlertPreferencesChanged?()
             }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.sound != oldValue.sound
+                || alertPreferences.drugReadyEnabled != oldValue.drugReadyEnabled
+                || alertPreferences.drugReadyLeadSeconds != oldValue.drugReadyLeadSeconds
+                || alertPreferences.medicalReadyEnabled != oldValue.medicalReadyEnabled
+                || alertPreferences.medicalReadyLeadSeconds != oldValue.medicalReadyLeadSeconds
+                || alertPreferences.boosterReadyEnabled != oldValue.boosterReadyEnabled
+                || alertPreferences.boosterReadyLeadSeconds != oldValue.boosterReadyLeadSeconds
+                || alertPreferences.releasedEnabled != oldValue.releasedEnabled
+                || alertPreferences.releasedLeadSeconds != oldValue.releasedLeadSeconds
+                || suppressionChanged {
+                onCooldownReleaseAlertPreferencesChanged?()
+            }
             if !isApplyingHydration {
                 notifier.updateAlertPreferences(alertPreferences)
                 if alertPreferences.bannerSnoozeDuration != oldValue.bannerSnoozeDuration {
@@ -126,6 +147,12 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                         now: time.now,
                         calendar: calendar
                     )
+                    // Turning alerts off altogether discards what mute or quiet hours held back.
+                    if !alertPreferences.masterEnabled {
+                        clearSuppressedAlerts()
+                    }
+                    deliverSuppressedDigestIfNeeded()
+                    scheduleSuppressionEndTimer()
                 }
             }
         }
@@ -159,13 +186,14 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored let calendar: Calendar
     @ObservationIgnored private let notificationCenter: NotificationCenter
     @ObservationIgnored nonisolated(unsafe) private var timeZoneObserver: NSObjectProtocol?
-    @ObservationIgnored private var muteExpiryTask: Task<Void, Never>?
+    @ObservationIgnored private var suppressionEndTask: Task<Void, Never>?
 
     @ObservationIgnored var onTravelNotificationSettingsChanged: (() -> Void)?
     @ObservationIgnored var onChainAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onForeignStockAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var onCooldownReleaseAlertPreferencesChanged: (() -> Void)?
     private static var scheduledNPCLootKey: String { "npcLootScheduledAlerts" }
     /// Pending NPC loot requests (identifier to dedup key). Persisted because the system keeps
     /// pending notifications across relaunches and they must stay cancellable.
@@ -176,6 +204,19 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 defaults.removeObject(forKey: Self.scheduledNPCLootKey)
             } else if newValue != scheduledNPCLootAlerts {
                 defaults.set(newValue, forKey: Self.scheduledNPCLootKey)
+            }
+        }
+    }
+    private static var scheduledCooldownReleaseKey: String { "cooldownReleaseScheduledAlerts" }
+    /// Pending advance cooldown and release requests (identifier to dedup key). Persisted so
+    /// pending notifications remain cancellable across relaunches and early release/revive.
+    private var scheduledCooldownReleaseAlerts: [String: String] {
+        get { defaults.dictionary(forKey: Self.scheduledCooldownReleaseKey) as? [String: String] ?? [:] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Self.scheduledCooldownReleaseKey)
+            } else if newValue != scheduledCooldownReleaseAlerts {
+                defaults.set(newValue, forKey: Self.scheduledCooldownReleaseKey)
             }
         }
     }
@@ -214,7 +255,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
             loadNotificationRules()
             loadTravelNotificationSettings()
-            scheduleMuteExpiryTimerIfNeeded()
+            deliverSuppressedDigestIfNeeded()
+            scheduleSuppressionEndTimer()
         } else {
             notifier.updateAlertPreferences(self.alertPreferences)
             self.cachedEnabledChainThresholds = self.alertPreferences.enabledChainThresholds
@@ -257,7 +299,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             now: time.now,
             calendar: calendar
         )
-        scheduleMuteExpiryTimerIfNeeded()
+        deliverSuppressedDigestIfNeeded()
+        scheduleSuppressionEndTimer()
     }
 
     func applyHydratedNotificationRules(
@@ -300,10 +343,9 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// danger mirrors). Deliberately preserves `coordinator` dedup latches because this also
     /// runs on a transient permanent-key error; real API key switches call `resetDeduplicationForAPIKeyChange()`.
     func resetForAccountChange() {
-        muteExpiryTask?.cancel()
-        muteExpiryTask = nil
         cancelLandingAlerts()
         cancelNPCLootAlerts()
+        cancelCooldownAndReleaseAdvanceAlerts()
         chainThresholdDangerState.removeAll()
     }
 
@@ -342,29 +384,112 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             cancelNPCLootAlerts()
             resyncNPCLoot()
         }
+        if let resyncAdvanceAlerts = onCooldownReleaseAlertPreferencesChanged {
+            cancelCooldownAndReleaseAdvanceAlerts()
+            resyncAdvanceAlerts()
+        }
         notifier.reconcilePendingSnoozes(
             preferences: alertPreferences,
             now: time.now,
             calendar: calendar
         )
+        deliverSuppressedDigestIfNeeded()
+        scheduleSuppressionEndTimer()
     }
 
-    private func scheduleMuteExpiryTimerIfNeeded() {
-        muteExpiryTask?.cancel()
-        muteExpiryTask = nil
-        guard let mutedUntil = alertPreferences.mutedUntil else { return }
-        let delay = mutedUntil.timeIntervalSince(time.now)
-        guard delay > 0 else { return }
-        muteExpiryTask = Task { [weak self] in
+    /// One timer for the next end of a suppression window: the temporary mute, or quiet hours
+    /// while alerts are waiting for their digest.
+    private func scheduleSuppressionEndTimer() {
+        suppressionEndTask?.cancel()
+        suppressionEndTask = nil
+        let now = time.now
+        var ends: [Date] = []
+        if let mutedUntil = alertPreferences.mutedUntil, mutedUntil > now {
+            ends.append(mutedUntil)
+        }
+        if !suppressedAlerts.isEmpty,
+           let quietEnd = AlertSuppressionEvaluator.quietHoursEndDate(
+               for: alertPreferences,
+               at: now,
+               calendar: calendar
+           ) {
+            ends.append(quietEnd)
+        }
+        guard let end = ends.min() else { return }
+        let delay = end.timeIntervalSince(now)
+        suppressionEndTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
-            self?.expireMuteIfNeeded()
+            self?.handleSuppressionWindowEnd()
         }
+    }
+
+    func handleSuppressionWindowEnd() {
+        expireMuteIfNeeded()
+        deliverSuppressedDigestIfNeeded()
+        scheduleSuppressionEndTimer()
+    }
+
+    // MARK: - Suppressed alert digest
+
+    /// Enabled alerts held back by mute or quiet hours. Persisted because their once-only latches
+    /// are already spent, so this queue is the only remaining record of them.
+    private(set) var suppressedAlerts: [SuppressedAlert] {
+        get { defaults.decoded([SuppressedAlert].self, forKey: Self.suppressedAlertsKey) ?? [] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Self.suppressedAlertsKey)
+            } else {
+                defaults.setEncoded(newValue, forKey: Self.suppressedAlertsKey)
+            }
+        }
+    }
+
+    private func enqueueSuppressedAlert(_ alert: SuppressedAlert) {
+        var queue = suppressedAlerts.filter { $0.key != alert.key }
+        queue.append(alert)
+        suppressedAlerts = Array(queue.suffix(Self.suppressedAlertsLimit))
+    }
+
+    private func removeSuppressedAlert(key: String) {
+        let queue = suppressedAlerts
+        guard queue.contains(where: { $0.key == key }) else { return }
+        suppressedAlerts = queue.filter { $0.key != key }
+    }
+
+    private func clearSuppressedAlerts() {
+        suppressedAlerts = []
+    }
+
+    /// Posts everything held back as one banner, once neither mute nor quiet hours apply.
+    func deliverSuppressedDigestIfNeeded() {
+        guard suppressionState() == .active else { return }
+        let queue = suppressedAlerts
+        guard !queue.isEmpty else { return }
+        clearSuppressedAlerts()
+
+        let pending = queue.filter { alert in
+            guard let type = NotificationType(rawValue: alert.type) else { return false }
+            return isAlertTypeEnabled(type)
+        }
+        guard let latest = pending.last,
+              let type = NotificationType(rawValue: latest.type) else { return }
+        let preview = pending.suffix(3).reversed().map(\.title).joined(separator: ", ")
+        let extra = pending.count > 3 ? " +\(pending.count - 3) more" : ""
+        notifier.send(
+            title: pending.count == 1 ? "1 alert while muted" : "\(pending.count) alerts while muted",
+            body: "\(preview)\(extra)",
+            type: type,
+            url: nil,
+            sound: alertPreferences.sound,
+            identifier: Self.suppressedDigestIdentifier
+        )
     }
 
     /// Clears persisted dedup latches and epochs. Called ONLY on a genuine API key change.
     func resetDeduplicationForAPIKeyChange() {
         coordinator.reset()
+        clearSuppressedAlerts()
     }
 
     func updateRefreshInterval(_ interval: Int) {
@@ -381,33 +506,26 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         sound: NotificationSound? = nil,
         identifier: String? = nil
     ) {
-        guard alertPreferences.masterEnabled else { return }
+        guard alertPreferences.masterEnabled, isAlertTypeEnabled(type) else { return }
         let now = time.now
-        expireMuteIfNeeded(at: now)
-        guard !AlertSuppressionEvaluator.shouldSuppress(
+        let isSuppressed = AlertSuppressionEvaluator.shouldSuppress(
             type,
             preferences: alertPreferences,
             at: now,
             calendar: calendar
-        ) else { return }
-        switch type {
-        case .ocReady: guard alertPreferences.ocReadyEnabled else { return }
-        case .virusReady: guard alertPreferences.virusReadyEnabled else { return }
-        case .educationComplete: guard alertPreferences.educationCompleteEnabled else { return }
-        case .raceFinished: guard alertPreferences.raceFinishedEnabled else { return }
-        case .racingIdle: guard alertPreferences.racingIdleEnabled else { return }
-        case .bountyOnMe: guard alertPreferences.bountyOnMeEnabled else { return }
-        case .cityBankReady: guard alertPreferences.cityBankReadyEnabled else { return }
-        case .foreignStockRestock: guard alertPreferences.foreignStockRestockEnabled else { return }
-        case .stakeout: guard alertPreferences.stakeoutEnabled else { return }
-        case .npcLoot: guard alertPreferences.npcLootLevel4Enabled || alertPreferences.npcLootLevel5Enabled else { return }
-        case .lootRangers: guard alertPreferences.lootRangersEnabled else { return }
-        case .newMessage: guard alertPreferences.newMessagesEnabled else { return }
-        case .newEvent: guard alertPreferences.newEventsEnabled else { return }
-        case .refillReminder: guard alertPreferences.refillReminderEnabled else { return }
-        case .propertyRentExpiring: guard alertPreferences.propertyRentExpiringEnabled else { return }
-        default: break
+        )
+        let key = identifier ?? "\(type.rawValue)|\(title)"
+        // Removed before an expired mute is cleared, so the digest never repeats this alert.
+        if !isSuppressed {
+            removeSuppressedAlert(key: key)
         }
+        expireMuteIfNeeded(at: now)
+        if isSuppressed {
+            enqueueSuppressedAlert(SuppressedAlert(key: key, type: type.rawValue, title: title))
+            scheduleSuppressionEndTimer()
+            return
+        }
+        deliverSuppressedDigestIfNeeded()
         notifier.send(
             title: title,
             body: body,
@@ -416,6 +534,27 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             sound: sound ?? alertPreferences.sound,
             identifier: identifier
         )
+    }
+
+    private func isAlertTypeEnabled(_ type: NotificationType) -> Bool {
+        switch type {
+        case .ocReady: return alertPreferences.ocReadyEnabled
+        case .virusReady: return alertPreferences.virusReadyEnabled
+        case .educationComplete: return alertPreferences.educationCompleteEnabled
+        case .raceFinished: return alertPreferences.raceFinishedEnabled
+        case .racingIdle: return alertPreferences.racingIdleEnabled
+        case .bountyOnMe: return alertPreferences.bountyOnMeEnabled
+        case .cityBankReady: return alertPreferences.cityBankReadyEnabled
+        case .foreignStockRestock: return alertPreferences.foreignStockRestockEnabled
+        case .stakeout: return alertPreferences.stakeoutEnabled
+        case .npcLoot: return alertPreferences.npcLootLevel4Enabled || alertPreferences.npcLootLevel5Enabled
+        case .lootRangers: return alertPreferences.lootRangersEnabled
+        case .newMessage: return alertPreferences.newMessagesEnabled
+        case .newEvent: return alertPreferences.newEventsEnabled
+        case .refillReminder: return alertPreferences.refillReminderEnabled
+        case .propertyRentExpiring: return alertPreferences.propertyRentExpiringEnabled
+        default: return true
+        }
     }
 
     @discardableResult
@@ -438,6 +577,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         newData: TornResponse,
         money: MoneyData? = nil,
         properties: [PropertyInfo]? = nil,
+        cooldownEnds: CooldownEnds? = nil,
         previousTravel: Travel?,
         serverClock: ServerClock
     ) {
@@ -446,6 +586,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 newData: newData,
                 money: money,
                 properties: properties,
+                cooldownEnds: cooldownEnds,
                 previousTravel: previousTravel,
                 serverClock: serverClock
             )
@@ -456,6 +597,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         newData: TornResponse,
         money: MoneyData?,
         properties: [PropertyInfo]?,
+        cooldownEnds: CooldownEnds?,
         previousTravel: Travel?,
         serverClock: ServerClock
     ) {
@@ -510,6 +652,12 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         if let properties {
             checkPropertyRentNotifications(properties)
         }
+
+        syncScheduledCooldownAndReleaseNotifications(
+            cooldownEnds: cooldownEnds,
+            status: newData.status,
+            serverClock: serverClock
+        )
     }
 
     // MARK: - Property rent expiry
@@ -1068,6 +1216,150 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         }
 
         scheduledNPCLootAlerts = desiredAlertKeys
+    }
+
+    // MARK: - Cooldown & Release Advance Scheduling
+
+    static func cooldownAdvanceNotificationIdentifier(_ kind: CooldownKind) -> String {
+        "cooldown.advance.\(kind.displayName.lowercased())"
+    }
+
+    static let releaseAdvanceNotificationIdentifier = "status.releaseAdvance"
+
+    private static func notificationType(for kind: CooldownKind) -> NotificationType {
+        switch kind {
+        case .drug:    return .drugReady
+        case .medical: return .medicalReady
+        case .booster: return .boosterReady
+        }
+    }
+
+    /// Cancels pending advance cooldown and release requests and forgets their epochs,
+    /// so the next snapshot or preference change can schedule them cleanly.
+    func cancelCooldownAndReleaseAdvanceAlerts() {
+        let scheduled = scheduledCooldownReleaseAlerts
+        guard !scheduled.isEmpty else { return }
+        notifier.cancelPending(identifiers: Array(scheduled.keys))
+        coordinator.batched {
+            for key in scheduled.values {
+                coordinator.forgetEpoch(forKey: key)
+            }
+        }
+        scheduledCooldownReleaseAlerts = [:]
+    }
+
+    /// Reconciles scheduled advance local notifications for drug, medical, and booster cooldowns
+    /// and hospital/jail release against jitter-stabilized timestamps and user alert preferences.
+    func syncScheduledCooldownAndReleaseNotifications(
+        cooldownEnds: CooldownEnds?,
+        status: Status?,
+        serverClock: ServerClock
+    ) {
+        guard alertPreferences.masterEnabled,
+              alertPreferences.hasAnyCooldownOrReleaseAdvanceAlertEnabled else {
+            cancelCooldownAndReleaseAdvanceAlerts()
+            return
+        }
+        // Before the first poll there is nothing to compare with, so pending alerts stay as they are.
+        guard cooldownEnds != nil || status != nil else { return }
+
+        let now = time.now
+        let sound = alertPreferences.sound
+        let previouslyScheduled = scheduledCooldownReleaseAlerts
+        var desiredIdentifiers: Set<String> = []
+        var desiredAlertKeys: [String: String] = [:]
+
+        coordinator.batched {
+            if let cooldownEnds {
+                for kind in CooldownKind.allCases {
+                    guard alertPreferences.isCooldownAlertEnabled(for: kind) else { continue }
+                    let leadSeconds = alertPreferences.effectiveCooldownLeadSeconds(for: kind)
+                    guard leadSeconds > 0 else { continue }
+                    let endsAt = cooldownEnds.endsAt(kind)
+                    guard endsAt > 0 else { continue }
+
+                    let fireDate = serverClock.localDate(forServerTimestamp: endsAt)
+                        .addingTimeInterval(-TimeInterval(leadSeconds))
+                    guard fireDate > now else { continue }
+                    guard !AlertSuppressionEvaluator.shouldSuppress(
+                        Self.notificationType(for: kind),
+                        preferences: alertPreferences,
+                        at: fireDate,
+                        calendar: calendar
+                    ) else { continue }
+
+                    let identifier = Self.cooldownAdvanceNotificationIdentifier(kind)
+                    let alertKey = AlertKey.cooldownAdvance(kind)
+                    let epoch = "\(endsAt):\(leadSeconds):\(sound.rawValue)"
+                    desiredIdentifiers.insert(identifier)
+                    desiredAlertKeys[identifier] = alertKey
+
+                    if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                        let shortLead = AlertPreferences.leadTimeShortLabel(leadSeconds)
+                        let spokenLead = AlertPreferences.leadTimeSpokenLabel(leadSeconds)
+                        notifier.schedule(
+                            title: "\(kind.displayName) Ready in \(shortLead)",
+                            body: "\(kind.displayName) cooldown ends in \(spokenLead).",
+                            type: Self.notificationType(for: kind),
+                            at: fireDate,
+                            identifier: identifier,
+                            sound: sound
+                        )
+                    }
+                }
+            }
+
+            if alertPreferences.releasedEnabled,
+               let status,
+               status.isInHospital || status.isInJail,
+               let until = status.until,
+               until > 0 {
+                let leadSeconds = alertPreferences.effectiveReleasedLeadSeconds
+                if leadSeconds > 0 {
+                    let fireDate = serverClock.localDate(forServerTimestamp: until)
+                        .addingTimeInterval(-TimeInterval(leadSeconds))
+                    if fireDate > now,
+                       !AlertSuppressionEvaluator.shouldSuppress(
+                           .released,
+                           preferences: alertPreferences,
+                           at: fireDate,
+                           calendar: calendar
+                       ) {
+                        let identifier = Self.releaseAdvanceNotificationIdentifier
+                        let alertKey = AlertKey.releaseAdvance
+                        let stateName = status.isInHospital ? "hospital" : "jail"
+                        let epoch = "\(stateName):\(until):\(leadSeconds):\(sound.rawValue)"
+                        desiredIdentifiers.insert(identifier)
+                        desiredAlertKeys[identifier] = alertKey
+
+                        if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                            let shortLead = AlertPreferences.leadTimeShortLabel(leadSeconds)
+                            let spokenLead = AlertPreferences.leadTimeSpokenLabel(leadSeconds)
+                            notifier.schedule(
+                                title: "Released in \(shortLead)",
+                                body: "You leave \(stateName) in \(spokenLead).",
+                                type: .released,
+                                at: fireDate,
+                                identifier: identifier,
+                                sound: sound
+                            )
+                        }
+                    }
+                }
+            }
+
+            let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
+            if !staleIdentifiers.isEmpty {
+                notifier.cancelPending(identifiers: Array(staleIdentifiers))
+                for staleID in staleIdentifiers {
+                    if let key = previouslyScheduled[staleID] {
+                        coordinator.forgetEpoch(forKey: key)
+                    }
+                }
+            }
+        }
+
+        scheduledCooldownReleaseAlerts = desiredAlertKeys
     }
 
     func scheduleTravelNotifications(for travel: Travel, serverClock: ServerClock) {

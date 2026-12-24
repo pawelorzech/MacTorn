@@ -277,6 +277,30 @@ final class LiveNextActionStore: AccountResettable {
         onHiddenCategoriesChanged?()
     }
 
+    /// Builds a minimal `NextActionSnapshot` containing only the 6 timer fields consumed by
+    /// `TravelConflictEvaluator` (`energyFullAt`, `nerveFullAt`, `drugReadyAt`, `medicalReadyAt`,
+    /// `boosterReadyAt`, `ocReadyAt`) so travel views avoid observing unrelated store properties.
+    func makeTravelConflictSnapshot(now: Date? = nil) -> NextActionSnapshot {
+        let player = playerProvider()
+        let now = now ?? time.now
+        let nowUnix = player.serverClock.serverUnix(now)
+        var snapshot = NextActionSnapshot(now: nowUnix)
+
+        if let bars = player.data?.bars {
+            snapshot.energyFullAt = barFullAt(bars.energy, player: player)
+            snapshot.nerveFullAt = barFullAt(bars.nerve, player: player)
+        }
+        if let cd = player.cooldownEnds {
+            snapshot.drugReadyAt = cd.drugEndsAt > 0 ? cd.drugEndsAt : nil
+            snapshot.medicalReadyAt = cd.medicalEndsAt > 0 ? cd.medicalEndsAt : nil
+            snapshot.boosterReadyAt = cd.boosterEndsAt > 0 ? cd.boosterEndsAt : nil
+        }
+        if let ready = player.organizedCrime?.readyAt, ready > 0 {
+            snapshot.ocReadyAt = ready
+        }
+        return snapshot
+    }
+
     func makeNextActionSnapshot(now: Date? = nil) -> NextActionSnapshot {
         let player = playerProvider()
         let now = now ?? time.now
@@ -347,11 +371,13 @@ final class LiveNextActionStore: AccountResettable {
         if let lootAction = npcLootNextActionProvider(nowUnix), lootAction.fireAt > nowUnix {
             snapshot.npcLootAt = lootAction.fireAt
             snapshot.npcLootTitle = lootAction.title
+            snapshot.npcLootTargetID = lootAction.targetNPCID
         }
         if let soonestLease = soonestExpiringPropertyLease(from: player.propertiesData),
            let daysLeft = soonestLease.rentDaysLeft {
             snapshot.propertyRentEndsAt = nowUnix + (daysLeft * 86_400)
-            snapshot.propertyRentTitle = "Property rent · \(soonestLease.displayPropertyType)"
+            let prefix = soonestLease.leaseRole == .rentedToTenant ? "Tenant lease" : "Property rent"
+            snapshot.propertyRentTitle = "\(prefix) · \(soonestLease.displayPropertyType)"
         }
         return snapshot
     }

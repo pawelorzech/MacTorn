@@ -496,6 +496,11 @@ final class CompanionStore: AccountResettable {
         stockPriceAlerts[stockId]
     }
 
+    /// Whether at least one enabled stock price alert rule has a configured buy-below or sell-above target.
+    var hasConfiguredStockPriceTargets: Bool {
+        stockPriceAlerts.values.contains { $0.isEnabled && $0.hasAnyTarget }
+    }
+
     /// Watched stock rules excluding any stocks currently owned by the player.
     func watchedStockRules(excluding ownedStockIDs: Set<Int>) -> [StockPriceAlertRule] {
         stockPriceAlerts.values
@@ -598,6 +603,29 @@ final class CompanionStore: AccountResettable {
     func unwatchStock(stockId: Int) {
         guard stockPriceAlerts.removeValue(forKey: stockId) != nil else { return }
         persistStockPriceAlertsAfterUserEdit()
+    }
+
+    /// Restores a previously captured stock price alert rule (e.g. after Undo),
+    /// preserving its watched status, targets, and trigger history.
+    ///
+    /// Returns `true` if the rule was restored, or `false` if the rule was invalid or the
+    /// stock's current rule has already changed (e.g. edited or re-added after clearing/removing),
+    /// preventing silent overwrites of newer alerts.
+    @discardableResult
+    func restoreStockPriceAlert(
+        _ rule: StockPriceAlertRule,
+        expectingRemoved: Bool = false
+    ) -> Bool {
+        guard rule.stockId > 0, rule.hasAnyTarget || rule.isWatched else { return false }
+        let current = stockPriceAlerts[rule.stockId]
+        if expectingRemoved || !rule.isWatched {
+            guard current == nil else { return false }
+        } else {
+            guard let current, current.isWatched, !current.hasAnyTarget else { return false }
+        }
+        stockPriceAlerts[rule.stockId] = rule
+        persistStockPriceAlertsAfterUserEdit()
+        return true
     }
 
     /// Searches loaded `stockReferences` by acronym or name, prioritizing acronym prefix matches.
