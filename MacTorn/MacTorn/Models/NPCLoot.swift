@@ -111,10 +111,6 @@ enum NPCLootLevel: Int, Comparable, CaseIterable, Sendable {
         case .level5: return "Loot Level V"
         }
     }
-
-    var next: NPCLootLevel? {
-        NPCLootLevel(rawValue: rawValue + 1)
-    }
 }
 
 /// A single Torn lootable NPC decoded from a community feed.
@@ -137,8 +133,6 @@ struct NPCLootEntry: Identifiable, Equatable, Sendable {
     let hospOut: Int
     /// Whether Loot Rangers includes this NPC in the next planned attack.
     let inNextAttack: Bool
-    /// Optional clear timestamp reported by Loot Rangers (0 when active).
-    let clear: Int
 
     /// Absolute Unix timestamp when this NPC reaches `level`, or `0` if `hospOut` is invalid.
     func levelTimestamp(_ level: NPCLootLevel) -> Int {
@@ -156,24 +150,6 @@ struct NPCLootEntry: Identifiable, Equatable, Sendable {
         if nowUnix >= levelTimestamp(.level3) { return .level3 }
         if nowUnix >= levelTimestamp(.level2) { return .level2 }
         return .level1
-    }
-
-    /// Next upcoming level transition and its Unix timestamp, or `nil` once at Level V.
-    func nextMilestone(at nowUnix: Int) -> (level: NPCLootLevel, timestamp: Int)? {
-        guard hospOut > 0 else { return nil }
-        let current = currentLevel(at: nowUnix)
-        guard let next = current.next else { return nil }
-        let ts = levelTimestamp(next)
-        guard ts > nowUnix else { return nil }
-        return (level: next, timestamp: ts)
-    }
-
-    func isInHospital(at nowUnix: Int) -> Bool {
-        currentLevel(at: nowUnix) == .hospital
-    }
-
-    func isLootReady(at nowUnix: Int) -> Bool {
-        currentLevel(at: nowUnix) >= .level4
     }
 
     func remainingSeconds(until targetTimestamp: Int, at nowUnix: Int) -> Int {
@@ -209,10 +185,6 @@ struct NPCLootSnapshot: Equatable, Sendable {
     let feedTimestamp: Int
     let npcs: [NPCLootEntry]
     let lootRangers: LootRangersSchedule?
-
-    func npc(id: Int) -> NPCLootEntry? {
-        npcs.first { $0.id == id }
-    }
 
     /// NPCs participating in the planned Loot Rangers attack, in attack order.
     func orderedLootRangersNPCs() -> [NPCLootEntry] {
