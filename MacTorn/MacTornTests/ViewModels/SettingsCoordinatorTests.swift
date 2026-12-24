@@ -370,6 +370,57 @@ final class SettingsCoordinatorTests: XCTestCase {
         XCTAssertTrue(appState.stakeouts.config.isPaused)
         XCTAssertTrue(coordinator.stakeoutPollingPaused)
     }
+
+    func testBarRuleThresholdPresetsMatchRisingAndFallingRules() {
+        let risingRules = NotificationRule.defaults.filter { !$0.isFallingThreshold }
+        let fallingRules = NotificationRule.defaults.filter(\.isFallingThreshold)
+
+        XCTAssertEqual(risingRules.count, 4)
+        for rule in risingRules {
+            XCTAssertEqual(rule.thresholdPresets, [80, 90, 95, 100])
+        }
+
+        XCTAssertEqual(fallingRules.map(\.id), ["life_low"])
+        for rule in fallingRules {
+            XCTAssertEqual(rule.thresholdPresets, [10, 20, 40, 60])
+        }
+    }
+
+    func testInlineAlertModuleActivationOptInDefaultsAndEnablesInPlace() {
+        let (appState, preferences, coordinator, _, _) = makeHarness(apiKey: "valid_key")
+
+        // External feeds and optional modules stay opt-in by default.
+        XCTAssertFalse(coordinator.npcLootTimersEnabled)
+        XCTAssertFalse(coordinator.liveForeignStocksEnabled)
+        XCTAssertFalse(preferences.npcLootTimersEnabled)
+        XCTAssertFalse(preferences.liveForeignStocksEnabled)
+        XCTAssertFalse(appState.companion.enabled.contains(.trades))
+
+        // Enabling inline from Alerts activates and persists each backing module.
+        coordinator.npcLootTimersEnabled = true
+        XCTAssertTrue(appState.npcLoot.isEnabled)
+        XCTAssertTrue(preferences.npcLootTimersEnabled)
+
+        coordinator.liveForeignStocksEnabled = true
+        XCTAssertTrue(appState.foreignStocks.isEnabled)
+        XCTAssertTrue(preferences.liveForeignStocksEnabled)
+
+        appState.companion.setEnabled(.trades, true)
+        appState.companion.start()
+        XCTAssertTrue(appState.companion.enabled.contains(.trades))
+        XCTAssertFalse(appState.companion.alerts.contains(.trades))
+
+        // Updating a bar rule via preset persists cleanly while keeping 1...100 clamping.
+        appState.updateNotificationRule(id: "life_low", threshold: 40)
+        appState.updateNotificationRule(id: "life_low", enabled: true)
+        let lifeRule = appState.notificationRules.first { $0.id == "life_low" }
+        XCTAssertEqual(lifeRule?.threshold, 40)
+        XCTAssertEqual(lifeRule?.enabled, true)
+
+        appState.npcLoot.setEnabled(false)
+        appState.foreignStocks.setEnabled(false)
+        appState.companion.setEnabled(.trades, false)
+    }
 }
 
 private struct FailingAPIKeyStore: APIKeyStoring {

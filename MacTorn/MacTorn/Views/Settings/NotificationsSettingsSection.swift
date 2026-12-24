@@ -4,7 +4,7 @@ import SwiftUI
 struct NotificationsSettingsSection: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
-    @Environment(\.openMacTornSettings) private var openSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var coordinator: SettingsCoordinator
 
     var body: some View {
@@ -67,9 +67,7 @@ struct NotificationsSettingsSection: View {
                     isOn: $appState.alertPreferences.racingIdleEnabled
                 )
                 SwitchRow(title: "Bounty on you", isOn: $appState.alertPreferences.bountyOnMeEnabled)
-                SwitchRow(
-                    title: "Foreign stock restocks",
-                    detail: "When a watched foreign item restocks.",
+                foreignStockRestocksRow(
                     isOn: $appState.alertPreferences.foreignStockRestockEnabled
                 )
                 SwitchRow(
@@ -482,11 +480,26 @@ struct NotificationsSettingsSection: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             if !isFeedEnabled {
-                Text("Enable NPC loot timers in Modules to fetch community feeds and schedule alerts.")
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
+                BoardRow {
+                    HStack(alignment: .center, spacing: Board.Space.s) {
+                        Text("Uses public community feeds; never sends your Torn API key.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Button("Enable NPC loot timers") {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                                coordinator.npcLootTimersEnabled = true
+                            }
+                        }
+                        .buttonStyle(.board)
+                        .fixedSize()
+                        .accessibilityLabel("Enable NPC loot timers")
+                        .accessibilityHint("Enables public community NPC loot feeds without sending your Torn API key")
+                        .uiTestID("uitest.alerts.enableNPCLootTimers")
+                    }
+                }
             }
 
             VStack(alignment: .leading, spacing: 0) {
@@ -557,6 +570,55 @@ struct NotificationsSettingsSection: View {
     }
 
     @ViewBuilder
+    private func foreignStockRestocksRow(isOn: Binding<Bool>) -> some View {
+        if appState.foreignStocks.isEnabled {
+            SwitchRow(
+                title: "Foreign stock restocks",
+                detail: "When a watched foreign item restocks.",
+                isOn: isOn
+            )
+            .uiTestID("uitest.alerts.foreignStockRestocks")
+        } else {
+            BoardRow {
+                VStack(alignment: .leading, spacing: Board.Space.s) {
+                    HStack(spacing: Board.Space.s) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Foreign stock restocks")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                            Text("Live foreign stocks are off. Uses public community feeds; never sends your Torn API key.")
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer(minLength: Board.Space.s)
+
+                        Toggle("", isOn: isOn)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .labelsHidden()
+                            .accessibilityLabel("Foreign stock restocks alert")
+                            .disabled(true)
+                            .opacity(0.55)
+                    }
+
+                    Button("Enable live stocks") {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            coordinator.liveForeignStocksEnabled = true
+                        }
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Enable live stocks")
+                    .accessibilityHint("Enables public community foreign stock feeds without sending your Torn API key")
+                    .uiTestID("uitest.alerts.enableLiveStocks")
+                }
+            }
+            .uiTestID("uitest.alerts.foreignStockRestocks")
+        }
+    }
+
+    @ViewBuilder
     private func companionAlertRow(for feature: CompanionStore.Feature) -> some View {
         let isModuleEnabled = appState.companion.enabled.contains(feature)
         let alertBinding = Binding(
@@ -570,6 +632,7 @@ struct NotificationsSettingsSection: View {
                 detail: "Notify on changes.",
                 isOn: alertBinding
             )
+            .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
         } else {
             BoardRow {
                 HStack(spacing: Board.Space.s) {
@@ -577,20 +640,24 @@ struct NotificationsSettingsSection: View {
                         Text(feature.title)
                             .font(.boardBody)
                             .foregroundStyle(Board.ink)
-                        Text("Enable this module in Polling & Modules to receive alerts.")
+                        Text("Uses Torn API budget.")
                             .font(.boardDetail)
                             .foregroundStyle(Board.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .opacity(0.55)
 
                     Spacer(minLength: Board.Space.s)
 
-                    Button("Modules") {
-                        openSettings(.modules)
+                    Button("Enable") {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            appState.companion.setEnabled(feature, true)
+                            appState.companion.start()
+                        }
                     }
                     .buttonStyle(.boardInline)
-                    .accessibilityLabel("Open Polling & Modules to enable \(feature.title)")
+                    .accessibilityLabel("Enable \(feature.title)")
+                    .accessibilityHint("Enables \(feature.title) using your Torn API budget and unlocks alerts")
+                    .uiTestID("uitest.alerts.enableCompanion.\(feature.rawValue)")
 
                     Toggle("", isOn: alertBinding)
                         .toggleStyle(.switch)
@@ -601,6 +668,7 @@ struct NotificationsSettingsSection: View {
                         .opacity(0.55)
                 }
             }
+            .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
         }
     }
 
@@ -614,36 +682,63 @@ struct NotificationsSettingsSection: View {
     }
 
     private func barRuleRow(_ rule: NotificationRule) -> some View {
-        BoardRow {
-            HStack(spacing: Board.Space.s) {
-                Text(rule.displayTitle)
-                    .font(.boardBody)
-                    .foregroundStyle(Board.ink)
-                    .lineLimit(1)
+        let currentThreshold = appState.notificationRules.first { $0.id == rule.id }?.threshold ?? rule.threshold
+        let currentEnabled = appState.notificationRules.first { $0.id == rule.id }?.enabled ?? rule.enabled
 
-                Spacer(minLength: Board.Space.xs)
+        return BoardRow {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: Board.Space.s) {
+                    Text(rule.displayTitle)
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+                        .lineLimit(1)
 
-                Text("\(rule.isFallingThreshold ? "≤" : "≥") \(rule.threshold)%")
-                    .font(.figureValue)
-                    .foregroundStyle(Board.inkSecondary)
+                    Spacer(minLength: Board.Space.xs)
 
-                Stepper("", value: Binding(
-                    get: { appState.notificationRules.first { $0.id == rule.id }?.threshold ?? rule.threshold },
-                    set: { appState.updateNotificationRule(id: rule.id, threshold: $0) }
-                ), in: 1...100)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .accessibilityLabel("\(rule.displayTitle) threshold")
-                    .accessibilityValue("\(rule.threshold) percent")
+                    Text("\(rule.isFallingThreshold ? "≤" : "≥") \(currentThreshold)%")
+                        .font(.figureValue)
+                        .foregroundStyle(Board.inkSecondary)
 
-                Toggle("", isOn: Binding(
-                    get: { appState.notificationRules.first { $0.id == rule.id }?.enabled ?? rule.enabled },
-                    set: { appState.updateNotificationRule(id: rule.id, enabled: $0) }
-                ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .labelsHidden()
-                    .accessibilityLabel("\(rule.displayTitle) alert")
+                    Stepper("", value: Binding(
+                        get: { appState.notificationRules.first { $0.id == rule.id }?.threshold ?? rule.threshold },
+                        set: { appState.updateNotificationRule(id: rule.id, threshold: $0) }
+                    ), in: 1...100, step: 5)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("\(rule.displayTitle) threshold")
+                        .accessibilityValue("\(currentThreshold) percent")
+                        .uiTestID("uitest.alerts.bar.\(rule.id).stepper")
+
+                    Toggle("", isOn: Binding(
+                        get: { currentEnabled },
+                        set: { appState.updateNotificationRule(id: rule.id, enabled: $0) }
+                    ))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                        .accessibilityLabel("\(rule.displayTitle) alert")
+                        .uiTestID("uitest.alerts.bar.\(rule.id).toggle")
+                }
+
+                HStack(spacing: 4) {
+                    ForEach(rule.thresholdPresets, id: \.self) { preset in
+                        ToggleChip(
+                            title: "\(preset)%",
+                            isOn: Binding(
+                                get: { currentThreshold == preset },
+                                set: { isSelected in
+                                    if isSelected {
+                                        appState.updateNotificationRule(id: rule.id, threshold: preset)
+                                    }
+                                }
+                            )
+                        )
+                        .accessibilityLabel("Set \(rule.displayTitle) threshold to \(preset) percent")
+                        .uiTestID("uitest.alerts.bar.\(rule.id).preset.\(preset)")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("\(rule.displayTitle) threshold presets")
             }
         }
     }
