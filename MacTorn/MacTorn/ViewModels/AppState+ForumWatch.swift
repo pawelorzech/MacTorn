@@ -116,6 +116,7 @@ extension AppState {
         )
         guard !Task.isCancelled,
               accountSession.isCurrent(identity),
+              forumWatch.isCurrentCategoryCheck(token),
               forumWatch.activeCategoryID == categoryID else { return }
 
         switch result {

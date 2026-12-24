@@ -558,12 +558,30 @@ final class ForumCategoryWatchTests: XCTestCase {
         service.setCategoryMonitoring(true)
         let first = try XCTUnwrap(service.beginCategoryCheck(for: 4))
         XCTAssertTrue(service.isCheckingCategory)
+        XCTAssertTrue(service.isCurrentCategoryCheck(first))
 
         let second = try XCTUnwrap(service.beginCategoryCheck(for: 4))
+        XCTAssertFalse(service.isCurrentCategoryCheck(first))
+        XCTAssertTrue(service.isCurrentCategoryCheck(second))
+
         service.endCategoryCheck(first)
         XCTAssertTrue(service.isCheckingCategory, "an older check finishing must not clear a newer check")
+        XCTAssertTrue(service.isCurrentCategoryCheck(second))
 
         service.endCategoryCheck(second)
         XCTAssertFalse(service.isCheckingCategory)
+        XCTAssertFalse(service.isCurrentCategoryCheck(second))
+
+        // Disable + re-enable same ID invalidates an in-flight token.
+        let beforeDisable = try XCTUnwrap(service.beginCategoryCheck(for: 4))
+        service.setCategoryMonitoring(false)
+        service.setCategoryMonitoring(true)
+        XCTAssertFalse(service.isCurrentCategoryCheck(beforeDisable))
+
+        // Switching A -> B -> A invalidates an in-flight token for A.
+        let beforeSwitch = try XCTUnwrap(service.beginCategoryCheck(for: 4))
+        service.setCategory(7)
+        service.setCategory(4)
+        XCTAssertFalse(service.isCurrentCategoryCheck(beforeSwitch))
     }
 }

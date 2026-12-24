@@ -302,6 +302,65 @@ final class AppStateForumWatchTests: XCTestCase {
         XCTAssertTrue(app.forumWatch.config.seenFactionThreadIds.isEmpty)
     }
 
+    func testDelayedRegularCategoryFetchIsIgnoredAfterDisableAndReenableOfSameCategory() async throws {
+        let suspending = SuspendingCategorySession()
+        let app = AppState(
+            session: suspending,
+            connectivity: ControllableConnectivity(),
+            defaults: testDefaults
+        )
+        defer {
+            app.stopPolling()
+            app.stopForumPolling()
+        }
+        app.apiKey = "valid_key"
+        app.forumWatch.config = ForumWatchConfig(factionForumAutoMonitor: true, factionForumCategoryId: 4)
+
+        // Start a regular .forum poll and wait until its forum.threads request is suspended.
+        app.refreshForumWatch()
+        let enteredRegular = await eventually { suspending.inFlightCount == 1 }
+        XCTAssertTrue(enteredRegular)
+        XCTAssertTrue(app.forumWatch.isCheckingCategory)
+
+        // Disable and re-enable the same category ID while the regular .forum request is still in flight.
+        // Re-enabling starts an immediate .forumCategory check (second in-flight request).
+        app.setCategoryMonitoring(false)
+        app.setCategoryMonitoring(true)
+        let enteredImmediate = await eventually { suspending.inFlightCount == 2 }
+        XCTAssertTrue(enteredImmediate)
+        XCTAssertTrue(app.forumWatch.isCheckingCategory)
+
+        // Complete the newer immediate .forumCategory request first with an HTTP 503 error.
+        suspending.resumeLast(statusCode: 503, json: [:])
+        let recordedNewerError = await eventually {
+            app.forumWatch.categoryError != nil && !app.forumWatch.isCheckingCategory
+        }
+        XCTAssertTrue(recordedNewerError)
+        let newerError = app.forumWatch.categoryError
+        XCTAssertNil(app.forumWatch.categoryLastChecked)
+        XCTAssertTrue(app.forumWatch.config.seenFactionThreadIds.isEmpty)
+        XCTAssertFalse(app.forumWatch.config.hasSeededFactionThreads)
+
+        // Now complete the older delayed regular .forum request with a 200 payload.
+        // Its check token was invalidated, so it must not clear the newer error or seed stale threads.
+        suspending.resumeFirst(
+            statusCode: 200,
+            json: ["threads": [["id": 777, "title": "Stale thread from older poll"]]]
+        )
+        let regularFinished = await eventually {
+            suspending.inFlightCount == 0 && app.lastForumFetchAt != nil
+        }
+        XCTAssertTrue(regularFinished)
+
+        XCTAssertEqual(app.forumWatch.categoryError, newerError,
+                       "older regular fetch must not clear a newer check's error")
+        XCTAssertNil(app.forumWatch.categoryLastChecked,
+                     "older regular fetch must not record lastChecked")
+        XCTAssertTrue(app.forumWatch.config.seenFactionThreadIds.isEmpty,
+                      "older regular fetch must not seed stale threads")
+        XCTAssertFalse(app.forumWatch.config.hasSeededFactionThreads)
+    }
+
     func testForumPresentationStateReflectsCategoryOnlyHealthOfflinePermissionAndStaleness() async throws {
         let clock = MutableTimeSource()
         let connectivity = ControllableConnectivity(connected: true)
@@ -390,6 +449,22 @@ private final class SuspendingCategorySession: NetworkSession, @unchecked Sendab
             guard !continuations.isEmpty else { return nil }
             return continuations.removeFirst()
         }
+        resume(continuation, statusCode: statusCode, json: json)
+    }
+
+    func resumeLast(statusCode: Int, json: [String: Any]) {
+        let continuation: CheckedContinuation<(Data, URLResponse), Error>? = lock.withLock {
+            guard !continuations.isEmpty else { return nil }
+            return continuations.removeLast()
+        }
+        resume(continuation, statusCode: statusCode, json: json)
+    }
+
+    private func resume(
+        _ continuation: CheckedContinuation<(Data, URLResponse), Error>?,
+        statusCode: Int,
+        json: [String: Any]
+    ) {
         let data = (try? JSONSerialization.data(withJSONObject: json)) ?? Data()
         let response = HTTPURLResponse(
             url: URL(string: "https://api.torn.com/v2/forum/4/threads")!,

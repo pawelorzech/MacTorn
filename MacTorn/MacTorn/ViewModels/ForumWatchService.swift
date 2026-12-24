@@ -204,6 +204,10 @@ final class ForumWatchService: AccountResettable {
         return token
     }
 
+    func isCurrentCategoryCheck(_ token: UUID) -> Bool {
+        categoryCheckToken == token
+    }
+
     func endCategoryCheck(_ token: UUID) {
         guard categoryCheckToken == token else { return }
         categoryCheckToken = nil
