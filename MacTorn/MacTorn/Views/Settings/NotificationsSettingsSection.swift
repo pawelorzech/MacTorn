@@ -208,12 +208,6 @@ struct NotificationsSettingsSection: View {
         }
     }
 
-    private static let quietHoursTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
     private func quietHoursAndPauseGroup(
         quietHoursEnabled: Binding<Bool>,
         quietHoursStartMinutes: Binding<Int>,
@@ -264,12 +258,15 @@ struct NotificationsSettingsSection: View {
 
                             Spacer(minLength: Board.Space.s)
 
-                            if case .temporaryMute(let until) = state {
-                                Text("Muted until \(Self.quietHoursTimeFormatter.string(from: until))")
-                                    .font(.boardDetail.weight(.medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Board.Tone.counting.ink)
-                                    .accessibilityLabel("Alerts muted until \(Self.quietHoursTimeFormatter.string(from: until))")
+                            switch state {
+                            case .temporaryMute:
+                                if let statusText = state.statusText() {
+                                    Text(statusText)
+                                        .font(.boardDetail.weight(.medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Board.Tone.counting.ink)
+                                        .accessibilityLabel(state.accessibilityStatusLabel())
+                                }
 
                                 Button("Resume") {
                                     appState.resumeAlerts()
@@ -278,6 +275,16 @@ struct NotificationsSettingsSection: View {
                                 .accessibilityLabel("Resume alerts")
                                 .accessibilityHint("End temporary mute immediately")
                                 .uiTestID("uitest.alerts.resumeMute")
+                            case .quietHours:
+                                if let statusText = state.statusText() {
+                                    Text(statusText)
+                                        .font(.boardDetail.weight(.medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Board.Tone.counting.ink)
+                                        .accessibilityLabel(state.accessibilityStatusLabel())
+                                }
+                            case .active, .masterDisabled:
+                                EmptyView()
                             }
                         }
 
@@ -314,7 +321,7 @@ struct NotificationsSettingsSection: View {
 
             SwitchRow(
                 title: "Quiet hours",
-                detail: "Overnight schedule in local time",
+                detail: "Daily schedule in local time (same-day or overnight)",
                 isOn: quietHoursEnabled
             )
             .uiTestID("uitest.alerts.quietHours")
@@ -368,7 +375,7 @@ struct NotificationsSettingsSection: View {
 
             SwitchRow(
                 title: "Allow critical alerts",
-                detail: "Chain expiring, Landing, Travel approaching, Bounty on you",
+                detail: "Bypass quiet hours and temporary mutes for Chain expiring, Landing, Travel approaching, and Bounty on you.",
                 isOn: allowCriticalAlerts
             )
             .uiTestID("uitest.alerts.allowCriticalAlerts")
