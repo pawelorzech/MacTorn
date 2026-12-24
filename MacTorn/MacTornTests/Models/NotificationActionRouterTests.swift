@@ -35,13 +35,16 @@ final class NotificationActionRouterTests: XCTestCase {
     }
 
     func testStakeoutCategoryActionsAndSnoozeTitleUpdates() {
+        XCTAssertEqual(NotificationType.stakeout.panelTab, .attacks)
+        XCTAssertEqual(NotificationType.stakeout.panelActionTitle, "Open Attacks")
+
         for duration in BannerSnoozeDuration.allCases {
             let categories = NotificationActionRouter.categories(snoozeDuration: duration)
             let stakeout = categories.first { $0.identifier == NotificationType.stakeout.rawValue }
             XCTAssertNotNil(stakeout)
             XCTAssertEqual(
                 stakeout?.actions.map(\.title),
-                ["Attack in Torn", "Open Watchlist", duration.actionTitle]
+                ["Attack in Torn", "Open Attacks", duration.actionTitle]
             )
         }
     }
@@ -186,7 +189,7 @@ final class NotificationActionRouterTests: XCTestCase {
             body: "Arrived in Torn",
             userInfo: [:]
         )
-        XCTAssertEqual(stakeoutPanel, .openPanel(URL(string: "mactorn://watchlist")!))
+        XCTAssertEqual(stakeoutPanel, .openPanel(URL(string: "mactorn://attacks")!))
 
         let npcLootPanel = NotificationActionRouter.route(
             actionIdentifier: NotificationActionIdentifier.openPanel,

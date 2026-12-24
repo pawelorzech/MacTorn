@@ -100,7 +100,7 @@ struct TravelView: View {
 
     private var flightTimesSection: some View {
         @Bindable var preferences = preferences
-        let snapshot = appState.makeNextActionSnapshot(now: appState.time.now)
+        let snapshot = appState.makeTravelConflictSnapshot(now: appState.time.now)
         let conflictsByDestination = TravelConflictEvaluator.summariesByDestination(
             method: selectedFlightMethod,
             snapshot: snapshot,

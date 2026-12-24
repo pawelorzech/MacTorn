@@ -41,8 +41,8 @@ enum NPCLootFeedParser {
         guard let rawNPCs = root["npcs"] as? [String: Any] else { return nil }
 
         let timeDict = root["time"] as? [String: Any]
-        let feedTimestamp = parseInt(timeDict?["current"]).map(NPCLootLimits.validatedTimestamp) ?? 0
-        let clearTimestamp = parseInt(timeDict?["clear"]).map(NPCLootLimits.validatedTimestamp) ?? 0
+        let feedTimestamp = CommunityFeedSupport.parseInt(timeDict?["current"]).map(NPCLootLimits.validatedTimestamp) ?? 0
+        let clearTimestamp = CommunityFeedSupport.parseInt(timeDict?["clear"]).map(NPCLootLimits.validatedTimestamp) ?? 0
         let rawReason = (timeDict?["reason"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .sanitizedForDisplay(limit: 120)
@@ -53,27 +53,25 @@ enum NPCLootFeedParser {
 
         for (idKey, rawValue) in rawNPCs.sorted(by: { $0.key < $1.key }) {
             guard npcs.count < NPCLootLimits.maxNPCs else { break }
-            guard let rawID = parseInt(idKey),
+            guard let rawID = CommunityFeedSupport.parseInt(idKey),
                   let npcID = NPCLootLimits.validatedNPCID(rawID),
                   let dict = rawValue as? [String: Any] else {
                 continue
             }
 
-            guard let rawHospOut = parseInt(dict["hosp_out"]) else { continue }
+            guard let rawHospOut = CommunityFeedSupport.parseInt(dict["hosp_out"]) else { continue }
             let hospOut = NPCLootLimits.validatedTimestamp(rawHospOut)
             guard hospOut > 0 else { continue }
 
             let name = NPCLootLimits.sanitizedName(dict["name"] as? String, fallbackID: npcID)
             let inNextAttack = parseBool(dict["next"]) ?? true
-            let clear = parseInt(dict["clear"]).map(NPCLootLimits.validatedTimestamp) ?? 0
 
             if seenIDs.insert(npcID).inserted {
                 npcs.append(NPCLootEntry(
                     id: npcID,
                     name: name,
                     hospOut: hospOut,
-                    inNextAttack: inNextAttack,
-                    clear: clear
+                    inNextAttack: inNextAttack
                 ))
             }
         }
@@ -85,7 +83,7 @@ enum NPCLootFeedParser {
             var seenOrder = Set<Int>()
             for element in rawOrder {
                 guard order.count < NPCLootLimits.maxOrderEntries else { break }
-                guard let rawID = parseInt(element),
+                guard let rawID = CommunityFeedSupport.parseInt(element),
                       let npcID = NPCLootLimits.validatedNPCID(rawID),
                       seenIDs.contains(npcID),
                       seenOrder.insert(npcID).inserted else {
@@ -117,15 +115,15 @@ enum NPCLootFeedParser {
     ) -> NPCLootSnapshot? {
         guard let hospOutMap = root["hosp_out"] as? [String: Any] else { return nil }
 
-        let feedTimestamp = parseInt(root["timestamp"]).map(NPCLootLimits.validatedTimestamp) ?? 0
+        let feedTimestamp = CommunityFeedSupport.parseInt(root["timestamp"]).map(NPCLootLimits.validatedTimestamp) ?? 0
         var npcs: [NPCLootEntry] = []
         var seenIDs = Set<Int>()
 
         for (idKey, rawTimestamp) in hospOutMap.sorted(by: { $0.key < $1.key }) {
             guard npcs.count < NPCLootLimits.maxNPCs else { break }
-            guard let rawID = parseInt(idKey),
+            guard let rawID = CommunityFeedSupport.parseInt(idKey),
                   let npcID = NPCLootLimits.validatedNPCID(rawID),
-                  let rawHospOut = parseInt(rawTimestamp) else {
+                  let rawHospOut = CommunityFeedSupport.parseInt(rawTimestamp) else {
                 continue
             }
             let hospOut = NPCLootLimits.validatedTimestamp(rawHospOut)
@@ -137,8 +135,7 @@ enum NPCLootFeedParser {
                     id: npcID,
                     name: name,
                     hospOut: hospOut,
-                    inNextAttack: false,
-                    clear: 0
+                    inNextAttack: false
                 ))
             }
         }
@@ -152,31 +149,6 @@ enum NPCLootFeedParser {
             npcs: npcs,
             lootRangers: nil
         )
-    }
-
-    private nonisolated static func parseInt(_ raw: Any?) -> Int? {
-        guard let raw else { return nil }
-        // JSONSerialization bridges 0 and 1 to NSNumber, which `is Bool` also matches;
-        // only reject real JSON booleans.
-        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
-        if let intValue = raw as? Int { return intValue }
-        if let doubleValue = raw as? Double {
-            guard doubleValue.isFinite,
-                  doubleValue >= Double(Int.min / 2),
-                  doubleValue <= Double(Int.max / 2) else { return nil }
-            return Int(doubleValue)
-        }
-        if let number = raw as? NSNumber {
-            let doubleValue = number.doubleValue
-            guard doubleValue.isFinite,
-                  doubleValue >= Double(Int.min / 2),
-                  doubleValue <= Double(Int.max / 2) else { return nil }
-            return Int(doubleValue)
-        }
-        if let stringValue = raw as? String {
-            return Int(stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return nil
     }
 
     private nonisolated static func parseBool(_ raw: Any?) -> Bool? {
@@ -193,7 +165,6 @@ enum NPCLootFeedParser {
 /// Uses `NetworkSession` directly and never transmits any Torn API key, player ID, or private data.
 final class NPCLootService: Sendable {
     private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "NPCLootService")
-    private static let requestTimeout: TimeInterval = 10
     static let defaultRateLimitCooldown: TimeInterval = 120
     static let maxRetryAfterSeconds: TimeInterval = 3_600
 
@@ -298,12 +269,7 @@ final class NPCLootService: Sendable {
     }
 
     private func fetch(provider: NPCLootProvider, now: Date) async -> ProviderFetchResult {
-        var request = URLRequest(url: provider.url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = Self.requestTimeout
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("MacTorn", forHTTPHeaderField: "User-Agent")
+        let request = CommunityFeedSupport.makeAnonymousJSONRequest(url: provider.url)
 
         do {
             let (data, response) = try await session.data(for: request)
