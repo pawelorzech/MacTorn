@@ -156,7 +156,7 @@ final class FactionStore: AccountResettable {
     private static func confinedExpiryTimestamps(for members: [EnemyFactionMember]) -> [Int] {
         var unique = Set<Int>()
         for member in members {
-            guard member.isConfined, let until = member.statusUntil, until > 0 else { continue }
+            guard member.status.isConfined, let until = member.status.until, until > 0 else { continue }
             unique.insert(until)
         }
         return unique.sorted()

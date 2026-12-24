@@ -59,6 +59,8 @@ final class DiagnosticsStore {
     func makeDiagnosticsReport() async -> DiagnosticsReport {
         requester.health.retain(endpointID: "market.item", items: Set(watchlist.items.map(\.id)))
         requester.health.retain(endpointID: "forum.thread", items: Set(forumWatch.threads.map(\.id)))
+        let activeCategories: Set<Int> = forumWatch.activeCategoryID.map { [$0] } ?? []
+        requester.health.retain(endpointID: "forum.threads", items: activeCategories)
         let notif = await notifier.authorizationStatusDescription()
         var recordsByCategory: [String: Int] = [:]
         for (category, count) in requester.budget.recordsPerDayByCategory() {
@@ -112,7 +114,8 @@ final class DiagnosticsStore {
         hasContent: Bool,
         staleAfter: TimeInterval,
         requiredUserSelections: [String] = [],
-        rowHealth: [EndpointHealth]? = nil
+        rowHealth: [EndpointHealth]? = nil,
+        isLoading: Bool = false
     ) -> ModulePresentationState {
         let health = rowHealth ?? endpointIDs.compactMap { requester.health.latest(for: $0) }
 
@@ -153,7 +156,7 @@ final class DiagnosticsStore {
         return ModulePresentationState.resolve(
             health: health,
             hasContent: hasContent,
-            isLoading: !hasContent && (polling.isLoading || polling.awaitingFirstKeyInfo),
+            isLoading: !hasContent && (isLoading || polling.isLoading || polling.awaitingFirstKeyInfo),
             isOffline: !connectivity.isConnected,
             fallbackError: polling.errorMsg,
             now: time.now,
@@ -187,21 +190,73 @@ final class DiagnosticsStore {
     }
 
     var forumPresentationState: ModulePresentationState {
-        presentationState(
-            endpointIDs: ["forum.thread"],
-            hasContent: forumWatch.threads.contains { $0.lastChecked != nil },
-            staleAfter: TimeInterval(max(forumWatch.config.pollingIntervalSeconds, ForumWatchConfig.defaultPollingInterval)) + 30,
-            rowHealth: forumWatch.threads.map {
+        let hasActiveCategory = forumWatch.activeCategoryID != nil
+        var endpointIDs: [String] = []
+        if !forumWatch.threads.isEmpty || !hasActiveCategory {
+            endpointIDs.append("forum.thread")
+        }
+        if hasActiveCategory {
+            endpointIDs.append("forum.threads")
+        }
+
+        var rowHealth = forumWatch.threads.map {
+            EndpointHealth(
+                endpointID: "forum.thread",
+                outcome: $0.error != nil ? .error : $0.lastChecked == nil ? .pending : .ok,
+                latencyMs: 0,
+                responseBytes: 0,
+                at: $0.lastChecked ?? time.now,
+                errorClass: nil,
+                lastSuccessfulAt: $0.lastChecked
+            )
+        }
+
+        if hasActiveCategory {
+            let tracked = requester.health.latest(for: "forum.threads")
+            let denial = requester.denial("forum.threads")
+            let outcome: EndpointOutcome
+            let errorClass: TornErrorClass?
+            if forumWatch.categoryError != nil {
+                outcome = tracked?.outcome == .offline ? .offline : .error
+                switch denial {
+                case .keyLacksSelections, .keyAccessLevelTooLow, .factionAPIAccessDisabled:
+                    errorClass = .insufficientPermissions
+                case .paused(_, let reason):
+                    errorClass = reason
+                case .rowBudgetExhausted:
+                    errorClass = .dailyRowLimit
+                default:
+                    errorClass = tracked?.errorClass
+                }
+            } else if forumWatch.categoryLastChecked != nil {
+                outcome = .ok
+                errorClass = nil
+            } else {
+                outcome = .pending
+                errorClass = nil
+            }
+            rowHealth.append(
                 EndpointHealth(
-                    endpointID: "forum.thread",
-                    outcome: $0.error != nil ? .error : $0.lastChecked == nil ? .pending : .ok,
+                    endpointID: "forum.threads",
+                    outcome: outcome,
                     latencyMs: 0,
                     responseBytes: 0,
-                    at: $0.lastChecked ?? time.now,
-                    errorClass: nil,
-                    lastSuccessfulAt: $0.lastChecked
+                    at: forumWatch.categoryLastChecked ?? time.now,
+                    errorClass: errorClass,
+                    lastSuccessfulAt: forumWatch.categoryLastChecked
                 )
-            }
+            )
+        }
+
+        let hasThreadContent = forumWatch.threads.contains { $0.lastChecked != nil }
+        let hasCategoryContent = hasActiveCategory && forumWatch.categoryLastChecked != nil
+
+        return presentationState(
+            endpointIDs: endpointIDs,
+            hasContent: hasThreadContent || hasCategoryContent,
+            staleAfter: TimeInterval(max(forumWatch.config.pollingIntervalSeconds, ForumWatchConfig.defaultPollingInterval)) + 30,
+            rowHealth: rowHealth,
+            isLoading: forumWatch.isCheckingCategory
         )
     }
 

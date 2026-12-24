@@ -6,6 +6,9 @@ import SwiftUI
 /// - Emits only the initial anchor date (zero future ticks) when `targetTimestamp` is `nil`,
 ///   non-positive, or already elapsed relative to `serverClock`.
 /// - In `.perSecond` mode, ticks once per server second until expiry (`remaining == 0`) and stops.
+/// - In `.perMinute` mode, ticks on exact `TornFormatter.coarseDuration` boundaries (hourly while
+///   `remaining >= 86_400`, per-minute below `86_400`), emits one final tick at expiry (`remaining == 0`),
+///   and stops.
 /// - In `.coarseThenPerSecond` mode, ticks on exact `TornFormatter.coarseDuration` hour boundaries
 ///   while `remaining >= 86_400`, switches automatically to 1 Hz below `86_400`, and emits one
 ///   final tick at expiry before stopping.
@@ -16,6 +19,9 @@ struct CountdownSchedule: TimelineSchedule, Equatable, Sendable {
     enum Precision: Equatable, Sendable {
         /// 1 Hz ticks until expiry (`remaining == 0`), then stops.
         case perSecond
+        /// Exact `TornFormatter.coarseDuration` boundary ticks (hourly while `remaining >= 86_400`,
+        /// minute boundaries below `86_400`), plus one final tick at expiry (`remaining == 0`).
+        case perMinute
         /// Exact hour-boundary ticks while `remaining >= 86_400`, then 1 Hz until expiry.
         case coarseThenPerSecond
     }
@@ -53,6 +59,18 @@ struct CountdownSchedule: TimelineSchedule, Equatable, Sendable {
         switch precision {
         case .perSecond:
             return currentUnix + 1
+        case .perMinute:
+            if remaining >= coarseThresholdSeconds {
+                let currentHours = remaining / 3600
+                let transitionUnix = targetTimestamp - (currentHours * 3600 - 1)
+                return max(currentUnix + 1, transitionUnix)
+            }
+            let currentMinutes = remaining / 60
+            guard currentMinutes > 0 else {
+                return targetTimestamp
+            }
+            let transitionUnix = targetTimestamp - (currentMinutes * 60 - 1)
+            return max(currentUnix + 1, transitionUnix)
         case .coarseThenPerSecond:
             guard remaining >= coarseThresholdSeconds else {
                 return currentUnix + 1

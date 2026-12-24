@@ -118,13 +118,29 @@ struct TornKeyInfo: Decodable, Equatable, Sendable {
 
 /// Whether one registered endpoint is reachable with the validated key, and if not, why.
 struct EndpointAvailability: Equatable, Sendable, Identifiable {
+    /// Why an endpoint cannot be called with the validated key.
+    enum UnavailabilityReason: Equatable, Sendable {
+        /// The endpoint requires faction membership and the player is not in a faction.
+        case notInFaction
+        /// The endpoint requires company membership and the player is not in a company.
+        case notInCompany
+        /// The key's access tier or granted selections/capabilities do not cover this endpoint.
+        case keyScope
+        /// The player is in a faction, but faction API access is disabled for this key.
+        case factionAPIAccessDisabled
+        /// The player is in a company, but company API access (director-only in Torn) is disabled for this key.
+        case companyAPIAccessDisabled
+    }
+
     var id: String { endpointID }
     let endpointID: String
     let name: String
     let critical: Bool
-    let available: Bool
+    let unavailabilityReason: UnavailabilityReason?
     /// Selection names the endpoint needs that the key lacks (empty when available).
     let missingSelections: [String]
+
+    var available: Bool { unavailabilityReason == nil }
 }
 
 /// The outcome of a successful `/key/info` call, ready for the onboarding UI.
@@ -154,6 +170,25 @@ struct KeyValidationResult: Equatable, Sendable {
         self.inCompany = inCompany
         self.hasCompanyAccess = hasCompanyAccess
         self.availability = availability
+    }
+
+    /// Endpoints withheld by the key itself (missing scope/tier or disabled faction API access).
+    /// Company membership (`notInCompany`) and director-only company API access (`companyAPIAccessDisabled`)
+    /// are excluded because non-directors and unemployed players cannot unlock `company/*` endpoints with any key.
+    var keyLimitedEndpoints: [EndpointAvailability] {
+        availability.filter {
+            switch $0.unavailabilityReason {
+            case .keyScope, .factionAPIAccessDisabled:
+                return true
+            case .notInFaction, .notInCompany, .companyAPIAccessDisabled, nil:
+                return false
+            }
+        }
+    }
+
+    /// Endpoints skipped solely because the player is not currently in a faction.
+    var factionUnavailableEndpoints: [EndpointAvailability] {
+        availability.filter { $0.unavailabilityReason == .notInFaction }
     }
 }
 
@@ -195,12 +230,29 @@ enum KeyValidator {
         let hasFaction = !endpoint.requiresFaction || info.user.factionId != nil
         let hasDedicatedCompanyAccess = !endpoint.requiresCompanyAPIAccess || info.access.company
         let hasCompany = !endpoint.requiresCompany || info.user.companyId != nil
+
+        // Evaluate faction and company membership/director access before key flags so
+        // factionless, unemployed, or non-director players are never told their key is
+        // missing access for endpoints no key could unlock for them.
+        let reason: EndpointAvailability.UnavailabilityReason?
+        if !hasFaction {
+            reason = .notInFaction
+        } else if !hasDedicatedFactionAccess {
+            reason = .factionAPIAccessDisabled
+        } else if !hasCompany {
+            reason = .notInCompany
+        } else if !hasDedicatedCompanyAccess {
+            reason = .companyAPIAccessDisabled
+        } else if !missing.isEmpty || !hasRequiredLevel {
+            reason = .keyScope
+        } else {
+            reason = nil
+        }
+
         return EndpointAvailability(endpointID: endpoint.id,
                                     name: endpoint.name,
                                     critical: endpoint.critical,
-                                    available: missing.isEmpty && hasRequiredLevel
-                                        && hasDedicatedFactionAccess && hasFaction
-                                        && hasDedicatedCompanyAccess && hasCompany,
+                                    unavailabilityReason: reason,
                                     missingSelections: missing)
     }
 

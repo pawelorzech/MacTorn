@@ -105,6 +105,18 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.propertyRentIncludeTenants != oldValue.propertyRentIncludeTenants {
                 onPropertyRentAlertPreferencesChanged?()
             }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.sound != oldValue.sound
+                || alertPreferences.drugReadyEnabled != oldValue.drugReadyEnabled
+                || alertPreferences.drugReadyLeadSeconds != oldValue.drugReadyLeadSeconds
+                || alertPreferences.medicalReadyEnabled != oldValue.medicalReadyEnabled
+                || alertPreferences.medicalReadyLeadSeconds != oldValue.medicalReadyLeadSeconds
+                || alertPreferences.boosterReadyEnabled != oldValue.boosterReadyEnabled
+                || alertPreferences.boosterReadyLeadSeconds != oldValue.boosterReadyLeadSeconds
+                || alertPreferences.releasedEnabled != oldValue.releasedEnabled
+                || alertPreferences.releasedLeadSeconds != oldValue.releasedLeadSeconds {
+                onCooldownReleaseAlertPreferencesChanged?()
+            }
             if !isApplyingHydration && alertPreferences.bannerSnoozeDuration != oldValue.bannerSnoozeDuration {
                 notifier.updateBannerSnoozeDuration(alertPreferences.bannerSnoozeDuration)
             }
@@ -142,6 +154,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onForeignStockAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var onCooldownReleaseAlertPreferencesChanged: (() -> Void)?
     private static var scheduledNPCLootKey: String { "npcLootScheduledAlerts" }
     /// Pending NPC loot requests (identifier to dedup key). Persisted because the system keeps
     /// pending notifications across relaunches and they must stay cancellable.
@@ -152,6 +165,19 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 defaults.removeObject(forKey: Self.scheduledNPCLootKey)
             } else if newValue != scheduledNPCLootAlerts {
                 defaults.set(newValue, forKey: Self.scheduledNPCLootKey)
+            }
+        }
+    }
+    private static var scheduledCooldownReleaseKey: String { "cooldownReleaseScheduledAlerts" }
+    /// Pending advance cooldown and release requests (identifier to dedup key). Persisted so
+    /// pending notifications remain cancellable across relaunches and early release/revive.
+    private var scheduledCooldownReleaseAlerts: [String: String] {
+        get { defaults.dictionary(forKey: Self.scheduledCooldownReleaseKey) as? [String: String] ?? [:] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Self.scheduledCooldownReleaseKey)
+            } else if newValue != scheduledCooldownReleaseAlerts {
+                defaults.set(newValue, forKey: Self.scheduledCooldownReleaseKey)
             }
         }
     }
@@ -237,6 +263,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     func resetForAccountChange() {
         cancelLandingAlerts()
         cancelNPCLootAlerts()
+        cancelCooldownAndReleaseAdvanceAlerts()
         chainThresholdDangerState.removeAll()
     }
 
@@ -311,6 +338,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         newData: TornResponse,
         money: MoneyData? = nil,
         properties: [PropertyInfo]? = nil,
+        cooldownEnds: CooldownEnds? = nil,
         previousTravel: Travel?,
         serverClock: ServerClock
     ) {
@@ -319,6 +347,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 newData: newData,
                 money: money,
                 properties: properties,
+                cooldownEnds: cooldownEnds,
                 previousTravel: previousTravel,
                 serverClock: serverClock
             )
@@ -329,6 +358,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         newData: TornResponse,
         money: MoneyData?,
         properties: [PropertyInfo]?,
+        cooldownEnds: CooldownEnds?,
         previousTravel: Travel?,
         serverClock: ServerClock
     ) {
@@ -383,6 +413,12 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         if let properties {
             checkPropertyRentNotifications(properties)
         }
+
+        syncScheduledCooldownAndReleaseNotifications(
+            cooldownEnds: cooldownEnds,
+            status: newData.status,
+            serverClock: serverClock
+        )
     }
 
     // MARK: - Property rent expiry
@@ -1044,6 +1080,138 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         }
 
         scheduledNPCLootAlerts = desiredAlertKeys
+    }
+
+    // MARK: - Cooldown & Release Advance Scheduling
+
+    static func cooldownAdvanceNotificationIdentifier(_ kind: CooldownKind) -> String {
+        "cooldown.advance.\(kind.displayName.lowercased())"
+    }
+
+    static let releaseAdvanceNotificationIdentifier = "status.releaseAdvance"
+
+    private static func notificationType(for kind: CooldownKind) -> NotificationType {
+        switch kind {
+        case .drug:    return .drugReady
+        case .medical: return .medicalReady
+        case .booster: return .boosterReady
+        }
+    }
+
+    /// Cancels pending advance cooldown and release requests and forgets their epochs,
+    /// so the next snapshot or preference change can schedule them cleanly.
+    func cancelCooldownAndReleaseAdvanceAlerts() {
+        let scheduled = scheduledCooldownReleaseAlerts
+        guard !scheduled.isEmpty else { return }
+        notifier.cancelPending(identifiers: Array(scheduled.keys))
+        coordinator.batched {
+            for key in scheduled.values {
+                coordinator.forgetEpoch(forKey: key)
+            }
+        }
+        scheduledCooldownReleaseAlerts = [:]
+    }
+
+    /// Reconciles scheduled advance local notifications for drug, medical, and booster cooldowns
+    /// and hospital/jail release against jitter-stabilized timestamps and user alert preferences.
+    func syncScheduledCooldownAndReleaseNotifications(
+        cooldownEnds: CooldownEnds?,
+        status: Status?,
+        serverClock: ServerClock
+    ) {
+        guard alertPreferences.masterEnabled,
+              alertPreferences.hasAnyCooldownOrReleaseAdvanceAlertEnabled else {
+            cancelCooldownAndReleaseAdvanceAlerts()
+            return
+        }
+        // Before the first poll there is nothing to compare with, so pending alerts stay as they are.
+        guard cooldownEnds != nil || status != nil else { return }
+
+        let now = time.now
+        let sound = alertPreferences.sound
+        let previouslyScheduled = scheduledCooldownReleaseAlerts
+        var desiredIdentifiers: Set<String> = []
+        var desiredAlertKeys: [String: String] = [:]
+
+        coordinator.batched {
+            if let cooldownEnds {
+                for kind in CooldownKind.allCases {
+                    guard alertPreferences.isCooldownAlertEnabled(for: kind) else { continue }
+                    let leadSeconds = alertPreferences.effectiveCooldownLeadSeconds(for: kind)
+                    guard leadSeconds > 0 else { continue }
+                    let endsAt = cooldownEnds.endsAt(kind)
+                    guard endsAt > 0 else { continue }
+
+                    let fireDate = serverClock.localDate(forServerTimestamp: endsAt)
+                        .addingTimeInterval(-TimeInterval(leadSeconds))
+                    guard fireDate > now else { continue }
+
+                    let identifier = Self.cooldownAdvanceNotificationIdentifier(kind)
+                    let alertKey = AlertKey.cooldownAdvance(kind)
+                    let epoch = "\(endsAt):\(leadSeconds):\(sound.rawValue)"
+                    desiredIdentifiers.insert(identifier)
+                    desiredAlertKeys[identifier] = alertKey
+
+                    if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                        let shortLead = AlertPreferences.leadTimeShortLabel(leadSeconds)
+                        let spokenLead = AlertPreferences.leadTimeSpokenLabel(leadSeconds)
+                        notifier.schedule(
+                            title: "\(kind.displayName) Ready in \(shortLead)",
+                            body: "\(kind.displayName) cooldown ends in \(spokenLead).",
+                            type: Self.notificationType(for: kind),
+                            at: fireDate,
+                            identifier: identifier,
+                            sound: sound
+                        )
+                    }
+                }
+            }
+
+            if alertPreferences.releasedEnabled,
+               let status,
+               status.isInHospital || status.isInJail,
+               let until = status.until,
+               until > 0 {
+                let leadSeconds = alertPreferences.effectiveReleasedLeadSeconds
+                if leadSeconds > 0 {
+                    let fireDate = serverClock.localDate(forServerTimestamp: until)
+                        .addingTimeInterval(-TimeInterval(leadSeconds))
+                    if fireDate > now {
+                        let identifier = Self.releaseAdvanceNotificationIdentifier
+                        let alertKey = AlertKey.releaseAdvance
+                        let stateName = status.isInHospital ? "hospital" : "jail"
+                        let epoch = "\(stateName):\(until):\(leadSeconds):\(sound.rawValue)"
+                        desiredIdentifiers.insert(identifier)
+                        desiredAlertKeys[identifier] = alertKey
+
+                        if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                            let shortLead = AlertPreferences.leadTimeShortLabel(leadSeconds)
+                            let spokenLead = AlertPreferences.leadTimeSpokenLabel(leadSeconds)
+                            notifier.schedule(
+                                title: "Released in \(shortLead)",
+                                body: "You leave \(stateName) in \(spokenLead).",
+                                type: .released,
+                                at: fireDate,
+                                identifier: identifier,
+                                sound: sound
+                            )
+                        }
+                    }
+                }
+            }
+
+            let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
+            if !staleIdentifiers.isEmpty {
+                notifier.cancelPending(identifiers: Array(staleIdentifiers))
+                for staleID in staleIdentifiers {
+                    if let key = previouslyScheduled[staleID] {
+                        coordinator.forgetEpoch(forKey: key)
+                    }
+                }
+            }
+        }
+
+        scheduledCooldownReleaseAlerts = desiredAlertKeys
     }
 
     func scheduleTravelNotifications(for travel: Travel, serverClock: ServerClock) {
