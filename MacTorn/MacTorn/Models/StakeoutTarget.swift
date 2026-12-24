@@ -25,7 +25,7 @@ struct StakeoutTarget: Codable, Identifiable, Equatable, Sendable {
     init(
         id: Int,
         name: String,
-        status: TornPlayerStatus,
+        status: TornPlayerStatus = TornPlayerStatus(),
         lastChecked: Date? = nil,
         error: String? = nil,
         alertOnOkay: Bool = true,
@@ -42,71 +42,11 @@ struct StakeoutTarget: Codable, Identifiable, Equatable, Sendable {
         self.alertOnOnline = alertOnOnline
     }
 
-    init(
-        id: Int,
-        name: String,
-        statusState: String? = nil,
-        statusDescription: String? = nil,
-        statusDetails: String? = nil,
-        statusUntil: Int? = nil,
-        lastActionStatus: String? = nil,
-        lastChecked: Date? = nil,
-        error: String? = nil,
-        alertOnOkay: Bool = true,
-        alertOnLanded: Bool = false,
-        alertOnOnline: Bool = false
-    ) {
-        self.init(
-            id: id,
-            name: name,
-            status: TornPlayerStatus(
-                state: statusState,
-                description: statusDescription,
-                details: statusDetails,
-                until: statusUntil,
-                lastActionStatus: lastActionStatus
-            ),
-            lastChecked: lastChecked,
-            error: error,
-            alertOnOkay: alertOnOkay,
-            alertOnLanded: alertOnLanded,
-            alertOnOnline: alertOnOnline
-        )
-    }
-
     var displayName: String { "\(name) [\(id)]" }
-
-    var statusState: String? { status.state }
-    var statusDescription: String? { status.description }
-    var statusDetails: String? { status.details }
-    /// Absolute Torn server Unix timestamp when Hospital or Jail ends (`nil` or `0` when inactive).
-    var statusUntil: Int? { status.until }
-    /// Player's `last_action.status` ("Online", "Idle", "Offline").
-    var lastActionStatus: String? { status.lastActionStatus }
-
-    var isOkay: Bool { status.isOkay }
-    var isInHospital: Bool { status.isInHospital }
-    var isInJail: Bool { status.isInJail }
-    var isTraveling: Bool { status.isTraveling }
-    var isAbroad: Bool { status.isAbroad }
-    var isAwayFromTorn: Bool { status.isAwayFromTorn }
-    var isConfined: Bool { status.isConfined }
-    var isOnline: Bool { status.isOnline }
     var hasAnyAlertEnabled: Bool { alertOnOkay || alertOnLanded || alertOnOnline }
 
     var statusEmptyFallback: String {
         lastChecked == nil && error == nil ? "Checking…" : "Unavailable"
-    }
-
-    /// Whether this target currently has a future Hospital or Jail release timestamp.
-    func hasActiveCountdown(at now: Date) -> Bool {
-        status.hasActiveCountdown(at: now)
-    }
-
-    /// Seconds until Hospital or Jail release. `statusUntil` is an absolute **server**
-    /// timestamp, so `now` must be Torn's now (`AppState.serverNow`).
-    func releaseTimeRemaining(at now: Date) -> Int {
-        status.releaseTimeRemaining(at: now)
     }
 
     /// Concise status line for the row: state + live countdown or online indicator.

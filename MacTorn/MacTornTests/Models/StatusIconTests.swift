@@ -61,16 +61,20 @@ final class StatusIconTests: XCTestCase {
         XCTAssertNil(nullIcons.icons)
     }
 
-    func testTornResponseRejectsMalformedIconsPayload() async throws {
+    func testMalformedIconsPayloadDropsIconsAndKeepsTheSnapshot() async throws {
         let service = UserSnapshotService(session: MockNetworkSession())
-        let malformedData = Data(#"{"name": "Chedburn", "icons": "not-an-object"}"#.utf8)
-        let result = await service.parseSnapshot(
-            data: malformedData,
-            requestedSelections: ["basic", "icons"],
-            grantedSelections: ["basic", "icons"]
-        )
-        guard case .malformed = result else {
-            return XCTFail("Expected .malformed when icons is not a string dictionary, got \(result)")
+        for shape in [#""not-an-object""#, "[]", #"{"icon3": 7}"#] {
+            let data = Data(#"{"name": "Chedburn", "icons": \#(shape)}"#.utf8)
+            let result = await service.parseSnapshot(
+                data: data,
+                requestedSelections: ["basic", "icons"],
+                grantedSelections: ["basic", "icons"]
+            )
+            guard case .success(let payload, _) = result else {
+                return XCTFail("Expected .success for icons \(shape), got \(result)")
+            }
+            XCTAssertEqual(payload.snapshot.name, "Chedburn")
+            XCTAssertNil(payload.snapshot.icons)
         }
     }
 

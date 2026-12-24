@@ -192,64 +192,12 @@ struct EnemyFactionMember: Codable, Equatable, Identifiable, Sendable {
         id: Int,
         name: String,
         level: Int,
-        status: TornPlayerStatus
+        status: TornPlayerStatus = TornPlayerStatus()
     ) {
         self.id = id
         self.name = name
         self.level = level
         self.status = status
-    }
-
-    init(
-        id: Int,
-        name: String,
-        level: Int,
-        statusState: String? = nil,
-        statusDescription: String? = nil,
-        statusDetails: String? = nil,
-        statusUntil: Int? = nil,
-        lastActionStatus: String? = nil
-    ) {
-        self.init(
-            id: id,
-            name: name,
-            level: level,
-            status: TornPlayerStatus(
-                state: statusState,
-                description: statusDescription,
-                details: statusDetails,
-                until: statusUntil,
-                lastActionStatus: lastActionStatus
-            )
-        )
-    }
-
-    var statusState: String? { status.state }
-    var statusDescription: String? { status.description }
-    var statusDetails: String? { status.details }
-    /// Absolute Torn server Unix timestamp when Hospital or Jail ends (`nil` when inactive).
-    var statusUntil: Int? { status.until }
-    /// Player's `last_action.status` ("Online", "Idle", "Offline").
-    var lastActionStatus: String? { status.lastActionStatus }
-
-    var isOkay: Bool { status.isOkay }
-    var isInHospital: Bool { status.isInHospital }
-    var isInJail: Bool { status.isInJail }
-    var isTraveling: Bool { status.isTraveling }
-    var isAbroad: Bool { status.isAbroad }
-    var isAwayFromTorn: Bool { status.isAwayFromTorn }
-    var isConfined: Bool { status.isConfined }
-    var isOnline: Bool { status.isOnline }
-
-    /// Seconds until Hospital or Jail release. `statusUntil` is an absolute **server**
-    /// timestamp, so `now` must be Torn's now (`AppState.serverNow`).
-    func releaseTimeRemaining(at now: Date) -> Int {
-        status.releaseTimeRemaining(at: now)
-    }
-
-    /// Whether this member currently has a future Hospital or Jail release timestamp.
-    func hasActiveCountdown(at now: Date) -> Bool {
-        status.hasActiveCountdown(at: now)
     }
 
     /// Concise status line for the row: state + live countdown or online indicator.
@@ -291,9 +239,9 @@ enum EnemyRosterFilter: String, CaseIterable, Identifiable, Sendable {
     func matches(_ member: EnemyFactionMember) -> Bool {
         switch self {
         case .all: return true
-        case .okay: return member.isOkay
-        case .hospital: return member.isInHospital
-        case .online: return member.isOnline
+        case .okay: return member.status.isOkay
+        case .hospital: return member.status.isInHospital
+        case .online: return member.status.isOnline
         }
     }
 }
@@ -312,9 +260,9 @@ struct EnemyRosterFilterCounts: Equatable, Sendable {
         var hospitalCount = 0
         var onlineCount = 0
         for member in members {
-            if member.isOkay { okayCount += 1 }
-            if member.isInHospital { hospitalCount += 1 }
-            if member.isOnline { onlineCount += 1 }
+            if member.status.isOkay { okayCount += 1 }
+            if member.status.isInHospital { hospitalCount += 1 }
+            if member.status.isOnline { onlineCount += 1 }
         }
         self.all = members.count
         self.okay = okayCount
@@ -349,10 +297,10 @@ enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// Sorted, deduplicated local `Date` boundaries (`> now`) at which any confined member's
-    /// `statusUntil` expires and could change relative roster order under `sort`.
+    /// `status.until` expires and could change relative roster order under `sort`.
     ///
     /// Returns an empty array for `.level` (which never depends on `now`) or when no confined
-    /// member has a future `statusUntil`.
+    /// member has a future `status.until`.
     static func expiryDates(
         for members: [EnemyFactionMember],
         sort: EnemyRosterSort,
@@ -363,8 +311,8 @@ enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
         let nowUnix = serverClock.serverUnix(now)
         var uniqueTimestamps = Set<Int>()
         for member in members {
-            guard member.isConfined,
-                  let until = member.statusUntil,
+            guard member.status.isConfined,
+                  let until = member.status.until,
                   let remaining = NumericSafety.remaining(until: until, now: nowUnix),
                   remaining > 0 else {
                 continue
@@ -408,19 +356,19 @@ enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
                 let rhsBucket = attackableBucket(rhs)
                 if lhsBucket != rhsBucket { return lhsBucket < rhsBucket }
                 if lhsBucket == 0 {
-                    let lhsOnline = onlineRank(lhs.lastActionStatus)
-                    let rhsOnline = onlineRank(rhs.lastActionStatus)
+                    let lhsOnline = onlineRank(lhs.status.lastActionStatus)
+                    let rhsOnline = onlineRank(rhs.status.lastActionStatus)
                     if lhsOnline != rhsOnline { return lhsOnline < rhsOnline }
                 } else if lhsBucket == 1 {
-                    let lhsRemaining = lhs.releaseTimeRemaining(at: now)
-                    let rhsRemaining = rhs.releaseTimeRemaining(at: now)
+                    let lhsRemaining = lhs.status.releaseTimeRemaining(at: now)
+                    let rhsRemaining = rhs.status.releaseTimeRemaining(at: now)
                     if lhsRemaining != rhsRemaining { return lhsRemaining < rhsRemaining }
                 }
                 return tieBreak(lhs, rhs, nameRanks: nameRanks)
 
             case .hospitalTimer:
-                let lhsRemaining = lhs.releaseTimeRemaining(at: now)
-                let rhsRemaining = rhs.releaseTimeRemaining(at: now)
+                let lhsRemaining = lhs.status.releaseTimeRemaining(at: now)
+                let rhsRemaining = rhs.status.releaseTimeRemaining(at: now)
                 let lhsBucket = hospitalBucket(lhs, remaining: lhsRemaining)
                 let rhsBucket = hospitalBucket(rhs, remaining: rhsRemaining)
                 if lhsBucket != rhsBucket { return lhsBucket < rhsBucket }
@@ -431,22 +379,22 @@ enum EnemyRosterSort: String, CaseIterable, Identifiable, Sendable {
 
             case .level:
                 if lhs.level != rhs.level { return lhs.level > rhs.level }
-                if lhs.isOkay != rhs.isOkay { return lhs.isOkay }
+                if lhs.status.isOkay != rhs.status.isOkay { return lhs.status.isOkay }
                 return nameAndIDOrder(lhs, rhs, nameRanks: nameRanks)
             }
         }
     }
 
     private static func attackableBucket(_ member: EnemyFactionMember) -> Int {
-        if member.isOkay { return 0 }
-        if member.isConfined { return 1 }
+        if member.status.isOkay { return 0 }
+        if member.status.isConfined { return 1 }
         return 2
     }
 
     private static func hospitalBucket(_ member: EnemyFactionMember, remaining: Int) -> Int {
-        if member.isConfined && remaining > 0 { return 0 }
-        if member.isOkay { return 1 }
-        if member.isConfined { return 2 }
+        if member.status.isConfined && remaining > 0 { return 0 }
+        if member.status.isOkay { return 1 }
+        if member.status.isConfined { return 2 }
         return 3
     }
 

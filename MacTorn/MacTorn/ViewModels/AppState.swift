@@ -380,6 +380,7 @@ class AppState {
             factionStore,
             companionStore,
             notificationStore,
+            forumWatchService,
             tornRequester,
             pollingStore,
             resolvedAccountSession,
@@ -444,6 +445,9 @@ class AppState {
             guard let self else { return }
             self.scheduleLiveTimerUpdate()
             self.publishWidgets()
+        }
+        notificationStore.onCooldownReleaseAlertPreferencesChanged = { [weak self] in
+            self?.syncScheduledCooldownAndReleaseNotifications()
         }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast

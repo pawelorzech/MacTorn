@@ -57,6 +57,10 @@ extension AppState {
         liveNextAction.makeNextActionSnapshot(now: now)
     }
 
+    func makeTravelConflictSnapshot(now: Date? = nil) -> NextActionSnapshot {
+        liveNextAction.makeTravelConflictSnapshot(now: now)
+    }
+
     func cityBankMaturesAt() -> Int? {
         liveNextAction.cityBankMaturesAt()
     }

@@ -29,6 +29,47 @@ extension AppState {
         polling.stopForumPolling()
     }
 
+    @discardableResult
+    func commitCategoryInput(_ input: String) -> ForumWatchService.CategoryCommitResult {
+        let result = forumWatch.commitCategoryInput(input)
+        retainCategoryHealth()
+        switch result {
+        case .saved:
+            if forumWatch.activeCategoryID != nil {
+                refreshCategoryWatch()
+            } else {
+                accountSession.cancelTask(.forumCategory)
+            }
+        case .cleared:
+            accountSession.cancelTask(.forumCategory)
+        case .invalid:
+            break
+        }
+        return result
+    }
+
+    func setCategoryMonitoring(_ enabled: Bool) {
+        forumWatch.setCategoryMonitoring(enabled)
+        retainCategoryHealth()
+        if enabled, forumWatch.activeCategoryID != nil {
+            refreshCategoryWatch()
+        } else if !enabled {
+            accountSession.cancelTask(.forumCategory)
+        }
+    }
+
+    func refreshCategoryWatch() {
+        guard canTalkToTorn, forumWatch.activeCategoryID != nil else { return }
+        accountSession.startTask(.forumCategory) {
+            await self.checkFactionForumForNewThreads()
+        }
+    }
+
+    private func retainCategoryHealth() {
+        let activeCategories: Set<Int> = forumWatch.activeCategoryID.map { [$0] } ?? []
+        requester.health.retain(endpointID: "forum.threads", items: activeCategories)
+    }
+
     func refreshForumWatch() {
         accountSession.startTask(.forum) {
             await self.fetchForumUpdates()
@@ -44,8 +85,7 @@ extension AppState {
         }
         let identity = accountSession.identity
         var work: [ForumPollWork] = forumWatch.threads.map { .thread($0.id) }
-        if forumWatch.config.factionForumAutoMonitor,
-           let categoryID = forumWatch.config.factionForumCategoryId, categoryID > 0 {
+        if forumWatch.activeCategoryID != nil {
             work.append(.factionCategory)
         }
         await ConcurrencyLimiter.run(work, limit: ConcurrencyLimiter.defaultLimit) { [weak self] item in
@@ -62,15 +102,35 @@ extension AppState {
     }
 
     /// Announces threads that appeared in the watched category since the last listing.
-    private func checkFactionForumForNewThreads() async {
-        guard forumWatch.config.factionForumAutoMonitor,
-              let categoryID = forumWatch.config.factionForumCategoryId, categoryID > 0,
-              let threads = await requester.fetch("forum.threads", parameter: categoryID,
-                                                  decode: ForumWatchService.decodeCategoryThreads).value
-        else { return }
-        for thread in forumWatch.applyCategory(threads, for: categoryID) {
-            sendAlert(title: "New forum thread", body: thread.title, type: .factionNewThread,
-                      url: TornLink.forumThread(thread.id))
+    func checkFactionForumForNewThreads() async {
+        guard canTalkToTorn,
+              let categoryID = forumWatch.activeCategoryID else { return }
+        let identity = accountSession.identity
+        guard let token = forumWatch.beginCategoryCheck(for: categoryID) else { return }
+        defer { forumWatch.endCategoryCheck(token) }
+
+        let result = await requester.fetch(
+            "forum.threads",
+            parameter: categoryID,
+            decode: ForumWatchService.decodeCategoryThreads
+        )
+        guard !Task.isCancelled,
+              accountSession.isCurrent(identity),
+              forumWatch.isCurrentCategoryCheck(token),
+              forumWatch.activeCategoryID == categoryID else { return }
+
+        switch result {
+        case .loaded(let threads):
+            for thread in forumWatch.applyCategory(threads, for: categoryID, checkedAt: time.now) {
+                sendAlert(title: "New forum thread", body: thread.title, type: .factionNewThread,
+                          url: TornLink.forumThread(thread.id))
+            }
+        case .failed, .skipped:
+            if let message = result.userErrorMessage {
+                forumWatch.setCategoryError(message, for: categoryID)
+            }
+        case .nothingToServe, .superseded:
+            break
         }
     }
 

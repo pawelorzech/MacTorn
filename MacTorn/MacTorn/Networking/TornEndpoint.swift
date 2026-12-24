@@ -112,6 +112,9 @@ struct TornEndpoint: Identifiable, Equatable, Sendable {
     /// Shortest gap between two sends, for endpoints MacTorn reads on its own schedule
     /// rather than every poll. `nil` = every time it is asked.
     var minimumInterval: TimeInterval? = nil
+    /// Selections that only add an extra to the response. A key without them still counts the
+    /// endpoint as available; the request is narrowed to what the key can read either way.
+    var optionalSelections: Set<String> = []
 
     /// The `/key/info` selections category that grants this endpoint.
     var keyCategory: TornKeyInfo.Category {
@@ -182,7 +185,8 @@ enum TornEndpointRegistry {
             purpose: "Live Energy/Nerve/Happy/Life bars, drug/medical/booster cooldowns, travel status, money & net worth, battle stats, properties, stock holdings and status icons.",
             cadence: "Every refresh interval (default 30s; 15s aggressive)",
             budget: .core,
-            critical: true
+            critical: true,
+            optionalSelections: ["icons"]
         ),
         TornEndpoint(
             id: "user.v2",

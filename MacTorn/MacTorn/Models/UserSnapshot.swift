@@ -37,6 +37,24 @@ struct TornResponse: Codable, Equatable {
         case legacyTimestamp = "timestamp"
     }
 
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        playerId = try c.decodeIfPresent(Int.self, forKey: .playerId)
+        energy = try c.decodeIfPresent(Bar.self, forKey: .energy)
+        nerve = try c.decodeIfPresent(Bar.self, forKey: .nerve)
+        life = try c.decodeIfPresent(Bar.self, forKey: .life)
+        happy = try c.decodeIfPresent(Bar.self, forKey: .happy)
+        cooldowns = try c.decodeIfPresent(Cooldowns.self, forKey: .cooldowns)
+        travel = try c.decodeIfPresent(Travel.self, forKey: .travel)
+        status = try c.decodeIfPresent(Status.self, forKey: .status)
+        events = try c.decodeIfPresent([String: TornEvent].self, forKey: .events)
+        // Decoration only: an unexpected shape drops the icons, never the snapshot.
+        icons = try? c.decodeIfPresent([String: String].self, forKey: .icons)
+        serverTimestamp = try c.decodeIfPresent(Int.self, forKey: .serverTimestamp)
+        legacyTimestamp = try c.decodeIfPresent(Int.self, forKey: .legacyTimestamp)
+    }
+
     init(
         name: String?,
         playerId: Int?,
