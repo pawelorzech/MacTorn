@@ -109,6 +109,25 @@ final class PreferencesStore {
         }
     }
 
+    var hiddenStatusIconCategories: Set<StatusIconCategory> {
+        didSet {
+            guard hiddenStatusIconCategories != oldValue else { return }
+            defaults.set(
+                hiddenStatusIconCategories.map(\.rawValue).sorted(),
+                forKey: StoredPreference.hiddenStatusIconCategories
+            )
+        }
+    }
+
+    var foreignStockFilters: ForeignStockFilterPreferences {
+        didSet {
+            guard foreignStockFilters != oldValue else { return }
+            if let encoded = try? JSONEncoder().encode(foreignStockFilters) {
+                defaults.set(encoded, forKey: StoredPreference.foreignStockFilterPreferences)
+            }
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.appearanceMode = defaults.string(forKey: StoredPreference.appearanceMode)
@@ -137,6 +156,15 @@ final class PreferencesStore {
             self.travelItemCapacity = ForeignStockLimits.clampedCapacity(storedCapacity)
         } else {
             self.travelItemCapacity = ForeignStockLimits.defaultCapacity
+        }
+
+        let rawHiddenIcons = defaults.stringArray(forKey: StoredPreference.hiddenStatusIconCategories) ?? []
+        self.hiddenStatusIconCategories = Set(rawHiddenIcons.compactMap(StatusIconCategory.init(rawValue:)))
+        if let filterData = defaults.data(forKey: StoredPreference.foreignStockFilterPreferences),
+           let decodedFilters = try? JSONDecoder().decode(ForeignStockFilterPreferences.self, from: filterData) {
+            self.foreignStockFilters = decodedFilters
+        } else {
+            self.foreignStockFilters = ForeignStockFilterPreferences()
         }
     }
 }

@@ -1386,4 +1386,276 @@ final class NotificationRestartTests: XCTestCase {
         app.checkRefillReminder(Refills(energy: false, nerve: true, token: true))
         XCTAssertEqual(notifier.sent.count, 1, "fires once 16:00 TCT is reached")
     }
+
+    // MARK: - Cooldown & Release Advance Lead-Time Alerts
+
+    private func makeCooldownReleasePayload(
+        serverTime: Int,
+        cooldowns: Cooldowns = Cooldowns(drug: 0, medical: 0, booster: 0),
+        status: Status = makeStatus(state: "Okay", until: 0)
+    ) -> UserSnapshotPayload {
+        UserSnapshotPayload(
+            snapshot: TornResponse(
+                name: "TestPlayer",
+                playerId: 123,
+                energy: Bar(current: 150, maximum: 150, fulltime: 0),
+                nerve: Bar(current: 50, maximum: 50, fulltime: 0),
+                life: Bar(current: 5000, maximum: 5000, fulltime: 0),
+                happy: Bar(current: 5000, maximum: 5000, fulltime: 0),
+                cooldowns: cooldowns,
+                travel: Travel(destination: "Torn", timestamp: 0, departed: 0, timeLeft: 0),
+                status: status,
+                events: nil,
+                serverTimestamp: serverTime,
+                legacyTimestamp: nil
+            ),
+            money: MoneyData(cash: 0, vault: 0, points: 0, tokens: 0, cayman: 0, cityBankAmount: 0, cityBankTimeLeft: nil),
+            battleStats: BattleStats(strength: 0, defense: 0, speed: 0, dexterity: 0),
+            recentAttacks: nil,
+            properties: nil,
+            stocks: []
+        )
+    }
+
+    func testCooldownAndReleaseAdvanceAlertsScheduleDeduplicateAndResistPollJitter() {
+        XCTAssertEqual(AlertKey.cooldownAdvance(.drug), "cooldown.advance.Drug")
+        XCTAssertEqual(AlertKey.cooldownAdvance(.medical), "cooldown.advance.Medical")
+        XCTAssertEqual(AlertKey.cooldownAdvance(.booster), "cooldown.advance.Booster")
+        XCTAssertEqual(AlertKey.releaseAdvance, "status.releaseAdvance")
+        XCTAssertFalse(AlertKey.isCooldown(AlertKey.cooldownAdvance(.drug)))
+
+        let baseNow = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseNow)))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: installStore,
+            time: clock,
+            notifier: notifier,
+            hydratePersistedStateSynchronously: true
+        )
+
+        app.alertPreferences.drugReadyLeadSeconds = 120
+        app.alertPreferences.medicalReadyLeadSeconds = 60
+        app.alertPreferences.boosterReadyLeadSeconds = 300
+        app.alertPreferences.releasedLeadSeconds = 60
+
+        let firstPayload = makeCooldownReleasePayload(
+            serverTime: baseNow,
+            cooldowns: Cooldowns(drug: 1000, medical: 500, booster: 1200),
+            status: makeStatus(state: "Hospital", until: baseNow + 900)
+        )
+        app.publishSnapshot(firstPayload, receivedAt: clock.now)
+
+        XCTAssertEqual(notifier.scheduledEntries.count, 4)
+        let drugEntry = notifier.scheduledEntries.first {
+            $0.identifier == NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug)
+        }
+        XCTAssertEqual(drugEntry?.type, .drugReady)
+        XCTAssertEqual(drugEntry?.date.timeIntervalSince1970, TimeInterval(baseNow + 1000 - 120))
+
+        let medEntry = notifier.scheduledEntries.first {
+            $0.identifier == NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.medical)
+        }
+        XCTAssertEqual(medEntry?.type, .medicalReady)
+        XCTAssertEqual(medEntry?.date.timeIntervalSince1970, TimeInterval(baseNow + 500 - 60))
+
+        let boosterEntry = notifier.scheduledEntries.first {
+            $0.identifier == NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.booster)
+        }
+        XCTAssertEqual(boosterEntry?.type, .boosterReady)
+        XCTAssertEqual(boosterEntry?.date.timeIntervalSince1970, TimeInterval(baseNow + 1200 - 300))
+
+        let releaseEntry = notifier.scheduledEntries.first {
+            $0.identifier == NotificationSettingsStore.releaseAdvanceNotificationIdentifier
+        }
+        XCTAssertEqual(releaseEntry?.type, .released)
+        XCTAssertEqual(releaseEntry?.date.timeIntervalSince1970, TimeInterval(baseNow + 900 - 60))
+        XCTAssertTrue(releaseEntry?.body.contains("hospital") == true)
+
+        // Next poll 30s later with +2s poll drift: jitter-stabilized CooldownEnds must not reschedule.
+        clock.advance(30)
+        let jitteredPayload = makeCooldownReleasePayload(
+            serverTime: baseNow + 30,
+            cooldowns: Cooldowns(drug: 972, medical: 472, booster: 1172),
+            status: makeStatus(state: "Hospital", until: baseNow + 900)
+        )
+        app.publishSnapshot(jitteredPayload, receivedAt: clock.now)
+        XCTAssertEqual(notifier.scheduledEntries.count, 4, "1-3s poll drift must not reschedule pending alerts")
+
+        // Changing lead time immediately reschedules only the changed alert via callback.
+        app.alertPreferences.drugReadyLeadSeconds = 300
+        XCTAssertEqual(notifier.scheduledEntries.count, 5)
+        XCTAssertEqual(
+            notifier.scheduledEntries.last?.identifier,
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug)
+        )
+        XCTAssertEqual(
+            notifier.scheduledEntries.last?.date.timeIntervalSince1970,
+            TimeInterval(baseNow + 1000 - 300)
+        )
+
+        // Genuine cooldown reset (beyond jitter tolerance) reschedules to the new expiry.
+        clock.advance(30)
+        let resetDrugPayload = makeCooldownReleasePayload(
+            serverTime: baseNow + 60,
+            cooldowns: Cooldowns(drug: 3600, medical: 440, booster: 1140),
+            status: makeStatus(state: "Hospital", until: baseNow + 900)
+        )
+        app.publishSnapshot(resetDrugPayload, receivedAt: clock.now)
+        XCTAssertEqual(notifier.scheduledEntries.count, 6)
+        XCTAssertEqual(
+            notifier.scheduledEntries.last?.date.timeIntervalSince1970,
+            TimeInterval(baseNow + 60 + 3600 - 300)
+        )
+    }
+
+    func testReleaseAdvanceAlertCancelsOnEarlyReviveOrBailAndPersistsAcrossRelaunch() {
+        let baseNow = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseNow)))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: installStore,
+            time: clock,
+            notifier: notifier,
+            hydratePersistedStateSynchronously: true
+        )
+        app.alertPreferences.releasedLeadSeconds = 120
+
+        // Enter hospital with 15m remaining: schedules advance alert.
+        app.publishSnapshot(
+            makeCooldownReleasePayload(
+                serverTime: baseNow,
+                status: makeStatus(state: "Hospital", until: baseNow + 900)
+            ),
+            receivedAt: clock.now
+        )
+        XCTAssertEqual(notifier.scheduledEntries.count, 1)
+        XCTAssertEqual(
+            notifier.scheduledEntries.first?.identifier,
+            NotificationSettingsStore.releaseAdvanceNotificationIdentifier
+        )
+
+        // Early revive -> status becomes Okay: cancels pending advance alert and fires normal Released banner.
+        clock.advance(60)
+        app.publishSnapshot(
+            makeCooldownReleasePayload(
+                serverTime: baseNow + 60,
+                status: makeStatus(state: "Okay", until: 0)
+            ),
+            receivedAt: clock.now
+        )
+        XCTAssertTrue(
+            notifier.cancelled.flatMap { $0 }.contains(NotificationSettingsStore.releaseAdvanceNotificationIdentifier),
+            "early revive must cancel pending release advance alert"
+        )
+        XCTAssertTrue(
+            notifier.sent.contains { $0.type == .released },
+            "existing Okay-status release banner must still fire unchanged"
+        )
+
+        // Later jailed: re-arms cleanly and schedules jail advance alert.
+        clock.advance(60)
+        let jailNow = baseNow + 120
+        app.publishSnapshot(
+            makeCooldownReleasePayload(
+                serverTime: jailNow,
+                status: makeStatus(state: "Jail", until: jailNow + 600)
+            ),
+            receivedAt: clock.now
+        )
+        XCTAssertEqual(notifier.scheduledEntries.count, 2)
+        XCTAssertTrue(notifier.scheduledEntries.last?.body.contains("jail") == true)
+
+        // Relaunch over the same UserDefaults: repeated snapshot deduplicates, and account reset cancels pending.
+        let relaunchedNotifier = RecordingNotifier()
+        let relaunched = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: installStore,
+            time: clock,
+            notifier: relaunchedNotifier,
+            hydratePersistedStateSynchronously: true
+        )
+        relaunched.publishSnapshot(
+            makeCooldownReleasePayload(
+                serverTime: jailNow,
+                status: makeStatus(state: "Jail", until: jailNow + 600)
+            ),
+            receivedAt: clock.now
+        )
+        XCTAssertTrue(relaunchedNotifier.scheduledEntries.isEmpty, "persisted epoch prevents duplicate scheduling on relaunch")
+
+        relaunched.notifications.resetForAccountChange()
+        XCTAssertTrue(
+            relaunchedNotifier.cancelled.flatMap { $0 }.contains(NotificationSettingsStore.releaseAdvanceNotificationIdentifier),
+            "pending advance alert must stay cancellable across relaunch on account reset"
+        )
+    }
+
+    func testAdvanceCooldownAndReleaseAlertsSkipPastDueFireDatesAndRespectToggles() {
+        let baseNow = 1_700_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(baseNow)))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(),
+            defaults: installStore,
+            time: clock,
+            notifier: notifier,
+            hydratePersistedStateSynchronously: true
+        )
+        app.alertPreferences.drugReadyLeadSeconds = 60
+        app.alertPreferences.releasedLeadSeconds = 30
+
+        // Joining inside the lead window (fireDate <= now) must not schedule a late alert.
+        app.publishSnapshot(
+            makeCooldownReleasePayload(
+                serverTime: baseNow,
+                cooldowns: Cooldowns(drug: 45, medical: 0, booster: 0),
+                status: makeStatus(state: "Hospital", until: baseNow + 30)
+            ),
+            receivedAt: clock.now
+        )
+        XCTAssertTrue(notifier.scheduledEntries.isEmpty, "past-due or exact-now fire dates must be skipped")
+
+        // When cooldown reaches 0, existing zero-expiry Drug Ready banner still fires unchanged.
+        clock.advance(45)
+        app.publishSnapshot(
+            makeCooldownReleasePayload(
+                serverTime: baseNow + 45,
+                cooldowns: Cooldowns(drug: 0, medical: 0, booster: 0),
+                status: makeStatus(state: "Okay", until: 0)
+            ),
+            receivedAt: clock.now
+        )
+        XCTAssertTrue(
+            notifier.sent.contains { $0.type == .drugReady },
+            "existing zero-expiry cooldown alert must still fire unchanged"
+        )
+
+        // Disabled toggle suppresses scheduling; enabling schedules; disabling master cancels.
+        app.alertPreferences.drugReadyEnabled = false
+        app.publishSnapshot(
+            makeCooldownReleasePayload(
+                serverTime: baseNow + 45,
+                cooldowns: Cooldowns(drug: 600, medical: 0, booster: 0)
+            ),
+            receivedAt: clock.now
+        )
+        XCTAssertTrue(notifier.scheduledEntries.isEmpty)
+
+        app.alertPreferences.drugReadyEnabled = true
+        XCTAssertEqual(notifier.scheduledEntries.count, 1)
+
+        app.alertPreferences.masterEnabled = false
+        XCTAssertTrue(
+            notifier.cancelled.flatMap { $0 }.contains(
+                NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug)
+            )
+        )
+    }
 }

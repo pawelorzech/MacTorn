@@ -24,7 +24,7 @@ final class TornEndpointGateTests: XCTestCase {
     /// tests exercise the same shape production does.
     private func keyInfo(userSelections: [String] = [
                             "basic", "bars", "cooldowns", "travel", "profile", "money",
-                            "battlestats", "properties", "stocks", "organizedcrime",
+                            "battlestats", "properties", "stocks", "icons", "organizedcrime",
                             "refills", "education", "bounties", "events", "messages", "attacks",
                          ],
                          factionID: Int? = 100,

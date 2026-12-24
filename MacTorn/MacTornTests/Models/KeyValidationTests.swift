@@ -8,7 +8,7 @@ final class KeyValidationTests: XCTestCase {
 
     private let fullUserSelections = [
         "basic", "bars", "cooldowns", "travel", "profile", "money", "battlestats",
-        "properties", "stocks", "organizedcrime", "refills", "education", "bounties",
+        "properties", "stocks", "icons", "organizedcrime", "refills", "education", "bounties",
         "notifications", "events", "attacks",
     ]
 
@@ -90,6 +90,15 @@ final class KeyValidationTests: XCTestCase {
         XCTAssertEqual(fast.missingSelections, ["battlestats"])
     }
 
+    func testCustomKeyWithoutIconsStillHasTheFastPoll() throws {
+        let selections = fullUserSelections.filter { $0 != "icons" }
+        let info = try decode(keyInfoJSON(level: 3, type: "Custom", userSelections: selections))
+        let fast = try XCTUnwrap(KeyValidator.validate(info).availability.first { $0.endpointID == "user.fast" })
+
+        XCTAssertTrue(fast.available)
+        XCTAssertEqual(fast.missingSelections, [])
+    }
+
     func testEmptyFactionSelectionsBlocksFaction() throws {
         let info = try decode(keyInfoJSON(level: 3, type: "Limited Access",
                                           userSelections: fullUserSelections, factionSelections: []))
@@ -143,6 +152,130 @@ final class KeyValidationTests: XCTestCase {
             $0.endpointID == "faction.news"
         })
         XCTAssertFalse(news.available)
+        XCTAssertEqual(news.unavailabilityReason, .factionAPIAccessDisabled)
+    }
+
+    func testFullAccessInFactionPresentationIsReady() throws {
+        let info = try decode(keyInfoJSON(level: 4, type: "Full Access", userSelections: fullUserSelections))
+        let result = KeyValidator.validate(info)
+        XCTAssertTrue(result.keyLimitedEndpoints.isEmpty)
+        XCTAssertTrue(result.factionUnavailableEndpoints.isEmpty)
+
+        let presentation = KeyValidationPresentation(result: result)
+        XCTAssertEqual(presentation.tone, .ready)
+        XCTAssertFalse(presentation.hasKeyLimits)
+        XCTAssertEqual(presentation.message, "Full Access, player ID 42")
+        XCTAssertEqual(presentation.detail, "All MacTorn features are available with this key.")
+        XCTAssertEqual(presentation.announcement, "Full Access, player ID 42. All MacTorn features are available with this key.")
+    }
+
+    func testFactionlessFullAccessKeyClassifiesFactionEndpointsAsNotInFaction() throws {
+        let info = try decode(keyInfoJSON(level: 4, type: "Full Access",
+                                          userSelections: fullUserSelections,
+                                          factionAccess: false,
+                                          factionID: nil))
+        let result = KeyValidator.validate(info)
+
+        XCTAssertFalse(result.inFaction)
+        XCTAssertTrue(result.keyLimitedEndpoints.isEmpty)
+        let expectedFactionIDs: Set<String> = [
+            "faction.basic", "faction.rankedwars", "faction.news", "user.recruiting",
+        ]
+        XCTAssertEqual(Set(result.factionUnavailableEndpoints.map(\.endpointID)), expectedFactionIDs)
+        XCTAssertTrue(result.factionUnavailableEndpoints.allSatisfy {
+            !$0.available && $0.unavailabilityReason == .notInFaction
+        })
+        let nonFaction = result.availability.filter { !expectedFactionIDs.contains($0.endpointID) }
+        XCTAssertTrue(nonFaction.allSatisfy { $0.available && $0.unavailabilityReason == nil })
+
+        let presentation = KeyValidationPresentation(result: result)
+        XCTAssertEqual(presentation.tone, .ready)
+        XCTAssertFalse(presentation.hasKeyLimits)
+        XCTAssertTrue(presentation.detail.contains("You are not in a faction"))
+        XCTAssertFalse(presentation.detail.contains("Limited by your key"))
+        XCTAssertFalse(presentation.detail.contains("Use a key with higher access"))
+        XCTAssertTrue(presentation.announcement.contains("You are not in a faction"))
+        XCTAssertFalse(presentation.announcement.contains("Limited by your key"))
+    }
+
+    func testFactionlessLimitedKeySeparatesKeyLimitsFromFactionStatus() throws {
+        let info = try decode(keyInfoJSON(level: 2, type: "Minimal Access",
+                                          userSelections: ["basic", "bars", "cooldowns", "travel", "profile"],
+                                          factionAccess: false,
+                                          factionSelections: [],
+                                          marketSelections: [],
+                                          tornSelections: [],
+                                          factionID: nil))
+        let result = KeyValidator.validate(info)
+
+        let expectedFactionIDs: Set<String> = [
+            "faction.basic", "faction.rankedwars", "faction.news", "user.recruiting",
+        ]
+        XCTAssertEqual(Set(result.factionUnavailableEndpoints.map(\.endpointID)), expectedFactionIDs)
+        XCTAssertFalse(result.keyLimitedEndpoints.isEmpty)
+        XCTAssertTrue(result.keyLimitedEndpoints.allSatisfy { $0.unavailabilityReason == .keyScope })
+        XCTAssertTrue(Set(result.keyLimitedEndpoints.map(\.endpointID)).isDisjoint(with: expectedFactionIDs))
+
+        let presentation = KeyValidationPresentation(result: result)
+        XCTAssertEqual(presentation.tone, .counting)
+        XCTAssertTrue(presentation.hasKeyLimits)
+        XCTAssertTrue(presentation.detail.contains("Limited by your key."))
+        XCTAssertTrue(presentation.detail.contains("Use a key with higher access to get them."))
+        XCTAssertTrue(presentation.detail.contains("You are not in a faction, so faction features are skipped."))
+        for factionEndpoint in result.factionUnavailableEndpoints {
+            XCTAssertFalse(presentation.detail.contains(factionEndpoint.name),
+                           "faction endpoint \(factionEndpoint.name) must not be blamed on the key")
+        }
+        XCTAssertTrue(presentation.announcement.contains("Limited by your key."))
+        XCTAssertTrue(presentation.announcement.contains("You are not in a faction, so faction features are skipped."))
+    }
+
+    func testInFactionKeyWithDisabledFactionAPIAccessShowsFactionAPIGuidance() throws {
+        let info = try decode(keyInfoJSON(level: 4, type: "Full Access",
+                                          userSelections: fullUserSelections,
+                                          factionAccess: false,
+                                          factionID: 100))
+        let result = KeyValidator.validate(info)
+
+        XCTAssertTrue(result.inFaction)
+        XCTAssertTrue(result.factionUnavailableEndpoints.isEmpty)
+        XCTAssertEqual(result.keyLimitedEndpoints.map(\.endpointID), ["faction.news"])
+        XCTAssertEqual(result.keyLimitedEndpoints.first?.unavailabilityReason, .factionAPIAccessDisabled)
+
+        let presentation = KeyValidationPresentation(result: result)
+        XCTAssertEqual(presentation.tone, .counting)
+        XCTAssertTrue(presentation.hasKeyLimits)
+        XCTAssertTrue(presentation.detail.contains("Faction API access is disabled for this key."))
+        XCTAssertTrue(presentation.detail.contains("Faction news"))
+        XCTAssertFalse(presentation.detail.contains("Limited by your key"))
+        XCTAssertFalse(presentation.detail.contains("Use a key with higher access"))
+        XCTAssertTrue(presentation.announcement.contains("Faction API access is disabled for this key."))
+        XCTAssertTrue(presentation.announcement.contains("Faction news"))
+    }
+
+    func testInFactionLimitedKeyWithDisabledFactionAPIAccessReportsBothReasons() throws {
+        let info = try decode(keyInfoJSON(level: 2, type: "Minimal Access",
+                                          userSelections: ["basic", "bars", "cooldowns", "travel", "profile"],
+                                          factionAccess: false,
+                                          factionSelections: [],
+                                          marketSelections: [],
+                                          tornSelections: [],
+                                          factionID: 100))
+        let result = KeyValidator.validate(info)
+
+        XCTAssertTrue(result.factionUnavailableEndpoints.isEmpty)
+        XCTAssertTrue(result.keyLimitedEndpoints.contains { $0.unavailabilityReason == .keyScope })
+        XCTAssertTrue(result.keyLimitedEndpoints.contains {
+            $0.endpointID == "faction.news" && $0.unavailabilityReason == .factionAPIAccessDisabled
+        })
+
+        let presentation = KeyValidationPresentation(result: result)
+        XCTAssertEqual(presentation.tone, .counting)
+        XCTAssertTrue(presentation.hasKeyLimits)
+        XCTAssertTrue(presentation.detail.contains("Limited by your key."))
+        XCTAssertTrue(presentation.detail.contains("Faction API access is disabled for this key."))
+        XCTAssertTrue(presentation.announcement.contains("Limited by your key."))
+        XCTAssertTrue(presentation.announcement.contains("Faction API access is disabled for this key."))
     }
 
     func testCustomDedicatedEndpointUsesCapabilityList() throws {

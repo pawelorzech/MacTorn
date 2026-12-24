@@ -132,7 +132,7 @@ extension AppState {
     /// snapshot. First fetches and stale post-restart observations seed silently without firing.
     func evaluateStakeoutTransitions(for context: StakeoutTransitionContext) {
         let playerID = context.playerID
-        let state = context.snapshot.statusState
+        let state = context.snapshot.status.state
         let isOkay = state == "Okay"
         let isAwayFromTorn = state == "Traveling" || state == "Abroad"
 
@@ -160,7 +160,7 @@ extension AppState {
                 firedLanded = isOkay && returnedFromAway
             }
 
-            if let onlineStatus = context.snapshot.lastActionStatus {
+            if let onlineStatus = context.snapshot.status.lastActionStatus {
                 firedOnline = notificationCoordinator.shouldFireOnEdge(
                     AlertKey.stakeoutOnline(playerID),
                     active: onlineStatus == "Online",

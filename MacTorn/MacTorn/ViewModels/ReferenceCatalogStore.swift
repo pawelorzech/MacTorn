@@ -22,6 +22,13 @@ final class ReferenceCatalogStore {
             .appendingPathComponent(itemCatalogCacheFilename, isDirectory: false)
     }
 
+    /// Only the app's own defaults may share the on-disk cache. Any other defaults (tests,
+    /// UI-test states) get a file of their own unless the caller names one.
+    private nonisolated static func isolatedItemCatalogCacheURL() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("item-catalog-cache-\(UUID().uuidString).json", isDirectory: false)
+    }
+
     /// A week. Torn adds items occasionally, never hourly.
     static let itemCatalogMaxAge: TimeInterval = 604_800
 
@@ -128,7 +135,10 @@ final class ReferenceCatalogStore {
         self.time = time
         self.requester = requester
         self.accountSession = accountSession
-        self.itemCatalogCacheURL = itemCatalogCacheURL ?? Self.defaultItemCatalogCacheURL()
+        self.itemCatalogCacheURL = itemCatalogCacheURL
+            ?? (defaults === UserDefaults.standard
+                ? Self.defaultItemCatalogCacheURL()
+                : Self.isolatedItemCatalogCacheURL())
     }
 
     // MARK: - Stocks Metadata
