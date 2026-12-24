@@ -47,10 +47,13 @@ class AppState {
         // `resetAccountScopedState()` on purpose: that method also runs on a transient permanent-key
         // error, where clearing the latches would re-fire alerts the user has already seen.
         notifications.resetDeduplicationForAPIKeyChange()
+        requester.removePersistedKeyInfo(keeping: newValue.isEmpty ? nil : newValue)
         if newValue.isEmpty {
             stopPolling()
             stopStakeoutPolling()
             stopEnemyRosterPolling()
+        } else {
+            requester.restoreCachedKeyInfo()
         }
         keyValidation = .idle
     }
@@ -292,7 +295,7 @@ class AppState {
         let forumWatchService = ForumWatchService(defaults: resolvedDefaults)
         let stakeoutService = StakeoutService(defaults: resolvedDefaults)
         let tornRequester = TornRequester(session: session, time: time, account: resolvedAccountSession,
-                                          budget: pollingCoordinator)
+                                          budget: pollingCoordinator, defaults: resolvedDefaults)
         let referenceCatalogStore = ReferenceCatalogStore(
             defaults: resolvedDefaults,
             time: time,
@@ -344,7 +347,8 @@ class AppState {
         )
         let companionStore = CompanionStore(defaults: resolvedDefaults, environment: companionEnvironment)
 
-        resolvedAccountSession.onCredentialsHydrated = { [weak companionStore] in
+        resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore] in
+            tornRequester?.restoreCachedKeyInfo()
             companionStore?.reloadStockPriceAlerts()
         }
 
