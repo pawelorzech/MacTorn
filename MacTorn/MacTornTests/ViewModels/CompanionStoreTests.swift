@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 import os.log
 @testable import MacTorn
@@ -1229,18 +1230,119 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(app.companion.stockPriceAlertRule(for: 2)?.priceFalls, 215.0)
     }
 
-    func testUnreadableStockPriceAlertBlobIsNotOverwritten() throws {
+    func testUnreadableStockPriceAlertBlobIsBackedUpAndSurvivesBackgroundEvaluation() throws {
         let defaults = UserDefaults.createMockDefaults()
         let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
         store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
-        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first { $0.hasPrefix("companion.stockPriceAlerts.v1.") })
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix("companion.stockPriceAlerts.v1.") && !$0.hasSuffix(".unreadable")
+        })
         let unreadable = Data("not json".utf8)
         defaults.set(unreadable, forKey: key)
 
         store.reset()
-        store.watchStock(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0)
+        XCTAssertTrue(store.stockPriceAlerts.isEmpty)
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), unreadable,
+                       "unreadable blob must be backed up under <key>.unreadable")
 
-        XCTAssertEqual(defaults.data(forKey: key), unreadable)
+        let triggers = store.evaluateStockPriceAlerts(using: [
+            StockReferenceV2(id: 2, name: "Torn City Times", acronym: "TCT",
+                             market: .init(price: 200.0),
+                             bonus: .init(passive: false, frequency: 31, requirement: 100_000, description: "Cash"))
+        ])
+        XCTAssertTrue(triggers.isEmpty)
+        XCTAssertEqual(defaults.data(forKey: key), unreadable,
+                       "background evaluation must leave an unreadable blob intact")
+    }
+
+    func testPartlyUnreadableStockPriceAlertsAreBackedUpBeforeAnySave() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix("companion.stockPriceAlerts.v1.") && !$0.contains(".unreadable")
+        })
+        // One rule decodes, one does not (its stockId has the wrong type).
+        let original = Data(#"[{"stockId":2,"priceFalls":215,"isWatched":true},{"stockId":"7","priceFalls":690}]"#.utf8)
+        defaults.set(original, forKey: key)
+
+        store.reset()
+        XCTAssertEqual(store.stockPriceAlerts.keys.sorted(), [2])
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), original,
+                       "the raw bytes must be saved before any save can drop the unreadable rule")
+
+        store.watchStock(stockId: 9, acronym: "SYM", name: "Symbiotic", priceFalls: 100.0)
+        XCTAssertNotEqual(defaults.data(forKey: key), original)
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), original)
+
+        // A later failure in the already reduced list gets its own slot and leaves the first one alone.
+        let reduced = Data(#"[{"stockId":2,"priceFalls":215,"isWatched":true},{"stockId":"9"}]"#.utf8)
+        defaults.set(reduced, forKey: key)
+        store.reset()
+        store.reset()
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), original)
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable.2"), reduced)
+        XCTAssertNil(defaults.data(forKey: "\(key).unreadable.3"), "reloading the same bytes adds no copy")
+    }
+
+    func testNoOpStockPriceAlertEditsKeepUnreadableGuardLocked() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix("companion.stockPriceAlerts.v1.") && !$0.hasSuffix(".unreadable")
+        })
+        let unreadable = Data("not json".utf8)
+        defaults.set(unreadable, forKey: key)
+
+        store.reset()
+
+        store.unwatchStock(stockId: 2)
+        store.clearStockPriceTargets(stockId: 2)
+        store.setStockPriceAlert(stockId: 2, priceFalls: nil, priceReaches: nil, isWatched: false)
+
+        XCTAssertEqual(defaults.data(forKey: key), unreadable,
+                       "no-op edits must not clear the unreadable guard or delete the primary key")
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), unreadable)
+    }
+
+    func testExplicitUserEditsTakeOverUnreadableStockPriceAlertStore() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0)
+        let key = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix("companion.stockPriceAlerts.v1.") && !$0.hasSuffix(".unreadable")
+        })
+        let unreadable = Data("not json".utf8)
+        defaults.set(unreadable, forKey: key)
+
+        store.reset()
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), unreadable)
+
+        store.watchStock(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0)
+        store.setStockPriceAlert(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: nil, priceReaches: 250.0)
+
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), unreadable,
+                       "backup copy must remain intact after user edits take over the primary key")
+        XCTAssertNotEqual(defaults.data(forKey: key), unreadable)
+
+        // Persisted rules survive reset() on the same instance.
+        store.reset()
+        XCTAssertEqual(store.stockPriceAlertRule(for: 7)?.priceFalls, 690.0)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 7)?.isWatched, true)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2)?.priceReaches, 250.0)
+
+        // Persisted rules survive relaunch (fresh CompanionStore instance).
+        let relaunched = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+        XCTAssertEqual(relaunched.stockPriceAlertRule(for: 7)?.priceFalls, 690.0)
+        XCTAssertEqual(relaunched.stockPriceAlertRule(for: 7)?.isWatched, true)
+        XCTAssertEqual(relaunched.stockPriceAlertRule(for: 2)?.priceReaches, 250.0)
+
+        // Removing all rules after takeover clears the primary key while keeping the .unreadable backup.
+        relaunched.unwatchStock(stockId: 7)
+        relaunched.clearStockPriceTargets(stockId: 2)
+        XCTAssertNil(defaults.data(forKey: key))
+        XCTAssertEqual(defaults.data(forKey: "\(key).unreadable"), unreadable)
     }
 
     func testRefreshStockReferencesDispatchesOncePerCrossingRearmsAndBatchesMultipleAlerts() async {
@@ -1498,6 +1600,309 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertNil(store.stockPriceAlertRule(for: 9))
         XCTAssertFalse(store.hasConfiguredStockPriceTargets)
     }
+
+    // MARK: - Idle poll gating, per-feature refresh isolation, and write guards
+
+    func testIdlePollsSpawnZeroFeatureTasksAndRetryStillRunsAfterCooldown() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = CompanionConcurrencySession()
+        let app = makeApp(session, time: clock)
+        for feature in CompanionStore.Feature.allCases {
+            app.companion.setEnabled(feature, true)
+        }
+
+        // First poll: all five features are due and spawn tasks.
+        app.companion.start()
+        XCTAssertEqual(app.companion.featureTasks.count, CompanionStore.Feature.allCases.count)
+        await waitForCompanion(app)
+
+        // Idle poll 15 seconds later: nothing is due, zero tasks spawn, zero refresh invalidations fire.
+        clock.advance(15)
+        let aggregateChanges = CompanionObservationCounter()
+        let tradesChanges = CompanionObservationCounter()
+        let competitionChanges = CompanionObservationCounter()
+        withObservationTracking {
+            _ = app.companion.isRefreshing
+        } onChange: {
+            aggregateChanges.increment()
+        }
+        withObservationTracking {
+            _ = app.companion.isRefreshing(.trades)
+        } onChange: {
+            tradesChanges.increment()
+        }
+        withObservationTracking {
+            _ = app.companion.isRefreshing(.competition)
+        } onChange: {
+            competitionChanges.increment()
+        }
+
+        app.companion.start()
+        XCTAssertTrue(app.companion.featureTasks.isEmpty, "idle poll must not allocate feature tasks")
+        XCTAssertFalse(app.companion.isRefreshing)
+        XCTAssertEqual(aggregateChanges.count, 0)
+        XCTAssertEqual(tradesChanges.count, 0)
+        XCTAssertEqual(competitionChanges.count, 0)
+
+        // Retry within the 30-second cooldown also spawns no task.
+        app.companion.retry(.trades)
+        XCTAssertTrue(app.companion.featureTasks.isEmpty, "retry within 30s cooldown must not spawn a no-op task")
+
+        // Retry after the 30-second cooldown makes the endpoint due and spawns a task.
+        clock.advance(20)
+        app.companion.retry(.trades)
+        XCTAssertNotNil(app.companion.featureTasks[.trades])
+        XCTAssertTrue(app.companion.isRefreshing(.trades))
+        await waitForCompanion(app)
+        let tradesRequests = await session.requestCount(for: "/v2/user/trades")
+        XCTAssertEqual(tradesRequests, 2)
+
+        // Recruiting must not spawn a task while the user is already in an active OC.
+        let (busyStore, _) = makeIsolatedStore(
+            session: MockNetworkSession(mockData: Self.recruitingJSON),
+            hasActiveOrganizedCrime: true
+        )
+        busyStore.setEnabled(.recruiting, true)
+        busyStore.start()
+        XCTAssertTrue(busyStore.featureTasks.isEmpty, "recruiting must not spawn a task when user is in an active OC")
+        XCTAssertFalse(busyStore.isRefreshing(.recruiting))
+        app.companion.reset()
+    }
+
+    func testRefreshingObservationIsIsolatedPerFeatureAndNotifiesOnReset() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = CompanionConcurrencySession(
+            suspendedPaths: ["/v2/user/trades", "/v2/user/organizedcrimes"]
+        )
+        let app = makeApp(session, time: clock)
+        app.companion.setEnabled(.trades, true)
+
+        let recruitingWhileTradesRuns = CompanionObservationCounter()
+        let tradesStartChanges = CompanionObservationCounter()
+        withObservationTracking {
+            _ = app.companion.isRefreshing(.recruiting)
+        } onChange: {
+            recruitingWhileTradesRuns.increment()
+        }
+        withObservationTracking {
+            _ = app.companion.isRefreshing(.trades)
+        } onChange: {
+            tradesStartChanges.increment()
+        }
+
+        app.companion.start()
+        await session.waitForSuspended("/v2/user/trades")
+        XCTAssertEqual(tradesStartChanges.count, 1, "starting trades must notify trades observers")
+        XCTAssertEqual(recruitingWhileTradesRuns.count, 0, "starting trades must not invalidate recruiting observers")
+
+        let tradesFinishChanges = CompanionObservationCounter()
+        withObservationTracking {
+            _ = app.companion.isRefreshing(.trades)
+        } onChange: {
+            tradesFinishChanges.increment()
+        }
+        await session.resumeAll()
+        await waitForCompanion(app)
+        XCTAssertEqual(tradesFinishChanges.count, 1, "finishing trades must notify trades observers")
+        XCTAssertEqual(recruitingWhileTradesRuns.count, 0, "finishing trades must not invalidate recruiting observers")
+
+        // Verify invalidate(_:) and reset() notify only active feature cells.
+        let suspendedSession = CompanionConcurrencySession(
+            suspendedPaths: ["/v2/user/trades", "/v2/user/organizedcrimes"]
+        )
+        let app2 = makeApp(suspendedSession, time: clock)
+        app2.companion.setEnabled(.trades, true)
+        app2.companion.setEnabled(.recruiting, true)
+        app2.companion.start()
+        let pendingTasks = Array(app2.companion.featureTasks.values)
+        await suspendedSession.waitForSuspended("/v2/user/trades")
+        await suspendedSession.waitForSuspended("/v2/user/organizedcrimes")
+
+        let tradesInvalidateChanges = CompanionObservationCounter()
+        let recruitingDuringTradesInvalidate = CompanionObservationCounter()
+        let idleStocksChanges = CompanionObservationCounter()
+        withObservationTracking {
+            _ = app2.companion.isRefreshing(.trades)
+        } onChange: {
+            tradesInvalidateChanges.increment()
+        }
+        withObservationTracking {
+            _ = app2.companion.isRefreshing(.recruiting)
+        } onChange: {
+            recruitingDuringTradesInvalidate.increment()
+        }
+        withObservationTracking {
+            _ = app2.companion.isRefreshing(.stocks)
+        } onChange: {
+            idleStocksChanges.increment()
+        }
+
+        app2.companion.setEnabled(.trades, false)
+        XCTAssertEqual(tradesInvalidateChanges.count, 1, "disabling an active feature must notify its refresh observers")
+        XCTAssertEqual(recruitingDuringTradesInvalidate.count, 0, "disabling trades must not invalidate recruiting observers")
+        XCTAssertEqual(idleStocksChanges.count, 0, "disabling trades must not invalidate idle stocks observers")
+
+        app2.companion.reset()
+        XCTAssertEqual(recruitingDuringTradesInvalidate.count, 1, "reset() must notify active recruiting observers")
+        XCTAssertEqual(idleStocksChanges.count, 0, "reset() must not notify already-idle feature observers")
+
+        let noopResetChanges = CompanionObservationCounter()
+        withObservationTracking {
+            _ = app2.companion.isRefreshing(.recruiting)
+        } onChange: {
+            noopResetChanges.increment()
+        }
+        app2.companion.reset()
+        XCTAssertEqual(noopResetChanges.count, 0, "reset() when already idle must not fire spurious notifications")
+
+        await suspendedSession.resumeAll()
+        for task in pendingTasks {
+            await task.value
+        }
+        app.companion.reset()
+    }
+
+    func testUnchangedCompanionResponsesSkipWritesAndIndexRebuilds() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let stockRefsJSON = Data(#"{"stocks":[{"id":1,"name":"Symbiotic Ltd.","acronym":"SYMP","market":{"price":705.0},"bonus":{"passive":false,"frequency":7,"requirement":500000,"description":"Drug pack"}}]}"#.utf8)
+        let userStocksJSON = Data(#"{"stocks":[{"id":1,"shares":500000,"bonus":{"available":true,"increment":1,"progress":7,"frequency":7},"transactions":[{"id":10,"shares":500000,"price":700.0,"timestamp":100}]}]}"#.utf8)
+        let calendarJSON = Data(#"{"calendar":{"competitions":[{"title":"Elimination","description":"d","start":1820145600,"end":1821268800,"fixed_start_time":true}],"events":[{"title":"Valentine's Day","description":"d","start":1771027200,"end":1771113599,"fixed_start_time":false}]}}"#.utf8)
+        let session = CompanionConcurrencySession(payloads: [
+            "/v2/torn/stocks": stockRefsJSON,
+            "/v2/user/stocks": userStocksJSON,
+            "/v2/user/competition": Data(eliminationJSON.utf8),
+            "/v2/torn/calendar": calendarJSON,
+        ])
+        let app = makeApp(session, time: clock)
+        for feature in [CompanionStore.Feature.recruiting, .stocks, .competition, .trades] {
+            app.companion.setEnabled(feature, true)
+        }
+
+        // First poll populates all companion fields and derived indexes.
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(app.companion.recruiting.count, 1)
+        XCTAssertEqual(app.companion.stockReferenceByID[1]?.acronym, "SYMP")
+        XCTAssertEqual(app.companion.stocks.count, 1)
+        XCTAssertEqual(app.companion.competition?.isElimination, true)
+        XCTAssertEqual(app.companion.teams.count, 1)
+        XCTAssertEqual(app.companion.calendarEntries.count, 2)
+        XCTAssertEqual(app.companion.calendarStartTime, "10:30 TCT")
+        XCTAssertEqual(app.companion.trades.count, 1)
+
+        // Track every stored field and derived index across an identical refresh.
+        let recruitingChanges = CompanionObservationCounter()
+        let stockRefsChanges = CompanionObservationCounter()
+        let stockRefIndexChanges = CompanionObservationCounter()
+        let stocksChanges = CompanionObservationCounter()
+        let competitionChanges = CompanionObservationCounter()
+        let teamsChanges = CompanionObservationCounter()
+        let calendarActivitiesChanges = CompanionObservationCounter()
+        let calendarStartTimeChanges = CompanionObservationCounter()
+        let calendarEntriesChanges = CompanionObservationCounter()
+        let tradesChanges = CompanionObservationCounter()
+
+        withObservationTracking { _ = app.companion.recruiting } onChange: { recruitingChanges.increment() }
+        withObservationTracking { _ = app.companion.stockReferences } onChange: { stockRefsChanges.increment() }
+        withObservationTracking { _ = app.companion.stockReferenceByID } onChange: { stockRefIndexChanges.increment() }
+        withObservationTracking { _ = app.companion.stocks } onChange: { stocksChanges.increment() }
+        withObservationTracking { _ = app.companion.competition } onChange: { competitionChanges.increment() }
+        withObservationTracking { _ = app.companion.teams } onChange: { teamsChanges.increment() }
+        withObservationTracking { _ = app.companion.calendarActivities } onChange: { calendarActivitiesChanges.increment() }
+        withObservationTracking { _ = app.companion.calendarStartTime } onChange: { calendarStartTimeChanges.increment() }
+        withObservationTracking { _ = app.companion.calendarEntries } onChange: { calendarEntriesChanges.increment() }
+        withObservationTracking { _ = app.companion.trades } onChange: { tradesChanges.increment() }
+
+        // Advance past all cadences (including 21_600s calendar) so every endpoint fetches again.
+        clock.advance(22_000)
+        app.companion.start()
+        await waitForCompanion(app)
+
+        for path in [
+            "/v2/user/organizedcrimes",
+            "/v2/torn/stocks",
+            "/v2/user/stocks",
+            "/v2/user/competition",
+            "/v2/torn/elimination",
+            "/v2/torn/calendar",
+            "/v2/user/calendar",
+            "/v2/user/trades",
+        ] {
+            let count = await session.requestCount(for: path)
+            XCTAssertEqual(count, 2, "expected second fetch for \(path)")
+        }
+        XCTAssertEqual(app.companion.fetchedAt["torn.stocksv2"], clock.now)
+        XCTAssertEqual(app.companion.fetchedAt["torn.calendar"], clock.now)
+
+        XCTAssertEqual(recruitingChanges.count, 0)
+        XCTAssertEqual(stockRefsChanges.count, 0)
+        XCTAssertEqual(stockRefIndexChanges.count, 0, "unchanged stockReferences must skip stockReferenceByID rebuild")
+        XCTAssertEqual(stocksChanges.count, 0)
+        XCTAssertEqual(competitionChanges.count, 0)
+        XCTAssertEqual(teamsChanges.count, 0)
+        XCTAssertEqual(calendarActivitiesChanges.count, 0)
+        XCTAssertEqual(calendarStartTimeChanges.count, 0)
+        XCTAssertEqual(calendarEntriesChanges.count, 0, "unchanged calendar fields must skip rebuildCalendarEntries")
+        XCTAssertEqual(tradesChanges.count, 0)
+        app.companion.reset()
+    }
+
+    func testUnchangedTradesPollPreservesTradeDetailsAndChangedPollClearsThem() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let tradeV1 = Data(#"{"trades":[{"id":1,"user":{"id":1},"trader":{"id":2},"description":"Exchange","completed_at":null,"expires_at":500,"modified_at":100}]}"#.utf8)
+        let tradeV2 = Data(#"{"trades":[{"id":1,"user":{"id":1},"trader":{"id":2},"description":"Exchange","completed_at":null,"expires_at":500,"modified_at":200}]}"#.utf8)
+        let tradeV3 = Data(#"{"trades":[{"id":1,"user":{"id":1},"trader":{"id":2},"description":"Exchange","completed_at":null,"expires_at":500,"modified_at":300}]}"#.utf8)
+        let session = MockNetworkSession(mockData: tradeV1)
+        let app = makeApp(session, time: clock)
+        app.companion.setEnabled(.trades, true)
+
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(app.companion.trades.count, 1)
+
+        // Seed cached trade details as if the user expanded trade #1.
+        app.companion.tradeDetails[1] = [
+            TradeDetailItem(userId: 2, type: "Item", details: .init(id: 206, name: "Xanax", amount: 10, days: nil))
+        ]
+
+        // Identical trades response after cadence must preserve tradeDetails without mutating it.
+        let unchangedDetailsChanges = CompanionObservationCounter()
+        withObservationTracking {
+            _ = app.companion.tradeDetails
+        } onChange: {
+            unchangedDetailsChanges.increment()
+        }
+        clock.advance(121)
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(session.requestedURLs.count, 2)
+        XCTAssertEqual(app.companion.tradeDetails[1]?.count, 1, "unchanged trades must preserve cached tradeDetails")
+        XCTAssertEqual(unchangedDetailsChanges.count, 0)
+
+        // Changed trades response must clear non-empty tradeDetails.
+        session.mockData = tradeV2
+        clock.advance(121)
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(session.requestedURLs.count, 3)
+        XCTAssertTrue(app.companion.tradeDetails.isEmpty, "changed trades must clear stale tradeDetails")
+        XCTAssertEqual(unchangedDetailsChanges.count, 1)
+
+        // Subsequent changed trades response while tradeDetails is already empty must not write tradeDetails.
+        let emptyDetailsChanges = CompanionObservationCounter()
+        withObservationTracking {
+            _ = app.companion.tradeDetails
+        } onChange: {
+            emptyDetailsChanges.increment()
+        }
+        session.mockData = tradeV3
+        clock.advance(121)
+        app.companion.start()
+        await waitForCompanion(app)
+        XCTAssertEqual(session.requestedURLs.count, 4)
+        XCTAssertEqual(emptyDetailsChanges.count, 0, "already-empty tradeDetails must not be rewritten on trade updates")
+        app.companion.reset()
+    }
 }
 
 @MainActor
@@ -1630,5 +2035,18 @@ private actor CompanionConcurrencySession: NetworkSession {
 
     func requestCount(for path: String) -> Int {
         requestedPaths.filter { $0 == path }.count
+    }
+}
+
+private final class CompanionObservationCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = 0
+
+    func increment() {
+        lock.withLock { storage += 1 }
+    }
+
+    var count: Int {
+        lock.withLock { storage }
     }
 }
