@@ -345,6 +345,7 @@ struct TradesPanel: View {
 struct StockBonusPanel: View {
     @Environment(AppState.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let undo: UndoController<PendingStockAlertUndo>
     @State private var expandedStockId: Int?
 
     private func money(_ value: Double) -> String {
@@ -488,8 +489,10 @@ struct StockBonusPanel: View {
                                         .foregroundStyle(profitLoss.boardTone?.ink ?? Board.inkSecondary)
                                         .lineLimit(1)
                                 }
-                                if let badge = rule?.compactTargetSummary, !isExpanded {
-                                    StockAlertBadge(summary: badge)
+                                if let badge = rule?.compactTargetSummary,
+                                   let spoken = rule?.spokenTargetSummary,
+                                   !isExpanded {
+                                    StockAlertBadge(summary: badge, spokenSummary: spoken)
                                         .padding(.top, 1)
                                 }
                             }
@@ -506,6 +509,19 @@ struct StockBonusPanel: View {
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(stockRowAccessibilityLabel(
+                acronym: acronym,
+                name: name,
+                sharesText: sharesText,
+                price: price,
+                marketValueText: marketValue.map(money) ?? "unavailable",
+                profitLoss: profitLoss,
+                stock: stock,
+                reference: reference,
+                spokenAlert: rule?.spokenTargetSummary
+            ))
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             .accessibilityHint(isExpanded ? "Collapse price alert editor" : "Expand to set buy-below or sell-above price alerts")
 
             if isExpanded {
@@ -513,6 +529,7 @@ struct StockBonusPanel: View {
                     stockId: stock.id,
                     rule: rule,
                     onSave: { falls, reaches in
+                        undo.invalidateIfMatching(stockId: stock.id, reduceMotion: reduceMotion)
                         app.companion.setStockPriceAlert(
                             stockId: stock.id,
                             acronym: acronym,
@@ -525,7 +542,19 @@ struct StockBonusPanel: View {
                         }
                     },
                     onClear: {
-                        app.companion.clearStockPriceTargets(stockId: stock.id)
+                        if let rule, rule.hasAnyTarget {
+                            let pending = PendingStockAlertUndo.targetsCleared(
+                                rule: rule,
+                                label: acronym ?? name
+                            )
+                            undo.schedule(
+                                pending,
+                                reduceMotion: reduceMotion,
+                                announcement: pending.scheduleAnnouncement
+                            ) {
+                                app.companion.clearStockPriceTargets(stockId: stock.id)
+                            }
+                        }
                         withAnimation(reduceMotion ? nil : .default) {
                             expandedStockId = nil
                         }
@@ -533,6 +562,42 @@ struct StockBonusPanel: View {
                 )
             }
         }
+    }
+
+    private func stockRowAccessibilityLabel(
+        acronym: String?,
+        name: String,
+        sharesText: String,
+        price: Double?,
+        marketValueText: String,
+        profitLoss: StockProfitLoss?,
+        stock: StockV2,
+        reference: StockReferenceV2?,
+        spokenAlert: String?
+    ) -> String {
+        let title = acronym.map { "\($0) \(name)" } ?? name
+        var parts = [title, sharesText]
+        if let price, price > 0 {
+            parts.append("\(TornFormatter.formatStockPrice(price)) per share")
+        }
+        parts.append("market value \(marketValueText)")
+        if let profitLoss {
+            parts.append("unrealized P/L \(profitLoss.formatted)")
+        }
+        if reference?.bonus.passive == true {
+            parts.append(stock.bonus.increment > 0 ? "passive bonus active" : "needs more shares for bonus")
+        } else if stock.bonus.available {
+            parts.append("bonus ready")
+        } else {
+            parts.append("bonus progress \(stock.bonus.progress) of \(stock.bonus.frequency) days")
+        }
+        if let reference {
+            parts.append("bonus \(reference.bonus.description)")
+        }
+        if let spokenAlert {
+            parts.append("price alert \(spokenAlert)")
+        }
+        return parts.joined(separator: ", ")
     }
 
     @ViewBuilder

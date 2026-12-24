@@ -217,4 +217,191 @@ final class StockPriceAlertTests: XCTestCase {
         XCTAssertEqual(TornFormatter.formatStockTarget(700.0), "$700")
         XCTAssertEqual(TornFormatter.formatStockTarget(690.5), "$690.50")
     }
+
+    func testSpokenTargetSummaryUsesNaturalLanguageWithoutRawGlyphs() {
+        let both = StockPriceAlertRule(stockId: 1, priceFalls: 690.0, priceReaches: 750.0)
+        XCTAssertEqual(both.spokenTargetSummary, "buy below $690 and sell above $750")
+
+        let buyOnly = StockPriceAlertRule(stockId: 2, priceFalls: 690.5, priceReaches: nil)
+        XCTAssertEqual(buyOnly.spokenTargetSummary, "buy below $690.50")
+
+        let sellOnly = StockPriceAlertRule(stockId: 3, priceFalls: nil, priceReaches: 750.0)
+        XCTAssertEqual(sellOnly.spokenTargetSummary, "sell above $750")
+
+        let none = StockPriceAlertRule(stockId: 4, priceFalls: nil, priceReaches: nil, isWatched: true)
+        XCTAssertNil(none.spokenTargetSummary)
+
+        for summary in [both.spokenTargetSummary, buyOnly.spokenTargetSummary, sellOnly.spokenTargetSummary].compactMap({ $0 }) {
+            XCTAssertFalse(summary.contains("·"))
+            XCTAssertFalse(summary.contains("↓"))
+            XCTAssertFalse(summary.contains("↑"))
+            XCTAssertFalse(summary.contains("/sh"))
+        }
+    }
+
+    func testSpokenWatchedDetailSummaryUsesNaturalLanguageWithoutRawGlyphs() {
+        let both = StockPriceAlertRule(stockId: 1, priceFalls: 690.0, priceReaches: 750.0, isWatched: true)
+        XCTAssertEqual(both.spokenWatchedDetailSummary, "Unowned, buy below $690 and sell above $750")
+
+        let buyOnly = StockPriceAlertRule(stockId: 2, priceFalls: 215.0, priceReaches: nil, isWatched: true)
+        XCTAssertEqual(buyOnly.spokenWatchedDetailSummary, "Unowned, buy below $215")
+
+        let sellOnly = StockPriceAlertRule(stockId: 3, priceFalls: nil, priceReaches: 700.0, isWatched: true)
+        XCTAssertEqual(sellOnly.spokenWatchedDetailSummary, "Unowned, sell above $700")
+
+        let none = StockPriceAlertRule(stockId: 4, priceFalls: nil, priceReaches: nil, isWatched: true)
+        XCTAssertEqual(none.spokenWatchedDetailSummary, "Unowned, no price alert set")
+
+        for summary in [
+            both.spokenWatchedDetailSummary,
+            buyOnly.spokenWatchedDetailSummary,
+            sellOnly.spokenWatchedDetailSummary,
+            none.spokenWatchedDetailSummary,
+        ] {
+            XCTAssertFalse(summary.contains("·"))
+            XCTAssertFalse(summary.contains("↓"))
+            XCTAssertFalse(summary.contains("↑"))
+            XCTAssertFalse(summary.contains("/sh"))
+        }
+    }
+
+    func testWatchStockSubmissionResolvesTopCandidateAndValidatesErrors() {
+        let validWithTargets = WatchStockSubmission.resolve(
+            query: "TCT",
+            buyBelow: "210",
+            sellAbove: "250.50",
+            hasCatalog: true,
+            candidates: ["TCT", "TSB"]
+        )
+        XCTAssertEqual(validWithTargets, .ready(candidate: "TCT", priceFalls: 210.0, priceReaches: 250.5))
+
+        let validWithoutTargets = WatchStockSubmission.resolve(
+            query: "",
+            buyBelow: "",
+            sellAbove: "",
+            hasCatalog: true,
+            candidates: ["FHG"]
+        )
+        XCTAssertEqual(validWithoutTargets, .ready(candidate: "FHG", priceFalls: nil, priceReaches: nil))
+
+        let emptySearchSeveralCandidates = WatchStockSubmission.resolve(
+            query: "   ",
+            buyBelow: "",
+            sellAbove: "",
+            hasCatalog: true,
+            candidates: ["FHG", "SYMP"]
+        )
+        XCTAssertEqual(emptySearchSeveralCandidates, .error("Type a stock name or pick one from the list."))
+
+        let noCatalog = WatchStockSubmission.resolve(
+            query: "TCT",
+            buyBelow: "",
+            sellAbove: "",
+            hasCatalog: false,
+            candidates: [String]()
+        )
+        if case .error(let message) = noCatalog {
+            XCTAssertTrue(message.contains("catalog"))
+        } else {
+            XCTFail("Expected catalog loading error")
+        }
+
+        let unmatched = WatchStockSubmission.resolve(
+            query: "ZZZZ",
+            buyBelow: "",
+            sellAbove: "",
+            hasCatalog: true,
+            candidates: [String]()
+        )
+        if case .error(let message) = unmatched {
+            XCTAssertTrue(message.contains("ZZZZ"))
+        } else {
+            XCTFail("Expected unmatched stock error")
+        }
+
+        let allWatched = WatchStockSubmission.resolve(
+            query: "   ",
+            buyBelow: "",
+            sellAbove: "",
+            hasCatalog: true,
+            candidates: [String]()
+        )
+        if case .error(let message) = allWatched {
+            XCTAssertTrue(message.contains("already owned or watched"))
+        } else {
+            XCTFail("Expected all-watched error")
+        }
+
+        let invalidPrice = WatchStockSubmission.resolve(
+            query: "TCT",
+            buyBelow: "abc",
+            sellAbove: "",
+            hasCatalog: true,
+            candidates: ["TCT"]
+        )
+        if case .error(let message) = invalidPrice {
+            XCTAssertTrue(message.contains("Buy below"))
+        } else {
+            XCTFail("Expected invalid price error")
+        }
+
+        let invertedRange = WatchStockSubmission.resolve(
+            query: "TCT",
+            buyBelow: "750",
+            sellAbove: "700",
+            hasCatalog: true,
+            candidates: ["TCT"]
+        )
+        if case .error(let message) = invertedRange {
+            XCTAssertTrue(message.contains("lower"))
+        } else {
+            XCTFail("Expected inverted range error")
+        }
+    }
+
+    func testPendingStockAlertUndoMessagesAndAnnouncements() {
+        let rule = StockPriceAlertRule(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0, isWatched: true)
+
+        let cleared = PendingStockAlertUndo.targetsCleared(rule: rule, label: "FHG")
+        XCTAssertEqual(cleared.rule, rule)
+        XCTAssertFalse(cleared.expectsRemovedRule)
+        XCTAssertEqual(cleared.message, "FHG price alert cleared")
+        XCTAssertEqual(cleared.scheduleAnnouncement, "FHG price alert cleared. Undo available.")
+        XCTAssertEqual(cleared.restoreAnnouncement, "FHG price alert restored.")
+
+        let removed = PendingStockAlertUndo.watchRemoved(rule: rule, label: "FHG")
+        XCTAssertEqual(removed.rule, rule)
+        XCTAssertTrue(removed.expectsRemovedRule)
+        XCTAssertEqual(removed.message, "FHG removed from watched stocks")
+        XCTAssertEqual(removed.scheduleAnnouncement, "FHG removed from watched stocks. Undo available.")
+        XCTAssertEqual(removed.restoreAnnouncement, "FHG restored to watched stocks.")
+    }
+
+    @MainActor
+    func testStockAlertUndoInvalidatesOnlyWhenMatchingStockIsEditedOrReadded() {
+        let controller = UndoController<PendingStockAlertUndo>(window: .seconds(60)) { _ in }
+        let rule = StockPriceAlertRule(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0, isWatched: true)
+
+        // Sequence 1: Clear targets, edit a different stock (keeps pending), then edit same stock (invalidates).
+        let cleared = PendingStockAlertUndo.targetsCleared(rule: rule, label: "FHG")
+        controller.schedule(cleared, reduceMotion: true, announcement: cleared.scheduleAnnouncement) {}
+        XCTAssertEqual(controller.pending, cleared)
+
+        controller.invalidateIfMatching(stockId: 2, reduceMotion: true)
+        XCTAssertEqual(controller.pending, cleared)
+
+        controller.invalidateIfMatching(stockId: 7, reduceMotion: true)
+        XCTAssertNil(controller.pending)
+
+        // Sequence 2: Remove watch, re-add a different stock (keeps pending), then re-add same stock (invalidates).
+        let removed = PendingStockAlertUndo.watchRemoved(rule: rule, label: "FHG")
+        controller.schedule(removed, reduceMotion: true, announcement: removed.scheduleAnnouncement) {}
+        XCTAssertEqual(controller.pending, removed)
+
+        controller.invalidateIfMatching(stockId: 2, reduceMotion: true)
+        XCTAssertEqual(controller.pending, removed)
+
+        controller.invalidateIfMatching(stockId: 7, reduceMotion: true)
+        XCTAssertNil(controller.pending)
+    }
 }
