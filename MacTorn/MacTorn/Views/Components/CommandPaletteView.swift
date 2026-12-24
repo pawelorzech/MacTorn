@@ -8,7 +8,6 @@ struct CommandPaletteView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
     @Environment(PreferencesStore.self) private var preferences
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var query = ""
     @State private var selection = CommandPaletteSelectionState()
@@ -71,12 +70,12 @@ struct CommandPaletteView: View {
         }
         .frame(width: 320)
         .frame(maxHeight: 440)
-        .background(Board.surface, in: RoundedRectangle(cornerRadius: 10))
+        .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: Board.Radius.control)
                 .strokeBorder(Board.outline, lineWidth: 1)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: Board.Radius.control))
         .onAppear {
             selection.reset(with: computeResults())
             isSearchFocused = true
@@ -119,7 +118,7 @@ struct CommandPaletteView: View {
     private var searchHeader: some View {
         HStack(spacing: Board.Space.s) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
+                .font(.boardStrong)
                 .foregroundStyle(Board.inkSecondary)
                 .accessibilityHidden(true)
 
@@ -173,13 +172,7 @@ struct CommandPaletteView: View {
             .frame(maxHeight: 340)
             .onChange(of: activeID) { _, newID in
                 guard let newID else { return }
-                if reduceMotion {
-                    proxy.scrollTo(newID, anchor: .center)
-                } else {
-                    withAnimation(.easeOut(duration: 0.12)) {
-                        proxy.scrollTo(newID, anchor: .center)
-                    }
-                }
+                proxy.scrollTo(newID, anchor: .center)
             }
         }
     }
@@ -204,7 +197,7 @@ struct CommandPaletteView: View {
         } label: {
             HStack(spacing: Board.Space.s) {
                 Image(systemName: item.systemImage)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .font(.boardBody.weight(isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? Board.accent : Board.inkSecondary)
                     .frame(width: 18, alignment: .center)
                     .accessibilityHidden(true)
@@ -255,13 +248,13 @@ struct CommandPaletteView: View {
         } else if let trailing = item.trailingText {
             HStack(spacing: 4) {
                 Text(trailing)
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .font(.boardCaption.weight(.medium).monospacedDigit())
                     .foregroundStyle(item.isReadyTone ? Board.Tone.ready.ink : Board.Tone.counting.ink)
                     .lineLimit(1)
                     .fixedSize()
                 if item.isExternalLink {
                     Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 11))
+                        .font(.boardDetail)
                         .foregroundStyle(isSelected ? Board.accent : Board.inkSecondary)
                         .accessibilityHidden(true)
                 }
@@ -270,7 +263,7 @@ struct CommandPaletteView: View {
             keycap(shortcut)
         } else if item.isExternalLink {
             Image(systemName: "arrow.up.right.square")
-                .font(.system(size: 11))
+                .font(.boardDetail)
                 .foregroundStyle(Board.inkSecondary)
                 .accessibilityHidden(true)
         }
@@ -284,7 +277,7 @@ struct CommandPaletteView: View {
 
     private func keycap(_ text: String, highlighted: Bool = false) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .medium).monospaced())
+            .font(.boardDetail.weight(.medium).monospaced())
             .foregroundStyle(highlighted ? Board.accent : Board.inkSecondary)
             .padding(.horizontal, 5)
             .padding(.vertical, 2)
@@ -334,7 +327,7 @@ struct CommandPaletteView: View {
             Spacer()
             Text("Esc Close")
         }
-        .font(.system(size: 10, weight: .medium).monospaced())
+        .font(.boardDetail.weight(.medium).monospaced())
         .foregroundStyle(Board.inkSecondary)
         .padding(.horizontal, Board.Space.m)
         .padding(.vertical, 7)
@@ -348,6 +341,9 @@ struct CommandPaletteView: View {
     // MARK: - Actions & Navigation
 
     private func executeSelected() {
+        // Return can arrive through both `onSubmit` and `onKeyPress`. Every action closes
+        // the palette, so the second arrival finds it closed and does nothing.
+        guard navigation.isShowingCommandPalette else { return }
         let liveResults = computeResults()
         guard let item = selection.resolveSelectedForActivation(in: liveResults) else {
             return

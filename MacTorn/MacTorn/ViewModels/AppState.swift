@@ -276,7 +276,8 @@ class AppState {
          userSnapshotService: UserSnapshotServicing? = nil,
          notifier: Notifying = SilentNotifier(),
          hydratePersistedStateSynchronously: Bool = false,
-         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil) {
+         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil,
+         itemCatalogCacheURL: URL? = nil) {
         let resolvedDefaults = preferences?.defaults ?? defaults
         let resolvedPreferences = preferences ?? PreferencesStore(defaults: resolvedDefaults)
         let resolvedConnectivity = connectivity ?? NetworkMonitor.shared
@@ -296,7 +297,8 @@ class AppState {
             defaults: resolvedDefaults,
             time: time,
             requester: tornRequester,
-            accountSession: resolvedAccountSession
+            accountSession: resolvedAccountSession,
+            itemCatalogCacheURL: itemCatalogCacheURL
         )
         let pollingStore = PollingSessionCoordinator(
             defaults: resolvedDefaults,
@@ -380,6 +382,7 @@ class AppState {
             factionStore,
             companionStore,
             notificationStore,
+            forumWatchService,
             tornRequester,
             pollingStore,
             resolvedAccountSession,
@@ -444,6 +447,9 @@ class AppState {
             guard let self else { return }
             self.scheduleLiveTimerUpdate()
             self.publishWidgets()
+        }
+        notificationStore.onCooldownReleaseAlertPreferencesChanged = { [weak self] in
+            self?.syncScheduledCooldownAndReleaseNotifications()
         }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast

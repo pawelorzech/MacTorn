@@ -16,7 +16,7 @@ struct ForumWatchView: View {
         BoardPage(showsBanner: undo.pending != nil) {
             // With nothing watched there is nothing to fetch; the list's own empty
             // state explains that, so a "No data yet, Retry" strip would contradict it.
-            if !appState.forumWatch.threads.isEmpty {
+            if !appState.forumWatch.threads.isEmpty || appState.forumWatch.activeCategoryID != nil {
                 ModuleStateView(state: moduleState) {
                     appState.refreshForumWatch()
                 }
@@ -151,7 +151,7 @@ struct ForumWatchView: View {
             get: { appState.forumWatch.config.factionForumAutoMonitor },
             set: { newValue in
                 withAnimation(reduceMotion ? nil : .default) {
-                    appState.forumWatch.setCategoryMonitoring(newValue)
+                    appState.setCategoryMonitoring(newValue)
                 }
             }
         )
@@ -196,10 +196,7 @@ struct ForumWatchView: View {
                                 .foregroundStyle(Board.inkSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else if let categoryID = appState.forumWatch.config.factionForumCategoryId {
-                            Text("Watching category #\(categoryID). The first check learns existing threads; alerts start from the next new thread.")
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                            categoryStatusView(for: categoryID)
                         } else {
                             BoardNotice(
                                 tone: .counting,
@@ -232,8 +229,67 @@ struct ForumWatchView: View {
         categoryInputError = nil
     }
 
+    @ViewBuilder
+    private func categoryStatusView(for categoryID: Int) -> some View {
+        VStack(alignment: .leading, spacing: Board.Space.xs) {
+            if appState.forumWatch.isCheckingCategory {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityHidden(true)
+                    Text("Checking category #\(categoryID)…")
+                        .foregroundStyle(Board.inkSecondary)
+                }
+                .font(.boardDetail)
+            } else if let error = appState.forumWatch.categoryError {
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Board.Tone.alert.ink)
+                        .accessibilityLabel("Error: \(error)")
+                    if let checked = appState.forumWatch.categoryLastChecked {
+                        Text("Watching category #\(categoryID) · Last read " + TornFormatter.relativeDate(checked, abbreviated: true))
+                            .foregroundStyle(Board.inkSecondary)
+                    } else {
+                        Text("Watching category #\(categoryID) · Not read yet")
+                            .foregroundStyle(Board.inkSecondary)
+                    }
+                }
+                .font(.boardDetail)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(error)
+            } else if let checked = appState.forumWatch.categoryLastChecked {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Board.Tone.ready.ink)
+                        .accessibilityLabel("Last checked successfully")
+                    Text("Watching category #\(categoryID) · Checked " + TornFormatter.relativeDate(checked, abbreviated: true))
+                        .foregroundStyle(Board.inkSecondary)
+                }
+                .font(.boardDetail)
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Watching category #\(categoryID) · Not checked yet. The first check learns existing threads; alerts start from the next new thread.")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let error = appState.forumWatch.categoryError {
+                BoardNotice(tone: .alert, message: error) {
+                    Button("Retry") {
+                        appState.refreshCategoryWatch()
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Retry category #\(categoryID) check")
+                    .disabled(appState.forumWatch.isCheckingCategory)
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
     private func commitCategoryInput() {
-        switch appState.forumWatch.commitCategoryInput(categoryInput) {
+        switch appState.commitCategoryInput(categoryInput) {
         case .saved(let categoryID):
             categoryInput = String(categoryID)
             categoryInputError = nil

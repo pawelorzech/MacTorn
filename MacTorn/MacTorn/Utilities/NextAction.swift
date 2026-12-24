@@ -62,7 +62,9 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
 
     /// Canonical Torn destination URL for this timer category.
     /// `.booster` follows the user's `BoosterCooldownTarget` preference to match `readyActions`.
-    func destinationURL(boosterTarget: BoosterCooldownTarget = .boosters) -> URL {
+    /// `.npcLoot` opens the same attack page as its notification, so without an NPC ID
+    /// there is nowhere to go.
+    func destinationURL(boosterTarget: BoosterCooldownTarget = .boosters, npcID: Int? = nil) -> URL? {
         switch self {
         case .energy: return TornLink.gym
         case .nerve: return TornLink.crimes
@@ -82,7 +84,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .stockBonus: return TornLink.stocks
         case .cityBank: return TornLink.bank
         case .racing: return TornLink.racing
-        case .npcLoot: return TornLink.hospital
+        case .npcLoot: return npcID.map(TornLink.attack)
         case .propertyRent: return TornLink.properties
         }
     }
@@ -93,7 +95,8 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .energy, .happy: return "Open Gym"
         case .nerve: return "Open Crimes"
         case .virus: return "Open Computer"
-        case .life, .hospital, .npcLoot: return "Open Hospital"
+        case .life, .hospital: return "Open Hospital"
+        case .npcLoot: return "Open Attack"
         case .drug, .medical, .booster: return "Open Items"
         case .travel: return "Open Travel"
         case .jail: return "Open Jail"
@@ -114,7 +117,8 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .energy, .happy: return "Opens Torn Gym in your browser"
         case .nerve: return "Opens Torn Crimes in your browser"
         case .virus: return "Opens Torn Computer in your browser"
-        case .life, .hospital, .npcLoot: return "Opens Torn Hospital in your browser"
+        case .life, .hospital: return "Opens Torn Hospital in your browser"
+        case .npcLoot: return "Opens Torn Attack in your browser"
         case .drug: return "Opens Torn Drugs in your browser"
         case .medical: return "Opens Torn Medical Items in your browser"
         case .booster:
@@ -149,10 +153,17 @@ struct NextEvent: Identifiable, Equatable, Sendable {
     let title: String
     let fireAt: Int
     let eta: Int
+    /// The NPC an `.npcLoot` event is about, when the feed names one.
+    var targetNPCID: Int? = nil
 
     var id: String { category.rawValue }
     var systemImage: String { category.systemImage }
     var isReady: Bool { eta <= 0 }
+
+    /// Where activating this event leads, or `nil` when there is nowhere to go.
+    func destinationURL(boosterTarget: BoosterCooldownTarget = .boosters) -> URL? {
+        category.destinationURL(boosterTarget: boosterTarget, npcID: targetNPCID)
+    }
 }
 
 /// Decoupled input the engine turns into a timeline. Absolute Unix timestamps; `nil`
@@ -179,6 +190,7 @@ struct NextActionSnapshot: Equatable {
     var racingReady = false
     var npcLootAt: Int?
     var npcLootTitle: String?
+    var npcLootTargetID: Int?
     var propertyRentEndsAt: Int?
     var propertyRentTitle: String?
     var stockBonusReady = false
@@ -222,7 +234,8 @@ struct NextActionEngine {
                 category: .npcLoot,
                 title: s.npcLootTitle ?? NextActionCategory.npcLoot.label,
                 fireAt: at,
-                eta: at - s.now
+                eta: at - s.now,
+                targetNPCID: s.npcLootTargetID
             ))
         }
         if let at = s.propertyRentEndsAt, at > s.now, !hidden.contains(.propertyRent) {

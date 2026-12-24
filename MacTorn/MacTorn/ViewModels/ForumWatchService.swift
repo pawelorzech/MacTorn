@@ -22,7 +22,7 @@ struct ForumCategoryThread: Equatable, Identifiable, Sendable {
 /// bounded fan-out, account cancellation, budgets and notifications stay in AppState.
 @MainActor
 @Observable
-final class ForumWatchService {
+final class ForumWatchService: AccountResettable {
     var threads: [WatchedThread] = [] {
         didSet {
             if !isApplyingHydration {
@@ -39,11 +39,25 @@ final class ForumWatchService {
             onConfigChanged()
         }
     }
+    var categoryLastChecked: Date?
+    var categoryError: String?
+    var isCheckingCategory: Bool = false
+
     /// AppState re-times the forum poll through this when the cadence changes.
     @ObservationIgnored var onConfigChanged: () -> Void = {}
     @ObservationIgnored private(set) var threadsHydrationGeneration: UInt = 0
     @ObservationIgnored private(set) var configHydrationGeneration: UInt = 0
     @ObservationIgnored private var isApplyingHydration = false
+    @ObservationIgnored private var categoryCheckToken: UUID?
+
+    var activeCategoryID: Int? {
+        guard config.factionForumAutoMonitor,
+              let categoryID = config.factionForumCategoryId,
+              categoryID > 0 else {
+            return nil
+        }
+        return categoryID
+    }
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -142,8 +156,14 @@ final class ForumWatchService {
     /// Turning the watch off forgets which threads it had seen, so switching it back on
     /// seeds again rather than announcing everything posted meanwhile.
     func setCategoryMonitoring(_ enabled: Bool) {
+        let changed = config.factionForumAutoMonitor != enabled
         config.factionForumAutoMonitor = enabled
-        if !enabled { config.forgetSeenThreads() }
+        if !enabled {
+            config.forgetSeenThreads()
+            clearCategoryStatus()
+        } else if changed {
+            clearCategoryStatus()
+        }
         saveConfig()
     }
 
@@ -161,7 +181,42 @@ final class ForumWatchService {
         guard categoryID != config.factionForumCategoryId else { return }
         config.factionForumCategoryId = categoryID
         config.forgetSeenThreads()
+        clearCategoryStatus()
         saveConfig()
+    }
+
+    func resetForAccountChange() {
+        clearCategoryStatus()
+    }
+
+    func clearCategoryStatus() {
+        categoryLastChecked = nil
+        categoryError = nil
+        categoryCheckToken = nil
+        isCheckingCategory = false
+    }
+
+    func beginCategoryCheck(for categoryID: Int) -> UUID? {
+        guard categoryID == activeCategoryID else { return nil }
+        let token = UUID()
+        categoryCheckToken = token
+        isCheckingCategory = true
+        return token
+    }
+
+    func isCurrentCategoryCheck(_ token: UUID) -> Bool {
+        categoryCheckToken == token
+    }
+
+    func endCategoryCheck(_ token: UUID) {
+        guard categoryCheckToken == token else { return }
+        categoryCheckToken = nil
+        isCheckingCategory = false
+    }
+
+    func setCategoryError(_ error: String, for categoryID: Int) {
+        guard categoryID == config.factionForumCategoryId else { return }
+        categoryError = error
     }
 
     /// Returns true when the edited draft differs from the stored `factionForumCategoryId`.
@@ -335,11 +390,18 @@ final class ForumWatchService {
     /// treating "not in the list" as "new" on the first read would greet anyone switching
     /// the feature on with a page of notifications about conversations that have been
     /// there for months.
-    func applyCategory(_ threads: [ForumCategoryThread], for categoryID: Int) -> [ForumCategoryThread] {
+    func applyCategory(
+        _ threads: [ForumCategoryThread],
+        for categoryID: Int,
+        checkedAt: Date = Date()
+    ) -> [ForumCategoryThread] {
         // A listing that was in flight when the user changed the category describes a
         // category nobody is watching any more. Writing its ids under the new category's
         // seed would make the next poll treat a whole page of old threads as new.
         guard categoryID == config.factionForumCategoryId else { return [] }
+
+        categoryLastChecked = checkedAt
+        categoryError = nil
 
         // Seeded ids belong to one category. Pointing the watch somewhere else starts over
         // rather than diffing against a category the user has left.

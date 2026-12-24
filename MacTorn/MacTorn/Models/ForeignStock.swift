@@ -82,8 +82,9 @@ enum ForeignStockProvider: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum ForeignStockItemType: String, CaseIterable, Identifiable, Sendable {
+enum ForeignStockItemType: String, Codable, CaseIterable, Identifiable, Sendable {
     case all = "All types"
+    case plushiesAndFlowers = "Plushies & Flowers"
     case plushie = "Plushies"
     case flower = "Flowers"
     case drug = "Drugs"
@@ -92,6 +93,17 @@ enum ForeignStockItemType: String, CaseIterable, Identifiable, Sendable {
     case other = "Other"
 
     var id: String { rawValue }
+
+    func matches(_ classifiedType: ForeignStockItemType) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .plushiesAndFlowers:
+            return classifiedType == .plushie || classifiedType == .flower
+        case .plushie, .flower, .drug, .weapon, .armor, .other:
+            return classifiedType == self
+        }
+    }
 
     private static let knownFlowerNames: Set<String> = [
         "african violet",
@@ -141,7 +153,7 @@ enum ForeignStockItemType: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum ForeignStockSort: String, CaseIterable, Identifiable, Sendable {
+enum ForeignStockSort: String, Codable, CaseIterable, Identifiable, Sendable {
     case profitPerHour = "Profit / hr"
     case profitPerTrip = "Profit / trip"
     case quantity = "Stock"
@@ -387,7 +399,7 @@ enum ForeignStockCatalog {
         if query.inStockOnly && entry.quantity <= 0 { return false }
         if query.watchedOnly && !query.watchedRuleIDs.contains(entry.id) { return false }
         if query.fitsTimerWindow && query.conflictingDestinations.contains(entry.country) { return false }
-        if query.itemType != .all && classified.itemType != query.itemType { return false }
+        if !query.itemType.matches(classified.itemType) { return false }
 
         if !trimmedSearch.isEmpty {
             let matchesName = entry.name.localizedCaseInsensitiveContains(trimmedSearch)
@@ -412,7 +424,7 @@ enum ForeignStockCatalog {
                 catalogType: catalogTypes[rule.itemId],
                 itemName: rule.itemName
             )
-            if itemType != query.itemType { return false }
+            if !query.itemType.matches(itemType) { return false }
         }
         if !trimmedSearch.isEmpty {
             let matchesName = rule.itemName.localizedCaseInsensitiveContains(trimmedSearch)

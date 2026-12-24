@@ -201,7 +201,7 @@ private final class FirstPollRoutingSession: NetworkSession, @unchecked Sendable
                     "user": ["id": 42, "faction_id": NSNull(), "company_id": NSNull()],
                     "selections": [
                         "user": ["basic", "bars", "cooldowns", "travel", "profile",
-                                 "money", "battlestats", "properties", "stocks",
+                                 "money", "battlestats", "properties", "stocks", "icons",
                                  "organizedcrime", "refills", "education", "bounties",
                                  "notifications", "events", "attacks"],
                         "faction": [], "market": ["itemmarket"], "property": [],
@@ -234,7 +234,7 @@ extension TornKeyInfo {
                          "company_id": NSNull()],
                 "selections": [
                     "user": ["basic", "bars", "cooldowns", "travel", "profile", "money",
-                             "battlestats", "properties", "stocks", "organizedcrime",
+                             "battlestats", "properties", "stocks", "icons", "organizedcrime",
                              "refills", "education", "bounties", "notifications",
                              "events", "attacks"],
                     "faction": ["basic", "chain"],

@@ -187,8 +187,6 @@ struct CountdownRow: View {
     var progress: Double? = nil
     /// Optional trailing affordance for interactive rows (in-app tab vs external browser link).
     var destinationCue: DestinationCue? = nil
-    /// Subtle hover/focus highlight for interactive rows.
-    var isHighlighted: Bool = false
 
     private var valueColor: Color {
         switch tone {
@@ -221,13 +219,12 @@ struct CountdownRow: View {
                 if let destinationCue {
                     Image(systemName: destinationCue.systemImage)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isHighlighted ? Board.ink : Board.inkSecondary)
+                        .foregroundStyle(Board.inkSecondary)
                         .frame(width: 12, alignment: .center)
                         .accessibilityHidden(true)
                 }
             }
             .padding(.leading, 13)
-            .padding(.trailing, destinationCue != nil ? 4 : 0)
             .padding(.vertical, 8)
             .overlay(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 1.5)

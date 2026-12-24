@@ -577,7 +577,7 @@ final class NextUpTimelineScheduleTests: XCTestCase {
 
     // MARK: - Destination URL & VoiceOver Hint Mapping (All 20 Categories)
 
-    func testAllTwentyNextActionCategoriesMapToCanonicalTornURLs() {
+    func testAllTwentyNextActionCategoriesMapToCanonicalTornURLs() throws {
         XCTAssertEqual(NextActionCategory.allCases.count, 20)
 
         let expected: [NextActionCategory: URL] = [
@@ -599,23 +599,34 @@ final class NextUpTimelineScheduleTests: XCTestCase {
             .stockBonus: TornLink.stocks,
             .cityBank: TornLink.bank,
             .racing: TornLink.racing,
-            .npcLoot: TornLink.hospital,
             .propertyRent: TornLink.properties,
         ]
 
-        XCTAssertEqual(Set(expected.keys), Set(NextActionCategory.allCases))
+        // NPC loot needs an NPC ID, so it has no category-wide destination.
+        XCTAssertEqual(Set(expected.keys), Set(NextActionCategory.allCases).subtracting([.npcLoot]))
+        XCTAssertNil(NextActionCategory.npcLoot.destinationURL())
+        XCTAssertEqual(NextActionCategory.npcLoot.destinationURL(npcID: 4), TornLink.attack(4))
 
         for category in NextActionCategory.allCases {
-            let url = category.destinationURL()
-            XCTAssertEqual(url, expected[category], "Unexpected destination URL for \(category.rawValue)")
+            let url = try XCTUnwrap(category.destinationURL(npcID: 4))
+            XCTAssertEqual(url, expected[category] ?? TornLink.attack(4), "Unexpected destination URL for \(category.rawValue)")
             XCTAssertTrue(BrowserManager.isWebURL(url), "Destination URL for \(category.rawValue) must be a valid web URL")
             XCTAssertFalse(category.destinationLabel.isEmpty, "Destination label must be non-empty for \(category.rawValue)")
             XCTAssertFalse(category.accessibilityActionHint().isEmpty, "VoiceOver hint must be non-empty for \(category.rawValue)")
         }
 
-        XCTAssertEqual(NextActionCategory.virus.destinationURL().absoluteString, "https://www.torn.com/pc.php")
+        XCTAssertEqual(NextActionCategory.virus.destinationURL()?.absoluteString, "https://www.torn.com/pc.php")
         XCTAssertEqual(NextActionCategory.virus.destinationLabel, "Open Computer")
         XCTAssertEqual(NextActionCategory.virus.accessibilityActionHint(), "Opens Torn Computer in your browser")
+    }
+
+    func testNPCLootEventOpensTheAttackPageOrNothing() {
+        var snapshot = NextActionSnapshot(now: 1_700_000_000)
+        snapshot.npcLootAt = snapshot.now + 900
+        XCTAssertNil(NextActionEngine().events(from: snapshot).first?.destinationURL())
+
+        snapshot.npcLootTargetID = 4
+        XCTAssertEqual(NextActionEngine().events(from: snapshot).first?.destinationURL(), TornLink.attack(4))
     }
 
     func testBoosterDestinationRespectsBoosterCooldownTargetPreference() {
@@ -761,10 +772,9 @@ private final class NextActionObservationCounter: @unchecked Sendable {
 }
 
 final class NextUpDestinationTests: XCTestCase {
-    func testModuleBackedCategories_routeToExpectedTabsWithVerifiedWebFallbacks() {
+    func testModuleBackedCategories_routeToExpectedTabsWithVerifiedWebFallbacks() throws {
         let expected: [(NextActionCategory, AppTab, URL, String)] = [
             (.travel, .travel, TornLink.travelAgency, "Torn Travel Agency"),
-            (.npcLoot, .attacks, TornLink.hospital, "Torn Hospital"),
             (.organizedCrime, .faction, TornLink.factionCrimes, "Torn Faction Crimes"),
             (.cityBank, .money, TornLink.bank, "Torn City Bank"),
             (.stockBonus, .stocks, TornLink.stocks, "Torn Stocks"),
@@ -773,7 +783,7 @@ final class NextUpDestinationTests: XCTestCase {
         ]
 
         for (category, expectedTab, expectedFallback, expectedPage) in expected {
-            let destination = NextUpDestination.resolve(for: category)
+            let destination = try XCTUnwrap(NextUpDestination.resolve(for: category))
             XCTAssertEqual(destination.tab, expectedTab, "Unexpected tab for \(category)")
             XCTAssertEqual(destination.fallbackURL, expectedFallback, "Unexpected fallback URL for \(category)")
             XCTAssertTrue(BrowserManager.isWebURL(destination.fallbackURL), "Fallback URL must be web URL for \(category)")
@@ -798,7 +808,7 @@ final class NextUpDestinationTests: XCTestCase {
         }
     }
 
-    func testTornOnlyCategories_routeToVerifiedTornLinks() {
+    func testTornOnlyCategories_routeToVerifiedTornLinks() throws {
         XCTAssertEqual(TornLink.jail, TornLink.page("jailview.php"))
         XCTAssertEqual(TornLink.jail.absoluteString, "https://www.torn.com/jailview.php")
 
@@ -816,10 +826,11 @@ final class NextUpDestinationTests: XCTestCase {
             (.education, TornLink.education, "Torn Education"),
             (.racing, TornLink.racing, "Torn Racing"),
             (.refills, TornLink.points, "Torn Points"),
+            (.npcLoot, TornLink.attack(4), "Torn Attack"),
         ]
 
         for (category, expectedURL, expectedPage) in expected {
-            let destination = NextUpDestination.resolve(for: category)
+            let destination = try XCTUnwrap(NextUpDestination.resolve(for: category, npcID: 4))
             XCTAssertNil(destination.tab, "Expected web-only destination for \(category)")
             XCTAssertEqual(destination.fallbackURL, expectedURL, "Unexpected URL for \(category)")
             XCTAssertTrue(BrowserManager.isWebURL(destination.fallbackURL), "URL must be web URL for \(category)")
@@ -836,20 +847,21 @@ final class NextUpDestinationTests: XCTestCase {
         }
     }
 
-    func testBoosterDestination_respectsBoosterCooldownTargetPreference() {
-        let boosters = NextUpDestination.resolve(for: .booster, boosterTarget: .boosters)
+    func testBoosterDestination_respectsBoosterCooldownTargetPreference() throws {
+        let boosters = try XCTUnwrap(NextUpDestination.resolve(for: .booster, boosterTarget: .boosters))
         XCTAssertEqual(boosters.action(hasNavigation: true), .openURL(TornLink.boosterItems))
         XCTAssertEqual(boosters.accessibilityHint(hasNavigation: true), "Opens Torn Boosters in your browser")
 
-        let alcohol = NextUpDestination.resolve(for: .booster, boosterTarget: .alcohol)
+        let alcohol = try XCTUnwrap(NextUpDestination.resolve(for: .booster, boosterTarget: .alcohol))
         XCTAssertEqual(alcohol.action(hasNavigation: true), .openURL(TornLink.alcoholItems))
         XCTAssertEqual(alcohol.accessibilityHint(hasNavigation: true), "Opens Torn Alcohol in your browser")
     }
 
-    func testAllNextActionCategories_haveValidDestinationsAndNonEmptyHints() {
+    func testAllNextActionCategories_haveValidDestinationsAndNonEmptyHints() throws {
         XCTAssertEqual(NextActionCategory.allCases.count, 20)
+        XCTAssertNil(NextUpDestination.resolve(for: .npcLoot))
         for category in NextActionCategory.allCases {
-            let destination = NextUpDestination.resolve(for: category)
+            let destination = try XCTUnwrap(NextUpDestination.resolve(for: category, npcID: 4))
             XCTAssertTrue(BrowserManager.isWebURL(destination.fallbackURL))
             XCTAssertFalse(destination.accessibilityHint(hasNavigation: true).isEmpty)
             XCTAssertFalse(destination.accessibilityHint(hasNavigation: false).isEmpty)

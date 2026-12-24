@@ -243,6 +243,7 @@ struct CommandPaletteEngine: Sendable {
 
         // 3. Active upcoming "Next up" timers (soonest first).
         for event in input.upcomingEvents where !event.isReady {
+            guard let url = event.destinationURL(boosterTarget: input.boosterTarget) else { continue }
             let displayTitle: String
             var keywords: [String] = [event.category.label, event.category.destinationLabel, "timer", "next up"]
             if event.category == .booster && input.boosterTarget == .alcohol {
@@ -267,7 +268,7 @@ struct CommandPaletteEngine: Sendable {
                     systemImage: event.systemImage,
                     trailingText: formattedCountdown,
                     isExternalLink: true,
-                    action: .openURL(event.category.destinationURL(boosterTarget: input.boosterTarget))
+                    action: .openURL(url)
                 )
             )
         }

@@ -30,11 +30,21 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(session.requestedURLs.isEmpty)
     }
 
+    private func makeTempCacheURL() -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacTornCompanionTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir.appendingPathComponent("item-catalog-cache.json", isDirectory: false)
+    }
+
     private func makeApp(_ session: NetworkSession, defaults: UserDefaults = .createMockDefaults(),
                          time: TimeSource = SystemTimeSource()) -> AppState {
         AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults,
                  time: time,
-                 accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true))
+                 accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true),
+                 itemCatalogCacheURL: makeTempCacheURL())
     }
 
     private func waitForCompanion(_ app: AppState) async {
@@ -1727,6 +1737,182 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(emptyDetailsChanges.count, 0, "already-empty tradeDetails must not be rewritten on trade updates")
         app.companion.reset()
     }
+
+    func testRestoreStockPriceAlertPreservesOwnedTargetsAndTriggerHistory() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = MutableTimeSource(now)
+        let env = MockCompanionEnvironment(defaults: defaults, time: clock)
+        let store = CompanionStore(defaults: defaults, environment: env)
+
+        store.setStockPriceAlert(
+            stockId: 7,
+            acronym: "FHG",
+            name: "Feathery Hotels Group",
+            priceFalls: 690.0,
+            priceReaches: 750.0
+        )
+        let reference = StockReferenceV2(
+            id: 7,
+            name: "Feathery Hotels Group",
+            acronym: "FHG",
+            market: .init(price: 755.0),
+            bonus: .init(passive: false, frequency: 7, requirement: 2_000_000, description: "Feathery Hotel Coupon")
+        )
+        _ = store.evaluateStockPriceAlerts(using: [reference])
+
+        let captured = try XCTUnwrap(store.stockPriceAlertRule(for: 7))
+        XCTAssertTrue(captured.reachesTriggered)
+        XCTAssertEqual(captured.lastTriggeredReachesAt, now)
+        XCTAssertFalse(captured.isWatched)
+
+        store.clearStockPriceTargets(stockId: 7)
+        XCTAssertNil(store.stockPriceAlertRule(for: 7))
+        XCTAssertFalse(store.hasConfiguredStockPriceTargets)
+
+        XCTAssertTrue(store.restoreStockPriceAlert(captured))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 7), captured)
+        XCTAssertTrue(store.hasConfiguredStockPriceTargets)
+
+        // Verify persisted restoration survives reload.
+        let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults, time: clock))
+        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 7), captured)
+    }
+
+    func testRestoreStockPriceAlertPreservesWatchedFlagAndTargetsAfterClearAndUnwatch() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let now = Date(timeIntervalSince1970: 1_700_000_500)
+        let clock = MutableTimeSource(now)
+        let env = MockCompanionEnvironment(defaults: defaults, time: clock)
+        let store = CompanionStore(defaults: defaults, environment: env)
+
+        store.watchStock(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 215.0,
+            priceReaches: 250.0
+        )
+        let reference = StockReferenceV2(
+            id: 2,
+            name: "Torn City Times",
+            acronym: "TCT",
+            market: .init(price: 210.0),
+            bonus: .init(passive: false, frequency: 31, requirement: 100_000, description: "Cash")
+        )
+        _ = store.evaluateStockPriceAlerts(using: [reference])
+
+        let captured = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+        XCTAssertTrue(captured.isWatched)
+        XCTAssertTrue(captured.fallsTriggered)
+        XCTAssertEqual(captured.lastTriggeredFallsAt, now)
+
+        // Clear targets keeps watched row without targets, then restore brings exact rule back.
+        store.clearStockPriceTargets(stockId: 2)
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2)?.isWatched, true)
+        XCTAssertNil(store.stockPriceAlertRule(for: 2)?.priceFalls)
+        XCTAssertFalse(store.hasConfiguredStockPriceTargets)
+
+        XCTAssertTrue(store.restoreStockPriceAlert(captured, expectingRemoved: false))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), captured)
+        XCTAssertTrue(store.hasConfiguredStockPriceTargets)
+
+        // Unwatch removes rule completely, then restore brings watched row, targets, and history back.
+        store.unwatchStock(stockId: 2)
+        XCTAssertNil(store.stockPriceAlertRule(for: 2))
+        XCTAssertFalse(store.hasConfiguredStockPriceTargets)
+
+        XCTAssertTrue(store.restoreStockPriceAlert(captured, expectingRemoved: true))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), captured)
+
+        let reloaded = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults, time: clock))
+        XCTAssertEqual(reloaded.stockPriceAlertRule(for: 2), captured)
+    }
+
+    func testRestoreStockPriceAlertDoesNotOverwriteNewerWatchedTargetAfterClearAndSave() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let t0 = Date(timeIntervalSince1970: 1_700_001_000)
+        let clock = MutableTimeSource(t0)
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults, time: clock))
+
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0, priceReaches: 250.0)
+        let oldCaptured = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+
+        // User clears targets, then immediately saves a different target and triggers it.
+        store.clearStockPriceTargets(stockId: 2)
+        store.setStockPriceAlert(
+            stockId: 2,
+            acronym: "TCT",
+            name: "Torn City Times",
+            priceFalls: 205.0,
+            priceReaches: nil,
+            isWatched: true
+        )
+        let triggeredRef = StockReferenceV2(
+            id: 2,
+            name: "Torn City Times",
+            acronym: "TCT",
+            market: .init(price: 200.0),
+            bonus: .init(passive: false, frequency: 31, requirement: 100_000, description: "Cash")
+        )
+        _ = store.evaluateStockPriceAlerts(using: [triggeredRef])
+        let newerRule = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+        XCTAssertEqual(newerRule.priceFalls, 205.0)
+        XCTAssertTrue(newerRule.fallsTriggered)
+
+        // Late undo of the earlier clear must not overwrite the newer threshold or trigger history.
+        XCTAssertFalse(store.restoreStockPriceAlert(oldCaptured, expectingRemoved: false))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), newerRule)
+    }
+
+    func testRestoreStockPriceAlertDoesNotOverwriteReaddedWatchedStockAfterUnwatch() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = CompanionStore(defaults: defaults, environment: MockCompanionEnvironment(defaults: defaults))
+
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 215.0, priceReaches: 250.0)
+        let oldCaptured = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+
+        // Sequence A: remove watched stock, then re-add the same stock with new targets.
+        store.unwatchStock(stockId: 2)
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: 190.0, priceReaches: nil)
+        let readdedWithTarget = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+
+        XCTAssertFalse(store.restoreStockPriceAlert(oldCaptured, expectingRemoved: true))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), readdedWithTarget)
+
+        // Sequence B: remove watched stock, then re-add the same stock with no targets.
+        store.unwatchStock(stockId: 2)
+        store.watchStock(stockId: 2, acronym: "TCT", name: "Torn City Times", priceFalls: nil, priceReaches: nil)
+        let readdedWithoutTargets = try XCTUnwrap(store.stockPriceAlertRule(for: 2))
+        XCTAssertTrue(readdedWithoutTargets.isWatched)
+        XCTAssertFalse(readdedWithoutTargets.hasAnyTarget)
+
+        XCTAssertFalse(store.restoreStockPriceAlert(oldCaptured, expectingRemoved: true))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 2), readdedWithoutTargets)
+    }
+
+    func testRestoreStockPriceAlertDoesNotOverwriteNewerOwnedTargetAfterClearAndSave() throws {
+        let (store, _) = makeIsolatedStore()
+        store.setStockPriceAlert(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 690.0, priceReaches: 750.0)
+        let oldCaptured = try XCTUnwrap(store.stockPriceAlertRule(for: 7))
+
+        store.clearStockPriceTargets(stockId: 7)
+        store.setStockPriceAlert(stockId: 7, acronym: "FHG", name: "Feathery Hotels Group", priceFalls: 640.0, priceReaches: nil)
+        let newerRule = try XCTUnwrap(store.stockPriceAlertRule(for: 7))
+
+        XCTAssertFalse(store.restoreStockPriceAlert(oldCaptured))
+        XCTAssertEqual(store.stockPriceAlertRule(for: 7), newerRule)
+    }
+
+    func testRestoreStockPriceAlertIgnoresInvalidOrEmptyRule() {
+        let (store, _) = makeIsolatedStore()
+        XCTAssertFalse(store.restoreStockPriceAlert(StockPriceAlertRule(stockId: 0, priceFalls: 100.0, isWatched: true)))
+        XCTAssertNil(store.stockPriceAlertRule(for: 0))
+
+        XCTAssertFalse(store.restoreStockPriceAlert(StockPriceAlertRule(stockId: 9, priceFalls: nil, priceReaches: nil, isWatched: false)))
+        XCTAssertNil(store.stockPriceAlertRule(for: 9))
+        XCTAssertFalse(store.hasConfiguredStockPriceTargets)
+    }
 }
 
 @MainActor
@@ -1751,7 +1937,16 @@ private final class MockCompanionEnvironment: CompanionEnvironment {
         let connectivity = ControllableConnectivity()
         let accountSession = AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true)
         let requester = TornRequester(session: session, time: time, account: accountSession)
-        let catalogStore = ReferenceCatalogStore(defaults: defaults, time: time, requester: requester, accountSession: accountSession)
+        let cacheURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacTornCompanionEnv-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("item-catalog-cache.json", isDirectory: false)
+        let catalogStore = ReferenceCatalogStore(
+            defaults: defaults,
+            time: time,
+            requester: requester,
+            accountSession: accountSession,
+            itemCatalogCacheURL: cacheURL
+        )
         let notificationSettings = NotificationSettingsStore(defaults: defaults, notifier: notifier, time: time)
         self.requester = requester
         self.connectivity = connectivity
