@@ -121,7 +121,7 @@ final class NPCLootTests: XCTestCase {
         XCTAssertEqual(snapshot.feedTimestamp, Self.baseNow)
         XCTAssertEqual(snapshot.npcs.count, 3)
 
-        let duke = try XCTUnwrap(snapshot.npc(id: 4))
+        let duke = try XCTUnwrap(snapshot.npcs.first { $0.id == 4 })
         XCTAssertEqual(duke.name, "Duke")
         XCTAssertEqual(duke.hospOut, Self.baseNow - 13_000)
         XCTAssertTrue(duke.inNextAttack)
@@ -142,9 +142,9 @@ final class NPCLootTests: XCTestCase {
         XCTAssertEqual(snapshot.provider, .yata)
         XCTAssertNil(snapshot.lootRangers)
         XCTAssertEqual(snapshot.npcs.count, 3)
-        XCTAssertEqual(snapshot.npc(id: 4)?.name, "Duke")
-        XCTAssertEqual(snapshot.npc(id: 15)?.name, "Leslie")
-        XCTAssertEqual(snapshot.npc(id: 99)?.name, "NPC #99")
+        XCTAssertEqual(snapshot.npcs.first { $0.id == 4 }?.name, "Duke")
+        XCTAssertEqual(snapshot.npcs.first { $0.id == 15 }?.name, "Leslie")
+        XCTAssertEqual(snapshot.npcs.first { $0.id == 99 }?.name, "NPC #99")
     }
 
     func testParserRejectsMalformedAndBoundsHostilePayloads() throws {
@@ -168,15 +168,15 @@ final class NPCLootTests: XCTestCase {
         )
         XCTAssertEqual(snapshot.npcs.count, NPCLootLimits.maxNPCs)
         XCTAssertTrue(snapshot.npcs.allSatisfy { $0.name.count <= NPCLootLimits.maxNameLength })
-        XCTAssertNil(snapshot.npc(id: -5))
-        XCTAssertNil(snapshot.npc(id: 999_999_999))
+        XCTAssertNil(snapshot.npcs.first { $0.id == -5 })
+        XCTAssertNil(snapshot.npcs.first { $0.id == 999_999_999 })
     }
 
     // MARK: - Loot Level Progression & Sorting
 
     func testLootLevelOffsetsAndTransitionsMatchTornSchedule() {
         let hospOut = 1_700_000_000
-        let npc = NPCLootEntry(id: 4, name: "Duke", hospOut: hospOut, inNextAttack: true, clear: 0)
+        let npc = NPCLootEntry(id: 4, name: "Duke", hospOut: hospOut, inNextAttack: true)
 
         XCTAssertEqual(npc.levelTimestamp(.level1), hospOut)
         XCTAssertEqual(npc.levelTimestamp(.level2), hospOut + 1_800)   // +30m
@@ -185,18 +185,11 @@ final class NPCLootTests: XCTestCase {
         XCTAssertEqual(npc.levelTimestamp(.level5), hospOut + 27_000)  // +450m
 
         XCTAssertEqual(npc.currentLevel(at: hospOut - 1), .hospital)
-        XCTAssertTrue(npc.isInHospital(at: hospOut - 1))
         XCTAssertEqual(npc.currentLevel(at: hospOut), .level1)
         XCTAssertEqual(npc.currentLevel(at: hospOut + 1_800), .level2)
         XCTAssertEqual(npc.currentLevel(at: hospOut + 5_400), .level3)
         XCTAssertEqual(npc.currentLevel(at: hospOut + 12_600), .level4)
-        XCTAssertTrue(npc.isLootReady(at: hospOut + 12_600))
         XCTAssertEqual(npc.currentLevel(at: hospOut + 27_000), .level5)
-        XCTAssertNil(npc.nextMilestone(at: hospOut + 27_000))
-
-        let nextFromIII = npc.nextMilestone(at: hospOut + 6_000)
-        XCTAssertEqual(nextFromIII?.level, .level4)
-        XCTAssertEqual(nextFromIII?.timestamp, hospOut + 12_600)
     }
 
     func testSortedNPCsPlacesReadyFirstThenCountingThenHospital() {
@@ -206,10 +199,10 @@ final class NPCLootTests: XCTestCase {
             fetchedAt: Date(timeIntervalSince1970: TimeInterval(now)),
             feedTimestamp: now,
             npcs: [
-                NPCLootEntry(id: 19, name: "Jimmy", hospOut: now + 600, inNextAttack: false, clear: 0),      // hospital
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: now - 5_000, inNextAttack: false, clear: 0),   // level II
-                NPCLootEntry(id: 4, name: "Duke", hospOut: now - 13_000, inNextAttack: false, clear: 0),     // level IV
-                NPCLootEntry(id: 10, name: "Scrooge", hospOut: now - 28_000, inNextAttack: false, clear: 0), // level V
+                NPCLootEntry(id: 19, name: "Jimmy", hospOut: now + 600, inNextAttack: false),      // hospital
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: now - 5_000, inNextAttack: false),   // level II
+                NPCLootEntry(id: 4, name: "Duke", hospOut: now - 13_000, inNextAttack: false),     // level IV
+                NPCLootEntry(id: 10, name: "Scrooge", hospOut: now - 28_000, inNextAttack: false), // level V
             ],
             lootRangers: nil
         )
@@ -289,7 +282,7 @@ final class NPCLootTests: XCTestCase {
             fetchedAt: clock.now,
             feedTimestamp: Self.baseNow,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true, clear: 0),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true),
             ],
             lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 600, order: [15], reason: nil)
         )
@@ -517,7 +510,7 @@ final class NPCLootTests: XCTestCase {
             fetchedAt: clock.now,
             feedTimestamp: Self.baseNow,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_700, inNextAttack: true, clear: 0),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_700, inNextAttack: true),
             ],
             lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 600, order: [15], reason: nil)
         )
@@ -573,7 +566,7 @@ final class NPCLootTests: XCTestCase {
             fetchedAt: clock.now,
             feedTimestamp: Self.baseNow,
             npcs: [
-                NPCLootEntry(id: 15, name: "Leslie", hospOut: leslieHospOut, inNextAttack: true, clear: 0),
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: leslieHospOut, inNextAttack: true),
             ],
             lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 1_080, order: [15], reason: nil)
         )
@@ -632,7 +625,7 @@ final class NPCLootTests: XCTestCase {
             provider: .lootRangers,
             fetchedAt: clock.now,
             feedTimestamp: Self.baseNow,
-            npcs: [NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true, clear: 0)],
+            npcs: [NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true)],
             lootRangers: nil
         )
         func makeApp(_ notifier: RecordingNotifier) -> AppState {
@@ -688,5 +681,257 @@ final class NPCLootTests: XCTestCase {
         XCTAssertFalse(coord.shouldFireOnce(l4Key, epoch: "1700012600:6:default"))
         XCTAssertTrue(coord.shouldFireOnce(l5Key, epoch: "1700027000:6:default"))
         XCTAssertTrue(coord.shouldFireOnce(rangersKey, epoch: "1700051100:4,15:6:default"))
+    }
+
+    // MARK: - Board Transition Schedule & Refresh Gate
+
+    func testTransitionTimestampsEmitSortedDeduplicatedFutureBoundariesAndOmitInvalidOrPast() {
+        let now = Self.baseNow
+        // Jimmy: in hospital, releases at now + 600 -> all 5 boundaries (hospOut + L2..L5) are in the future.
+        let jimmy = NPCLootEntry(id: 19, name: "Jimmy", hospOut: now + 600, inNextAttack: true, clear: 0)
+        // Leslie: at Level III (hospOut = now - 6_000) -> only L4 (+6_600) and L5 (+21_000) are in the future.
+        let leslie = NPCLootEntry(id: 15, name: "Leslie", hospOut: now - 6_000, inNextAttack: true, clear: 0)
+        // Duplicate of Jimmy's hospOut to verify deduplication.
+        let tiny = NPCLootEntry(id: 21, name: "Tiny", hospOut: now + 600, inNextAttack: false, clear: 0)
+        // Scrooge: already at Level V -> zero future boundaries.
+        let scrooge = NPCLootEntry(id: 10, name: "Scrooge", hospOut: now - 30_000, inNextAttack: false, clear: 0)
+        // Invalid timestamps: zero, negative, and exceeding maxTimestamp -> omitted.
+        let zeroHosp = NPCLootEntry(id: 100, name: "Zero", hospOut: 0, inNextAttack: false, clear: 0)
+        let negativeHosp = NPCLootEntry(id: 101, name: "Negative", hospOut: -50, inNextAttack: false, clear: 0)
+        let overflowHosp = NPCLootEntry(
+            id: 102,
+            name: "Overflow",
+            hospOut: NPCLootLimits.maxTimestamp + 1,
+            inNextAttack: false,
+            clear: 0
+        )
+
+        let rangersAttackAt = now + 2_000
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: Date(timeIntervalSince1970: TimeInterval(now)),
+            feedTimestamp: now,
+            npcs: [jimmy, leslie, tiny, scrooge, zeroHosp, negativeHosp, overflowHosp],
+            lootRangers: LootRangersSchedule(attackAt: rangersAttackAt, order: [15, 19], reason: nil)
+        )
+
+        let expected: [Int] = [
+            jimmy.hospOut,                  // now + 600
+            rangersAttackAt,                // now + 2_000
+            jimmy.levelTimestamp(.level2),  // now + 2_400
+            jimmy.levelTimestamp(.level3),  // now + 6_000
+            leslie.levelTimestamp(.level4), // now + 6_600
+            jimmy.levelTimestamp(.level4),  // now + 13_200
+            leslie.levelTimestamp(.level5), // now + 21_000
+            jimmy.levelTimestamp(.level5),  // now + 27_600
+        ]
+        XCTAssertEqual(snapshot.transitionTimestamps(after: now), expected)
+
+        // Past or empty-order Loot Rangers schedules must be omitted.
+        let pastRangers = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: Date(timeIntervalSince1970: TimeInterval(now)),
+            feedTimestamp: now,
+            npcs: [scrooge],
+            lootRangers: LootRangersSchedule(attackAt: now, order: [10], reason: nil)
+        )
+        XCTAssertTrue(pastRangers.transitionTimestamps(after: now).isEmpty)
+
+        let emptyOrderRangers = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: Date(timeIntervalSince1970: TimeInterval(now)),
+            feedTimestamp: now,
+            npcs: [scrooge],
+            lootRangers: LootRangersSchedule(attackAt: now + 900, order: [], reason: "No attack")
+        )
+        XCTAssertTrue(emptyOrderRangers.transitionTimestamps(after: now).isEmpty)
+    }
+
+    func testBoardScheduleDatesAnchorsAtNowAndAppliesServerClockSkew() {
+        let localNow = Date(timeIntervalSince1970: TimeInterval(Self.baseNow))
+        let clock = ServerClock(offset: 45)
+        let serverNow = clock.serverUnix(localNow)
+        let npc = NPCLootEntry(id: 4, name: "Duke", hospOut: serverNow + 120, inNextAttack: true, clear: 0)
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: localNow,
+            feedTimestamp: serverNow,
+            npcs: [npc],
+            lootRangers: LootRangersSchedule(attackAt: serverNow + 300, order: [4], reason: nil)
+        )
+
+        let dates = snapshot.boardScheduleDates(serverClock: clock, now: localNow)
+        XCTAssertEqual(dates.first, localNow)
+        XCTAssertEqual(dates.count, 7) // anchor + hospOut + attackAt + L2..L5
+        XCTAssertEqual(dates[1], clock.localDate(forServerTimestamp: serverNow + 120))
+        XCTAssertEqual(dates[2], clock.localDate(forServerTimestamp: serverNow + 300))
+        XCTAssertEqual(dates.last, clock.localDate(forServerTimestamp: npc.levelTimestamp(.level5)))
+    }
+
+    func testCountdownTargetAndBoardOrderingAdvanceAcrossBoundariesWithoutNetworkRefresh() {
+        let hospOut = Self.baseNow + 600
+        let jimmy = NPCLootEntry(id: 19, name: "Jimmy", hospOut: hospOut, inNextAttack: true, clear: 0)
+        let leslie = NPCLootEntry(id: 15, name: "Leslie", hospOut: hospOut - 5_000, inNextAttack: true, clear: 0)
+        let attackAt = hospOut + 100
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: Date(timeIntervalSince1970: TimeInterval(Self.baseNow)),
+            feedTimestamp: Self.baseNow,
+            npcs: [jimmy, leslie],
+            lootRangers: LootRangersSchedule(attackAt: attackAt, order: [15, 19], reason: nil)
+        )
+
+        // Before hospital release: hospital target is hospOut, Attack button hidden.
+        XCTAssertEqual(jimmy.currentLevel(at: hospOut - 1), .hospital)
+        XCTAssertTrue(jimmy.isInHospital(at: hospOut - 1))
+        XCTAssertEqual(jimmy.countdownTarget(at: hospOut - 1), hospOut)
+
+        // At hospital release: enters Level I, Attack button visible, target advances to Level IV.
+        XCTAssertEqual(jimmy.currentLevel(at: hospOut), .level1)
+        XCTAssertFalse(jimmy.isInHospital(at: hospOut))
+        XCTAssertEqual(jimmy.countdownTarget(at: hospOut), jimmy.levelTimestamp(.level4))
+
+        // At Loot Rangers start time: upcoming schedule expires.
+        XCTAssertTrue(snapshot.lootRangers?.isUpcoming(at: attackAt - 1) == true)
+        XCTAssertFalse(snapshot.lootRangers?.isUpcoming(at: attackAt) == true)
+
+        // Just before Level IV: Level III still targets Level IV.
+        let level4TS = jimmy.levelTimestamp(.level4)
+        XCTAssertEqual(jimmy.currentLevel(at: level4TS - 1), .level3)
+        XCTAssertEqual(jimmy.countdownTarget(at: level4TS - 1), level4TS)
+
+        // At Level IV: ready, target advances to Level V, and NPC is in top ready bucket.
+        XCTAssertEqual(jimmy.currentLevel(at: level4TS), .level4)
+        XCTAssertTrue(jimmy.isLootReady(at: level4TS))
+        XCTAssertEqual(jimmy.countdownTarget(at: level4TS), jimmy.levelTimestamp(.level5))
+
+        // Promoting a newly ready NPC above a non-ready NPC on the exact Level IV boundary.
+        let level4Leslie = leslie.levelTimestamp(.level4)
+        let beforeReadySnapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: Date(timeIntervalSince1970: TimeInterval(Self.baseNow)),
+            feedTimestamp: Self.baseNow,
+            npcs: [
+                NPCLootEntry(id: 4, name: "Duke", hospOut: leslie.hospOut + 100, inNextAttack: false, clear: 0),
+                leslie,
+            ],
+            lootRangers: nil
+        )
+        XCTAssertEqual(beforeReadySnapshot.sortedNPCs(at: level4Leslie).first?.id, leslie.id)
+        XCTAssertTrue(leslie.isLootReady(at: level4Leslie))
+        XCTAssertFalse(beforeReadySnapshot.npc(id: 4)!.isLootReady(at: level4Leslie))
+
+        // At Level V: no further countdown target.
+        let level5TS = jimmy.levelTimestamp(.level5)
+        XCTAssertEqual(jimmy.currentLevel(at: level5TS), .level5)
+        XCTAssertNil(jimmy.countdownTarget(at: level5TS))
+    }
+
+    func testStoreRefreshGateDateTracksCooldownBackoffAndReEnablesAtGate() async {
+        let start = Date(timeIntervalSince1970: TimeInterval(Self.baseNow))
+        let clock = MutableTimeSource(start)
+        let session = NPCLootMockSession()
+        session.setError(for: "api.lzpt.io", error: MockNetworkError.connectionFailed)
+        session.setError(for: "yata.yt", error: MockNetworkError.connectionFailed)
+
+        let store = NPCLootStore(session: session, defaults: .createMockDefaults(), time: clock)
+        store.setEnabled(true)
+        XCTAssertNil(store.refreshGateDate)
+        XCTAssertTrue(store.canRefresh(at: start))
+
+        // First failure sets 120s backoff gate.
+        await store.refreshIfDue(isConnected: true)
+        let backoffGate = start.addingTimeInterval(120)
+        XCTAssertEqual(store.refreshGateDate, backoffGate)
+        XCTAssertFalse(store.canRefresh(at: backoffGate.addingTimeInterval(-1)))
+        XCTAssertEqual(store.secondsUntilNextRefresh(at: backoffGate.addingTimeInterval(-1)), 1)
+        XCTAssertTrue(store.canRefresh(at: backoffGate))
+        XCTAssertEqual(store.secondsUntilNextRefresh(at: backoffGate), 0)
+
+        // Recovery resets gate to standard 60s cooldown.
+        clock.advance(120)
+        session.setResponse(for: "api.lzpt.io", statusCode: 200, body: Self.sampleLootRangersPayload)
+        await store.refreshIfDue(isConnected: true)
+        let cooldownGate = clock.now.addingTimeInterval(NPCLootStore.minimumRefreshCooldown)
+        XCTAssertEqual(store.refreshGateDate, cooldownGate)
+        XCTAssertFalse(store.canRefresh(at: cooldownGate.addingTimeInterval(-1)))
+        XCTAssertTrue(store.canRefresh(at: cooldownGate))
+    }
+
+    func testRefreshPresentationScheduleDatesTooltipsAndEmptyStateCopy() {
+        let now = Date(timeIntervalSince1970: TimeInterval(Self.baseNow))
+
+        // Idle or expired gates emit only [now] (zero idle polling).
+        XCTAssertEqual(NPCLootRefreshPresentation.scheduleDates(gateDate: nil, now: now), [now])
+        XCTAssertEqual(NPCLootRefreshPresentation.scheduleDates(gateDate: now, now: now), [now])
+        XCTAssertEqual(
+            NPCLootRefreshPresentation.scheduleDates(gateDate: now.addingTimeInterval(-10), now: now),
+            [now]
+        )
+
+        // 120s backoff emits anchor, 1m boundary (now + 60s), final 59s, and exact gateDate.
+        let gate120 = now.addingTimeInterval(120)
+        let dates120 = NPCLootRefreshPresentation.scheduleDates(gateDate: gate120, now: now)
+        XCTAssertEqual(dates120.first, now)
+        XCTAssertEqual(dates120[1], now.addingTimeInterval(60))
+        XCTAssertEqual(dates120[2], now.addingTimeInterval(61))
+        XCTAssertEqual(dates120.last, gate120)
+        XCTAssertEqual(dates120.count, 62)
+
+        // Duration formatting.
+        XCTAssertEqual(NPCLootRefreshPresentation.formatWaitDuration(45), "45s")
+        XCTAssertEqual(NPCLootRefreshPresentation.formatWaitDuration(60), "1m")
+        XCTAssertEqual(NPCLootRefreshPresentation.formatWaitDuration(61), "2m")
+        XCTAssertEqual(NPCLootRefreshPresentation.formatWaitDuration(1_800), "30m")
+
+        // Tooltips across offline, cooldown, backoff, and ready states.
+        XCTAssertEqual(
+            NPCLootRefreshPresentation.helpText(isConnected: false, remainingSeconds: 0, consecutiveFailures: 0),
+            "No internet connection"
+        )
+        XCTAssertEqual(
+            NPCLootRefreshPresentation.helpText(isConnected: true, remainingSeconds: 45, consecutiveFailures: 0),
+            "Refresh available in 45s"
+        )
+        XCTAssertEqual(
+            NPCLootRefreshPresentation.helpText(isConnected: true, remainingSeconds: 120, consecutiveFailures: 1),
+            "Retry available in 2m"
+        )
+        XCTAssertEqual(
+            NPCLootRefreshPresentation.helpText(isConnected: true, remainingSeconds: 0, consecutiveFailures: 0),
+            "Refresh NPC loot timers"
+        )
+
+        // Empty state detail copy explains offline/wait when gated and prompts refresh only when ready.
+        XCTAssertTrue(
+            NPCLootRefreshPresentation.emptyStateDetail(
+                isConnected: false,
+                remainingSeconds: 0,
+                consecutiveFailures: 0
+            ).contains("No internet connection")
+        )
+        XCTAssertTrue(
+            NPCLootRefreshPresentation.emptyStateDetail(
+                isConnected: true,
+                remainingSeconds: 120,
+                consecutiveFailures: 1
+            ).contains("2m")
+        )
+        XCTAssertEqual(
+            NPCLootRefreshPresentation.emptyStateDetail(
+                isConnected: true,
+                remainingSeconds: 45,
+                consecutiveFailures: 0
+            ),
+            "Refresh available in 45s."
+        )
+        XCTAssertEqual(
+            NPCLootRefreshPresentation.emptyStateDetail(
+                isConnected: true,
+                remainingSeconds: 0,
+                consecutiveFailures: 0
+            ),
+            "Refresh to check Loot Rangers and YATA loot timers."
+        )
     }
 }
