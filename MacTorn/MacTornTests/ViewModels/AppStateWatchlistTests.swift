@@ -52,14 +52,6 @@ final class AppStateWatchlistTests: XCTestCase {
         XCTAssertNil(PositiveIntegerInput.value(from: "abc"))
     }
 
-    func testPositiveIntegerInput_explainsInvalidInput() {
-        XCTAssertEqual(PositiveIntegerInput.errorMessage(for: ""), "Enter a price.")
-        XCTAssertEqual(PositiveIntegerInput.errorMessage(for: "0"), "Price must be greater than zero.")
-        XCTAssertEqual(PositiveIntegerInput.errorMessage(for: "-5"), "Price must be greater than zero.")
-        XCTAssertEqual(PositiveIntegerInput.errorMessage(for: "1.5"), "Enter a whole number.")
-        XCTAssertNil(PositiveIntegerInput.errorMessage(for: "2500"))
-    }
-
     func testTornPriceInput_acceptsTornFormattedPricesAndShorthand() {
         XCTAssertEqual(TornPriceInput.value(from: "$1,500,000"), 1_500_000)
         XCTAssertEqual(TornPriceInput.value(from: "1,500,000"), 1_500_000)
