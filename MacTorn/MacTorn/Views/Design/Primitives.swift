@@ -166,6 +166,18 @@ struct ValueRow: View {
 /// One line of the board: a state rail, what it is, and how long until it happens.
 /// A countdown that knows how far along it is draws that as a hairline under the row.
 struct CountdownRow: View {
+    enum DestinationCue: Equatable {
+        case inAppTab
+        case externalLink
+
+        var systemImage: String {
+            switch self {
+            case .inAppTab: return "chevron.right"
+            case .externalLink: return "arrow.up.right"
+            }
+        }
+    }
+
     let tone: Board.Tone
     let title: String
     var detail: String? = nil
@@ -173,9 +185,9 @@ struct CountdownRow: View {
     let value: String
     /// 0…1 when the row can honestly say how far along it is; `nil` otherwise.
     var progress: Double? = nil
-    /// Draws a subtle trailing chevron for interactive rows that open Torn.
-    var showsDisclosure: Bool = false
-    /// Subtle opaque hover/focus highlight for interactive rows.
+    /// Optional trailing affordance for interactive rows (in-app tab vs external browser link).
+    var destinationCue: DestinationCue? = nil
+    /// Subtle hover/focus highlight for interactive rows.
     var isHighlighted: Bool = false
 
     private var valueColor: Color {
@@ -206,17 +218,17 @@ struct CountdownRow: View {
                     .foregroundStyle(valueColor)
                     .lineLimit(1)
                     .fixedSize()
-                if showsDisclosure {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                if let destinationCue {
+                    Image(systemName: destinationCue.systemImage)
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(isHighlighted ? Board.ink : Board.inkSecondary)
+                        .frame(width: 12, alignment: .center)
                         .accessibilityHidden(true)
                 }
             }
             .padding(.leading, 13)
-            .padding(.trailing, showsDisclosure ? 4 : 0)
+            .padding(.trailing, destinationCue != nil ? 4 : 0)
             .padding(.vertical, 8)
-            .background(isHighlighted ? Board.well : Color.clear, in: RoundedRectangle(cornerRadius: Board.Radius.small))
             .overlay(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(tone.fill)
