@@ -1,45 +1,45 @@
 import Foundation
 
 // Wire models for the optional API v2 modules (OpenAPI 6.13.8).
-struct RecruitingCrime: Decodable, Identifiable {
+struct RecruitingCrime: Decodable, Identifiable, Equatable {
     let id: Int
     let name: String
     let status: String
     let slots: [Slot]
-    struct Slot: Decodable {
+    struct Slot: Decodable, Equatable {
         let position: String
         let positionInfo: Position
         let checkpointPassRate: Int
         let user: Participant?
-        struct Position: Decodable { let id: String; let label: String }
+        struct Position: Decodable, Equatable { let id: String; let label: String }
         enum CodingKeys: String, CodingKey {
             case position, user
             case positionInfo = "position_info", checkpointPassRate = "checkpoint_pass_rate"
         }
     }
 }
-struct Participant: Decodable { let id: Int; let name: String? }
-struct StockV2: Decodable, Identifiable {
+struct Participant: Decodable, Equatable { let id: Int; let name: String? }
+struct StockV2: Decodable, Identifiable, Equatable {
     let id: Int
     let shares: Int
     let bonus: Bonus
     let transactions: [Transaction]
-    struct Bonus: Decodable { let available: Bool; let increment: Int; let progress: Int; let frequency: Int }
-    struct Transaction: Decodable { let id: Int; let shares: Int; let price: Double; let timestamp: Int }
+    struct Bonus: Decodable, Equatable { let available: Bool; let increment: Int; let progress: Int; let frequency: Int }
+    struct Transaction: Decodable, Equatable { let id: Int; let shares: Int; let price: Double; let timestamp: Int }
     var costBasis: Double { transactions.reduce(0) { $0 + Double($1.shares) * $1.price } }
 }
-struct StockReferenceV2: Decodable, Identifiable {
+struct StockReferenceV2: Decodable, Identifiable, Equatable {
     let id: Int
     let name: String
     let acronym: String
     let market: Market
     let bonus: Bonus
-    struct Market: Decodable { let price: Double }
-    struct Bonus: Decodable { let passive: Bool; let frequency: Int; let requirement: Int; let description: String }
+    struct Market: Decodable, Equatable { let price: Double }
+    struct Bonus: Decodable, Equatable { let passive: Bool; let frequency: Int; let requirement: Int; let description: String }
 }
 /// One struct for all four `UserCompetitionResponse` variants (discriminated by `name`);
 /// each variant fills only its own optionals.
-struct CompetitionV2: Decodable {
+struct CompetitionV2: Decodable, Equatable {
     let name: String
     let score: Int?          // Elimination, Easter Egg Hunt
     let attacks: Int?
@@ -50,15 +50,15 @@ struct CompetitionV2: Decodable {
     let treatsCollected: Int? // Halloween
     let basket: Basket?
     let total: Int?          // Easter Egg Hunt
-    struct HP: Decodable { let current: Int; let maximum: Int }
-    struct Basket: Decodable { let id: Int; let name: String }
+    struct HP: Decodable, Equatable { let current: Int; let maximum: Int }
+    struct Basket: Decodable, Equatable { let id: Int; let name: String }
     enum CodingKeys: String, CodingKey {
         case name, score, attacks, team, status, hp, basket, total
         case teamId = "team_id", treatsCollected = "treats_collected"
     }
     var isElimination: Bool { name == "Elimination" }
 }
-struct EliminationTeam: Decodable, Identifiable {
+struct EliminationTeam: Decodable, Identifiable, Equatable {
     let id: Int
     let name: String
     let participantsLeft: Int
@@ -67,7 +67,7 @@ struct EliminationTeam: Decodable, Identifiable {
     let lives: Int
     let eliminated: Bool
     let attackingSummary: [AttackSummary]
-    struct AttackSummary: Decodable {
+    struct AttackSummary: Decodable, Equatable {
         let teamId: Int
         let attacks: Int
         enum CodingKeys: String, CodingKey { case attacks; case teamId = "team_id" }
@@ -77,7 +77,7 @@ struct EliminationTeam: Decodable, Identifiable {
         case participantsLeft = "participants_left", attackingSummary = "attacking_summary"
     }
 }
-struct TradeV2: Decodable, Identifiable {
+struct TradeV2: Decodable, Identifiable, Equatable {
     let id: Int
     let user: Participant
     let trader: Participant
@@ -196,7 +196,7 @@ struct UserCalendarResponse: Decodable {
     let calendar: Calendar
     struct Calendar: Decodable { let startTime: String?; enum CodingKeys: String, CodingKey { case startTime = "start_time" } }
 }
-struct CalendarActivity: Decodable {
+struct CalendarActivity: Decodable, Equatable {
     let title: String
     let description: String
     let start: Int
