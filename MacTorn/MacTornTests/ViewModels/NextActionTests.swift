@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import XCTest
 @testable import MacTorn
@@ -360,7 +361,7 @@ final class NextActionTests: XCTestCase {
         // Enabling tenant leases surfaces the 1-day tenant Mansion.
         appState.alertPreferences.propertyRentIncludeTenants = true
         let tenantEvent = appState.nextEvents(now: now).first { $0.category == .propertyRent }
-        XCTAssertEqual(tenantEvent?.title, "Property rent · Mansion")
+        XCTAssertEqual(tenantEvent?.title, "Tenant lease · Mansion")
         XCTAssertEqual(tenantEvent?.fireAt, nowUnix + 86_400)
 
         // When both own and tenant leases are eligible, picks the soonest (or own lease on tie).
@@ -382,6 +383,38 @@ final class NextActionTests: XCTestCase {
             PropertyInfo(id: 3, propertyType: "Private Island", status: "Rented from Alice", rented: true, rentDaysLeft: 30),
         ]
         XCTAssertTrue(appState.nextEvents(now: now).filter { $0.category == .propertyRent }.isEmpty)
+    }
+
+    @MainActor
+    func testAppStateMakeNextActionSnapshot_propertyRentLeadDaysAndTenantsApplyWhenBannersDisabled() {
+        let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
+        defer { appState.stopPolling() }
+
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        appState.alertPreferences.propertyRentExpiringEnabled = false
+        appState.alertPreferences.propertyRentLeadDays = 1
+        appState.alertPreferences.propertyRentIncludeTenants = false
+
+        appState.player.propertiesData = [
+            PropertyInfo(id: 10, propertyType: "Private Island", status: "Rented from Alice", rented: true, rentDaysLeft: 5),
+            PropertyInfo(id: 11, propertyType: "Mansion", status: "Owned by you and rented to Bob", rented: true, rentDaysLeft: 2),
+        ]
+
+        // At 1-day lead time with tenants excluded, neither lease surfaces in Next Up.
+        XCTAssertTrue(appState.nextEvents(now: now).filter { $0.category == .propertyRent }.isEmpty)
+
+        // Widening lead time to 7 days surfaces the player's own 5-day lease even with banners off.
+        appState.alertPreferences.propertyRentLeadDays = 7
+        let ownEvent = appState.nextEvents(now: now).first { $0.category == .propertyRent }
+        XCTAssertEqual(ownEvent?.title, "Property rent · Private Island")
+        XCTAssertEqual(ownEvent?.fireAt, nowUnix + 5 * 86_400)
+
+        // Including tenant leases surfaces the sooner 2-day tenant lease with tenant terminology.
+        appState.alertPreferences.propertyRentIncludeTenants = true
+        let tenantEvent = appState.nextEvents(now: now).first { $0.category == .propertyRent }
+        XCTAssertEqual(tenantEvent?.title, "Tenant lease · Mansion")
+        XCTAssertEqual(tenantEvent?.fireAt, nowUnix + 2 * 86_400)
     }
 }
 
@@ -540,5 +573,298 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         let activeEntries = Array(ExplicitTimelineSchedule(activeCountdownDates).entries(from: now, mode: .normal))
         let activeTicksInMinute = activeEntries.filter { $0 > now && $0 < oneMinuteLater }
         XCTAssertEqual(activeTicksInMinute.count, 0, "Outer board must not tick at 1Hz during active countdowns or faction chains")
+    }
+
+    // MARK: - Destination URL & VoiceOver Hint Mapping (All 20 Categories)
+
+    func testAllTwentyNextActionCategoriesMapToCanonicalTornURLs() throws {
+        XCTAssertEqual(NextActionCategory.allCases.count, 20)
+
+        let expected: [NextActionCategory: URL] = [
+            .energy: TornLink.gym,
+            .nerve: TornLink.crimes,
+            .happy: TornLink.gym,
+            .life: TornLink.hospital,
+            .drug: TornLink.drugItems,
+            .medical: TornLink.medicalItems,
+            .booster: TornLink.boosterItems,
+            .travel: TornLink.travelAgency,
+            .hospital: TornLink.hospital,
+            .jail: TornLink.jail,
+            .education: TornLink.education,
+            .organizedCrime: TornLink.factionCrimes,
+            .chain: TornLink.factionWars,
+            .refills: TornLink.points,
+            .virus: TornLink.computer,
+            .stockBonus: TornLink.stocks,
+            .cityBank: TornLink.bank,
+            .racing: TornLink.racing,
+            .propertyRent: TornLink.properties,
+        ]
+
+        // NPC loot needs an NPC ID, so it has no category-wide destination.
+        XCTAssertEqual(Set(expected.keys), Set(NextActionCategory.allCases).subtracting([.npcLoot]))
+        XCTAssertNil(NextActionCategory.npcLoot.destinationURL())
+        XCTAssertEqual(NextActionCategory.npcLoot.destinationURL(npcID: 4), TornLink.attack(4))
+
+        for category in NextActionCategory.allCases {
+            let url = try XCTUnwrap(category.destinationURL(npcID: 4))
+            XCTAssertEqual(url, expected[category] ?? TornLink.attack(4), "Unexpected destination URL for \(category.rawValue)")
+            XCTAssertTrue(BrowserManager.isWebURL(url), "Destination URL for \(category.rawValue) must be a valid web URL")
+            XCTAssertFalse(category.destinationLabel.isEmpty, "Destination label must be non-empty for \(category.rawValue)")
+            XCTAssertFalse(category.accessibilityActionHint().isEmpty, "VoiceOver hint must be non-empty for \(category.rawValue)")
+        }
+
+        XCTAssertEqual(NextActionCategory.virus.destinationURL()?.absoluteString, "https://www.torn.com/pc.php")
+        XCTAssertEqual(NextActionCategory.virus.destinationLabel, "Open Computer")
+        XCTAssertEqual(NextActionCategory.virus.accessibilityActionHint(), "Opens Torn Computer in your browser")
+    }
+
+    func testNPCLootEventOpensTheAttackPageOrNothing() {
+        var snapshot = NextActionSnapshot(now: 1_700_000_000)
+        snapshot.npcLootAt = snapshot.now + 900
+        XCTAssertNil(NextActionEngine().events(from: snapshot).first?.destinationURL())
+
+        snapshot.npcLootTargetID = 4
+        XCTAssertEqual(NextActionEngine().events(from: snapshot).first?.destinationURL(), TornLink.attack(4))
+    }
+
+    func testBoosterDestinationRespectsBoosterCooldownTargetPreference() {
+        XCTAssertEqual(
+            NextActionCategory.booster.destinationURL(boosterTarget: .boosters),
+            TornLink.boosterItems
+        )
+        XCTAssertEqual(
+            NextActionCategory.booster.destinationURL(boosterTarget: .alcohol),
+            TornLink.alcoholItems
+        )
+        XCTAssertEqual(
+            NextActionCategory.booster.accessibilityActionHint(boosterTarget: .boosters),
+            "Opens Torn Boosters in your browser"
+        )
+        XCTAssertEqual(
+            NextActionCategory.booster.accessibilityActionHint(boosterTarget: .alcohol),
+            "Opens Torn Alcohol Items in your browser"
+        )
+    }
+
+    // MARK: - Narrow Travel Conflict Snapshot
+
+    @MainActor
+    func testMakeTravelConflictSnapshotMatchesMakeNextActionSnapshotForAllSixTravelTimers() throws {
+        let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
+        defer { appState.stopPolling() }
+
+        let fetchTime = Date(timeIntervalSince1970: 1_700_000_000)
+        // Include clock skew so serverClock alignment is verified too.
+        appState.player.serverClock = ServerClock(anchor: 1_700_000_060, localNow: fetchTime)
+        appState.player.lastFetchTime = fetchTime
+        let nowUnix = appState.player.serverClock.serverUnix(fetchTime)
+
+        let barsDict: [String: Any] = [
+            "energy": ["current": 100, "maximum": 150, "fulltime": 1_800],
+            "nerve": ["current": 40, "maximum": 60, "fulltime": 2_400],
+            "life": ["current": 500, "maximum": 1_000, "fulltime": 900],
+            "happy": ["current": 4_000, "maximum": 5_000, "fulltime": 600],
+        ]
+        let jsonData = try JSONSerialization.data(withJSONObject: barsDict)
+        appState.player.data = try JSONDecoder().decode(TornResponse.self, from: jsonData)
+        appState.player.cooldownEnds = CooldownEnds(
+            drugEndsAt: nowUnix + 3_600,
+            boosterEndsAt: nowUnix + 7_200,
+            medicalEndsAt: nowUnix + 1_200
+        )
+        appState.player.organizedCrime = OrganizedCrime2(id: 42, name: "Stage Fright", readyAt: nowUnix + 5_400)
+
+        // Populate unrelated Next Action inputs that makeTravelConflictSnapshot must omit.
+        appState.player.education = EducationStatus(current: CurrentEducation(id: 1, until: nowUnix + 1_500))
+        appState.player.refills = Refills(energy: false, nerve: true, token: true)
+        appState.player.virus = VirusProgramming(itemID: 1, name: "Trojan", until: nowUnix + 2_000)
+        appState.player.moneyData = MoneyData(cityBankAmount: 1_000_000, cityBankTimeLeft: 900)
+        appState.player.racing = RacingStatus(activeRace: ActiveRace(id: 7, title: "Mudpit", finishesAt: nowUnix + 800))
+
+        let full = appState.makeNextActionSnapshot(now: fetchTime)
+        let narrow = appState.makeTravelConflictSnapshot(now: fetchTime)
+
+        XCTAssertEqual(narrow.now, full.now)
+        XCTAssertEqual(narrow.energyFullAt, full.energyFullAt)
+        XCTAssertEqual(narrow.nerveFullAt, full.nerveFullAt)
+        XCTAssertEqual(narrow.drugReadyAt, full.drugReadyAt)
+        XCTAssertEqual(narrow.medicalReadyAt, full.medicalReadyAt)
+        XCTAssertEqual(narrow.boosterReadyAt, full.boosterReadyAt)
+        XCTAssertEqual(narrow.ocReadyAt, full.ocReadyAt)
+
+        XCTAssertEqual(
+            TravelConflictEvaluator.activeDeadlines(in: narrow),
+            TravelConflictEvaluator.activeDeadlines(in: full)
+        )
+        XCTAssertEqual(
+            TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: narrow),
+            TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: full)
+        )
+
+        // Unrelated fields are intentionally left unset on the narrow snapshot.
+        XCTAssertNil(narrow.happyFullAt)
+        XCTAssertNil(narrow.lifeFullAt)
+        XCTAssertNil(narrow.educationEndsAt)
+        XCTAssertFalse(narrow.refillsAvailable)
+        XCTAssertNil(narrow.virusFinishesAt)
+        XCTAssertNil(narrow.cityBankMaturesAt)
+        XCTAssertNil(narrow.raceFinishesAt)
+    }
+
+    @MainActor
+    func testMakeTravelConflictSnapshotDoesNotObserveUnrelatedStoreMutations() {
+        let appState = AppState(session: MockNetworkSession(), defaults: .createMockDefaults())
+        defer { appState.stopPolling() }
+
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+
+        let unrelatedChanges = NextActionObservationCounter()
+        withObservationTracking {
+            _ = appState.makeTravelConflictSnapshot(now: now)
+        } onChange: {
+            unrelatedChanges.increment()
+        }
+
+        // Mutate unrelated @Observable inputs that makeNextActionSnapshot reads.
+        appState.player.education = EducationStatus(current: CurrentEducation(id: 1, until: nowUnix + 3_600))
+        appState.player.refills = Refills(energy: false, nerve: true, token: true)
+        appState.player.virus = VirusProgramming(itemID: 1, name: "Trojan", until: nowUnix + 7_200)
+        appState.player.moneyData = MoneyData(cityBankAmount: 500_000, cityBankTimeLeft: 1_200)
+        appState.player.racing = RacingStatus(activeRace: ActiveRace(id: 3, title: "Sprint", finishesAt: nowUnix + 900))
+        appState.player.propertiesData = []
+        appState.notifications.alertPreferences.propertyRentLeadDays = 5
+        XCTAssertEqual(
+            unrelatedChanges.count,
+            0,
+            "Unrelated store mutations must not invalidate makeTravelConflictSnapshot observers"
+        )
+
+        // Mutating one of the 6 tracked travel timers must invalidate the observer.
+        appState.player.cooldownEnds = CooldownEnds(drugEndsAt: nowUnix + 1_800, boosterEndsAt: 0, medicalEndsAt: 0)
+        XCTAssertEqual(unrelatedChanges.count, 1)
+
+        // Verify Organized Crime changes also invalidate the observer.
+        let ocChanges = NextActionObservationCounter()
+        withObservationTracking {
+            _ = appState.makeTravelConflictSnapshot(now: now)
+        } onChange: {
+            ocChanges.increment()
+        }
+        appState.player.organizedCrime = OrganizedCrime2(id: 9, name: "OC", readyAt: nowUnix + 3_600)
+        XCTAssertEqual(ocChanges.count, 1)
+    }
+}
+
+private final class NextActionObservationCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = 0
+
+    func increment() {
+        lock.withLock { storage += 1 }
+    }
+
+    var count: Int {
+        lock.withLock { storage }
+    }
+}
+
+final class NextUpDestinationTests: XCTestCase {
+    func testModuleBackedCategories_routeToExpectedTabsWithVerifiedWebFallbacks() throws {
+        let expected: [(NextActionCategory, AppTab, URL, String)] = [
+            (.travel, .travel, TornLink.travelAgency, "Torn Travel Agency"),
+            (.organizedCrime, .faction, TornLink.factionCrimes, "Torn Faction Crimes"),
+            (.cityBank, .money, TornLink.bank, "Torn City Bank"),
+            (.stockBonus, .stocks, TornLink.stocks, "Torn Stocks"),
+            (.propertyRent, .properties, TornLink.properties, "Torn Properties"),
+            (.chain, .faction, TornLink.factionWars, "Torn Faction"),
+        ]
+
+        for (category, expectedTab, expectedFallback, expectedPage) in expected {
+            let destination = try XCTUnwrap(NextUpDestination.resolve(for: category))
+            XCTAssertEqual(destination.tab, expectedTab, "Unexpected tab for \(category)")
+            XCTAssertEqual(destination.fallbackURL, expectedFallback, "Unexpected fallback URL for \(category)")
+            XCTAssertTrue(BrowserManager.isWebURL(destination.fallbackURL), "Fallback URL must be web URL for \(category)")
+
+            // With navigation available -> in-app tab selection + chevron cue + tab hint
+            XCTAssertEqual(destination.action(hasNavigation: true), .selectTab(expectedTab))
+            XCTAssertEqual(destination.cue(hasNavigation: true), .inAppTab)
+            XCTAssertEqual(destination.cue(hasNavigation: true).systemImage, "chevron.right")
+            XCTAssertEqual(
+                destination.accessibilityHint(hasNavigation: true),
+                "Opens \(expectedTab.rawValue) tab in MacTorn"
+            )
+
+            // Without navigation -> Torn web fallback + external link cue + browser hint
+            XCTAssertEqual(destination.action(hasNavigation: false), .openURL(expectedFallback))
+            XCTAssertEqual(destination.cue(hasNavigation: false), .externalLink)
+            XCTAssertEqual(destination.cue(hasNavigation: false).systemImage, "arrow.up.right")
+            XCTAssertEqual(
+                destination.accessibilityHint(hasNavigation: false),
+                "Opens \(expectedPage) in your browser"
+            )
+        }
+    }
+
+    func testTornOnlyCategories_routeToVerifiedTornLinks() throws {
+        XCTAssertEqual(TornLink.jail, TornLink.page("jailview.php"))
+        XCTAssertEqual(TornLink.jail.absoluteString, "https://www.torn.com/jailview.php")
+
+        let expected: [(NextActionCategory, URL, String)] = [
+            (.energy, TornLink.gym, "Torn Gym"),
+            (.happy, TornLink.gym, "Torn Gym"),
+            (.nerve, TornLink.crimes, "Torn Crimes"),
+            (.virus, TornLink.crimes, "Torn Crimes"),
+            (.life, TornLink.hospital, "Torn Hospital"),
+            (.hospital, TornLink.hospital, "Torn Hospital"),
+            (.jail, TornLink.page("jailview.php"), "Torn Jail"),
+            (.drug, TornLink.drugItems, "Torn Drugs"),
+            (.medical, TornLink.medicalItems, "Torn Medical Items"),
+            (.booster, TornLink.boosterItems, "Torn Boosters"),
+            (.education, TornLink.education, "Torn Education"),
+            (.racing, TornLink.racing, "Torn Racing"),
+            (.refills, TornLink.points, "Torn Points"),
+            (.npcLoot, TornLink.attack(4), "Torn Attack"),
+        ]
+
+        for (category, expectedURL, expectedPage) in expected {
+            let destination = try XCTUnwrap(NextUpDestination.resolve(for: category, npcID: 4))
+            XCTAssertNil(destination.tab, "Expected web-only destination for \(category)")
+            XCTAssertEqual(destination.fallbackURL, expectedURL, "Unexpected URL for \(category)")
+            XCTAssertTrue(BrowserManager.isWebURL(destination.fallbackURL), "URL must be web URL for \(category)")
+
+            for hasNavigation in [true, false] {
+                XCTAssertEqual(destination.action(hasNavigation: hasNavigation), .openURL(expectedURL))
+                XCTAssertEqual(destination.cue(hasNavigation: hasNavigation), .externalLink)
+                XCTAssertEqual(destination.cue(hasNavigation: hasNavigation).systemImage, "arrow.up.right")
+                XCTAssertEqual(
+                    destination.accessibilityHint(hasNavigation: hasNavigation),
+                    "Opens \(expectedPage) in your browser"
+                )
+            }
+        }
+    }
+
+    func testBoosterDestination_respectsBoosterCooldownTargetPreference() throws {
+        let boosters = try XCTUnwrap(NextUpDestination.resolve(for: .booster, boosterTarget: .boosters))
+        XCTAssertEqual(boosters.action(hasNavigation: true), .openURL(TornLink.boosterItems))
+        XCTAssertEqual(boosters.accessibilityHint(hasNavigation: true), "Opens Torn Boosters in your browser")
+
+        let alcohol = try XCTUnwrap(NextUpDestination.resolve(for: .booster, boosterTarget: .alcohol))
+        XCTAssertEqual(alcohol.action(hasNavigation: true), .openURL(TornLink.alcoholItems))
+        XCTAssertEqual(alcohol.accessibilityHint(hasNavigation: true), "Opens Torn Alcohol in your browser")
+    }
+
+    func testAllNextActionCategories_haveValidDestinationsAndNonEmptyHints() throws {
+        XCTAssertEqual(NextActionCategory.allCases.count, 20)
+        XCTAssertNil(NextUpDestination.resolve(for: .npcLoot))
+        for category in NextActionCategory.allCases {
+            let destination = try XCTUnwrap(NextUpDestination.resolve(for: category, npcID: 4))
+            XCTAssertTrue(BrowserManager.isWebURL(destination.fallbackURL))
+            XCTAssertFalse(destination.accessibilityHint(hasNavigation: true).isEmpty)
+            XCTAssertFalse(destination.accessibilityHint(hasNavigation: false).isEmpty)
+        }
     }
 }

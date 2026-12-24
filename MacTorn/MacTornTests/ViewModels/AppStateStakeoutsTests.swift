@@ -76,8 +76,8 @@ final class AppStateStakeoutsTests: XCTestCase {
         await appState.checkStakeoutTarget(4242)
 
         XCTAssertTrue(notifier.sent.isEmpty, "first observation must seed silently instead of firing")
-        XCTAssertEqual(appState.stakeouts.targets.first?.statusState, "Okay")
-        XCTAssertEqual(appState.stakeouts.targets.first?.lastActionStatus, "Online")
+        XCTAssertEqual(appState.stakeouts.targets.first?.status.state, "Okay")
+        XCTAssertEqual(appState.stakeouts.targets.first?.status.lastActionStatus, "Online")
     }
 
     func testHospitalToOkayEmitsSingleStakeoutAlertWithAttackURLAndDeduplicates() async throws {
@@ -278,7 +278,7 @@ final class AppStateStakeoutsTests: XCTestCase {
         XCTAssertFalse(appState.stakeouts.config.isPaused)
         XCTAssertTrue(appState.stakeoutTimer.isRunning)
         XCTAssertEqual(stakeoutRequests.count, 1)
-        XCTAssertEqual(appState.stakeouts.targets.first?.statusState, "Okay")
+        XCTAssertEqual(appState.stakeouts.targets.first?.status.state, "Okay")
         XCTAssertNotNil(appState.stakeouts.targets.first?.lastChecked)
     }
 
@@ -312,7 +312,7 @@ final class AppStateStakeoutsTests: XCTestCase {
 
     func testHTTPFailurePreservesLastKnownTargetStatus() async throws {
         appState.stakeouts.targets = [
-            StakeoutTarget(id: 4242, name: "Duke", statusState: "Hospital", statusUntil: 1_700_000_999)
+            StakeoutTarget(id: 4242, name: "Duke", status: TornPlayerStatus(state: "Hospital", until: 1_700_000_999))
         ]
         mockSession.setHTTPError(statusCode: 503)
 
@@ -321,8 +321,8 @@ final class AppStateStakeoutsTests: XCTestCase {
         let target = try XCTUnwrap(appState.stakeouts.targets.first)
         XCTAssertNotNil(target.error)
         XCTAssertEqual(target.name, "Duke")
-        XCTAssertEqual(target.statusState, "Hospital")
-        XCTAssertEqual(target.statusUntil, 1_700_000_999)
+        XCTAssertEqual(target.status.state, "Hospital")
+        XCTAssertEqual(target.status.until, 1_700_000_999)
     }
 
     func testStartStakeoutPollingRespectsHalfIntervalFreshnessGuard() {

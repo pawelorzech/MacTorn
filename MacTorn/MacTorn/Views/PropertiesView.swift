@@ -6,10 +6,27 @@ struct PropertiesView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openMacTornSettings) private var openSettings
 
+    #if DEBUG
+    private let onBodyEvaluation: (@MainActor () -> Void)?
+
+    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+        self.onBodyEvaluation = onBodyEvaluation
+    }
+    #endif
+
+    @MainActor
+    private func recordBodyEvaluation() {
+        #if DEBUG
+        onBodyEvaluation?()
+        #endif
+    }
+
     var body: some View {
         BoardPage {
-            ModuleStateView(
-                state: appState.presentationState(for: .properties, hasContent: appState.player.propertiesData != nil),
+            let _ = recordBodyEvaluation()
+            TabModuleStateView(
+                tab: .properties,
+                hasContent: appState.player.propertiesData != nil,
                 onRetry: appState.refreshNow
             )
 

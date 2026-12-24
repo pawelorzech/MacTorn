@@ -98,6 +98,8 @@ private struct SettingsShellView: View {
         Group {
             if showCredits {
                 CreditsView(showCredits: $showCredits)
+            } else if showDiagnostics {
+                DiagnosticsView(appState: appState, showDiagnostics: $showDiagnostics)
             } else {
                 settingsContent
             }
@@ -161,12 +163,6 @@ private struct SettingsShellView: View {
             if isFirstRun && navigation.settingsSection == .account {
                 DispatchQueue.main.async { settingsFocus = .apiKey }
             }
-        }
-        .sheet(isPresented: $showDiagnostics) {
-            DiagnosticsView(appState: appState)
-                .onExitCommand {
-                    showDiagnostics = false
-                }
         }
         .alert("Launch at login error", isPresented: $coordinator.isShowingLaunchAtLoginError) {
             Button("OK") {

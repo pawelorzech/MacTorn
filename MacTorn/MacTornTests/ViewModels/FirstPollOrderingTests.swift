@@ -92,6 +92,7 @@ final class FirstPollOrderingTests: XCTestCase {
         XCTAssertTrue(sent)
         let paths = session.requestedPaths()
         XCTAssertEqual(paths.first, "/v2/key/info")
+        XCTAssertEqual(paths.first(where: { $0 != "/v2/key/info" }), "/user")
         if let keyInfoIndex = paths.firstIndex(of: "/v2/key/info"),
            let userIndex = paths.firstIndex(of: "/user") {
             XCTAssertLessThan(keyInfoIndex, userIndex)
@@ -474,7 +475,7 @@ private final class FirstPollRoutingSession: NetworkSession, @unchecked Sendable
                              "company_id": NSNull()],
                     "selections": [
                         "user": ["basic", "bars", "cooldowns", "travel", "profile",
-                                 "money", "battlestats", "properties", "stocks",
+                                 "money", "battlestats", "properties", "stocks", "icons",
                                  "organizedcrime", "refills", "education", "bounties",
                                  "notifications", "events", "attacks"],
                         "faction": [], "market": ["itemmarket"], "property": [],
@@ -507,7 +508,7 @@ extension TornKeyInfo {
                          "company_id": NSNull()],
                 "selections": [
                     "user": ["basic", "bars", "cooldowns", "travel", "profile", "money",
-                             "battlestats", "properties", "stocks", "organizedcrime",
+                             "battlestats", "properties", "stocks", "icons", "organizedcrime",
                              "refills", "education", "bounties", "notifications",
                              "events", "attacks"],
                     "faction": ["basic", "chain"],

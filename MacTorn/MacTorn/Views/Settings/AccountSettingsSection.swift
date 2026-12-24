@@ -101,19 +101,17 @@ struct AccountSettingsSection: View {
         case .idle, .validating:
             EmptyView()
         case .success(let result):
-            let blocked = result.availability.filter { !$0.available }
+            let presentation = KeyValidationPresentation(result: result)
             VStack(alignment: .leading, spacing: 8) {
                 BoardNotice(
-                    tone: blocked.isEmpty ? .ready : .counting,
-                    message: "\(result.accessType), player ID \(result.playerID)",
-                    detail: blocked.isEmpty
-                        ? "All MacTorn features are available with this key."
-                        : "Limited by your key. These features won't load: \(blocked.map(\.name).joined(separator: ", ")). Use a key with higher access to get them."
+                    tone: presentation.tone,
+                    message: presentation.message,
+                    detail: presentation.detail
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .uiTestID("uitest.keyValidationSuccess")
 
-                if !blocked.isEmpty && coordinator.isAwaitingLimitedKeyConfirmation {
+                if presentation.hasKeyLimits && coordinator.isAwaitingLimitedKeyConfirmation {
                     Button("Connect Anyway") {
                         Task { await coordinator.confirmLimitedKeyAndConnect() }
                     }
@@ -134,13 +132,63 @@ struct AccountSettingsSection: View {
         case .idle, .validating:
             break
         case .success(let result):
-            let blocked = result.availability.filter { !$0.available }
-            let announcement = blocked.isEmpty
-                ? "\(result.accessType), player ID \(result.playerID). All MacTorn features are available with this key."
-                : "\(result.accessType), player ID \(result.playerID). Limited by your key. These features won't load: \(blocked.map(\.name).joined(separator: ", "))."
-            AccessibilityNotification.Announcement(announcement).post()
+            let presentation = KeyValidationPresentation(result: result)
+            AccessibilityNotification.Announcement(presentation.announcement).post()
         case .failure(let message):
             AccessibilityNotification.Announcement(message).post()
+        }
+    }
+}
+
+/// Shared presentation model for the key-validation `BoardNotice` and VoiceOver announcement.
+struct KeyValidationPresentation: Equatable {
+    let tone: Board.Tone
+    let message: String
+    let detail: String
+    let announcement: String
+    let hasKeyLimits: Bool
+
+    init(result: KeyValidationResult) {
+        let message = "\(result.accessType), player ID \(result.playerID)"
+        let keyLimited = result.keyLimitedEndpoints
+        let keyScope = keyLimited.filter { $0.unavailabilityReason == .keyScope }
+        let factionAPIDisabled = keyLimited.filter { $0.unavailabilityReason == .factionAPIAccessDisabled }
+        let factionUnavailable = result.factionUnavailableEndpoints
+
+        self.message = message
+        self.hasKeyLimits = !keyLimited.isEmpty
+
+        if keyLimited.isEmpty {
+            self.tone = .ready
+            if factionUnavailable.isEmpty {
+                self.detail = "All MacTorn features are available with this key."
+            } else {
+                let skipped = factionUnavailable.map(\.name).joined(separator: ", ")
+                self.detail = "All available MacTorn features work with this key. You are not in a faction, so faction features are skipped: \(skipped)."
+            }
+            self.announcement = "\(message). \(self.detail)"
+        } else {
+            self.tone = .counting
+            var detailParts: [String] = []
+            var announcementParts: [String] = []
+
+            if !keyScope.isEmpty {
+                let names = keyScope.map(\.name).joined(separator: ", ")
+                detailParts.append("Limited by your key. These features won't load: \(names). Use a key with higher access to get them.")
+                announcementParts.append("Limited by your key. These features won't load: \(names).")
+            }
+            if !factionAPIDisabled.isEmpty {
+                let names = factionAPIDisabled.map(\.name).joined(separator: ", ")
+                detailParts.append("Faction API access is disabled for this key. These features won't load: \(names). Enable faction API access for this key in Torn to get them.")
+                announcementParts.append("Faction API access is disabled for this key. These features won't load: \(names).")
+            }
+            if !factionUnavailable.isEmpty {
+                detailParts.append("You are not in a faction, so faction features are skipped.")
+                announcementParts.append("You are not in a faction, so faction features are skipped.")
+            }
+
+            self.detail = detailParts.joined(separator: " ")
+            self.announcement = "\(message). \(announcementParts.joined(separator: " "))"
         }
     }
 }

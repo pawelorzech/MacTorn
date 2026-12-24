@@ -170,11 +170,11 @@ extension AppState {
             self.liveNextAction.beginLiveTimerBatch()
             self.beginWidgetPublicationBatch()
             defer {
-                let shouldFlush = !Task.isCancelled
+                let flush = !Task.isCancelled
                     && self.accountSession.isCurrent(identity)
                     && !self.accountSession.isHalted
-                self.liveNextAction.endLiveTimerBatch(flush: shouldFlush)
-                self.endWidgetPublicationBatch(flush: shouldFlush)
+                self.liveNextAction.endLiveTimerBatch(flush: flush)
+                self.endWidgetPublicationBatch(flush: flush)
             }
             async let faction: Void = self.fetchFactionData()
             async let userV2: Void = self.fetchUserV2Data()
@@ -201,11 +201,6 @@ extension AppState {
             player.serverClock = mergedClock
         }
 
-        checkNotifications(newData: decoded, money: payload.money, properties: payload.properties)
-        if player.data?.equalsIgnoringTimestamps(decoded) != true {
-            player.data = decoded
-        }
-
         let nextCooldownEnds: CooldownEnds?
         if let cooldowns = decoded.cooldowns {
             // Deliberately the raw anchor: a cooldown's `endsAt` only has to agree with the
@@ -219,6 +214,11 @@ extension AppState {
         }
         if player.cooldownEnds != nextCooldownEnds {
             player.cooldownEnds = nextCooldownEnds
+        }
+
+        checkNotifications(newData: decoded, money: payload.money, properties: payload.properties)
+        if player.data?.equalsIgnoringTimestamps(decoded) != true {
+            player.data = decoded
         }
 
         // Travel's alert schedules and cancels local notifications, so it still compares

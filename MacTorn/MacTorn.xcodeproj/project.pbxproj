@@ -101,8 +101,17 @@
 		AAA00088 /* StockPriceAlertTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10088 /* StockPriceAlertTests.swift */; };
 		AAA00089 /* NotificationActionRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10089 /* NotificationActionRouter.swift */; };
 		AAA0008A /* NotificationActionRouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008A /* NotificationActionRouterTests.swift */; };
+		AAA000C5 /* CommunityFeedSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C5 /* CommunityFeedSupport.swift */; };
+		AAA000C6 /* CommunityFeedRefreshController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C6 /* CommunityFeedRefreshController.swift */; };
+		AAA000C7 /* CommunityFeedSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C7 /* CommunityFeedSupportTests.swift */; };
 		AAA0008B /* TravelConflictEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008B /* TravelConflictEvaluator.swift */; };
 		AAA0008C /* TravelConflictEvaluatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008C /* TravelConflictEvaluatorTests.swift */; };
+		AAA000D0 /* StockBenefitBlockPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D0 /* StockBenefitBlockPlan.swift */; };
+		AAA000D1 /* StockBenefitBlockPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D1 /* StockBenefitBlockPlanTests.swift */; };
+		AAA000D2 /* StatusIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D2 /* StatusIcon.swift */; };
+		AAA000D3 /* StatusIconStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D3 /* StatusIconStripView.swift */; };
+		AAA000D4 /* StatusIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D4 /* StatusIconTests.swift */; };
+		AAA000C8 /* ModuleStateObservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C8 /* ModuleStateObservationTests.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -111,7 +120,9 @@
 		AAA00035 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10035 /* Diagnostics.swift */; };
 		AAA00036 /* DiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10036 /* DiagnosticsView.swift */; };
 		AAA00037 /* NextAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10037 /* NextAction.swift */; };
+		C0A10001C0A10001C0A10001 /* CommandPaletteEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A10002C0A10002C0A10002 /* CommandPaletteEngine.swift */; };
 		AAA00038 /* NextUpSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10038 /* NextUpSection.swift */; };
+		C0A10003C0A10003C0A10003 /* CommandPaletteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A10004C0A10004C0A10004 /* CommandPaletteView.swift */; };
 		AAA00039 /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10039 /* UITestSupport.swift */; };
 		AAA00040 /* TornKeyInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10040 /* TornKeyInfo.swift */; };
 		AAA00041 /* AccountSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10041 /* AccountSessionStore.swift */; };
@@ -172,6 +183,7 @@
 		BBB00027 /* PollingCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10027 /* PollingCoordinatorTests.swift */; };
 		BBB00028 /* DiagnosticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10028 /* DiagnosticsTests.swift */; };
 		BBB00029 /* NextActionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10029 /* NextActionTests.swift */; };
+		C0A10005C0A10005C0A10005 /* CommandPaletteEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A10006C0A10006C0A10006 /* CommandPaletteEngineTests.swift */; };
 		BBB00030 /* UITestHarnessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10030 /* UITestHarnessTests.swift */; };
 		BBB00031 /* KeyValidationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10031 /* KeyValidationTests.swift */; };
 		BBB00032 /* AccountSessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10032 /* AccountSessionStoreTests.swift */; };
@@ -344,8 +356,17 @@
 		AAA10088 /* StockPriceAlertTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockPriceAlertTests.swift"; sourceTree = "<group>"; };
 		AAA10089 /* NotificationActionRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotificationActionRouter.swift"; sourceTree = "<group>"; };
 		AAA1008A /* NotificationActionRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotificationActionRouterTests.swift"; sourceTree = "<group>"; };
+		AAA100C5 /* CommunityFeedSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedSupport.swift"; sourceTree = "<group>"; };
+		AAA100C6 /* CommunityFeedRefreshController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedRefreshController.swift"; sourceTree = "<group>"; };
+		AAA100C7 /* CommunityFeedSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CommunityFeedSupportTests.swift"; sourceTree = "<group>"; };
 		AAA1008B /* TravelConflictEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TravelConflictEvaluator.swift"; sourceTree = "<group>"; };
 		AAA1008C /* TravelConflictEvaluatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TravelConflictEvaluatorTests.swift"; sourceTree = "<group>"; };
+		AAA100D0 /* StockBenefitBlockPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockBenefitBlockPlan.swift"; sourceTree = "<group>"; };
+		AAA100D1 /* StockBenefitBlockPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockBenefitBlockPlanTests.swift"; sourceTree = "<group>"; };
+		AAA100D2 /* StatusIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIcon.swift"; sourceTree = "<group>"; };
+		AAA100D3 /* StatusIconStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIconStripView.swift"; sourceTree = "<group>"; };
+		AAA100D4 /* StatusIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIconTests.swift"; sourceTree = "<group>"; };
+		AAA100C8 /* ModuleStateObservationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ModuleStateObservationTests.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -354,7 +375,9 @@
 		AAA10035 /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
 		AAA10036 /* DiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
 		AAA10037 /* NextAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextAction.swift; sourceTree = "<group>"; };
+		C0A10002C0A10002C0A10002 /* CommandPaletteEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteEngine.swift; sourceTree = "<group>"; };
 		AAA10038 /* NextUpSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextUpSection.swift; sourceTree = "<group>"; };
+		C0A10004C0A10004C0A10004 /* CommandPaletteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteView.swift; sourceTree = "<group>"; };
 		AAA10039 /* UITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSupport.swift; sourceTree = "<group>"; };
 		AAA10040 /* TornKeyInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornKeyInfo.swift; sourceTree = "<group>"; };
 		AAA10041 /* AccountSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSessionStore.swift; sourceTree = "<group>"; };
@@ -419,6 +442,7 @@
 		BBB10027 /* PollingCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PollingCoordinatorTests.swift; sourceTree = "<group>"; };
 		BBB10028 /* DiagnosticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsTests.swift; sourceTree = "<group>"; };
 		BBB10029 /* NextActionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextActionTests.swift; sourceTree = "<group>"; };
+		C0A10006C0A10006C0A10006 /* CommandPaletteEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteEngineTests.swift; sourceTree = "<group>"; };
 		BBB10030 /* UITestHarnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestHarnessTests.swift; sourceTree = "<group>"; };
 		BBB10031 /* KeyValidationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyValidationTests.swift; sourceTree = "<group>"; };
 		BBB10032 /* AccountSessionStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSessionStoreTests.swift; sourceTree = "<group>"; };
@@ -552,6 +576,8 @@
 		AAA30003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100D0 /* StockBenefitBlockPlan.swift */,
+				AAA100D2 /* StatusIcon.swift */,
 				AAA100C1 /* NPCLoot.swift */,
 				AAA10087 /* StockPriceAlert.swift */,
 				AAA10084 /* TornPlayerStatus.swift */,
@@ -575,6 +601,7 @@
 		AAA30004 /* ViewModels */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C6 /* CommunityFeedRefreshController.swift */,
 				AAA10072 /* StakeoutService.swift */,
 				AAA10073 /* AppState+Stakeouts.swift */,
 				AAA10076 /* PollingSessionCoordinator.swift */,
@@ -667,6 +694,7 @@
 		AAA30006 /* Components */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100D3 /* StatusIconStripView.swift */,
 				AAA10085 /* PlayerStatusBadge.swift */,
 				AAA10008 /* ModuleSwitches.swift */,
 				AAA10013 /* ChainView.swift */,
@@ -674,6 +702,7 @@
 				AAA10015 /* EventsView.swift */,
 				AAA10026 /* FeedbackPromptView.swift */,
 				AAA10038 /* NextUpSection.swift */,
+				C0A10004C0A10004C0A10004 /* CommandPaletteView.swift */,
 				F71B7A54C801E9B473317B0A /* SentryOptInPromptView.swift */,
 				7206469C1364A3222743381F /* ModuleStateView.swift */,
 				0A82A2B11A4EFE8C6B712EDC /* UndoBanner.swift */,
@@ -694,6 +723,7 @@
 				AAA10034 /* PollingCoordinator.swift */,
 				AAA10035 /* Diagnostics.swift */,
 				AAA10037 /* NextAction.swift */,
+				C0A10002C0A10002C0A10002 /* CommandPaletteEngine.swift */,
 				AAA1008B /* TravelConflictEvaluator.swift */,
 				3AF028A1DCFBF9509F0B9E37 /* SentryManager.swift */,
 				C33BF3CCD4185AE63EF64320 /* UpdateManager.swift */,
@@ -706,6 +736,7 @@
 		AAA30008 /* Networking */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C5 /* CommunityFeedSupport.swift */,
 				AAA100C2 /* NPCLootService.swift */,
 				AAA1006D /* ForeignStockService.swift */,
 				AAA10062 /* CompanionEndpoints.swift */,
@@ -780,6 +811,8 @@
 		BBB30003 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100D1 /* StockBenefitBlockPlanTests.swift */,
+				AAA100D4 /* StatusIconTests.swift */,
 				AAA1008A /* NotificationActionRouterTests.swift */,
 				AAA1008C /* TravelConflictEvaluatorTests.swift */,
 				AAA10088 /* StockPriceAlertTests.swift */,
@@ -822,6 +855,8 @@
 		BBB30004 /* ViewModels */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100C7 /* CommunityFeedSupportTests.swift */,
+				AAA100C8 /* ModuleStateObservationTests.swift */,
 				AAA10082 /* UndoControllerTests.swift */,
 				AAA10081 /* PollerConcurrencyTests.swift */,
 				AAA10080 /* CountdownScheduleTests.swift */,
@@ -843,6 +878,7 @@
 				BBB10027 /* PollingCoordinatorTests.swift */,
 				BBB10028 /* DiagnosticsTests.swift */,
 				BBB10029 /* NextActionTests.swift */,
+				C0A10006C0A10006C0A10006 /* CommandPaletteEngineTests.swift */,
 				BBB10030 /* UITestHarnessTests.swift */,
 				BBB10032 /* AccountSessionStoreTests.swift */,
 				BBB10033 /* UserSnapshotServiceTests.swift */,
@@ -1047,6 +1083,11 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA000C6 /* CommunityFeedRefreshController.swift in Sources */,
+				AAA000C5 /* CommunityFeedSupport.swift in Sources */,
+				AAA000D0 /* StockBenefitBlockPlan.swift in Sources */,
+				AAA000D3 /* StatusIconStripView.swift in Sources */,
+				AAA000D2 /* StatusIcon.swift in Sources */,
 				AAA00089 /* NotificationActionRouter.swift in Sources */,
 				AAA00087 /* StockPriceAlert.swift in Sources */,
 				AAA00085 /* PlayerStatusBadge.swift in Sources */,
@@ -1113,8 +1154,10 @@
 				AAA00035 /* Diagnostics.swift in Sources */,
 				AAA00036 /* DiagnosticsView.swift in Sources */,
 				AAA00037 /* NextAction.swift in Sources */,
+				C0A10001C0A10001C0A10001 /* CommandPaletteEngine.swift in Sources */,
 				AAA0008B /* TravelConflictEvaluator.swift in Sources */,
 				AAA00038 /* NextUpSection.swift in Sources */,
+				C0A10003C0A10003C0A10003 /* CommandPaletteView.swift in Sources */,
 				AAA0006B /* Controls.swift in Sources */,
 				AAA0006A /* Primitives.swift in Sources */,
 				AAA00069 /* Theme.swift in Sources */,
@@ -1182,6 +1225,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA000C7 /* CommunityFeedSupportTests.swift in Sources */,
+				AAA000D1 /* StockBenefitBlockPlanTests.swift in Sources */,
+				AAA000D4 /* StatusIconTests.swift in Sources */,
+				AAA000C8 /* ModuleStateObservationTests.swift in Sources */,
 				AAA0008A /* NotificationActionRouterTests.swift in Sources */,
 				AAA0008C /* TravelConflictEvaluatorTests.swift in Sources */,
 				AAA00088 /* StockPriceAlertTests.swift in Sources */,
@@ -1236,6 +1283,7 @@
 				BBB00028 /* DiagnosticsTests.swift in Sources */,
 				BBB00030 /* UITestHarnessTests.swift in Sources */,
 				BBB00029 /* NextActionTests.swift in Sources */,
+				C0A10005C0A10005C0A10005 /* CommandPaletteEngineTests.swift in Sources */,
 				BBB00038 /* ServerClockOffsetTests.swift in Sources */,
 				BBB00039 /* StartupHydrationTests.swift in Sources */,
 				BBB00032 /* AccountSessionStoreTests.swift in Sources */,
