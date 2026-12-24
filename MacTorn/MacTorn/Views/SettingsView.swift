@@ -99,6 +99,9 @@ private struct SettingsShellView: View {
             if showCredits {
                 CreditsView(showCredits: $showCredits)
                     .transition(.opacity)
+            } else if showDiagnostics {
+                DiagnosticsView(appState: appState, showDiagnostics: $showDiagnostics)
+                    .transition(.opacity)
             } else {
                 settingsContent
                     .transition(.opacity)
@@ -107,6 +110,10 @@ private struct SettingsShellView: View {
         .animation(
             Board.Motion.animation(Board.Motion.snappy, reduceMotion: reduceMotion),
             value: showCredits
+        )
+        .animation(
+            Board.Motion.animation(Board.Motion.snappy, reduceMotion: reduceMotion),
+            value: showDiagnostics
         )
         .onExitCommand(perform: handleEscape)
     }
@@ -172,12 +179,6 @@ private struct SettingsShellView: View {
             if isFirstRun && navigation.settingsSection == .account {
                 DispatchQueue.main.async { settingsFocus = .apiKey }
             }
-        }
-        .sheet(isPresented: $showDiagnostics) {
-            DiagnosticsView(appState: appState)
-                .onExitCommand {
-                    showDiagnostics = false
-                }
         }
         .alert("Launch at login error", isPresented: $coordinator.isShowingLaunchAtLoginError) {
             Button("OK") {

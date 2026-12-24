@@ -230,4 +230,45 @@ final class TravelConflictEvaluatorTests: XCTestCase {
         XCTAssertTrue(conflicting.contains(.southAfrica))
         XCTAssertEqual(conflicting.count, 8)
     }
+
+    func testSummariesByDestinationWithPrecomputedDeadlinesMatchesSnapshotOverload() {
+        let snapshot = makeSnapshot {
+            $0.energyFullAt = now + 2_041
+            $0.drugReadyAt = now + 5_000
+            $0.ocReadyAt = now + 10_000
+        }
+        let hidden: Set<NextActionCategory> = [.drug]
+        let deadlines = TravelConflictEvaluator.activeDeadlines(in: snapshot, hidden: hidden)
+
+        XCTAssertEqual(
+            TravelConflictEvaluator.summariesByDestination(
+                method: .airstrip,
+                activeDeadlines: deadlines
+            ),
+            TravelConflictEvaluator.summariesByDestination(
+                method: .airstrip,
+                snapshot: snapshot,
+                hidden: hidden
+            )
+        )
+        XCTAssertEqual(
+            TravelConflictEvaluator.summariesByDestination(
+                method: .airstrip,
+                activeDeadlines: deadlines,
+                includeVarianceMargin: true
+            ),
+            TravelConflictEvaluator.summariesByDestination(
+                method: .airstrip,
+                snapshot: snapshot,
+                hidden: hidden,
+                includeVarianceMargin: true
+            )
+        )
+        XCTAssertTrue(
+            TravelConflictEvaluator.summariesByDestination(
+                method: .standard,
+                activeDeadlines: []
+            ).isEmpty
+        )
+    }
 }
