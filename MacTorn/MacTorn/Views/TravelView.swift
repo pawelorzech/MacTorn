@@ -173,6 +173,7 @@ struct TravelView: View {
                                         .foregroundStyle(conflict.severity.boardTone.ink)
                                         .monospacedDigit()
                                         .lineLimit(1)
+                                        .help(conflict.tooltipSummary)
                                 }
                             }
                             Spacer(minLength: Board.Space.s)
