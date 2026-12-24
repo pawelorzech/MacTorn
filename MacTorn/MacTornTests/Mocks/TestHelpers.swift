@@ -160,6 +160,12 @@ final class RecordingNotifier: Notifying {
         let sound: NotificationSound
     }
 
+    struct PendingSnoozeReconciliation: Equatable {
+        let preferences: AlertPreferences
+        let now: Date
+        let calendar: Calendar
+    }
+
     var authorizationStatus: String = "not requested"
     private(set) var permissionRequestCount = 0
     private(set) var sent: [Sent] = []
@@ -169,6 +175,8 @@ final class RecordingNotifier: Notifying {
     private(set) var cancelled: [[String]] = []
     private(set) var sounds: [NotificationSound] = []
     private(set) var updatedSnoozeDurations: [BannerSnoozeDuration] = []
+    private(set) var updatedAlertPreferences: [AlertPreferences] = []
+    private(set) var pendingSnoozeReconciliations: [PendingSnoozeReconciliation] = []
 
     nonisolated init() {}
 
@@ -193,6 +201,12 @@ final class RecordingNotifier: Notifying {
     func cancelPending(identifiers: [String]) { cancelled.append(identifiers) }
     func play(_ sound: NotificationSound) { sounds.append(sound) }
     func updateBannerSnoozeDuration(_ duration: BannerSnoozeDuration) { updatedSnoozeDurations.append(duration) }
+    func updateAlertPreferences(_ preferences: AlertPreferences) { updatedAlertPreferences.append(preferences) }
+    func reconcilePendingSnoozes(preferences: AlertPreferences, now: Date, calendar: Calendar) {
+        pendingSnoozeReconciliations.append(
+            PendingSnoozeReconciliation(preferences: preferences, now: now, calendar: calendar)
+        )
+    }
 }
 
 /// The selections a v2 user URL asks for, as the app's request would carry them.

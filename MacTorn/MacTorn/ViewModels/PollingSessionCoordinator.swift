@@ -59,6 +59,10 @@ final class PollingSessionCoordinator: AccountResettable {
     @ObservationIgnored var firstFetchGeneration: UInt = 0
     @ObservationIgnored var awaitingFirstKeyInfo = false
     @ObservationIgnored var keyResumeTask: Task<Void, Never>?
+    @ObservationIgnored private var resumeForumPollingAfterKeyCoolOff = false
+    @ObservationIgnored var keyResumeSleep: @Sendable (TimeInterval) async throws -> Void = {
+        try await Task.sleep(for: .seconds($0))
+    }
     @ObservationIgnored var updateCheckTask: Task<Void, Never>?
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -156,13 +160,17 @@ final class PollingSessionCoordinator: AccountResettable {
         firstFetchTask = nil
         awaitingFirstKeyInfo = false
         pollTimer.stop()
+        stopForumPolling()
+        lastForumFetchAt = nil
         stopPriceAlertPolling()
         stopForeignStockPollingForCoordinator()
         stopNPCLootPollingForCoordinator()
         stopStakeoutPolling()
+        lastStakeoutFetchAt = nil
         enemyRosterTimer.stop()
         keyResumeTask?.cancel()
         keyResumeTask = nil
+        resumeForumPollingAfterKeyCoolOff = false
     }
 
     // MARK: - Polling lifecycle
@@ -181,9 +189,14 @@ final class PollingSessionCoordinator: AccountResettable {
             return
         }
         installPollingTimer()
-        let needsCapabilities = requester.keyInfo == nil && !accountSession.apiKey.isEmpty && connectivity.isConnected
-        startFirstFetch()
-        if !needsCapabilities { onTriggerReferenceData?() }
+        let hasCapabilities = requester.keyInfo != nil && !accountSession.apiKey.isEmpty && connectivity.isConnected
+        if hasCapabilities {
+            refreshKeyInfoIfNeeded()
+        }
+        let started = startFirstFetch()
+        if hasCapabilities && !started {
+            onTriggerReferenceData?()
+        }
     }
 
     @discardableResult
@@ -238,6 +251,7 @@ final class PollingSessionCoordinator: AccountResettable {
 
     func stopPolling() {
         pollTimer.stop()
+        stopForumPolling()
         stopPriceAlertPolling()
         stopForeignStockPollingForCoordinator()
         stopNPCLootPollingForCoordinator()
@@ -289,6 +303,10 @@ final class PollingSessionCoordinator: AccountResettable {
             lastManualRefreshAt = time.now
             lastManualRefreshGeneration = identity.generation
             return
+        }
+
+        if !accountSession.apiKey.isEmpty, connectivity.isConnected {
+            refreshKeyInfoIfNeeded()
         }
 
         guard onFetchData?(false) == true else { return }
@@ -416,31 +434,40 @@ final class PollingSessionCoordinator: AccountResettable {
     }
 
     func handlePermanentKeyError(_ error: TornAPIError) {
+        requester.forgetKeyInfo()
         onResetAccountScopedState?()
         accountSession.isHalted = true
         keyValidation = .failure(error.userMessage)
         errorMsg = error.userMessage
         stopPolling()
-        stopForumPolling()
         Self.logger.error("Polling halted on permanent key error (code \(error.tornCode ?? -1))")
     }
 
     func handleRecoverableKeyError(_ error: TornAPIError) {
         let pause = error.pauseDuration ?? 600
+        let shouldResumeForumPolling = resumeForumPollingAfterKeyCoolOff || forumTimer.isRunning
         requester.gate.noteAccountWideFailure(error)
         errorMsg = error.userMessage
         stopPolling()
+        resumeForumPollingAfterKeyCoolOff = shouldResumeForumPolling
         Self.logger.warning(
             "Polling paused \(Int(pause))s on recoverable key error (code \(error.tornCode ?? -1))"
         )
         keyResumeTask?.cancel()
+        let sleep = keyResumeSleep
         keyResumeTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(pause))
+            try? await sleep(pause)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard let self, !self.accountSession.isHalted, !self.accountSession.apiKey.isEmpty else { return }
+                guard let self else { return }
+                let shouldResumeForum = self.resumeForumPollingAfterKeyCoolOff
+                self.resumeForumPollingAfterKeyCoolOff = false
+                guard !self.accountSession.isHalted, !self.accountSession.apiKey.isEmpty else { return }
                 Self.logger.info("Resuming polling after recoverable key error cool-off")
                 self.startPolling()
+                if shouldResumeForum {
+                    self.startForumPolling()
+                }
             }
         }
     }
@@ -453,8 +480,11 @@ final class PollingSessionCoordinator: AccountResettable {
     }
 
     private var keyInfoIsFresh: Bool {
-        guard requester.keyInfo != nil, let loadedAt = requester.keyInfoLoadedAt else { return false }
-        return time.now.timeIntervalSince(loadedAt) < Self.keyInfoMaxAge
+        guard requester.keyInfo != nil,
+              !requester.isKeyInfoFromCache,
+              let loadedAt = requester.keyInfoLoadedAt else { return false }
+        let age = time.now.timeIntervalSince(loadedAt)
+        return age >= 0 && age < Self.keyInfoMaxAge
     }
 
     func loadKeyInfoIfNeeded(

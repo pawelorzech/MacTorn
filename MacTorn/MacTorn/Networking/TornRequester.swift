@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import os.log
@@ -95,27 +96,40 @@ final class TornRequester: AccountResettable {
     /// everything rather than guessing.
     private(set) var keyInfo: TornKeyInfo?
     @ObservationIgnored private(set) var keyInfoLoadedAt: Date?
+    /// True when `keyInfo` was restored from `UserDefaults` and has not yet been
+    /// refreshed from `/v2/key/info` during the current session.
+    @ObservationIgnored private(set) var isKeyInfoFromCache: Bool = false
     @ObservationIgnored private var inFlightTokens: [String: UUID] = [:]
     @ObservationIgnored private var inFlightCells: [String: EndpointInFlightCell] = [:]
 
     var inFlight: [String: UUID] { inFlightTokens }
 
+    private struct PersistedKeyInfo: Codable {
+        let info: TornKeyInfo
+        let loadedAt: Date
+    }
+
+    private static let keyInfoCachePrefix = "tornKeyInfoCache."
+
     @ObservationIgnored let session: NetworkSession
     @ObservationIgnored private let time: TimeSource
     @ObservationIgnored private let account: AccountSessionStore
+    @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private var lastAttempt: [String: Date] = [:]
     /// Errors that refuse the whole account (bad or suspended key, rate limit, IP block,
     /// stale capabilities). Set by `AppState`, which owns polling.
     @ObservationIgnored var onAccountError: (TornAPIError, String) -> Void = { _, _ in }
 
     init(session: NetworkSession, time: TimeSource, account: AccountSessionStore,
-         budget: PollingCoordinator? = nil) {
+         budget: PollingCoordinator? = nil, defaults: UserDefaults? = nil) {
         self.session = session
         self.time = time
         self.account = account
+        self.defaults = defaults
         self.budget = budget ?? PollingCoordinator(time: time)
         self.gate = TornEndpointGate(time: time)
         self.health = EndpointHealthTracker(time: time)
+        restoreCachedKeyInfo()
     }
 
     func resetForAccountChange() {
@@ -128,6 +142,7 @@ final class TornRequester: AccountResettable {
         health.reset()
         keyInfo = nil
         keyInfoLoadedAt = nil
+        isKeyInfoFromCache = false
         lastAttempt.removeAll()
         inFlightTokens.removeAll()
         for cell in inFlightCells.values where cell.isInFlight {
@@ -135,15 +150,63 @@ final class TornRequester: AccountResettable {
         }
     }
 
+    /// Non-reversible per-account cache key derived from a SHA-256 fingerprint of the API key.
+    /// Never embeds the raw API key or `TornKeyInfo.User.id`.
+    static func keyInfoCacheKey(for apiKey: String) -> String? {
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let digest = SHA256.hash(data: Data(trimmed.utf8))
+        let fingerprint = digest.map { String(format: "%02x", $0) }.joined()
+        return keyInfoCachePrefix + fingerprint
+    }
+
+    /// Restores cached capabilities for the active account from local storage when not yet loaded.
+    func restoreCachedKeyInfo() {
+        guard keyInfo == nil,
+              let defaults,
+              let cacheKey = Self.keyInfoCacheKey(for: account.apiKey),
+              let data = defaults.data(forKey: cacheKey) else { return }
+        guard let persisted = try? JSONDecoder().decode(PersistedKeyInfo.self, from: data) else {
+            defaults.removeObject(forKey: cacheKey)
+            return
+        }
+        keyInfo = persisted.info
+        keyInfoLoadedAt = persisted.loadedAt
+        isKeyInfoFromCache = true
+    }
+
+    /// Removes persisted key-info cache entries from `UserDefaults`.
+    /// When `activeAPIKey` is provided, preserves only the entry matching that key;
+    /// otherwise removes all `tornKeyInfoCache.*` entries (e.g., on sign-out).
+    func removePersistedKeyInfo(keeping activeAPIKey: String? = nil) {
+        guard let defaults else { return }
+        let keptCacheKey = activeAPIKey.flatMap(Self.keyInfoCacheKey(for:))
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Self.keyInfoCachePrefix) {
+            if key != keptCacheKey {
+                defaults.removeObject(forKey: key)
+            }
+        }
+    }
+
     func adopt(_ info: TornKeyInfo, at loadedAt: Date) {
         keyInfo = info
         keyInfoLoadedAt = loadedAt
+        isKeyInfoFromCache = false
+        if let defaults,
+           let cacheKey = Self.keyInfoCacheKey(for: account.apiKey),
+           let encoded = try? JSONEncoder().encode(PersistedKeyInfo(info: info, loadedAt: loadedAt)) {
+            defaults.set(encoded, forKey: cacheKey)
+        }
     }
 
     /// Capabilities are re-read before the next request; until then the gate allows all.
     func forgetKeyInfo() {
         keyInfo = nil
         keyInfoLoadedAt = nil
+        isKeyInfoFromCache = false
+        if let defaults, let cacheKey = Self.keyInfoCacheKey(for: account.apiKey) {
+            defaults.removeObject(forKey: cacheKey)
+        }
     }
 
     func url(_ endpointID: String, parameter: Int? = nil, key: String? = nil) -> URL? {

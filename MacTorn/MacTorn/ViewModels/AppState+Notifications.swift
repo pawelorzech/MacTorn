@@ -6,6 +6,7 @@ extension AppState {
             newData: newData,
             money: money,
             properties: properties,
+            cooldownEnds: player.cooldownEnds,
             previousTravel: player.previousTravel,
             serverClock: player.serverClock
         )
@@ -76,9 +77,33 @@ extension AppState {
         notifications.updateNotificationRule(id: id, enabled: enabled, threshold: threshold)
     }
 
+    var alertSuppressionState: AlertSuppressionState {
+        notifications.suppressionState()
+    }
+
+    func muteAlerts(for preset: QuickMutePreset) {
+        notifications.muteAlerts(for: preset)
+    }
+
+    func resumeAlerts() {
+        notifications.resumeAlerts()
+    }
+
+    func expireAlertMuteIfNeeded() {
+        notifications.expireMuteIfNeeded()
+    }
+
     func syncScheduledTravelNotifications() {
         notifications.syncScheduledTravelNotifications(
             travel: player.data?.travel,
+            serverClock: player.serverClock
+        )
+    }
+
+    func syncScheduledCooldownAndReleaseNotifications() {
+        notifications.syncScheduledCooldownAndReleaseNotifications(
+            cooldownEnds: player.cooldownEnds,
+            status: player.data?.status,
             serverClock: player.serverClock
         )
     }

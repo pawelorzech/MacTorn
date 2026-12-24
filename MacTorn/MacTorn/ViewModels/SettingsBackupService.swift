@@ -163,6 +163,37 @@ enum SettingsBackupService {
         return try encoder.encode(snapshot)
     }
 
+    /// Encodes for export, refusing output in which free text (a quick link URL, a name)
+    /// happens to carry the API key.
+    static func encode(_ snapshot: SettingsBackupSnapshot, excluding apiKey: String) throws -> Data {
+        let data = try encode(snapshot)
+        let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !secret.isEmpty, String(decoding: data, as: UTF8.self).contains(secret) {
+            throw SettingsBackupError.containsAPIKey
+        }
+        return data
+    }
+
+    static func optInFeaturesSwitchedOn(
+        by snapshot: SettingsBackupSnapshot,
+        in appState: AppState
+    ) -> [String] {
+        guard snapshot.includedSections.contains(.preferences) else { return [] }
+        let current = appState.preferences
+        let incoming = snapshot.preferences
+        var names: [String] = []
+        if incoming.sentryEnabled && !current.sentryEnabled {
+            names.append("Crash reporting")
+        }
+        if incoming.liveForeignStocksEnabled && !current.liveForeignStocksEnabled {
+            names.append("Live foreign stocks")
+        }
+        if incoming.npcLootTimersEnabled && !current.npcLootTimersEnabled {
+            names.append("NPC loot timers")
+        }
+        return names
+    }
+
     /// Reads a user-selected backup file with a pre-read size guard so oversized files never
     /// allocate unbounded memory.
     static func readBackupData(from url: URL) throws -> Data {
@@ -256,6 +287,9 @@ enum SettingsBackupService {
         }
 
         let sanitized = decoded.sanitized()
+        guard !sanitized.includedSections.isEmpty else {
+            throw SettingsBackupError.noSettingsSections
+        }
         return SettingsBackupImportPreview(
             fileName: fileName,
             fileSizeBytes: data.count,
@@ -437,155 +471,177 @@ enum SettingsBackupService {
 
         var rollbackEntries: [(step: SettingsBackupWriteStep, restore: @MainActor () -> Bool)] = []
         var failedStep: SettingsBackupWriteStep = .preferences
+        var companionBeforeImport: CompanionStore.BackupState?
 
         do {
             // 1. PreferencesStore
-            failedStep = .preferences
-            try writeStepHook?(.preferences)
-            let savedPreferences = appState.preferences.captureBackupState()
-            rollbackEntries.append((.preferences, {
-                appState.foreignStocks.setEnabled(savedPreferences.liveForeignStocksEnabled)
-                appState.npcLoot.setEnabled(savedPreferences.npcLootTimersEnabled)
-                return appState.preferences.restoreBackupState(savedPreferences)
-            }))
-            appState.preferences.appearanceMode = prepared.appearanceMode
-            appState.preferences.reduceTransparency = prepared.reduceTransparency
-            appState.preferences.preferredBrowser = prepared.preferredBrowser
-            appState.preferences.boosterCooldownTarget = prepared.boosterCooldownTarget
-            appState.preferences.menuBarActiveChain = prepared.menuBarActiveChain
-            appState.preferences.menuBarNextEvent = prepared.menuBarNextEvent
-            appState.preferences.menuBarStyle = prepared.menuBarStyle
-            appState.preferences.travelFlightMethod = prepared.travelFlightMethod
-            appState.preferences.sentryEnabled = prepared.sentryEnabled
-            appState.foreignStocks.setEnabled(prepared.liveForeignStocksEnabled)
-            appState.npcLoot.setEnabled(prepared.npcLootTimersEnabled)
-            appState.preferences.travelItemCapacity = prepared.travelItemCapacity
+            if sanitized.includedSections.contains(.preferences) {
+                failedStep = .preferences
+                try writeStepHook?(.preferences)
+                let savedPreferences = appState.preferences.captureBackupState()
+                rollbackEntries.append((.preferences, {
+                    appState.foreignStocks.setEnabled(savedPreferences.liveForeignStocksEnabled)
+                    appState.npcLoot.setEnabled(savedPreferences.npcLootTimersEnabled)
+                    return appState.preferences.restoreBackupState(savedPreferences)
+                }))
+                appState.preferences.appearanceMode = prepared.appearanceMode
+                appState.preferences.reduceTransparency = prepared.reduceTransparency
+                appState.preferences.preferredBrowser = prepared.preferredBrowser
+                appState.preferences.boosterCooldownTarget = prepared.boosterCooldownTarget
+                appState.preferences.menuBarActiveChain = prepared.menuBarActiveChain
+                appState.preferences.menuBarNextEvent = prepared.menuBarNextEvent
+                appState.preferences.menuBarStyle = prepared.menuBarStyle
+                appState.preferences.travelFlightMethod = prepared.travelFlightMethod
+                appState.preferences.sentryEnabled = prepared.sentryEnabled
+                appState.foreignStocks.setEnabled(prepared.liveForeignStocksEnabled)
+                appState.npcLoot.setEnabled(prepared.npcLootTimersEnabled)
+                appState.preferences.travelItemCapacity = prepared.travelItemCapacity
+            }
 
             // 2. NotificationSettingsStore
-            failedStep = .notifications
-            try writeStepHook?(.notifications)
-            let savedNotifications = appState.notifications.captureBackupState()
-            rollbackEntries.append((.notifications, {
-                appState.notifications.restoreBackupState(savedNotifications)
-            }))
-            guard appState.notifications.applyPreEncodedSettings(
-                rules: prepared.notificationRules,
-                rulesData: prepared.notificationRulesData,
-                travelSettings: prepared.travelNotificationSettings,
-                travelData: prepared.travelNotificationSettingsData,
-                alertPreferences: prepared.alertPreferences,
-                alertPreferencesData: prepared.alertPreferencesData
-            ) else {
-                throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.notifications.displayName)
+            if sanitized.includedSections.contains(.notifications) {
+                failedStep = .notifications
+                try writeStepHook?(.notifications)
+                let savedNotifications = appState.notifications.captureBackupState()
+                rollbackEntries.append((.notifications, {
+                    appState.notifications.restoreBackupState(savedNotifications)
+                }))
+                guard appState.notifications.applyPreEncodedSettings(
+                    rules: prepared.notificationRules,
+                    rulesData: prepared.notificationRulesData,
+                    travelSettings: prepared.travelNotificationSettings,
+                    travelData: prepared.travelNotificationSettingsData,
+                    alertPreferences: prepared.alertPreferences,
+                    alertPreferencesData: prepared.alertPreferencesData
+                ) else {
+                    throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.notifications.displayName)
+                }
             }
 
             // 3. PollingSessionCoordinator
-            failedStep = .polling
-            try writeStepHook?(.polling)
-            let savedPolling = appState.polling.captureBackupState()
-            rollbackEntries.append((.polling, {
-                appState.polling.restoreBackupState(savedPolling)
-            }))
-            appState.polling.refreshInterval = prepared.refreshInterval
+            if sanitized.includedSections.contains(.polling) {
+                failedStep = .polling
+                try writeStepHook?(.polling)
+                let savedPolling = appState.polling.captureBackupState()
+                rollbackEntries.append((.polling, {
+                    appState.polling.restoreBackupState(savedPolling)
+                }))
+                appState.polling.refreshInterval = prepared.refreshInterval
+            }
 
             // 4. MarketWatchService
-            failedStep = .watchlist
-            try writeStepHook?(.watchlist)
-            let savedWatchlist = appState.watchlist.captureBackupState()
-            rollbackEntries.append((.watchlist, {
-                appState.watchlist.restoreBackupState(savedWatchlist)
-            }))
-            guard appState.watchlist.applyPreEncodedItems(
-                prepared.watchlist,
-                encodedData: prepared.watchlistData
-            ) else {
-                throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.watchlist.displayName)
+            if sanitized.includedSections.contains(.watchlist) {
+                failedStep = .watchlist
+                try writeStepHook?(.watchlist)
+                let savedWatchlist = appState.watchlist.captureBackupState()
+                rollbackEntries.append((.watchlist, {
+                    appState.watchlist.restoreBackupState(savedWatchlist)
+                }))
+                guard appState.watchlist.applyPreEncodedItems(
+                    prepared.watchlist,
+                    encodedData: prepared.watchlistData
+                ) else {
+                    throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.watchlist.displayName)
+                }
             }
 
             // 5. ForeignStockStore
-            failedStep = .foreignStockWatchRules
-            try writeStepHook?(.foreignStockWatchRules)
-            let savedForeignRules = appState.foreignStocks.captureBackupState()
-            rollbackEntries.append((.foreignStockWatchRules, {
-                appState.foreignStocks.restoreBackupState(savedForeignRules)
-            }))
-            guard appState.foreignStocks.applyPreEncodedWatchRules(
-                prepared.foreignStockWatchRules,
-                encodedData: prepared.foreignStockWatchRulesData
-            ) else {
-                throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.foreignStockWatchRules.displayName)
+            if sanitized.includedSections.contains(.foreignStockWatchRules) {
+                failedStep = .foreignStockWatchRules
+                try writeStepHook?(.foreignStockWatchRules)
+                let savedForeignRules = appState.foreignStocks.captureBackupState()
+                rollbackEntries.append((.foreignStockWatchRules, {
+                    appState.foreignStocks.restoreBackupState(savedForeignRules)
+                }))
+                guard appState.foreignStocks.applyPreEncodedWatchRules(
+                    prepared.foreignStockWatchRules,
+                    encodedData: prepared.foreignStockWatchRulesData
+                ) else {
+                    throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.foreignStockWatchRules.displayName)
+                }
             }
 
             // 6. StakeoutService
-            failedStep = .stakeouts
-            try writeStepHook?(.stakeouts)
-            let savedStakeouts = appState.stakeouts.captureBackupState()
-            rollbackEntries.append((.stakeouts, {
-                appState.stakeouts.restoreBackupState(savedStakeouts)
-            }))
-            guard appState.stakeouts.applyPreEncodedAll(
-                targets: prepared.stakeoutTargets,
-                targetsData: prepared.stakeoutTargetsData,
-                config: prepared.stakeoutConfig,
-                configData: prepared.stakeoutConfigData
-            ) else {
-                throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.stakeouts.displayName)
+            if sanitized.includedSections.contains(.stakeouts) {
+                failedStep = .stakeouts
+                try writeStepHook?(.stakeouts)
+                let savedStakeouts = appState.stakeouts.captureBackupState()
+                rollbackEntries.append((.stakeouts, {
+                    appState.stakeouts.restoreBackupState(savedStakeouts)
+                }))
+                guard appState.stakeouts.applyPreEncodedAll(
+                    targets: prepared.stakeoutTargets,
+                    targetsData: prepared.stakeoutTargetsData,
+                    config: prepared.stakeoutConfig,
+                    configData: prepared.stakeoutConfigData
+                ) else {
+                    throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.stakeouts.displayName)
+                }
             }
 
             // 7. ForumWatchService
-            failedStep = .forumWatch
-            try writeStepHook?(.forumWatch)
-            let savedForumWatch = appState.forumWatch.captureBackupState()
-            rollbackEntries.append((.forumWatch, {
-                appState.forumWatch.restoreBackupState(savedForumWatch)
-            }))
-            guard appState.forumWatch.applyPreEncodedAll(
-                threads: prepared.forumThreads,
-                threadsData: prepared.forumThreadsData,
-                config: prepared.forumConfig,
-                configData: prepared.forumConfigData
-            ) else {
-                throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.forumWatch.displayName)
+            if sanitized.includedSections.contains(.forumWatch) {
+                failedStep = .forumWatch
+                try writeStepHook?(.forumWatch)
+                let savedForumWatch = appState.forumWatch.captureBackupState()
+                rollbackEntries.append((.forumWatch, {
+                    appState.forumWatch.restoreBackupState(savedForumWatch)
+                }))
+                guard appState.forumWatch.applyPreEncodedAll(
+                    threads: prepared.forumThreads,
+                    threadsData: prepared.forumThreadsData,
+                    config: prepared.forumConfig,
+                    configData: prepared.forumConfigData
+                ) else {
+                    throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.forumWatch.displayName)
+                }
             }
 
             // 8. CompanionStore (stock price alerts remapped to the active account)
             // Defer notification baseline invalidation until all nine writes succeed so a failure
             // at step 9 (.quickLinks) never erases established NotificationCoordinator epochs.
-            failedStep = .companion
-            try writeStepHook?(.companion)
-            let savedCompanion = appState.companion.captureBackupState()
-            rollbackEntries.append((.companion, {
-                appState.companion.restoreBackupState(savedCompanion)
-            }))
-            guard appState.companion.applyPreEncodedBackupSettings(
-                enabled: prepared.companionEnabled,
-                alerts: prepared.companionAlerts,
-                minimumCPR: prepared.companionMinimumCPR,
-                stockPriceAlerts: prepared.companionStockPriceAlerts,
-                encodedStockAlertsData: prepared.companionStockPriceAlertsData,
-                deferInvalidation: true
-            ) else {
-                throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.companion.displayName)
+            if sanitized.includedSections.contains(.companion) {
+                failedStep = .companion
+                try writeStepHook?(.companion)
+                let savedCompanion = appState.companion.captureBackupState()
+                companionBeforeImport = savedCompanion
+                rollbackEntries.append((.companion, {
+                    appState.companion.restoreBackupState(savedCompanion)
+                }))
+                guard appState.companion.applyPreEncodedBackupSettings(
+                    enabled: prepared.companionEnabled,
+                    alerts: prepared.companionAlerts,
+                    minimumCPR: prepared.companionMinimumCPR,
+                    stockPriceAlerts: prepared.companionStockPriceAlerts,
+                    encodedStockAlertsData: prepared.companionStockPriceAlertsData,
+                    deferInvalidation: true
+                ) else {
+                    throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.companion.displayName)
+                }
             }
 
             // 9. Quick Links
-            failedStep = .quickLinks
-            try writeStepHook?(.quickLinks)
-            let savedQuickLinks = appState.captureQuickLinksBackupState()
-            rollbackEntries.append((.quickLinks, {
-                appState.restoreQuickLinksBackupState(savedQuickLinks)
-            }))
-            guard appState.applyPreEncodedQuickLinks(
-                prepared.quickLinks,
-                encodedData: prepared.quickLinksData
-            ) else {
-                throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.quickLinks.displayName)
+            if sanitized.includedSections.contains(.quickLinks) {
+                failedStep = .quickLinks
+                try writeStepHook?(.quickLinks)
+                let savedQuickLinks = appState.captureQuickLinksBackupState()
+                rollbackEntries.append((.quickLinks, {
+                    appState.restoreQuickLinksBackupState(savedQuickLinks)
+                }))
+                guard appState.applyPreEncodedQuickLinks(
+                    prepared.quickLinks,
+                    encodedData: prepared.quickLinksData
+                ) else {
+                    throw SettingsBackupError.persistenceFailed(SettingsBackupWriteStep.quickLinks.displayName)
+                }
             }
 
-            appState.companion.commitBackupInvalidation(
-                previousEnabled: savedCompanion.enabled,
-                previousAlerts: savedCompanion.alerts
-            )
+            if let companionBeforeImport {
+                appState.companion.commitBackupInvalidation(
+                    previousEnabled: companionBeforeImport.enabled,
+                    previousAlerts: companionBeforeImport.alerts
+                )
+            }
             resyncRuntimeState(for: appState)
             Self.logger.info("Applied settings backup (schema v\(sanitized.schemaVersion))")
         } catch let applyError {
@@ -631,6 +687,8 @@ enum SettingsBackupService {
         }
         appState.syncScheduledTravelNotifications()
         appState.syncScheduledNPCLootNotifications()
+        appState.notifications.resyncAfterSettingsReplaced()
+        appState.syncScheduledCooldownAndReleaseNotifications()
         appState.manageLiveTimer()
         appState.publishWidgets()
     }

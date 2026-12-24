@@ -25,6 +25,7 @@ struct ModuleRail: View {
 
             Spacer(minLength: Board.Space.s)
 
+            commandPaletteButton
             moreMenu
             settingsButton
         }
@@ -54,6 +55,20 @@ struct ModuleRail: View {
         .uiTestID("uitest.tab.\(tab.rawValue)")
     }
 
+    private var commandPaletteButton: some View {
+        Button {
+            navigation.toggleCommandPalette()
+        } label: {
+            RailGlyph(systemImage: "magnifyingglass", isSelected: navigation.isShowingCommandPalette)
+        }
+        .buttonStyle(.plain)
+        .help("Command Palette (⌘K)")
+        .accessibilityLabel("Command Palette")
+        .accessibilityHint("Search modules, settings, timers, and quick links")
+        .accessibilityAddTraits(navigation.isShowingCommandPalette ? .isSelected : [])
+        .uiTestID("uitest.openCommandPalette")
+    }
+
     private var settingsButton: some View {
         Button {
             navigation.toggleSettings()
@@ -67,11 +82,32 @@ struct ModuleRail: View {
         .uiTestID("uitest.openSettings")
     }
 
-    /// Refresh, the keyboard map and Quit. Also where ⌘R, ⌘, and ⌘1–⌘9 are registered while
-    /// the panel is open.
+    /// Command Palette, Refresh, quick-mute alerts, the keyboard map and Quit. Also where ⌘K, ⌘R, ⌘,
+    /// and ⌘1–⌘9 are registered while the panel is open.
     private var moreMenu: some View {
-        Menu {
+        let isMuted: Bool = {
+            if case .temporaryMute = appState.alertSuppressionState { return true }
+            return false
+        }()
+        let quickMuteDisabled = appState.apiKey.isEmpty || !appState.alertPreferences.masterEnabled
+
+        return Menu {
+            commandButton(.commandPalette)
             commandButton(.refresh)
+            Divider()
+            Menu("Alerts") {
+                ForEach(QuickMutePreset.allCases) { preset in
+                    Button(preset.menuTitle) {
+                        appState.muteAlerts(for: preset)
+                    }
+                    .disabled(quickMuteDisabled)
+                }
+                Divider()
+                Button("Resume alerts") {
+                    appState.resumeAlerts()
+                }
+                .disabled(quickMuteDisabled || !isMuted)
+            }
             Divider()
             ForEach(MacTornCommand.navigation) { command in
                 commandButton(command)
@@ -92,19 +128,20 @@ struct ModuleRail: View {
         .frame(width: 36, height: 32)
         .help("Commands and Quit")
         .accessibilityLabel("Commands")
-        .accessibilityHint("Refresh, go to a module, open Settings or quit MacTorn")
+        .accessibilityHint("Command palette, refresh, mute alerts, go to a module, open Settings or quit MacTorn")
     }
 
     private func commandButton(_ command: MacTornCommand) -> some View {
         Button(command.title) {
             switch command {
+            case .commandPalette: navigation.toggleCommandPalette()
             case .refresh: appState.refreshNow()
             case .settings: navigation.showSettings()
             case .go(let tab): navigation.select(tab)
             }
         }
         .keyboardShortcut(KeyEquivalent(command.keyEquivalent), modifiers: .command)
-        .disabled(command != .settings && appState.apiKey.isEmpty)
+        .disabled(command != .settings && command != .commandPalette && appState.apiKey.isEmpty)
     }
 }
 

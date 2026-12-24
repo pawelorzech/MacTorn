@@ -6,36 +6,10 @@ struct StakeoutSnapshot: Equatable, Sendable {
     let name: String?
     let status: TornPlayerStatus
 
-    init(name: String?, status: TornPlayerStatus) {
+    init(name: String?, status: TornPlayerStatus = TornPlayerStatus()) {
         self.name = name
         self.status = status
     }
-
-    init(
-        name: String?,
-        statusState: String? = nil,
-        statusDescription: String? = nil,
-        statusDetails: String? = nil,
-        statusUntil: Int? = nil,
-        lastActionStatus: String? = nil
-    ) {
-        self.init(
-            name: name,
-            status: TornPlayerStatus(
-                state: statusState,
-                description: statusDescription,
-                details: statusDetails,
-                until: statusUntil,
-                lastActionStatus: lastActionStatus
-            )
-        )
-    }
-
-    var statusState: String? { status.state }
-    var statusDescription: String? { status.description }
-    var statusDetails: String? { status.details }
-    var statusUntil: Int? { status.until }
-    var lastActionStatus: String? { status.lastActionStatus }
 }
 
 /// Previous status captured right before applying a fresh snapshot, used to phrase
@@ -343,7 +317,7 @@ final class StakeoutService {
     func apply(_ snapshot: StakeoutSnapshot, to playerID: Int, at now: Date = Date()) -> StakeoutTransitionContext? {
         guard let index = targets.firstIndex(where: { $0.id == playerID }) else { return nil }
         let previous = targets[index]
-        let previousState = previous.statusState
+        let previousState = previous.status.state
 
         let resolvedName: String
         if let name = snapshot.name {

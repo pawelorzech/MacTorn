@@ -11,10 +11,12 @@ enum StoredPreference {
     static let npcLootTimersEnabled = "npcLootTimersEnabled"
     static let travelItemCapacity = "travelItemCapacity"
     static let foreignStockWatchRules = "foreignStockWatchRules"
+    static let foreignStockFilterPreferences = "foreignStockFilterPreferences"
     static let menuBarActiveChain = "menuBarActiveChain"
     static let menuBarNextEvent = "menuBarNextEvent"
     static let menuBarStyle = "menuBarStyle"
     static let travelFlightMethod = "travelFlightMethod"
+    static let hiddenStatusIconCategories = "hiddenStatusIconCategories"
 }
 
 /// How much the menu-bar label says when it shows an active chain or the next Next Action event.
@@ -107,6 +109,14 @@ struct NotificationRule: Codable, Identifiable, Equatable, Sendable {
     /// Whether this rule fires when the bar falls to or below `threshold` rather than rising to or above it.
     var isFallingThreshold: Bool {
         id == "life_low"
+    }
+
+    static let risingThresholdPresets: [Int] = [80, 90, 95, 100]
+    static let fallingThresholdPresets: [Int] = [10, 20, 40, 60]
+
+    /// Quick-pick threshold percentages shown as preset chips in Settings -> Alerts.
+    var thresholdPresets: [Int] {
+        isFallingThreshold ? Self.fallingThresholdPresets : Self.risingThresholdPresets
     }
 
     /// The rule's own sound, or nil to use the global alert sound ("default" or an unknown name).
@@ -230,14 +240,85 @@ enum BannerSnoozeDuration: Int, CaseIterable, Codable, Identifiable, Sendable {
     var actionTitle: String { "Snooze \(rawValue) min" }
 }
 
+enum QuickMutePreset: String, CaseIterable, Identifiable, Sendable {
+    case thirtyMinutes
+    case oneHour
+    case twoHours
+    case untilEightAM
+
+    var id: String { rawValue }
+
+    var menuTitle: String {
+        switch self {
+        case .thirtyMinutes: return "Mute 30 min"
+        case .oneHour: return "Mute 1 hour"
+        case .twoHours: return "Mute 2 hours"
+        case .untilEightAM: return "Mute until 08:00"
+        }
+    }
+
+    var chipTitle: String {
+        switch self {
+        case .thirtyMinutes: return "30m"
+        case .oneHour: return "1h"
+        case .twoHours: return "2h"
+        case .untilEightAM: return "Until 08:00"
+        }
+    }
+
+    var accessibilityLabel: String {
+        switch self {
+        case .thirtyMinutes: return "Mute alerts for 30 minutes"
+        case .oneHour: return "Mute alerts for 1 hour"
+        case .twoHours: return "Mute alerts for 2 hours"
+        case .untilEightAM: return "Mute alerts until 08:00"
+        }
+    }
+
+    /// Computes the local resume timestamp for this preset relative to `now`.
+    func targetDate(from now: Date, calendar: Calendar = .autoupdatingCurrent) -> Date {
+        switch self {
+        case .thirtyMinutes:
+            return now.addingTimeInterval(30 * 60)
+        case .oneHour:
+            return now.addingTimeInterval(60 * 60)
+        case .twoHours:
+            return now.addingTimeInterval(2 * 60 * 60)
+        case .untilEightAM:
+            let components = DateComponents(hour: 8, minute: 0, second: 0)
+            if let next = calendar.nextDate(
+                after: now,
+                matching: components,
+                matchingPolicy: .nextTime
+            ) {
+                return next
+            }
+            return now.addingTimeInterval(8 * 60 * 60)
+        }
+    }
+}
+
 struct AlertPreferences: Codable, Equatable, Sendable {
+    static let minutesPerDay: Int = 24 * 60
+    static let defaultQuietHoursStartMinutes: Int = 23 * 60
+    static let defaultQuietHoursEndMinutes: Int = 7 * 60
+
     var masterEnabled: Bool = true
+    var mutedUntil: Date? = nil
+    var quietHoursEnabled: Bool = false
+    var quietHoursStartMinutes: Int = AlertPreferences.defaultQuietHoursStartMinutes
+    var quietHoursEndMinutes: Int = AlertPreferences.defaultQuietHoursEndMinutes
+    var allowCriticalAlertsDuringQuietHours: Bool = true
     var sound: NotificationSound = .default
     var bannerSnoozeDuration: BannerSnoozeDuration = .fiveMinutes
     var drugReadyEnabled: Bool = true
+    var drugReadyLeadSeconds: Int = AlertPreferences.defaultCooldownReleaseLeadSeconds
     var medicalReadyEnabled: Bool = true
+    var medicalReadyLeadSeconds: Int = AlertPreferences.defaultCooldownReleaseLeadSeconds
     var boosterReadyEnabled: Bool = true
+    var boosterReadyLeadSeconds: Int = AlertPreferences.defaultCooldownReleaseLeadSeconds
     var releasedEnabled: Bool = true
+    var releasedLeadSeconds: Int = AlertPreferences.defaultCooldownReleaseLeadSeconds
     var landedEnabled: Bool = true
     var chainExpiringEnabled: Bool = true
     var chainThresholds: [ChainAlertSetting] = ChainAlertSetting.defaults
@@ -255,6 +336,78 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     static let defaultRefillReminderHourTCT: Int = 22
     static let propertyRentLeadDayOptions: [Int] = [1, 3, 7]
     static let defaultPropertyRentLeadDays: Int = 3
+    static let cooldownLeadSecondOptions: [Int] = [0, 60, 120, 300, 600]
+    static let releaseLeadSecondOptions: [Int] = [0, 30, 60, 120, 300]
+    static let defaultCooldownReleaseLeadSeconds: Int = 0
+
+    /// Validated advance lead time in seconds for drug cooldown alerts (`0` = off).
+    var effectiveDrugReadyLeadSeconds: Int {
+        Self.validatedCooldownLeadSeconds(drugReadyLeadSeconds)
+    }
+
+    /// Validated advance lead time in seconds for medical cooldown alerts (`0` = off).
+    var effectiveMedicalReadyLeadSeconds: Int {
+        Self.validatedCooldownLeadSeconds(medicalReadyLeadSeconds)
+    }
+
+    /// Validated advance lead time in seconds for booster cooldown alerts (`0` = off).
+    var effectiveBoosterReadyLeadSeconds: Int {
+        Self.validatedCooldownLeadSeconds(boosterReadyLeadSeconds)
+    }
+
+    /// Validated advance lead time in seconds for hospital/jail release alerts (`0` = off).
+    var effectiveReleasedLeadSeconds: Int {
+        Self.validatedReleaseLeadSeconds(releasedLeadSeconds)
+    }
+
+    /// Whether any cooldown or release alert has a non-zero advance lead time configured.
+    var hasAnyCooldownOrReleaseAdvanceAlertEnabled: Bool {
+        (drugReadyEnabled && effectiveDrugReadyLeadSeconds > 0)
+            || (medicalReadyEnabled && effectiveMedicalReadyLeadSeconds > 0)
+            || (boosterReadyEnabled && effectiveBoosterReadyLeadSeconds > 0)
+            || (releasedEnabled && effectiveReleasedLeadSeconds > 0)
+    }
+
+    func isCooldownAlertEnabled(for kind: CooldownKind) -> Bool {
+        switch kind {
+        case .drug:    return drugReadyEnabled
+        case .medical: return medicalReadyEnabled
+        case .booster: return boosterReadyEnabled
+        }
+    }
+
+    func effectiveCooldownLeadSeconds(for kind: CooldownKind) -> Int {
+        switch kind {
+        case .drug:    return effectiveDrugReadyLeadSeconds
+        case .medical: return effectiveMedicalReadyLeadSeconds
+        case .booster: return effectiveBoosterReadyLeadSeconds
+        }
+    }
+
+    static func validatedCooldownLeadSeconds(_ seconds: Int) -> Int {
+        cooldownLeadSecondOptions.contains(seconds) ? seconds : defaultCooldownReleaseLeadSeconds
+    }
+
+    static func validatedReleaseLeadSeconds(_ seconds: Int) -> Int {
+        releaseLeadSecondOptions.contains(seconds) ? seconds : defaultCooldownReleaseLeadSeconds
+    }
+
+    static func leadTimeShortLabel(_ seconds: Int) -> String {
+        guard seconds > 0 else { return "Off" }
+        if seconds < 60 {
+            return "\(seconds)s"
+        }
+        return "\(seconds / 60)m"
+    }
+
+    static func leadTimeSpokenLabel(_ seconds: Int) -> String {
+        guard seconds > 0 else { return "Off" }
+        if seconds < 60 {
+            return "\(seconds) \(seconds == 1 ? "second" : "seconds")"
+        }
+        let minutes = seconds / 60
+        return "\(minutes) \(minutes == 1 ? "minute" : "minutes")"
+    }
 
     var propertyRentExpiringEnabled: Bool = true
     var propertyRentLeadDays: Int = AlertPreferences.defaultPropertyRentLeadDays
@@ -317,6 +470,10 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     static func clampRefillReminderHourTCT(_ hour: Int) -> Int {
         min(refillReminderHourRange.upperBound, max(refillReminderHourRange.lowerBound, hour))
     }
+
+    static func normalizedMinutesOfDay(_ minutes: Int) -> Int {
+        min(minutesPerDay - 1, max(0, minutes))
+    }
 }
 
 /// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
@@ -324,6 +481,18 @@ extension AlertPreferences {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         masterEnabled = try container.decodeIfPresent(Bool.self, forKey: .masterEnabled) ?? true
+        mutedUntil = try container.decodeIfPresent(Date.self, forKey: .mutedUntil)
+        quietHoursEnabled = try container.decodeIfPresent(Bool.self, forKey: .quietHoursEnabled) ?? false
+        let decodedQuietStart = try container.decodeIfPresent(Int.self, forKey: .quietHoursStartMinutes)
+            ?? Self.defaultQuietHoursStartMinutes
+        quietHoursStartMinutes = Self.normalizedMinutesOfDay(decodedQuietStart)
+        let decodedQuietEnd = try container.decodeIfPresent(Int.self, forKey: .quietHoursEndMinutes)
+            ?? Self.defaultQuietHoursEndMinutes
+        quietHoursEndMinutes = Self.normalizedMinutesOfDay(decodedQuietEnd)
+        allowCriticalAlertsDuringQuietHours = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .allowCriticalAlertsDuringQuietHours
+        ) ?? true
         // Decoded through raw String so an unrecognised sound from another build falls back
         // to `.default` instead of throwing and discarding all other alert toggles.
         let rawSound = try container.decodeIfPresent(String.self, forKey: .sound)
@@ -331,9 +500,21 @@ extension AlertPreferences {
         let rawSnoozeMinutes = try container.decodeIfPresent(Int.self, forKey: .bannerSnoozeDuration)
         bannerSnoozeDuration = rawSnoozeMinutes.flatMap(BannerSnoozeDuration.init(rawValue:)) ?? .fiveMinutes
         drugReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .drugReadyEnabled) ?? true
+        let rawDrugReadyLeadSeconds = try container.decodeIfPresent(Int.self, forKey: .drugReadyLeadSeconds)
+            ?? Self.defaultCooldownReleaseLeadSeconds
+        drugReadyLeadSeconds = Self.validatedCooldownLeadSeconds(rawDrugReadyLeadSeconds)
         medicalReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .medicalReadyEnabled) ?? true
+        let rawMedicalReadyLeadSeconds = try container.decodeIfPresent(Int.self, forKey: .medicalReadyLeadSeconds)
+            ?? Self.defaultCooldownReleaseLeadSeconds
+        medicalReadyLeadSeconds = Self.validatedCooldownLeadSeconds(rawMedicalReadyLeadSeconds)
         boosterReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .boosterReadyEnabled) ?? true
+        let rawBoosterReadyLeadSeconds = try container.decodeIfPresent(Int.self, forKey: .boosterReadyLeadSeconds)
+            ?? Self.defaultCooldownReleaseLeadSeconds
+        boosterReadyLeadSeconds = Self.validatedCooldownLeadSeconds(rawBoosterReadyLeadSeconds)
         releasedEnabled = try container.decodeIfPresent(Bool.self, forKey: .releasedEnabled) ?? true
+        let rawReleasedLeadSeconds = try container.decodeIfPresent(Int.self, forKey: .releasedLeadSeconds)
+            ?? Self.defaultCooldownReleaseLeadSeconds
+        releasedLeadSeconds = Self.validatedReleaseLeadSeconds(rawReleasedLeadSeconds)
         landedEnabled = try container.decodeIfPresent(Bool.self, forKey: .landedEnabled) ?? true
         chainExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .chainExpiringEnabled) ?? true
         chainThresholds = try container.decodeIfPresent([ChainAlertSetting].self, forKey: .chainThresholds)
@@ -745,5 +926,37 @@ extension KeyboardShortcut {
             ?? shipped?.keyEquivalent ?? ""
         modifiers = try container.decodeIfPresent([String].self, forKey: .modifiers)
             ?? shipped?.modifiers ?? []
+    }
+}
+
+/// Recurring foreign stock filter and sort preferences persisted across tab switches and launches.
+/// Transient query fields (`search` and session-scoped `selectedCountry`) are deliberately excluded.
+struct ForeignStockFilterPreferences: Codable, Equatable, Sendable {
+    var itemType: ForeignStockItemType = .all
+    var inStockOnly: Bool = false
+    var watchedOnly: Bool = false
+    var fitsTimerWindow: Bool = false
+    var sort: ForeignStockSort = .profitPerHour
+}
+
+/// See "Tolerant decoding for persisted preferences" above `WatchedThread`.
+extension ForeignStockFilterPreferences {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let rawItemType = try? container.decodeIfPresent(String.self, forKey: .itemType),
+           let decodedItemType = ForeignStockItemType(rawValue: rawItemType) {
+            itemType = decodedItemType
+        } else {
+            itemType = .all
+        }
+        inStockOnly = (try? container.decodeIfPresent(Bool.self, forKey: .inStockOnly)) ?? false
+        watchedOnly = (try? container.decodeIfPresent(Bool.self, forKey: .watchedOnly)) ?? false
+        fitsTimerWindow = (try? container.decodeIfPresent(Bool.self, forKey: .fitsTimerWindow)) ?? false
+        if let rawSort = try? container.decodeIfPresent(String.self, forKey: .sort),
+           let decodedSort = ForeignStockSort(rawValue: rawSort) {
+            sort = decodedSort
+        } else {
+            sort = .profitPerHour
+        }
     }
 }

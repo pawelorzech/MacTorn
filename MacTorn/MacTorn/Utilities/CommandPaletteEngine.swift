@@ -1,0 +1,487 @@
+import Foundation
+
+/// Sections displayed in the Cmd+K Command Palette.
+enum CommandPaletteSection: String, CaseIterable, Hashable, Sendable {
+    case modules = "Modules"
+    case readyNow = "Ready now"
+    case nextUp = "Next up"
+    case settings = "Settings"
+    case quickLinks = "Quick links"
+    case commands = "Commands"
+
+    var defaultOrder: Int {
+        switch self {
+        case .modules: return 0
+        case .readyNow: return 1
+        case .nextUp: return 2
+        case .settings: return 3
+        case .quickLinks: return 4
+        case .commands: return 5
+        }
+    }
+}
+
+/// Concrete action executed when the user activates a Command Palette row.
+enum CommandPaletteAction: Equatable, Sendable {
+    case selectTab(AppTab)
+    case openSettings(SettingsSection?)
+    case refresh
+    case quit
+    case openURL(URL)
+}
+
+/// Lightweight, SwiftUI-independent representation of a "Ready now" action for indexing.
+struct CommandPaletteReadyItem: Equatable, Sendable {
+    let id: String
+    let title: String
+    let spoken: String
+    let url: URL
+}
+
+/// A single searchable command row in the Command Palette.
+struct CommandPaletteItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let section: CommandPaletteSection
+    let title: String
+    let subtitle: String?
+    let keywords: [String]
+    let systemImage: String
+    let shortcutHint: String?
+    let trailingText: String?
+    let isExternalLink: Bool
+    let isReadyTone: Bool
+    let action: CommandPaletteAction
+
+    init(
+        id: String,
+        section: CommandPaletteSection,
+        title: String,
+        subtitle: String? = nil,
+        keywords: [String] = [],
+        systemImage: String,
+        shortcutHint: String? = nil,
+        trailingText: String? = nil,
+        isExternalLink: Bool = false,
+        isReadyTone: Bool = false,
+        action: CommandPaletteAction
+    ) {
+        self.id = id
+        self.section = section
+        self.title = title
+        self.subtitle = subtitle
+        self.keywords = keywords
+        self.systemImage = systemImage
+        self.shortcutHint = shortcutHint
+        self.trailingText = trailingText
+        self.isExternalLink = isExternalLink
+        self.isReadyTone = isReadyTone
+        self.action = action
+    }
+}
+
+/// A contiguous visual group of Command Palette rows under one section header.
+struct CommandPaletteGroup: Identifiable, Equatable, Sendable {
+    let section: CommandPaletteSection
+    let items: [CommandPaletteItem]
+
+    var id: CommandPaletteSection { section }
+}
+
+/// Tracks the displayed Command Palette snapshot and highlighted command by stable ID
+/// so background polls or expiring timers cannot shift Return onto a different command.
+struct CommandPaletteSelectionState: Equatable, Sendable {
+    private(set) var displayedItems: [CommandPaletteItem]
+    private(set) var selectedID: String?
+    private(set) var hasSynced: Bool
+
+    init(
+        displayedItems: [CommandPaletteItem] = [],
+        selectedID: String? = nil,
+        hasSynced: Bool = false
+    ) {
+        self.displayedItems = displayedItems
+        self.selectedID = selectedID
+        self.hasSynced = hasSynced
+    }
+
+    /// Currently highlighted item in the displayed snapshot, if still present.
+    var selectedItem: CommandPaletteItem? {
+        guard let selectedID else { return nil }
+        return displayedItems.first { $0.id == selectedID }
+    }
+
+    /// Replaces the displayed snapshot and selects the first item (used on appear and query changes).
+    mutating func reset(with items: [CommandPaletteItem]) {
+        displayedItems = items
+        selectedID = items.first?.id
+        hasSynced = true
+    }
+
+    /// Updates the displayed snapshot after a background poll or timer tick without changing the query.
+    /// Keeps `selectedID` if it still exists (even if its index shifted); clears selection (`nil`)
+    /// if the previously selected item vanished so the user must reselect before activating.
+    mutating func reconcile(with items: [CommandPaletteItem]) {
+        displayedItems = items
+        hasSynced = true
+        guard let currentID = selectedID else { return }
+        if !items.contains(where: { $0.id == currentID }) {
+            selectedID = nil
+        }
+    }
+
+    /// Moves keyboard selection within `displayedItems`.
+    /// When no item is currently selected (for example, after a selected timer expired),
+    /// Down selects the first item and Up selects the last item.
+    mutating func moveSelection(by delta: Int) {
+        guard !displayedItems.isEmpty else {
+            selectedID = nil
+            return
+        }
+        guard let currentID = selectedID,
+              let currentIndex = displayedItems.firstIndex(where: { $0.id == currentID }) else {
+            selectedID = delta >= 0 ? displayedItems.first?.id : displayedItems.last?.id
+            return
+        }
+        let nextIndex = (currentIndex + delta + displayedItems.count) % displayedItems.count
+        selectedID = displayedItems[nextIndex].id
+    }
+
+    /// Resolves and validates the highlighted command by ID against both the displayed snapshot
+    /// and the latest live results. If the highlighted item vanished before activation, updates
+    /// the displayed snapshot, clears selection (requiring reselection), and returns `nil`.
+    mutating func resolveSelectedForActivation(in liveResults: [CommandPaletteItem]) -> CommandPaletteItem? {
+        guard let id = selectedID,
+              displayedItems.contains(where: { $0.id == id }) else {
+            displayedItems = liveResults
+            selectedID = nil
+            hasSynced = true
+            return nil
+        }
+        guard let liveMatch = liveResults.first(where: { $0.id == id }) else {
+            displayedItems = liveResults
+            selectedID = nil
+            hasSynced = true
+            return nil
+        }
+        return liveMatch
+    }
+}
+
+/// Decoupled snapshot of app state fed into `CommandPaletteEngine`.
+struct CommandPaletteInput: Equatable, Sendable {
+    var hasAPIKey: Bool
+    var upcomingEvents: [NextEvent]
+    var readyItems: [CommandPaletteReadyItem]
+    var quickLinks: [KeyboardShortcut]
+    var boosterTarget: BoosterCooldownTarget
+
+    init(
+        hasAPIKey: Bool = true,
+        upcomingEvents: [NextEvent] = [],
+        readyItems: [CommandPaletteReadyItem] = [],
+        quickLinks: [KeyboardShortcut] = [],
+        boosterTarget: BoosterCooldownTarget = .boosters
+    ) {
+        self.hasAPIKey = hasAPIKey
+        self.upcomingEvents = upcomingEvents
+        self.readyItems = readyItems
+        self.quickLinks = quickLinks
+        self.boosterTarget = boosterTarget
+    }
+}
+
+/// Pure, deterministic indexing and ranking engine for the Cmd+K Command Palette.
+/// Performs no I/O, no network calls, and no SwiftUI view work.
+struct CommandPaletteEngine: Sendable {
+    init() {}
+
+    /// Builds the full index of available commands for the current app state.
+    /// Before API key setup (`hasAPIKey == false`), only Account settings and Quit appear.
+    func items(from input: CommandPaletteInput) -> [CommandPaletteItem] {
+        guard input.hasAPIKey else {
+            return [
+                settingsItem(for: .account),
+                quitItem(),
+            ]
+        }
+
+        var catalog: [CommandPaletteItem] = []
+
+        // 1. All 9 AppTab modules with AppGroup subtitle and Cmd+1..Cmd+9 hints.
+        for (index, tab) in AppTab.inNavigationOrder.enumerated() {
+            catalog.append(
+                CommandPaletteItem(
+                    id: "module.\(tab.rawValue.lowercased())",
+                    section: .modules,
+                    title: tab.rawValue,
+                    subtitle: tab.group.rawValue,
+                    keywords: [tab.group.rawValue, "tab", "module", "cmd+\(index + 1)"],
+                    systemImage: tab.icon,
+                    shortcutHint: "Cmd+\(index + 1)",
+                    action: .selectTab(tab)
+                )
+            )
+        }
+
+        // 2. Active "Ready now" items.
+        for ready in input.readyItems {
+            catalog.append(
+                CommandPaletteItem(
+                    id: "ready.\(ready.id)",
+                    section: .readyNow,
+                    title: ready.title,
+                    subtitle: ready.spoken,
+                    keywords: [ready.spoken, "ready", "now", "open", "torn"],
+                    systemImage: "checkmark.circle.fill",
+                    trailingText: "Ready",
+                    isExternalLink: true,
+                    isReadyTone: true,
+                    action: .openURL(ready.url)
+                )
+            )
+        }
+
+        // 3. Active upcoming "Next up" timers (soonest first).
+        for event in input.upcomingEvents where !event.isReady {
+            guard let url = event.destinationURL(boosterTarget: input.boosterTarget) else { continue }
+            let displayTitle: String
+            var keywords: [String] = [event.category.label, event.category.destinationLabel, "timer", "next up"]
+            if event.category == .booster && input.boosterTarget == .alcohol {
+                displayTitle = "Alcohol ready"
+                keywords.append("alcohol")
+                keywords.append("booster")
+            } else {
+                displayTitle = event.title
+            }
+
+            let formattedCountdown = event.eta < CountdownSchedule.coarseThresholdSeconds
+                ? TornFormatter.clock(event.eta)
+                : TornFormatter.coarseDuration(event.eta)
+
+            catalog.append(
+                CommandPaletteItem(
+                    id: "nextUp.\(event.id)",
+                    section: .nextUp,
+                    title: displayTitle,
+                    subtitle: event.category.destinationLabel,
+                    keywords: keywords,
+                    systemImage: event.systemImage,
+                    trailingText: formattedCountdown,
+                    isExternalLink: true,
+                    action: .openURL(url)
+                )
+            )
+        }
+
+        // 4. All 5 Settings sections.
+        for section in SettingsSection.allCases {
+            catalog.append(settingsItem(for: section))
+        }
+
+        // 5. User-saved Quick Links with valid web URLs.
+        for shortcut in input.quickLinks {
+            guard let url = URL(string: shortcut.url), BrowserManager.isWebURL(url) else {
+                continue
+            }
+            let displayURL = QuickLinks.displayURL(for: shortcut.url)
+            catalog.append(
+                CommandPaletteItem(
+                    id: "quickLink.\(shortcut.id)",
+                    section: .quickLinks,
+                    title: shortcut.name,
+                    subtitle: displayURL,
+                    keywords: [displayURL, "quick link", "link", "open", "torn"],
+                    systemImage: "link",
+                    isExternalLink: true,
+                    action: .openURL(url)
+                )
+            )
+        }
+
+        // 6. Core commands (Refresh, Settings, Quit).
+        catalog.append(
+            CommandPaletteItem(
+                id: "command.refresh",
+                section: .commands,
+                title: "Refresh",
+                subtitle: "Reload Torn data",
+                keywords: ["reload", "sync", "update", "fetch", "cmd+r"],
+                systemImage: "arrow.clockwise",
+                shortcutHint: "Cmd+R",
+                action: .refresh
+            )
+        )
+        catalog.append(
+            CommandPaletteItem(
+                id: "command.settings",
+                section: .commands,
+                title: "Settings",
+                subtitle: "Preferences",
+                keywords: ["preferences", "config", "options", "cmd+,"],
+                systemImage: "slider.horizontal.3",
+                shortcutHint: "Cmd+,",
+                action: .openSettings(nil)
+            )
+        )
+        catalog.append(quitItem())
+
+        return catalog
+    }
+
+    /// Filters and ranks `items` for `query`, returning results in flat top-to-bottom visual
+    /// order grouped by section.
+    ///
+    /// Ranking tiers (lower is higher priority):
+    /// - 0: exact case-insensitive title match
+    /// - 1: title prefix match
+    /// - 2: word-boundary prefix match within title
+    /// - 3: title substring match
+    /// - 4: subtitle or keyword prefix match
+    /// - 5: subtitle or keyword substring match
+    ///
+    /// Ties preserve deterministic catalog order. Sections are ordered by their best-ranked
+    /// item so the top-ranked match always lands at index 0.
+    func search(query: String, in items: [CommandPaletteItem]) -> [CommandPaletteItem] {
+        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalizedQuery.isEmpty else {
+            return items
+        }
+
+        struct ScoredItem {
+            let item: CommandPaletteItem
+            let score: Int
+            let originalIndex: Int
+        }
+
+        var scored: [ScoredItem] = []
+        scored.reserveCapacity(items.count)
+
+        for (index, item) in items.enumerated() {
+            if let score = matchScore(for: item, normalizedQuery: normalizedQuery) {
+                scored.append(ScoredItem(item: item, score: score, originalIndex: index))
+            }
+        }
+
+        guard !scored.isEmpty else { return [] }
+
+        // Group by section while tracking each section's best match score.
+        var bySection: [CommandPaletteSection: [ScoredItem]] = [:]
+        for entry in scored {
+            bySection[entry.item.section, default: []].append(entry)
+        }
+
+        let orderedSections = bySection.keys.sorted { lhs, rhs in
+            let lhsBest = bySection[lhs]?.map(\.score).min() ?? Int.max
+            let rhsBest = bySection[rhs]?.map(\.score).min() ?? Int.max
+            if lhsBest != rhsBest {
+                return lhsBest < rhsBest
+            }
+            return lhs.defaultOrder < rhs.defaultOrder
+        }
+
+        var flatResults: [CommandPaletteItem] = []
+        flatResults.reserveCapacity(scored.count)
+        for section in orderedSections {
+            let sectionItems = (bySection[section] ?? []).sorted { lhs, rhs in
+                if lhs.score != rhs.score {
+                    return lhs.score < rhs.score
+                }
+                return lhs.originalIndex < rhs.originalIndex
+            }
+            flatResults.append(contentsOf: sectionItems.map(\.item))
+        }
+        return flatResults
+    }
+
+    /// Groups an already-ordered flat result array into contiguous section blocks without
+    /// changing item order.
+    func grouped(_ items: [CommandPaletteItem]) -> [CommandPaletteGroup] {
+        var groups: [CommandPaletteGroup] = []
+        for item in items {
+            if let last = groups.last, last.section == item.section {
+                groups[groups.count - 1] = CommandPaletteGroup(
+                    section: last.section,
+                    items: last.items + [item]
+                )
+            } else {
+                groups.append(CommandPaletteGroup(section: item.section, items: [item]))
+            }
+        }
+        return groups
+    }
+
+    /// Spoken VoiceOver announcement describing the current result count.
+    static func resultCountAnnouncement(for count: Int) -> String {
+        switch count {
+        case 0: return "No matching commands"
+        case 1: return "1 matching command"
+        default: return "\(count) matching commands"
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func settingsItem(for section: SettingsSection) -> CommandPaletteItem {
+        var keywords = ["settings", section.rawValue.lowercased(), section.compactTitle.lowercased()]
+        switch section {
+        case .account:
+            keywords.append(contentsOf: ["api", "key", "login", "connection"])
+        case .notifications:
+            keywords.append(contentsOf: ["notifications", "alerts", "sound", "banner"])
+        case .display:
+            keywords.append(contentsOf: ["appearance", "theme", "dark", "light", "menu bar", "browser"])
+        case .modules:
+            keywords.append(contentsOf: ["polling", "interval", "enable", "disable"])
+        case .quickLinks:
+            keywords.append(contentsOf: ["quick links", "shortcuts", "about", "credits"])
+        }
+        return CommandPaletteItem(
+            id: "settings.\(section.rawValue)",
+            section: .settings,
+            title: section.title,
+            subtitle: "Settings",
+            keywords: keywords,
+            systemImage: section.icon,
+            action: .openSettings(section)
+        )
+    }
+
+    private func quitItem() -> CommandPaletteItem {
+        CommandPaletteItem(
+            id: "command.quit",
+            section: .commands,
+            title: "Quit MacTorn",
+            subtitle: "Exit app",
+            keywords: ["exit", "close", "terminate", "cmd+q"],
+            systemImage: "power",
+            shortcutHint: "Cmd+Q",
+            action: .quit
+        )
+    }
+
+    private func matchScore(for item: CommandPaletteItem, normalizedQuery: String) -> Int? {
+        let titleLower = item.title.lowercased()
+        if titleLower == normalizedQuery {
+            return 0
+        }
+        if titleLower.hasPrefix(normalizedQuery) {
+            return 1
+        }
+        let titleWords = titleLower.split { !$0.isLetter && !$0.isNumber }
+        if titleWords.contains(where: { $0.hasPrefix(normalizedQuery) }) {
+            return 2
+        }
+        if titleLower.contains(normalizedQuery) {
+            return 3
+        }
+
+        let secondaryFields = [item.subtitle?.lowercased()].compactMap { $0 } + item.keywords.map { $0.lowercased() }
+        if secondaryFields.contains(where: { $0.hasPrefix(normalizedQuery) }) {
+            return 4
+        }
+        if secondaryFields.contains(where: { $0.contains(normalizedQuery) }) {
+            return 5
+        }
+        return nil
+    }
+}

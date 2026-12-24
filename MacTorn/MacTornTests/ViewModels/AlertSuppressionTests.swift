@@ -1,0 +1,1082 @@
+import Foundation
+import UserNotifications
+import XCTest
+@testable import MacTorn
+
+@MainActor
+final class AlertSuppressionTests: XCTestCase {
+
+    private func makeCalendar(timeZoneID: String) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: timeZoneID)!
+        return calendar
+    }
+
+    private func makeDate(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+        second: Int = 0,
+        calendar: Calendar
+    ) -> Date {
+        let components = DateComponents(
+            calendar: calendar,
+            timeZone: calendar.timeZone,
+            year: year,
+            month: month,
+            day: day,
+            hour: hour,
+            minute: minute,
+            second: second
+        )
+        return calendar.date(from: components)!
+    }
+
+    // MARK: - AlertPreferences tolerant decoding
+
+    func testAlertPreferencesTolerantDecodingAndQuietHoursNormalization() throws {
+        // Legacy payload without any mute or quiet-hours fields decodes cleanly to defaults.
+        let legacyJSON = #"{"masterEnabled":true,"sound":"Ping"}"#.data(using: .utf8)!
+        let legacy = try JSONDecoder().decode(AlertPreferences.self, from: legacyJSON)
+        XCTAssertNil(legacy.mutedUntil)
+        XCTAssertFalse(legacy.quietHoursEnabled)
+        XCTAssertEqual(legacy.quietHoursStartMinutes, 1380)
+        XCTAssertEqual(legacy.quietHoursEndMinutes, 420)
+        XCTAssertTrue(legacy.allowCriticalAlertsDuringQuietHours)
+
+        // Out-of-range minutes are clamped to 0...1439.
+        let clampedJSON = #"""
+        {
+            "quietHoursEnabled": true,
+            "quietHoursStartMinutes": -30,
+            "quietHoursEndMinutes": 9999,
+            "allowCriticalAlertsDuringQuietHours": false
+        }
+        """#.data(using: .utf8)!
+        let clamped = try JSONDecoder().decode(AlertPreferences.self, from: clampedJSON)
+        XCTAssertTrue(clamped.quietHoursEnabled)
+        XCTAssertEqual(clamped.quietHoursStartMinutes, 0)
+        XCTAssertEqual(clamped.quietHoursEndMinutes, 1439)
+        XCTAssertFalse(clamped.allowCriticalAlertsDuringQuietHours)
+
+        // Round-trip preserves mutedUntil and quiet-hours schedule.
+        var original = AlertPreferences()
+        original.mutedUntil = Date(timeIntervalSince1970: 1_750_000_000)
+        original.quietHoursEnabled = true
+        original.quietHoursStartMinutes = 22 * 60 + 30
+        original.quietHoursEndMinutes = 6 * 60 + 45
+        original.allowCriticalAlertsDuringQuietHours = false
+
+        let encoded = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: encoded)
+        XCTAssertEqual(decoded, original)
+    }
+
+    // MARK: - QuickMutePreset
+
+    func testQuickMutePresetTargetDates() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let morning = makeDate(year: 2026, month: 6, day: 10, hour: 6, minute: 15, calendar: utc)
+        XCTAssertEqual(
+            QuickMutePreset.thirtyMinutes.targetDate(from: morning, calendar: utc),
+            morning.addingTimeInterval(30 * 60)
+        )
+        XCTAssertEqual(
+            QuickMutePreset.oneHour.targetDate(from: morning, calendar: utc),
+            morning.addingTimeInterval(60 * 60)
+        )
+        XCTAssertEqual(
+            QuickMutePreset.twoHours.targetDate(from: morning, calendar: utc),
+            morning.addingTimeInterval(2 * 60 * 60)
+        )
+        XCTAssertEqual(
+            QuickMutePreset.untilEightAM.targetDate(from: morning, calendar: utc),
+            makeDate(year: 2026, month: 6, day: 10, hour: 8, minute: 0, calendar: utc)
+        )
+
+        // After 08:00, "Mute until 08:00" rolls over to the next morning at 08:00.
+        let afternoon = makeDate(year: 2026, month: 6, day: 10, hour: 14, minute: 30, calendar: utc)
+        XCTAssertEqual(
+            QuickMutePreset.untilEightAM.targetDate(from: afternoon, calendar: utc),
+            makeDate(year: 2026, month: 6, day: 11, hour: 8, minute: 0, calendar: utc)
+        )
+    }
+
+    // MARK: - AlertSuppressionEvaluator (Quiet Hours & DST)
+
+    func testMidnightWrappingQuietHoursWindow() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        var prefs = AlertPreferences()
+        prefs.quietHoursEnabled = true
+        prefs.quietHoursStartMinutes = 23 * 60
+        prefs.quietHoursEndMinutes = 7 * 60
+
+        let beforeStart = makeDate(year: 2026, month: 6, day: 10, hour: 22, minute: 59, calendar: utc)
+        let atStart = makeDate(year: 2026, month: 6, day: 10, hour: 23, minute: 0, calendar: utc)
+        let afterMidnight = makeDate(year: 2026, month: 6, day: 11, hour: 2, minute: 30, calendar: utc)
+        let justBeforeEnd = makeDate(year: 2026, month: 6, day: 11, hour: 6, minute: 59, calendar: utc)
+        let atEnd = makeDate(year: 2026, month: 6, day: 11, hour: 7, minute: 0, calendar: utc)
+
+        XCTAssertFalse(AlertSuppressionEvaluator.isInQuietHours(prefs, at: beforeStart, calendar: utc))
+        XCTAssertTrue(AlertSuppressionEvaluator.isInQuietHours(prefs, at: atStart, calendar: utc))
+        XCTAssertTrue(AlertSuppressionEvaluator.isInQuietHours(prefs, at: afterMidnight, calendar: utc))
+        XCTAssertTrue(AlertSuppressionEvaluator.isInQuietHours(prefs, at: justBeforeEnd, calendar: utc))
+        XCTAssertFalse(AlertSuppressionEvaluator.isInQuietHours(prefs, at: atEnd, calendar: utc))
+
+        let expectedEnd = makeDate(year: 2026, month: 6, day: 11, hour: 7, minute: 0, calendar: utc)
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.quietHoursEndDate(for: prefs, at: atStart, calendar: utc),
+            expectedEnd
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.quietHoursEndDate(for: prefs, at: afterMidnight, calendar: utc),
+            expectedEnd
+        )
+        XCTAssertNil(AlertSuppressionEvaluator.quietHoursEndDate(for: prefs, at: atEnd, calendar: utc))
+    }
+
+    func testSameDayAndEqualQuietHoursWindows() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        var sameDay = AlertPreferences()
+        sameDay.quietHoursEnabled = true
+        sameDay.quietHoursStartMinutes = 9 * 60
+        sameDay.quietHoursEndMinutes = 17 * 60
+
+        let inside = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let outside = makeDate(year: 2026, month: 6, day: 10, hour: 17, minute: 0, calendar: utc)
+        XCTAssertTrue(AlertSuppressionEvaluator.isInQuietHours(sameDay, at: inside, calendar: utc))
+        XCTAssertFalse(AlertSuppressionEvaluator.isInQuietHours(sameDay, at: outside, calendar: utc))
+
+        // Equal start and end times are treated as inactive.
+        var equalBounds = AlertPreferences()
+        equalBounds.quietHoursEnabled = true
+        equalBounds.quietHoursStartMinutes = 10 * 60
+        equalBounds.quietHoursEndMinutes = 10 * 60
+        let atBound = makeDate(year: 2026, month: 6, day: 10, hour: 10, minute: 0, calendar: utc)
+        XCTAssertFalse(AlertSuppressionEvaluator.isInQuietHours(equalBounds, at: atBound, calendar: utc))
+        XCTAssertNil(AlertSuppressionEvaluator.quietHoursEndDate(for: equalBounds, at: atBound, calendar: utc))
+    }
+
+    func testQuietHoursHandlesDSTSpringForwardAndFallBack() {
+        let ny = makeCalendar(timeZoneID: "America/New_York")
+        var prefs = AlertPreferences()
+        prefs.quietHoursEnabled = true
+        prefs.quietHoursStartMinutes = 23 * 60
+        prefs.quietHoursEndMinutes = 7 * 60
+
+        // US spring-forward night: 2026-03-07 23:30 EST -> 2026-03-08 07:00 EDT (6.5 real hours later).
+        let springStart = makeDate(year: 2026, month: 3, day: 7, hour: 23, minute: 30, calendar: ny)
+        let springEnd = AlertSuppressionEvaluator.quietHoursEndDate(for: prefs, at: springStart, calendar: ny)
+        let expectedSpringEnd = makeDate(year: 2026, month: 3, day: 8, hour: 7, minute: 0, calendar: ny)
+        XCTAssertEqual(springEnd, expectedSpringEnd)
+        XCTAssertEqual(springEnd!.timeIntervalSince(springStart), 6.5 * 3600, accuracy: 1)
+
+        // US fall-back night: 2026-10-31 23:30 EDT -> 2026-11-01 07:00 EST (8.5 real hours later).
+        let fallStart = makeDate(year: 2026, month: 10, day: 31, hour: 23, minute: 30, calendar: ny)
+        let fallEnd = AlertSuppressionEvaluator.quietHoursEndDate(for: prefs, at: fallStart, calendar: ny)
+        let expectedFallEnd = makeDate(year: 2026, month: 11, day: 1, hour: 7, minute: 0, calendar: ny)
+        XCTAssertEqual(fallEnd, expectedFallEnd)
+        XCTAssertEqual(fallEnd!.timeIntervalSince(fallStart), 8.5 * 3600, accuracy: 1)
+    }
+
+    func testCriticalBypassAndMasterEnabledPrecedence() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let night = makeDate(year: 2026, month: 6, day: 10, hour: 23, minute: 30, calendar: utc)
+
+        var prefs = AlertPreferences()
+        prefs.quietHoursEnabled = true
+        prefs.quietHoursStartMinutes = 23 * 60
+        prefs.quietHoursEndMinutes = 7 * 60
+        prefs.allowCriticalAlertsDuringQuietHours = true
+
+        // Critical types bypass quiet hours when allowed.
+        for critical: NotificationType in [.chainExpiring, .landed, .travelApproaching, .bountyOnMe] {
+            XCTAssertFalse(
+                AlertSuppressionEvaluator.shouldSuppress(critical, preferences: prefs, at: night, calendar: utc),
+                "\(critical) should bypass quiet hours when critical bypass is enabled"
+            )
+        }
+        // Routine types remain suppressed.
+        for routine: NotificationType in [.energy, .drugReady, .newMessage, .npcLoot, .priceAlert] {
+            XCTAssertTrue(
+                AlertSuppressionEvaluator.shouldSuppress(routine, preferences: prefs, at: night, calendar: utc),
+                "\(routine) should be suppressed during quiet hours"
+            )
+        }
+
+        // Disabling critical bypass suppresses critical alerts too.
+        prefs.allowCriticalAlertsDuringQuietHours = false
+        for critical: NotificationType in [.chainExpiring, .landed, .travelApproaching, .bountyOnMe] {
+            XCTAssertTrue(
+                AlertSuppressionEvaluator.shouldSuppress(critical, preferences: prefs, at: night, calendar: utc)
+            )
+        }
+
+        // Turning off masterEnabled always suppresses everything, even with critical bypass on.
+        prefs.allowCriticalAlertsDuringQuietHours = true
+        prefs.masterEnabled = false
+        for critical: NotificationType in [.chainExpiring, .landed, .travelApproaching, .bountyOnMe] {
+            XCTAssertTrue(
+                AlertSuppressionEvaluator.shouldSuppress(critical, preferences: prefs, at: night, calendar: utc)
+            )
+        }
+    }
+
+    // MARK: - NotificationSettingsStore Integration
+
+    func testTimedMuteExpiryAndCriticalBypassInStore() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: .createMockDefaults(),
+            notifier: notifier,
+            time: clock,
+            calendar: utc
+        )
+
+        store.alertPreferences.allowCriticalAlertsDuringQuietHours = false
+        store.muteAlerts(for: .thirtyMinutes)
+
+        if case .temporaryMute(let until) = store.suppressionState() {
+            XCTAssertEqual(until, start.addingTimeInterval(30 * 60))
+        } else {
+            XCTFail("Expected temporaryMute state")
+        }
+
+        // Routine and critical alerts are both suppressed while muted with bypass off.
+        store.sendAlert(title: "Drug", body: "Ready", type: .drugReady)
+        store.sendAlert(title: "Chain", body: "Expiring", type: .chainExpiring)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Enabling critical bypass allows critical alerts through while routine alerts stay silent.
+        store.alertPreferences.allowCriticalAlertsDuringQuietHours = true
+        store.sendAlert(title: "Drug", body: "Ready", type: .drugReady)
+        store.sendAlert(title: "Chain", body: "Expiring", type: .chainExpiring)
+        XCTAssertEqual(notifier.sent.map(\.type), [.chainExpiring])
+
+        // Advancing clock past mute expiry clears mutedUntil and delivers routine alerts again.
+        clock.advance(30 * 60 + 1)
+        store.sendAlert(title: "Drug", body: "Ready", type: .drugReady)
+        XCTAssertNil(store.alertPreferences.mutedUntil)
+        XCTAssertEqual(store.suppressionState(), .active)
+        XCTAssertEqual(notifier.sent.map(\.type), [.chainExpiring, .drugReady])
+    }
+
+    func testInboxBaselinesUpdateWhileMutedPreventingStaleStormOnResume() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: .createMockDefaults(),
+            notifier: notifier,
+            time: clock,
+            calendar: utc
+        )
+
+        // Seed initial baseline at 1 message.
+        store.checkInboxNotifications(TornNotifications(messages: 1, events: 0))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Mute for 1 hour and receive 3 new messages (total 4): banner suppressed, baseline updated.
+        store.muteAlerts(for: .oneHour)
+        store.checkInboxNotifications(TornNotifications(messages: 4, events: 0))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Resuming delivers the held-back alert as one digest, and polling the same unread
+        // count (4) adds nothing: no stale banner storm!
+        store.resumeAlerts()
+        store.checkInboxNotifications(TornNotifications(messages: 4, events: 0))
+        XCTAssertEqual(notifier.sent.map(\.identifier), [NotificationSettingsStore.suppressedDigestIdentifier])
+
+        // A genuinely new message (5) fires normally.
+        store.checkInboxNotifications(TornNotifications(messages: 5, events: 0))
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent.last?.type, .newMessage)
+        XCTAssertEqual(notifier.sent.last?.title, "1 new message")
+    }
+
+    func testScheduledTravelNotificationsRespectSuppressionAndResyncOnResume() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: .createMockDefaults(),
+            notifier: notifier,
+            time: clock,
+            calendar: utc
+        )
+
+        let arrivalUnix = Int(start.addingTimeInterval(15 * 60).timeIntervalSince1970)
+        let travel = makeTravel(destination: "Japan", timestamp: arrivalUnix, departed: Int(start.timeIntervalSince1970), timeLeft: 15 * 60)
+        let serverClock = ServerClock.synchronized
+
+        var travelResyncCount = 0
+        store.onTravelNotificationSettingsChanged = { [weak store] in
+            travelResyncCount += 1
+            store?.syncScheduledTravelNotifications(travel: travel, serverClock: serverClock)
+        }
+
+        // Enable only the 5-minute-before-landing reminder for deterministic assertions.
+        store.travelNotificationSettings = [
+            TravelNotificationSetting(id: "5min", secondsBefore: 300, enabled: true),
+        ]
+
+        // Mute for 30 minutes with critical bypass OFF -> landing reminder at +10m is suppressed.
+        store.alertPreferences.allowCriticalAlertsDuringQuietHours = false
+        store.muteAlerts(for: .thirtyMinutes)
+        XCTAssertTrue(notifier.scheduled.isEmpty)
+        XCTAssertGreaterThanOrEqual(travelResyncCount, 1)
+
+        // Resume alerts -> didSet triggers resync and schedules the +10m reminder.
+        store.resumeAlerts()
+        XCTAssertEqual(notifier.scheduled.count, 1)
+        XCTAssertEqual(notifier.scheduledEntries.last?.type, .travelApproaching)
+
+        // Mute again with critical bypass ON -> .travelApproaching bypasses mute and stays scheduled.
+        store.alertPreferences.allowCriticalAlertsDuringQuietHours = true
+        let scheduledBefore = notifier.scheduled.count
+        store.muteAlerts(for: .thirtyMinutes)
+        XCTAssertEqual(notifier.scheduled.count, scheduledBefore + 1)
+    }
+
+    func testScheduledNPCLootNotificationsCancelDuringSuppressionAndRescheduleOnExpiry() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: .createMockDefaults(),
+            notifier: notifier,
+            time: clock,
+            calendar: utc
+        )
+
+        let baseUnix = Int(start.timeIntervalSince1970)
+        // Leslie reaches Level IV at hospOut + 12_600s; with lead 6m (360s), fireDate is baseUnix + 2_400s (+40m).
+        // Wait: make fireDate +20m so it falls inside a 30m mute, and still in the future after 10m if resumed,
+        // or make a 15m mute by setting mutedUntil directly so after 15m expiry the +20m fireDate is still future!
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: start,
+            feedTimestamp: baseUnix,
+            npcs: [
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true, clear: 0),
+            ],
+            lootRangers: LootRangersSchedule(attackAt: baseUnix + 1_560, order: [15], reason: nil)
+        )
+        let serverClock = ServerClock.synchronized
+
+        var npcResyncCount = 0
+        store.onNPCLootAlertPreferencesChanged = { [weak store] in
+            npcResyncCount += 1
+            store?.syncScheduledNPCLootNotifications(snapshot: snapshot, serverClock: serverClock)
+        }
+
+        store.alertPreferences.npcLootLeadMinutes = 6
+        store.alertPreferences.npcLootLevel4Enabled = true
+        store.alertPreferences.lootRangersEnabled = true
+
+        // Both NPC Loot Level IV and Loot Rangers fire at +20m (1_200s) and are scheduled initially.
+        XCTAssertEqual(notifier.scheduled.count, 2)
+
+        // Mute for 25 minutes -> both +20m notifications fall inside the mute window and are cancelled.
+        store.alertPreferences.mutedUntil = start.addingTimeInterval(25 * 60)
+        XCTAssertFalse(notifier.cancelled.isEmpty)
+        let lastCancelled = Set(notifier.cancelled.last ?? [])
+        XCTAssertTrue(lastCancelled.contains(NotificationSettingsStore.npcLootNotificationIdentifier(npcID: 15, level: .level4)))
+        XCTAssertTrue(lastCancelled.contains(NotificationSettingsStore.lootRangersNotificationIdentifier))
+
+        // Resuming alerts while +20m is still in the future reschedules both notifications.
+        clock.advance(5 * 60)
+        let countBeforeResume = notifier.scheduled.count
+        store.resumeAlerts()
+        XCTAssertEqual(notifier.scheduled.count, countBeforeResume + 2)
+
+        // Setting a short mute and advancing past expiry triggers a resync via expireMuteIfNeeded().
+        store.alertPreferences.mutedUntil = clock.now.addingTimeInterval(60)
+        let resyncsBeforeExpiry = npcResyncCount
+        clock.advance(61)
+        store.expireMuteIfNeeded()
+        XCTAssertNil(store.alertPreferences.mutedUntil)
+        XCTAssertEqual(npcResyncCount, resyncsBeforeExpiry + 1)
+    }
+
+    // MARK: - Autoupdating Calendar & Time Zone Change Reconciliation
+
+    func testDefaultCalendarIsAutoupdatingAndTimeZoneChangeReconcilesScheduledAlerts() {
+        let center = NotificationCenter()
+        let start = Date(timeIntervalSince1970: 1_781_092_800) // 2026-06-10 12:00:00 UTC
+        let clock = MutableTimeSource(start)
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: .createMockDefaults(),
+            notifier: notifier,
+            time: clock,
+            notificationCenter: center
+        )
+
+        // Production default tracks system time zone / locale updates dynamically.
+        XCTAssertEqual(store.calendar, .autoupdatingCurrent)
+
+        let baseUnix = Int(start.timeIntervalSince1970)
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: start,
+            feedTimestamp: baseUnix,
+            npcs: [
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_040, inNextAttack: true, clear: 0),
+            ],
+            lootRangers: nil
+        )
+        let serverClock = ServerClock.synchronized
+
+        var travelResyncCount = 0
+        var npcResyncCount = 0
+        store.onTravelNotificationSettingsChanged = {
+            travelResyncCount += 1
+        }
+        store.onNPCLootAlertPreferencesChanged = { [weak store] in
+            npcResyncCount += 1
+            store?.syncScheduledNPCLootNotifications(snapshot: snapshot, serverClock: serverClock)
+        }
+
+        store.alertPreferences.npcLootLeadMinutes = 6
+        store.alertPreferences.npcLootLevel4Enabled = true
+        let initialScheduledCount = notifier.scheduled.count
+        let initialReconcileCount = notifier.pendingSnoozeReconciliations.count
+        let initialTravelResyncs = travelResyncCount
+        let initialNPCResyncs = npcResyncCount
+
+        // Simulate macOS system time zone change: travel, NPC loot (cancel + rebuild), and
+        // pending snoozes must all reconcile immediately.
+        center.post(name: .NSSystemTimeZoneDidChange, object: nil)
+
+        XCTAssertEqual(travelResyncCount, initialTravelResyncs + 1)
+        XCTAssertEqual(npcResyncCount, initialNPCResyncs + 1)
+        XCTAssertEqual(notifier.pendingSnoozeReconciliations.count, initialReconcileCount + 1)
+        XCTAssertEqual(notifier.scheduled.count, initialScheduledCount + 1)
+        XCTAssertTrue(
+            notifier.cancelled.contains {
+                $0.contains(NotificationSettingsStore.npcLootNotificationIdentifier(npcID: 15, level: .level4))
+            }
+        )
+    }
+
+    // MARK: - Snooze Suppression & Pending Snooze Reconciliation
+
+    func testAlreadySnoozedRoutineAlertIsCancelledWhenQuickMuteOrQuietHoursBegins() throws {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let noon = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(noon)
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: .createMockDefaults(),
+            notifier: notifier,
+            time: clock,
+            calendar: utc
+        )
+
+        // 1. Snooze a routine drug-ready banner at 12:00 for 5 minutes (fires at 12:05).
+        let drugPayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "drugReady.1"),
+            title: "Drug Ready!",
+            body: "Drug cooldown has ended",
+            categoryIdentifier: NotificationType.drugReady.rawValue,
+            userInfo: [NotificationUserInfoKey.audible: true]
+        )
+        let drugSnooze = try XCTUnwrap(
+            NotificationActionRouter.snoozeRequestIfAllowed(
+                from: drugPayload,
+                duration: .fiveMinutes,
+                sound: .default,
+                preferences: store.alertPreferences,
+                now: noon,
+                calendar: utc
+            )
+        )
+        // Also include an unrelated non-snooze pending request to ensure it is untouched.
+        let travelContent = UNMutableNotificationContent()
+        travelContent.categoryIdentifier = NotificationType.travelApproaching.rawValue
+        let unrelatedPending = UNNotificationRequest(identifier: "travel_5min", content: travelContent, trigger: nil)
+
+        // 2. At 12:01, user activates Mute 30 min -> store reconciles pending snoozes.
+        clock.advance(60)
+        let reconciliationsBeforeMute = notifier.pendingSnoozeReconciliations.count
+        store.muteAlerts(for: .thirtyMinutes)
+
+        XCTAssertEqual(notifier.pendingSnoozeReconciliations.count, reconciliationsBeforeMute + 1)
+        let muteReconciliation = try XCTUnwrap(notifier.pendingSnoozeReconciliations.last)
+        let cancelledOnMute = NotificationActionRouter.suppressedPendingSnoozeIdentifiers(
+            in: [drugSnooze, unrelatedPending],
+            preferences: muteReconciliation.preferences,
+            now: muteReconciliation.now,
+            calendar: muteReconciliation.calendar
+        )
+        XCTAssertEqual(cancelledOnMute, ["snooze.drugReady.1"])
+
+        // Even if delivered to willPresent at 12:05, banner and sound are suppressed.
+        let fireTime = noon.addingTimeInterval(5 * 60)
+        XCTAssertEqual(
+            NotificationActionRouter.presentationOptions(
+                for: drugSnooze,
+                preferences: store.alertPreferences,
+                now: fireTime,
+                calendar: utc
+            ),
+            []
+        )
+
+        // 3. Quiet hours scenario: snooze one routine alert firing at 22:55 (outside 23:00-07:00)
+        //    and another firing at 23:02 (inside 23:00-07:00), then enable quiet hours.
+        store.resumeAlerts()
+        let beforeQuiet = makeDate(year: 2026, month: 6, day: 10, hour: 22, minute: 50, calendar: utc)
+        let nearQuiet = makeDate(year: 2026, month: 6, day: 10, hour: 22, minute: 57, calendar: utc)
+        clock.set(nearQuiet)
+
+        let earlySnooze = try XCTUnwrap(
+            NotificationActionRouter.snoozeRequestIfAllowed(
+                from: NotificationSnoozePayload(
+                    requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "drugReady.early"),
+                    title: "Drug Ready!",
+                    body: "Fires before quiet hours",
+                    categoryIdentifier: NotificationType.drugReady.rawValue,
+                    userInfo: [:]
+                ),
+                duration: .fiveMinutes,
+                sound: .default,
+                preferences: store.alertPreferences,
+                now: beforeQuiet,
+                calendar: utc
+            )
+        )
+        let insideQuietSnooze = try XCTUnwrap(
+            NotificationActionRouter.snoozeRequestIfAllowed(
+                from: NotificationSnoozePayload(
+                    requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "drugReady.late"),
+                    title: "Drug Ready!",
+                    body: "Fires inside quiet hours",
+                    categoryIdentifier: NotificationType.drugReady.rawValue,
+                    userInfo: [:]
+                ),
+                duration: .fiveMinutes,
+                sound: .default,
+                preferences: store.alertPreferences,
+                now: nearQuiet,
+                calendar: utc
+            )
+        )
+
+        let reconciliationsBeforeQuiet = notifier.pendingSnoozeReconciliations.count
+        store.alertPreferences.quietHoursStartMinutes = 23 * 60
+        store.alertPreferences.quietHoursEndMinutes = 7 * 60
+        store.alertPreferences.quietHoursEnabled = true
+
+        XCTAssertGreaterThan(notifier.pendingSnoozeReconciliations.count, reconciliationsBeforeQuiet)
+        let quietReconciliation = try XCTUnwrap(notifier.pendingSnoozeReconciliations.last)
+        let cancelledOnQuiet = NotificationActionRouter.suppressedPendingSnoozeIdentifiers(
+            in: [earlySnooze, insideQuietSnooze],
+            preferences: quietReconciliation.preferences,
+            now: quietReconciliation.now,
+            calendar: quietReconciliation.calendar
+        )
+        XCTAssertEqual(cancelledOnQuiet, ["snooze.drugReady.late"])
+    }
+
+    func testSnoozeDuringSuppressionRetainsCriticalBypassAndPreventsDuplicates() throws {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let noon = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+
+        var prefs = AlertPreferences()
+        prefs.mutedUntil = noon.addingTimeInterval(30 * 60)
+        prefs.allowCriticalAlertsDuringQuietHours = true
+
+        let routinePayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "drugReady.1"),
+            title: "Drug Ready!",
+            body: "Drug cooldown has ended",
+            categoryIdentifier: NotificationType.drugReady.rawValue,
+            userInfo: [:]
+        )
+        let criticalPayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "chainExpiring"),
+            title: "Chain Expiring!",
+            body: "Chain timeout in 45 seconds!",
+            categoryIdentifier: NotificationType.chainExpiring.rawValue,
+            userInfo: [:]
+        )
+
+        // Snoozing a routine alert whose fire date falls inside the mute is suppressed.
+        XCTAssertNil(
+            NotificationActionRouter.snoozeRequestIfAllowed(
+                from: routinePayload,
+                duration: .fiveMinutes,
+                sound: .default,
+                preferences: prefs,
+                now: noon.addingTimeInterval(5 * 60),
+                calendar: utc
+            )
+        )
+
+        // Snoozing a routine alert whose fire date lands AFTER the mute ends is allowed.
+        XCTAssertNotNil(
+            NotificationActionRouter.snoozeRequestIfAllowed(
+                from: routinePayload,
+                duration: .fiveMinutes,
+                sound: .default,
+                preferences: prefs,
+                now: noon.addingTimeInterval(27 * 60),
+                calendar: utc
+            )
+        )
+
+        // Critical alert bypasses active mute, keeps deterministic identifier, is not cancelled
+        // by reconciliation, and presents banner + sound at fire time.
+        let criticalSnooze = try XCTUnwrap(
+            NotificationActionRouter.snoozeRequestIfAllowed(
+                from: criticalPayload,
+                duration: .fiveMinutes,
+                sound: .default,
+                preferences: prefs,
+                now: noon.addingTimeInterval(5 * 60),
+                calendar: utc
+            )
+        )
+        XCTAssertEqual(criticalSnooze.identifier, "snooze.chainExpiring")
+        XCTAssertEqual(
+            NotificationActionRouter.snoozeIdentifier(for: criticalSnooze.identifier),
+            "snooze.chainExpiring"
+        )
+        XCTAssertTrue(
+            NotificationActionRouter.suppressedPendingSnoozeIdentifiers(
+                in: [criticalSnooze],
+                preferences: prefs,
+                now: noon.addingTimeInterval(6 * 60),
+                calendar: utc
+            ).isEmpty
+        )
+        XCTAssertEqual(
+            NotificationActionRouter.presentationOptions(
+                for: criticalSnooze,
+                preferences: prefs,
+                now: noon.addingTimeInterval(10 * 60),
+                calendar: utc
+            ),
+            [.banner, .sound]
+        )
+
+        // Disabling critical bypass or masterEnabled suppresses and cancels critical snoozes too.
+        prefs.allowCriticalAlertsDuringQuietHours = false
+        XCTAssertNil(
+            NotificationActionRouter.snoozeRequestIfAllowed(
+                from: criticalPayload,
+                duration: .fiveMinutes,
+                sound: .default,
+                preferences: prefs,
+                now: noon.addingTimeInterval(5 * 60),
+                calendar: utc
+            )
+        )
+        XCTAssertEqual(
+            NotificationActionRouter.suppressedPendingSnoozeIdentifiers(
+                in: [criticalSnooze],
+                preferences: prefs,
+                now: noon.addingTimeInterval(6 * 60),
+                calendar: utc
+            ),
+            ["snooze.chainExpiring"]
+        )
+        XCTAssertEqual(
+            NotificationActionRouter.presentationOptions(
+                for: criticalSnooze,
+                preferences: prefs,
+                now: noon.addingTimeInterval(10 * 60),
+                calendar: utc
+            ),
+            []
+        )
+
+        prefs.allowCriticalAlertsDuringQuietHours = true
+        prefs.masterEnabled = false
+        XCTAssertEqual(
+            NotificationActionRouter.suppressedPendingSnoozeIdentifiers(
+                in: [criticalSnooze],
+                preferences: prefs,
+                now: noon.addingTimeInterval(6 * 60),
+                calendar: utc
+            ),
+            ["snooze.chainExpiring"]
+        )
+        XCTAssertEqual(
+            NotificationActionRouter.presentationOptions(
+                for: criticalSnooze,
+                preferences: prefs,
+                now: noon.addingTimeInterval(10 * 60),
+                calendar: utc
+            ),
+            []
+        )
+    }
+
+    func testDelayedAndReorderedReconciliationCallbacksAcrossMuteThenResumePreservePermittedSnoozes() throws {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let noon = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+
+        let fakeCenter = DelayedPendingSnoozeCenter()
+        let coordinator = PendingSnoozeCoordinator()
+
+        let drugPayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "drugReady.1"),
+            title: "Drug Ready!",
+            body: "Drug cooldown has ended",
+            categoryIdentifier: NotificationType.drugReady.rawValue,
+            userInfo: [:]
+        )
+        let initialSnooze = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: drugPayload,
+                sound: .default,
+                now: noon,
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        XCTAssertEqual(fakeCenter.pendingIdentifiers, [initialSnooze.identifier])
+        fakeCenter.removedBatches.removeAll()
+
+        // 1. User selects Mute 30 min at 12:01 -> reconciliation #1 snapshots pending requests.
+        var mutedPrefs = AlertPreferences()
+        mutedPrefs.mutedUntil = noon.addingTimeInterval(31 * 60)
+        coordinator.reconcilePendingSnoozes(
+            preferences: mutedPrefs,
+            now: noon.addingTimeInterval(60),
+            calendar: utc,
+            center: fakeCenter.center
+        )
+        XCTAssertEqual(fakeCenter.queuedCallbacks.count, 1)
+
+        // 2. User immediately clicks Resume before callback #1 completes -> reconciliation #2 starts.
+        let resumedPrefs = AlertPreferences()
+        coordinator.reconcilePendingSnoozes(
+            preferences: resumedPrefs,
+            now: noon.addingTimeInterval(61),
+            calendar: utc,
+            center: fakeCenter.center
+        )
+        XCTAssertEqual(fakeCenter.queuedCallbacks.count, 2)
+
+        // 3. Reordered delivery: callback #2 (Resume) completes FIRST, then user replaces the
+        //    snooze using the same deterministic identifier, then stale callback #1 (Mute) runs.
+        fakeCenter.completeCallback(at: 1)
+        XCTAssertTrue(fakeCenter.removedBatches.isEmpty)
+        XCTAssertEqual(fakeCenter.pendingIdentifiers, ["snooze.drugReady.1"])
+
+        let replacementSnooze = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: drugPayload,
+                sound: .default,
+                now: noon.addingTimeInterval(2 * 60),
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        XCTAssertEqual(replacementSnooze.identifier, "snooze.drugReady.1")
+        fakeCenter.removedBatches.removeAll()
+
+        // Stale Mute callback #1 finally arrives -> MUST be discarded and leave replacement intact.
+        fakeCenter.completeCallback(at: 0)
+        XCTAssertTrue(fakeCenter.removedBatches.isEmpty)
+        XCTAssertEqual(fakeCenter.pendingIdentifiers, ["snooze.drugReady.1"])
+        XCTAssertEqual(
+            fakeCenter.pendingRequest(for: "snooze.drugReady.1")?.content.userInfo[NotificationUserInfoKey.snoozeFireDate] as? TimeInterval,
+            replacementSnooze.content.userInfo[NotificationUserInfoKey.snoozeFireDate] as? TimeInterval
+        )
+    }
+
+    func testSnoozeReplacementDuringInFlightMuteReconciliationRetriesFreshSnapshotAndKeepsPermittedReplacement() throws {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let noon = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+
+        let fakeCenter = DelayedPendingSnoozeCenter()
+        let coordinator = PendingSnoozeCoordinator()
+
+        let drugPayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "drugReady.1"),
+            title: "Drug Ready!",
+            body: "Drug cooldown has ended",
+            categoryIdentifier: NotificationType.drugReady.rawValue,
+            userInfo: [:]
+        )
+        let nervePayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "nerve.1"),
+            title: "Nerve Full!",
+            body: "Nerve bar is full",
+            categoryIdentifier: NotificationType.nerve.rawValue,
+            userInfo: [:]
+        )
+
+        _ = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: drugPayload,
+                sound: .default,
+                now: noon,
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        _ = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: nervePayload,
+                sound: .default,
+                now: noon.addingTimeInterval(60),
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        fakeCenter.removedBatches.removeAll()
+
+        // Mute until 12:30 -> callback #1 captures stale snapshot [drug @ 12:05, nerve @ 12:06].
+        var mutedPrefs = AlertPreferences()
+        mutedPrefs.mutedUntil = noon.addingTimeInterval(30 * 60)
+        coordinator.reconcilePendingSnoozes(
+            preferences: mutedPrefs,
+            now: noon.addingTimeInterval(2 * 60),
+            calendar: utc,
+            center: fakeCenter.center
+        )
+        XCTAssertEqual(fakeCenter.queuedCallbacks.count, 1)
+
+        // Before callback #1 runs, user re-snoozes drugReady.1 at 12:27 (fires at 12:32, after mute).
+        let permittedReplacement = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: drugPayload,
+                sound: .default,
+                now: noon.addingTimeInterval(27 * 60),
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        XCTAssertEqual(permittedReplacement.identifier, "snooze.drugReady.1")
+        fakeCenter.removedBatches.removeAll()
+
+        // Callback #1 runs -> sees version changed without a newer reconcile, discards stale
+        // snapshot (does NOT remove snooze.drugReady.1) and enqueues a fresh retry pass.
+        fakeCenter.completeCallback(at: 0)
+        XCTAssertTrue(fakeCenter.removedBatches.isEmpty)
+        XCTAssertEqual(fakeCenter.queuedCallbacks.count, 1)
+
+        // Fresh retry callback runs with current pending requests [drug @ 12:32, nerve @ 12:06] ->
+        // removes ONLY snooze.nerve.1 and preserves permitted snooze.drugReady.1.
+        fakeCenter.completeCallback(at: 0)
+        XCTAssertEqual(fakeCenter.removedBatches, [["snooze.nerve.1"]])
+        XCTAssertEqual(fakeCenter.pendingIdentifiers, ["snooze.drugReady.1"])
+    }
+
+    func testDelayedReconciliationCallbackDoesNotRemoveCriticalSnoozeAfterEnablingCriticalBypass() throws {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let noon = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+
+        let fakeCenter = DelayedPendingSnoozeCenter()
+        let coordinator = PendingSnoozeCoordinator()
+
+        let criticalPayload = NotificationSnoozePayload(
+            requestIdentifier: NotificationActionRouter.snoozeIdentifier(for: "chainExpiring"),
+            title: "Chain Expiring!",
+            body: "Chain timeout in 45 seconds!",
+            categoryIdentifier: NotificationType.chainExpiring.rawValue,
+            userInfo: [:]
+        )
+        _ = try XCTUnwrap(
+            coordinator.replaceSnooze(
+                payload: criticalPayload,
+                sound: .default,
+                now: noon,
+                calendar: utc,
+                center: fakeCenter.center
+            )
+        )
+        fakeCenter.removedBatches.removeAll()
+
+        // Mute with critical bypass disabled -> callback #1 would suppress chainExpiring.
+        var noBypassPrefs = AlertPreferences()
+        noBypassPrefs.mutedUntil = noon.addingTimeInterval(30 * 60)
+        noBypassPrefs.allowCriticalAlertsDuringQuietHours = false
+        coordinator.reconcilePendingSnoozes(
+            preferences: noBypassPrefs,
+            now: noon.addingTimeInterval(60),
+            calendar: utc,
+            center: fakeCenter.center
+        )
+
+        // Enable critical bypass before callback #1 completes -> callback #2 permits chainExpiring.
+        var withBypassPrefs = noBypassPrefs
+        withBypassPrefs.allowCriticalAlertsDuringQuietHours = true
+        coordinator.reconcilePendingSnoozes(
+            preferences: withBypassPrefs,
+            now: noon.addingTimeInterval(61),
+            calendar: utc,
+            center: fakeCenter.center
+        )
+        XCTAssertEqual(fakeCenter.queuedCallbacks.count, 2)
+
+        // Complete newer callback first, then stale callback -> critical snooze remains intact.
+        fakeCenter.completeCallback(at: 1)
+        fakeCenter.completeCallback(at: 0)
+        XCTAssertTrue(fakeCenter.removedBatches.isEmpty)
+        XCTAssertEqual(fakeCenter.pendingIdentifiers, ["snooze.chainExpiring"])
+    }
+
+    // MARK: - Suppressed alert digest
+
+    private func makeDigestStore(
+        defaults: UserDefaults,
+        notifier: RecordingNotifier,
+        clock: MutableTimeSource
+    ) -> NotificationSettingsStore {
+        NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: clock,
+            calendar: makeCalendar(timeZoneID: "UTC")
+        )
+    }
+
+    func testSuppressedAlertsArriveAsOneDigestWhenMuteEnds() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let notifier = RecordingNotifier()
+        let store = makeDigestStore(defaults: .createMockDefaults(), notifier: notifier, clock: clock)
+
+        store.muteAlerts(for: .thirtyMinutes)
+        store.sendAlert(title: "Drug Ready", body: "Ready", type: .drugReady)
+        store.sendAlert(title: "Drug Ready", body: "Ready", type: .drugReady)
+        store.sendAlert(title: "1 new message", body: "Inbox", type: .newMessage, identifier: "newMessage")
+        store.sendAlert(title: "2 new messages", body: "Inbox", type: .newMessage, identifier: "newMessage")
+        XCTAssertTrue(notifier.sent.isEmpty)
+        XCTAssertEqual(store.suppressedAlerts.map(\.title), ["Drug Ready", "2 new messages"])
+
+        clock.advance(30 * 60 + 1)
+        store.handleSuppressionWindowEnd()
+
+        XCTAssertEqual(notifier.sent.map(\.title), ["2 alerts while muted"])
+        XCTAssertEqual(notifier.sent.first?.body, "2 new messages, Drug Ready")
+        XCTAssertTrue(store.suppressedAlerts.isEmpty)
+        store.handleSuppressionWindowEnd()
+        XCTAssertEqual(notifier.sent.count, 1, "the digest is delivered once")
+    }
+
+    func testQuietHoursQueueSurvivesRelaunchAndIsDeliveredAfterTheyEnd() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 23, minute: 30, calendar: utc))
+        let defaults = UserDefaults.createMockDefaults()
+        let store = makeDigestStore(defaults: defaults, notifier: RecordingNotifier(), clock: clock)
+        store.alertPreferences.quietHoursEnabled = true
+        store.sendAlert(title: "Drug Ready", body: "Ready", type: .drugReady)
+
+        clock.set(makeDate(year: 2026, month: 6, day: 11, hour: 7, minute: 1, calendar: utc))
+        let notifier = RecordingNotifier()
+        let relaunched = makeDigestStore(defaults: defaults, notifier: notifier, clock: clock)
+
+        XCTAssertEqual(notifier.sent.map(\.title), ["1 alert while muted"])
+        XCTAssertTrue(relaunched.suppressedAlerts.isEmpty)
+    }
+
+    func testDisabledAlertsAreNeverQueuedAndTheQueueIsCappedAndCleared() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let notifier = RecordingNotifier()
+        let store = makeDigestStore(defaults: .createMockDefaults(), notifier: notifier, clock: clock)
+        store.alertPreferences.stakeoutEnabled = false
+        store.muteAlerts(for: .oneHour)
+
+        store.sendAlert(title: "Target", body: "Okay", type: .stakeout)
+        XCTAssertTrue(store.suppressedAlerts.isEmpty)
+
+        for index in 0..<(NotificationSettingsStore.suppressedAlertsLimit + 5) {
+            store.sendAlert(title: "Forum \(index)", body: "New", type: .forumNewPosts)
+        }
+        XCTAssertEqual(store.suppressedAlerts.count, NotificationSettingsStore.suppressedAlertsLimit)
+        XCTAssertEqual(store.suppressedAlerts.first?.title, "Forum 5")
+
+        store.resetDeduplicationForAPIKeyChange()
+        XCTAssertTrue(store.suppressedAlerts.isEmpty, "a new account never sees the old one's alerts")
+        store.resumeAlerts()
+        XCTAssertTrue(notifier.sent.isEmpty)
+    }
+
+    func testAdvanceAlertsRespectSuppressionAtTheirFireDateAndResync() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let notifier = RecordingNotifier()
+        let store = makeDigestStore(defaults: .createMockDefaults(), notifier: notifier, clock: clock)
+        let ends = CooldownEnds(
+            drugEndsAt: Int(start.timeIntervalSince1970) + 20 * 60,
+            boosterEndsAt: 0,
+            medicalEndsAt: 0
+        )
+        store.onCooldownReleaseAlertPreferencesChanged = { [weak store] in
+            store?.syncScheduledCooldownAndReleaseNotifications(
+                cooldownEnds: ends,
+                status: nil,
+                serverClock: .synchronized
+            )
+        }
+        let identifier = NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug)
+
+        store.alertPreferences.drugReadyLeadSeconds = 60
+        XCTAssertEqual(notifier.scheduled, [identifier])
+
+        store.muteAlerts(for: .thirtyMinutes)
+        XCTAssertTrue(notifier.cancelled.flatMap { $0 }.contains(identifier))
+        XCTAssertEqual(notifier.scheduled, [identifier])
+
+        store.resumeAlerts()
+        XCTAssertEqual(notifier.scheduled, [identifier, identifier])
+    }
+}
+
+private final class DelayedPendingSnoozeCenter: @unchecked Sendable {
+    private var pendingByID: [String: UNNotificationRequest] = [:]
+    var removedBatches: [[String]] = []
+    var queuedCallbacks: [(snapshot: [UNNotificationRequest], completion: ([UNNotificationRequest]) -> Void)] = []
+
+    var pendingIdentifiers: [String] {
+        pendingByID.keys.sorted()
+    }
+
+    func pendingRequest(for identifier: String) -> UNNotificationRequest? {
+        pendingByID[identifier]
+    }
+
+    var center: PendingSnoozeCenter {
+        PendingSnoozeCenter(
+            getPendingRequests: { [weak self] completion in
+                guard let self else { return }
+                let snapshot = Array(self.pendingByID.values)
+                self.queuedCallbacks.append((snapshot: snapshot, completion: completion))
+            },
+            removePendingRequests: { [weak self] identifiers in
+                guard let self else { return }
+                self.removedBatches.append(identifiers)
+                for id in identifiers {
+                    self.pendingByID.removeValue(forKey: id)
+                }
+            },
+            addRequest: { [weak self] request, completion in
+                self?.pendingByID[request.identifier] = request
+                completion?(nil)
+            }
+        )
+    }
+
+    func completeCallback(at index: Int) {
+        let entry = queuedCallbacks.remove(at: index)
+        entry.completion(entry.snapshot)
+    }
+}

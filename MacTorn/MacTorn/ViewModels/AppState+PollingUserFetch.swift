@@ -81,7 +81,10 @@ extension AppState {
 
         accountSession.startTask(.userSnapshot) {
             let startTime = Date()
-            defer {
+            var loadingCleared = false
+            let scheduleLoadingClear: @MainActor () -> Void = {
+                guard !loadingCleared else { return }
+                loadingCleared = true
                 // The spinner stays up at least half a second, so a fast poll reads as a
                 // refresh rather than a flicker.
                 Task { @MainActor in
@@ -94,6 +97,7 @@ extension AppState {
                     }
                 }
             }
+            defer { scheduleLoadingClear() }
 
             // The Mac↔Torn offset is `server_time - receivedAt`, so receipt is stamped the instant the
             // transport returns, before the off-actor decode; decode time would otherwise be booked as clock skew.
@@ -113,6 +117,10 @@ extension AppState {
                     data: response.data, requestedSelections: requested, grantedSelections: granted
                 )
             }
+
+            // Scope `isLoading` to the `user.fast` lifecycle so slow secondary endpoints
+            // never extend the refresh spinner.
+            scheduleLoadingClear()
 
             switch result {
             case .loaded(let payload):
@@ -145,9 +153,29 @@ extension AppState {
                 return
             }
 
-            // The snapshot above already refreshed the live timer. The secondary reads below share
-            // one rebuild once they have all landed.
+            guard !Task.isCancelled,
+                  self.accountSession.isCurrent(identity),
+                  !self.accountSession.isHalted else {
+                return
+            }
+
+            // Trigger due reference catalogs immediately once `user.fast` loads so they overlap
+            // with the secondary wave instead of waiting for secondary endpoints to settle.
+            if case .loaded = result {
+                self.triggerReferenceDataFetchIfNeeded()
+            }
+
+            // The snapshot above already refreshed the live timer and widget state. The secondary
+            // reads below share one rebuild and at most one widget check once they have all landed.
             self.liveNextAction.beginLiveTimerBatch()
+            self.beginWidgetPublicationBatch()
+            defer {
+                let flush = !Task.isCancelled
+                    && self.accountSession.isCurrent(identity)
+                    && !self.accountSession.isHalted
+                self.liveNextAction.endLiveTimerBatch(flush: flush)
+                self.endWidgetPublicationBatch(flush: flush)
+            }
             async let faction: Void = self.fetchFactionData()
             async let userV2: Void = self.fetchUserV2Data()
             async let factionV2: Void = self.fetchFactionV2Data()
@@ -155,10 +183,6 @@ extension AppState {
             async let virusRead: Void = self.fetchVirusIfNeeded()
             async let racingRead: Void = self.fetchRacingIfNeeded()
             _ = await (faction, userV2, factionV2, activity, virusRead, racingRead)
-            self.liveNextAction.endLiveTimerBatch(flush: self.accountSession.isCurrent(identity))
-
-            guard !Task.isCancelled, self.accountSession.isCurrent(identity) else { return }
-            if case .loaded = result { self.triggerReferenceDataFetchIfNeeded() }
         }
         return true
     }
@@ -177,11 +201,6 @@ extension AppState {
             player.serverClock = mergedClock
         }
 
-        checkNotifications(newData: decoded, money: payload.money, properties: payload.properties)
-        if player.data?.equalsIgnoringTimestamps(decoded) != true {
-            player.data = decoded
-        }
-
         let nextCooldownEnds: CooldownEnds?
         if let cooldowns = decoded.cooldowns {
             // Deliberately the raw anchor: a cooldown's `endsAt` only has to agree with the
@@ -195,6 +214,11 @@ extension AppState {
         }
         if player.cooldownEnds != nextCooldownEnds {
             player.cooldownEnds = nextCooldownEnds
+        }
+
+        checkNotifications(newData: decoded, money: payload.money, properties: payload.properties)
+        if player.data?.equalsIgnoringTimestamps(decoded) != true {
+            player.data = decoded
         }
 
         // Travel's alert schedules and cancels local notifications, so it still compares

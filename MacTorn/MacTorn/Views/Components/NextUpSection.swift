@@ -128,12 +128,121 @@ enum NextUpSchedule {
     }
 }
 
+/// Concrete action triggered when a user clicks an upcoming row in `NextUpSection`.
+enum NextUpAction: Equatable {
+    case selectTab(AppTab)
+    case openURL(URL)
+}
+
+/// Pure route resolver for every `NextActionCategory` in `NextUpSection`.
+///
+/// Module-backed categories switch to their in-app `AppTab` when `AppNavigationState` is
+/// available and fall back to a verified `TornLink` URL otherwise. Torn-only categories open
+/// their corresponding Torn page in the browser.
+enum NextUpDestination: Equatable {
+    case tab(AppTab, fallbackURL: URL, pageName: String)
+    case web(URL, pageName: String)
+
+    static func resolve(
+        for category: NextActionCategory,
+        boosterTarget: BoosterCooldownTarget = .boosters,
+        npcID: Int? = nil
+    ) -> NextUpDestination? {
+        switch category {
+        case .travel:
+            return .tab(.travel, fallbackURL: TornLink.travelAgency, pageName: "Torn Travel Agency")
+        case .npcLoot:
+            // Same page as the loot notification; without an NPC there is nothing to open.
+            guard let npcID else { return nil }
+            return .web(TornLink.attack(npcID), pageName: "Torn Attack")
+        case .organizedCrime:
+            return .tab(.faction, fallbackURL: TornLink.factionCrimes, pageName: "Torn Faction Crimes")
+        case .cityBank:
+            return .tab(.money, fallbackURL: TornLink.bank, pageName: "Torn City Bank")
+        case .stockBonus:
+            return .tab(.stocks, fallbackURL: TornLink.stocks, pageName: "Torn Stocks")
+        case .propertyRent:
+            return .tab(.properties, fallbackURL: TornLink.properties, pageName: "Torn Properties")
+        case .chain:
+            return .tab(.faction, fallbackURL: TornLink.factionWars, pageName: "Torn Faction")
+        case .energy, .happy:
+            return .web(TornLink.gym, pageName: "Torn Gym")
+        case .nerve, .virus:
+            return .web(TornLink.crimes, pageName: "Torn Crimes")
+        case .life, .hospital:
+            return .web(TornLink.hospital, pageName: "Torn Hospital")
+        case .jail:
+            return .web(TornLink.jail, pageName: "Torn Jail")
+        case .drug:
+            return .web(TornLink.drugItems, pageName: "Torn Drugs")
+        case .medical:
+            return .web(TornLink.medicalItems, pageName: "Torn Medical Items")
+        case .booster:
+            let pageName = boosterTarget == .alcohol ? "Torn Alcohol" : "Torn Boosters"
+            return .web(boosterTarget.itemsURL, pageName: pageName)
+        case .education:
+            return .web(TornLink.education, pageName: "Torn Education")
+        case .racing:
+            return .web(TornLink.racing, pageName: "Torn Racing")
+        case .refills:
+            return .web(TornLink.points, pageName: "Torn Points")
+        }
+    }
+
+    /// Torn web URL used directly for `.web` destinations or as a fallback when navigation is absent.
+    var fallbackURL: URL {
+        switch self {
+        case .tab(_, let fallbackURL, _): return fallbackURL
+        case .web(let url, _): return url
+        }
+    }
+
+    /// In-app tab for module-backed categories, or `nil` for Torn-only categories.
+    var tab: AppTab? {
+        switch self {
+        case .tab(let tab, _, _): return tab
+        case .web: return nil
+        }
+    }
+
+    /// Concrete click action given whether `AppNavigationState` is present in the environment.
+    func action(hasNavigation: Bool) -> NextUpAction {
+        switch self {
+        case .tab(let tab, _, _) where hasNavigation:
+            return .selectTab(tab)
+        case .tab(_, let fallbackURL, _):
+            return .openURL(fallbackURL)
+        case .web(let url, _):
+            return .openURL(url)
+        }
+    }
+
+    /// Trailing destination cue matching the effective click action.
+    func cue(hasNavigation: Bool) -> CountdownRow.DestinationCue {
+        switch action(hasNavigation: hasNavigation) {
+        case .selectTab: return .inAppTab
+        case .openURL: return .externalLink
+        }
+    }
+
+    /// VoiceOver hint matching the effective click action.
+    func accessibilityHint(hasNavigation: Bool) -> String {
+        switch self {
+        case .tab(let tab, _, _) where hasNavigation:
+            return "Opens \(tab.rawValue) tab in MacTorn"
+        case .tab(_, _, let pageName), .web(_, let pageName):
+            return "Opens \(pageName) in your browser"
+        }
+    }
+}
+
 /// The board itself: what can be done right now, then everything that is counting down,
 /// soonest first. The outer board wakes only at discrete transition boundaries; each
 /// countdown row leaf (and `ChainView`) owns its own precision-matched timeline.
 struct NextUpSection: View {
     @Environment(AppState.self) private var appState
     @Environment(PreferencesStore.self) private var preferences
+    @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @State private var timeZoneRevision = 0
 
     struct ReadyAction: Identifiable, Equatable {
@@ -182,6 +291,9 @@ struct NextUpSection: View {
                         if let chain {
                             ChainView(chain: chain, serverClock: appState.player.serverClock)
                         }
+                        let onSelectTab: ((AppTab) -> Void)? = navigation.map { nav in
+                            { nav.select($0) }
+                        }
                         ForEach(Array(upcoming.enumerated()), id: \.element.id) { index, event in
                             NextUpRow(
                                 event: event,
@@ -192,7 +304,13 @@ struct NextUpSection: View {
                                 ),
                                 staticProgress: staticProgress(for: event),
                                 travelBounds: travelBounds(for: event),
-                                anchorDate: now
+                                anchorDate: now,
+                                destination: NextUpDestination.resolve(
+                                    for: event.category,
+                                    boosterTarget: preferences.boosterCooldownTarget,
+                                    npcID: event.targetNPCID
+                                ),
+                                onSelectTab: onSelectTab
                             )
                             .uiTestID(ready.isEmpty && chain == nil && index == 0 ? "uitest.nextAction" : "nextUp.\(event.id)")
                         }
@@ -418,6 +536,12 @@ private struct NextUpRow: View {
     let staticProgress: Double?
     let travelBounds: (arrival: Int, departure: Int)?
     let anchorDate: Date
+    let destination: NextUpDestination?
+    let onSelectTab: ((AppTab) -> Void)?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         let initialRemaining = max(0, event.fireAt - serverClock.serverUnix(anchorDate))
@@ -439,24 +563,18 @@ private struct NextUpRow: View {
 
     @ViewBuilder
     private func rowContent(remaining: Int) -> some View {
+        let hasNavigation = onSelectTab != nil
         let value = formattedValue(for: remaining)
         let row = CountdownRow(
             tone: tone(for: remaining),
             title: event.title,
             detail: detail,
             value: value,
-            progress: progress(for: remaining)
+            progress: progress(for: remaining),
+            destinationCue: destination?.cue(hasNavigation: hasNavigation)
         )
-        if let destinationURL {
-            Button {
-                BrowserManager.shared.open(destinationURL)
-            } label: {
-                row.contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityLabel(for: remaining))
-            .accessibilityHint(accessibilityActionHint)
+        if let destination {
+            destinationButton(row, to: destination, remaining: remaining)
         } else {
             row
                 .accessibilityElement(children: .ignore)
@@ -464,19 +582,49 @@ private struct NextUpRow: View {
         }
     }
 
-    private var destinationURL: URL? {
-        switch event.category {
-        case .racing: return TornLink.racing
-        case .propertyRent: return TornLink.properties
-        default: return nil
+    private func destinationButton(
+        _ row: CountdownRow,
+        to destination: NextUpDestination,
+        remaining: Int
+    ) -> some View {
+        Button {
+            activate(destination)
+        } label: {
+            row
+                .background(
+                    isHovered ? Board.well : Color.clear,
+                    in: RoundedRectangle(cornerRadius: Board.Radius.small)
+                )
+                .overlay {
+                    if isFocused {
+                        RoundedRectangle(cornerRadius: Board.Radius.small)
+                            .strokeBorder(Board.accent, lineWidth: 1)
+                    }
+                }
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .focused($isFocused)
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel(for: remaining))
+        .accessibilityHint(destination.accessibilityHint(hasNavigation: onSelectTab != nil))
     }
 
-    private var accessibilityActionHint: String {
-        switch event.category {
-        case .racing: return "Opens Torn Racing in your browser"
-        case .propertyRent: return "Opens Torn Properties in your browser"
-        default: return "Opens Torn in your browser"
+    private func activate(_ destination: NextUpDestination) {
+        switch destination.action(hasNavigation: onSelectTab != nil) {
+        case .selectTab(let tab):
+            onSelectTab?(tab)
+        case .openURL(let url):
+            BrowserManager.shared.open(url)
         }
     }
 

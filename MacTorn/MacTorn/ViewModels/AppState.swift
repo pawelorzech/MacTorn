@@ -47,11 +47,13 @@ class AppState {
         // `resetAccountScopedState()` on purpose: that method also runs on a transient permanent-key
         // error, where clearing the latches would re-fire alerts the user has already seen.
         notifications.resetDeduplicationForAPIKeyChange()
+        requester.removePersistedKeyInfo(keeping: newValue.isEmpty ? nil : newValue)
         if newValue.isEmpty {
             stopPolling()
-            stopForumPolling()
             stopStakeoutPolling()
             stopEnemyRosterPolling()
+        } else {
+            requester.restoreCachedKeyInfo()
         }
         keyValidation = .idle
     }
@@ -207,7 +209,18 @@ class AppState {
     // MARK: - App-level UI State
     var widgetStore: WidgetSnapshotStore?
     @ObservationIgnored var widgetPublicationTask: Task<Void, Never>?
-    @ObservationIgnored var reloadWidgetTimelines: () -> Void = { WidgetCenter.shared.reloadAllTimelines() }
+    @ObservationIgnored var lastPublishedWidgetSnapshot: WidgetSnapshot?
+    @ObservationIgnored let widgetPublicationCoordinator = WidgetPublicationCoordinator()
+    @ObservationIgnored var widgetPublicationPending = false
+    @ObservationIgnored var widgetPublicationBatchDepth = 0
+    @ObservationIgnored var writeWidgetSnapshotToStore: @Sendable (WidgetSnapshotStore, WidgetSnapshot, @Sendable () throws -> Bool) throws -> Bool = { _, _, commit in
+        try commit()
+    }
+    @ObservationIgnored var reloadWidgetTimelines: () -> Void = {
+        Task.detached(priority: .utility) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
     @ObservationIgnored private var hasStartedLaunchServices = false
     @ObservationIgnored var backgroundServicesTask: Task<Void, Never>?
     var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults {
@@ -266,7 +279,8 @@ class AppState {
          userSnapshotService: UserSnapshotServicing? = nil,
          notifier: Notifying = SilentNotifier(),
          hydratePersistedStateSynchronously: Bool = false,
-         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil) {
+         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil,
+         itemCatalogCacheURL: URL? = nil) {
         let resolvedDefaults = preferences?.defaults ?? defaults
         let resolvedPreferences = preferences ?? PreferencesStore(defaults: resolvedDefaults)
         let resolvedConnectivity = connectivity ?? NetworkMonitor.shared
@@ -281,12 +295,13 @@ class AppState {
         let forumWatchService = ForumWatchService(defaults: resolvedDefaults)
         let stakeoutService = StakeoutService(defaults: resolvedDefaults)
         let tornRequester = TornRequester(session: session, time: time, account: resolvedAccountSession,
-                                          budget: pollingCoordinator)
+                                          budget: pollingCoordinator, defaults: resolvedDefaults)
         let referenceCatalogStore = ReferenceCatalogStore(
             defaults: resolvedDefaults,
             time: time,
             requester: tornRequester,
-            accountSession: resolvedAccountSession
+            accountSession: resolvedAccountSession,
+            itemCatalogCacheURL: itemCatalogCacheURL
         )
         let pollingStore = PollingSessionCoordinator(
             defaults: resolvedDefaults,
@@ -332,7 +347,8 @@ class AppState {
         )
         let companionStore = CompanionStore(defaults: resolvedDefaults, environment: companionEnvironment)
 
-        resolvedAccountSession.onCredentialsHydrated = { [weak companionStore] in
+        resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore] in
+            tornRequester?.restoreCachedKeyInfo()
             companionStore?.reloadStockPriceAlerts()
         }
 
@@ -370,6 +386,7 @@ class AppState {
             factionStore,
             companionStore,
             notificationStore,
+            forumWatchService,
             tornRequester,
             pollingStore,
             resolvedAccountSession,
@@ -434,6 +451,9 @@ class AppState {
             guard let self else { return }
             self.scheduleLiveTimerUpdate()
             self.publishWidgets()
+        }
+        notificationStore.onCooldownReleaseAlertPreferencesChanged = { [weak self] in
+            self?.syncScheduledCooldownAndReleaseNotifications()
         }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast

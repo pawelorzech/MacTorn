@@ -417,6 +417,69 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(preview.snapshot.quickLinks, KeyboardShortcut.defaults)
     }
 
+    // MARK: - Missing Sections, Opt-in Preview, Export Guard
+
+    func testFileWithoutAnySectionIsRejectedAndChangesNothing() async throws {
+        let (appState, _, _) = makeAppState()
+        populateAllStores(on: appState)
+        let data = Data("{\"schemaVersion\":1}".utf8)
+
+        XCTAssertThrowsError(try SettingsBackupService.validateAndDecode(data: data)) { error in
+            XCTAssertEqual(error as? SettingsBackupError, .noSettingsSections)
+        }
+        XCTAssertEqual(appState.polling.refreshInterval, 60)
+        XCTAssertEqual(appState.watchlist.items.count, 2)
+        XCTAssertEqual(appState.quickLinks.map(\.id), ["custom_gym", "custom_hub"])
+    }
+
+    func testMissingSectionsKeepCurrentSettings() async throws {
+        let (appState, _, _) = makeAppState()
+        populateAllStores(on: appState)
+        let data = Data("{\"schemaVersion\":1,\"polling\":{\"refreshInterval\":120}}".utf8)
+
+        let preview = try SettingsBackupService.validateAndDecode(data: data)
+        XCTAssertEqual(preview.summary.categoriesCount, 1)
+        try await SettingsBackupService.apply(preview.snapshot, to: appState)
+
+        XCTAssertEqual(appState.polling.refreshInterval, 120)
+        XCTAssertEqual(appState.preferences.appearanceMode, .dark)
+        XCTAssertEqual(appState.watchlist.items.count, 2)
+        XCTAssertEqual(appState.stakeouts.targets.count, 1)
+        XCTAssertEqual(appState.companion.minimumCPR, 85)
+        XCTAssertEqual(appState.quickLinks.map(\.id), ["custom_gym", "custom_hub"])
+    }
+
+    func testPreviewListsOptInFeaturesTheFileWouldSwitchOn() async throws {
+        let (source, _, _) = makeAppState()
+        populateAllStores(on: source)
+        let snapshot = await SettingsBackupService.captureSnapshot(from: source)
+
+        let (destination, _, _) = makeAppState()
+        XCTAssertEqual(
+            SettingsBackupService.optInFeaturesSwitchedOn(by: snapshot, in: destination),
+            ["Crash reporting", "Live foreign stocks", "NPC loot timers"]
+        )
+        XCTAssertEqual(SettingsBackupService.optInFeaturesSwitchedOn(by: snapshot, in: source), [])
+    }
+
+    func testExportRefusesSettingsThatCarryTheAPIKey() async throws {
+        let (appState, _, _) = makeAppState(apiKey: "TEST_LEAKY_KEY")
+        appState.restoreQuickLinks([
+            KeyboardShortcut(
+                id: "leak",
+                name: "Leak",
+                url: "https://api.torn.com/user/?key=TEST_LEAKY_KEY",
+                keyEquivalent: "",
+                modifiers: []
+            ),
+        ])
+        let snapshot = await SettingsBackupService.captureSnapshot(from: appState)
+
+        XCTAssertThrowsError(try SettingsBackupService.encode(snapshot, excluding: appState.apiKey)) { error in
+            XCTAssertEqual(error as? SettingsBackupError, .containsAPIKey)
+        }
+    }
+
     // MARK: - Atomic Rollback on Failure
 
     func testRollbackRestoresPreImportStateWhenStoreWriteFails() async throws {

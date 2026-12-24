@@ -138,14 +138,7 @@ final class SettingsCoordinator {
     /// True when the key itself withholds features. Endpoints that need a faction are skipped
     /// for a player without one: no key can unlock those, so they must not gate Connect.
     private static func hasKeyScopeLimits(_ result: KeyValidationResult) -> Bool {
-        result.availability.contains { entry in
-            guard !entry.available else { return false }
-            if !result.inFaction,
-               TornEndpointRegistry.endpoint(id: entry.endpointID)?.requiresFaction == true {
-                return false
-            }
-            return true
-        }
+        !result.keyLimitedEndpoints.isEmpty
     }
 
     func confirmLimitedKeyAndConnect() async {
@@ -301,7 +294,7 @@ final class SettingsCoordinator {
         }
         do {
             let snapshot = await SettingsBackupService.captureSnapshot(from: appState, now: now)
-            let data = try SettingsBackupService.encode(snapshot)
+            let data = try SettingsBackupService.encode(snapshot, excluding: appState.apiKey)
             try SettingsBackupService.writeBackupData(data, to: destinationURL)
             backupNotice = BackupNotice(
                 kind: .success,
@@ -350,7 +343,11 @@ final class SettingsCoordinator {
 
     func prepareImport(from data: Data, fileName: String) {
         do {
-            let preview = try SettingsBackupService.validateAndDecode(data: data, fileName: fileName)
+            var preview = try SettingsBackupService.validateAndDecode(data: data, fileName: fileName)
+            preview.optInFeaturesSwitchedOn = SettingsBackupService.optInFeaturesSwitchedOn(
+                by: preview.snapshot,
+                in: appState
+            )
             pendingBackupImport = preview
             backupNotice = nil
         } catch let error as SettingsBackupError {

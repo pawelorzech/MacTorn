@@ -7,6 +7,8 @@ enum SettingsBackupError: Error, Equatable, LocalizedError, Sendable {
     case emptyFile
     case invalidUTF8
     case invalidJSON
+    case noSettingsSections
+    case containsAPIKey
     case missingSchemaVersion
     case unsupportedSchemaVersion(found: Int, maxSupported: Int)
     case fileReadFailed(String)
@@ -25,6 +27,10 @@ enum SettingsBackupError: Error, Equatable, LocalizedError, Sendable {
             return "Backup file is not valid UTF-8 text."
         case .invalidJSON:
             return "Backup file is not valid MacTorn JSON."
+        case .noSettingsSections:
+            return "Backup file contains no settings to import."
+        case .containsAPIKey:
+            return "A setting, such as a quick link, contains your API key. Remove it before exporting."
         case .missingSchemaVersion:
             return "Backup file is missing a valid schemaVersion field."
         case .unsupportedSchemaVersion(let found, let maxSupported):
@@ -61,6 +67,9 @@ struct SettingsBackupSnapshot: Codable, Equatable, Sendable {
     var forumWatch: ForumWatchBackup
     var companion: CompanionBackup
     var quickLinks: [KeyboardShortcut]
+    /// Sections the file actually holds. Restore leaves every other one as it is, so the
+    /// defaults that stand in for an absent section never overwrite current settings.
+    var includedSections = Set(SettingsBackupWriteStep.allCases)
 
     init(
         schemaVersion: Int = SettingsBackupSnapshot.currentSchemaVersion,
@@ -129,11 +138,21 @@ struct SettingsBackupSnapshot: Codable, Equatable, Sendable {
             ?? CompanionBackup()
         quickLinks = try container.decodeIfPresent([KeyboardShortcut].self, forKey: .quickLinks)
             ?? KeyboardShortcut.defaults
+
+        var present = Set<SettingsBackupWriteStep>()
+        for step in SettingsBackupWriteStep.allCases {
+            if let key = CodingKeys(stringValue: step.rawValue),
+               container.contains(key),
+               try !container.decodeNil(forKey: key) {
+                present.insert(step)
+            }
+        }
+        includedSections = present
     }
 
     /// Returns a copy with all per-field bounds clamped, enums validated, and lists deduplicated.
     func sanitized() -> SettingsBackupSnapshot {
-        SettingsBackupSnapshot(
+        var copy = SettingsBackupSnapshot(
             schemaVersion: schemaVersion,
             exportedAt: exportedAt,
             appVersion: Self.sanitizedAppVersion(appVersion),
@@ -147,19 +166,27 @@ struct SettingsBackupSnapshot: Codable, Equatable, Sendable {
             companion: companion.sanitized(),
             quickLinks: Self.sanitizedQuickLinks(quickLinks)
         )
+        copy.includedSections = includedSections
+        return copy
     }
 
     var summary: SettingsBackupSummary {
-        SettingsBackupSummary(
-            preferencesCount: PreferencesBackup.preferenceCount,
-            alertRulesCount: notifications.notificationRules.count + notifications.travelNotificationSettings.count,
-            watchlistCount: watchlist.count,
-            stakeoutCount: stakeouts.targets.count,
-            foreignStockRuleCount: foreignStockWatchRules.count,
-            forumThreadCount: forumWatch.threads.count,
-            stockPriceAlertCount: companion.stockPriceAlerts.count,
-            quickLinksCount: quickLinks.count,
-            categoriesCount: 9
+        func count(_ step: SettingsBackupWriteStep, _ value: Int) -> Int {
+            includedSections.contains(step) ? value : 0
+        }
+        return SettingsBackupSummary(
+            preferencesCount: count(.preferences, PreferencesBackup.preferenceCount),
+            alertRulesCount: count(
+                .notifications,
+                notifications.notificationRules.count + notifications.travelNotificationSettings.count
+            ),
+            watchlistCount: count(.watchlist, watchlist.count),
+            stakeoutCount: count(.stakeouts, stakeouts.targets.count),
+            foreignStockRuleCount: count(.foreignStockWatchRules, foreignStockWatchRules.count),
+            forumThreadCount: count(.forumWatch, forumWatch.threads.count),
+            stockPriceAlertCount: count(.companion, companion.stockPriceAlerts.count),
+            quickLinksCount: count(.quickLinks, quickLinks.count),
+            categoriesCount: includedSections.count
         )
     }
 
@@ -527,9 +554,9 @@ struct CompanionBackup: Codable, Equatable, Sendable {
     }
 
     func sanitized() -> CompanionBackup {
-        let validFeatureRawValues = Set(["recruiting", "stocks", "competition", "trades", "shops"])
-        let cleanedEnabled = Array(Set(enabledFeatures.filter { validFeatureRawValues.contains($0) })).sorted()
-        let cleanedAlerts = Array(Set(alertFeatures.filter { validFeatureRawValues.contains($0) })).sorted()
+        let isKnownFeature: (String) -> Bool = { CompanionStore.Feature(rawValue: $0) != nil }
+        let cleanedEnabled = Array(Set(enabledFeatures.filter(isKnownFeature))).sorted()
+        let cleanedAlerts = Array(Set(alertFeatures.filter(isKnownFeature))).sorted()
         let clampedCPR = min(100, max(0, minimumCPR))
 
         var alertsByID: [Int: StockPriceAlertRule] = [:]
@@ -567,6 +594,14 @@ struct SettingsBackupImportPreview: Equatable, Sendable {
     let fileSizeBytes: Int
     let snapshot: SettingsBackupSnapshot
     let summary: SettingsBackupSummary
+    /// Opt-in features that are off now and that this file would turn on.
+    var optInFeaturesSwitchedOn: [String] = []
+
+    var keptSectionNames: [String] {
+        SettingsBackupWriteStep.allCases
+            .filter { !snapshot.includedSections.contains($0) }
+            .map(\.displayName)
+    }
 
     var formattedFileSize: String {
         ByteCountFormatter.string(fromByteCount: Int64(fileSizeBytes), countStyle: .file)

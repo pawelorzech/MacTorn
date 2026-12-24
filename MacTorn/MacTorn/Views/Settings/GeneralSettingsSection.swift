@@ -45,6 +45,8 @@ struct GeneralSettingsSection: View {
 
             nextActionConfigSection
 
+            statusIconsConfigSection
+
             displayGroupHeading("Appearance & behavior")
 
             SettingChoiceRow(title: "Appearance") {
@@ -141,6 +143,41 @@ struct GeneralSettingsSection: View {
                 .padding(.top, Board.Space.s)
             } label: {
                 Text("Status & widget countdowns")
+                    .font(.boardStrong)
+                    .foregroundStyle(Board.ink)
+            }
+        }
+    }
+
+    private var statusIconsConfigSection: some View {
+        BoardRow {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Choose which status icon categories appear below the bars on Status. Hidden icons are omitted from the strip without changing what Torn polls.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+
+                    ForEach(StatusIconCategory.allCases) { category in
+                        Toggle(isOn: Binding(
+                            get: { !preferences.hiddenStatusIconCategories.contains(category) },
+                            set: { show in
+                                if show {
+                                    preferences.hiddenStatusIconCategories.remove(category)
+                                } else {
+                                    preferences.hiddenStatusIconCategories.insert(category)
+                                }
+                            }
+                        )) {
+                            Label(category.label, systemImage: category.systemImage)
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                }
+                .padding(.top, Board.Space.s)
+            } label: {
+                Text("Status icons")
                     .font(.boardStrong)
                     .foregroundStyle(Board.ink)
             }

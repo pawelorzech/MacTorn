@@ -17,6 +17,7 @@ enum AccountTaskKind: Hashable, Sendable {
     case userSnapshot
     case watchlist
     case forum
+    case forumCategory
     case stockMetadata
     case itemCatalog
     /// The background price-alert refresh. Separate from `.watchlist` so a timer tick
@@ -280,6 +281,10 @@ final class AccountSessionStore: AccountResettable {
     ) {
         tasks[kind]?.cancel()
         tasks[kind] = Task { await operation() }
+    }
+
+    func cancelTask(_ kind: AccountTaskKind) {
+        tasks.removeValue(forKey: kind)?.cancel()
     }
 
     func resetForAccountChange() {

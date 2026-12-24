@@ -89,6 +89,24 @@ struct BackupRestoreSettingsSection: View {
 
             Board.hairline.frame(height: 1)
 
+            if !preview.optInFeaturesSwitchedOn.isEmpty {
+                HStack(spacing: 6) {
+                    StateDot(tone: .alert)
+                    Text("Switches on: \(preview.optInFeaturesSwitchedOn.joined(separator: ", "))")
+                        .font(.boardDetail.weight(.semibold))
+                        .foregroundStyle(Board.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .uiTestID("uitest.backup.optInFeatures")
+            }
+
+            if !preview.keptSectionNames.isEmpty {
+                Text("Not in this file, kept as is: \(preview.keptSectionNames.joined(separator: ", ")).")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             HStack(spacing: 6) {
                 StateDot(tone: .ready)
                 Text("API key in Keychain will not be changed.")

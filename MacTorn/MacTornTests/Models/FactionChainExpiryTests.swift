@@ -122,4 +122,88 @@ final class FactionChainExpiryTests: XCTestCase {
         XCTAssertTrue(chain.isActive)
         XCTAssertEqual(chain.current, 5)
     }
+
+    func testFetchDataResolvesSameChainExpiryWhetherFactionBasicFinishesBeforeOrAfterUserFast() async throws {
+        let localNow = Date(timeIntervalSince1970: 1_700_000_000)
+        let serverOffsetSeconds = 90
+        let serverTime = Int(localNow.timeIntervalSince1970) + serverOffsetSeconds
+        let relativeTimeout = 200
+        let expectedExpiry = serverTime + relativeTimeout
+
+        func runPoll(factionBeforeUser: Bool) async throws -> Int {
+            let session = OrderedUserAndFactionSession(
+                factionBeforeUser: factionBeforeUser,
+                serverTime: serverTime,
+                relativeChainTimeout: relativeTimeout
+            )
+            let app = AppState(
+                session: session,
+                connectivity: ControllableConnectivity(connected: true),
+                defaults: .createMockDefaults(),
+                time: MutableTimeSource(localNow)
+            )
+            defer { app.stopPolling() }
+            app.apiKey = "clock-order-\(UUID().uuidString)"
+            app.requester.testKeyInfo = TornKeyInfo.testFixture(factionID: 100)
+
+            XCTAssertTrue(app.fetchData())
+            let done = await eventually(timeout: 3) {
+                app.player.data != nil && app.faction.basic != nil
+            }
+            XCTAssertTrue(done)
+            return try XCTUnwrap(app.faction.basic?.chain.timeout)
+        }
+
+        let expiryFactionFirst = try await runPoll(factionBeforeUser: true)
+        let expiryUserFirst = try await runPoll(factionBeforeUser: false)
+
+        XCTAssertEqual(expiryFactionFirst, expectedExpiry, "faction.basic finishing before user.fast must still use user.fast's serverClock")
+        XCTAssertEqual(expiryUserFirst, expectedExpiry, "faction.basic finishing after user.fast must use user.fast's serverClock")
+        XCTAssertEqual(expiryFactionFirst, expiryUserFirst)
+    }
+}
+
+private final class OrderedUserAndFactionSession: NetworkSession, @unchecked Sendable {
+    private let factionBeforeUser: Bool
+    private let serverTime: Int
+    private let relativeChainTimeout: Int
+
+    init(factionBeforeUser: Bool, serverTime: Int, relativeChainTimeout: Int) {
+        self.factionBeforeUser = factionBeforeUser
+        self.serverTime = serverTime
+        self.relativeChainTimeout = relativeChainTimeout
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = request.url ?? URL(string: "https://api.torn.com")!
+        let isUserFast = url.path == "/user" && (url.query ?? "").contains("bars")
+        if factionBeforeUser && isUserFast {
+            try await Task.sleep(for: .milliseconds(80))
+        } else if !factionBeforeUser && url.path == "/faction" {
+            try await Task.sleep(for: .milliseconds(80))
+        }
+
+        let body: Data
+        if isUserFast {
+            var userJSON = TornAPIFixtures.validFullResponse()
+            userJSON["server_time"] = serverTime
+            body = try TornAPIFixtures.toData(userJSON)
+        } else if url.path == "/faction" {
+            body = try TornAPIFixtures.toData([
+                "name": "Clock Test Faction",
+                "ID": 100,
+                "respect": 5_000,
+                "chain": [
+                    "current": 12,
+                    "max": 100,
+                    "timeout": relativeChainTimeout,
+                    "cooldown": 0,
+                ],
+            ])
+        } else {
+            body = Data("{}".utf8)
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        return (body, response)
+    }
 }
