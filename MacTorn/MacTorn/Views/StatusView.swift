@@ -23,6 +23,12 @@ struct StatusView: View {
                 ])
             }
 
+            if !activeStatusIcons.isEmpty {
+                StatusIconStripView(items: activeStatusIcons) {
+                    navigation?.showSettings(.display)
+                }
+            }
+
             // Someone placed a bounty on you: a safety signal, so it sits above the board.
             if !appState.player.bountiesOnMe.isEmpty {
                 bountyRow
@@ -65,6 +71,15 @@ struct StatusView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Status Icons
+
+    private var activeStatusIcons: [StatusIconItem] {
+        StatusIconCatalog.resolve(
+            icons: appState.player.data?.icons,
+            hiddenCategories: appState.preferences.hiddenStatusIconCategories
+        )
     }
 
     // MARK: - Bounty

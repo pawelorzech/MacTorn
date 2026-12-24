@@ -109,6 +109,16 @@ final class PreferencesStore {
         }
     }
 
+    var hiddenStatusIconCategories: Set<StatusIconCategory> {
+        didSet {
+            guard hiddenStatusIconCategories != oldValue else { return }
+            defaults.set(
+                hiddenStatusIconCategories.map(\.rawValue).sorted(),
+                forKey: StoredPreference.hiddenStatusIconCategories
+            )
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.appearanceMode = defaults.string(forKey: StoredPreference.appearanceMode)
@@ -138,5 +148,8 @@ final class PreferencesStore {
         } else {
             self.travelItemCapacity = ForeignStockLimits.defaultCapacity
         }
+
+        let rawHiddenIcons = defaults.stringArray(forKey: StoredPreference.hiddenStatusIconCategories) ?? []
+        self.hiddenStatusIconCategories = Set(rawHiddenIcons.compactMap(StatusIconCategory.init(rawValue:)))
     }
 }

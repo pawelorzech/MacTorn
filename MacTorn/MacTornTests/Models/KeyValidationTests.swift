@@ -8,7 +8,7 @@ final class KeyValidationTests: XCTestCase {
 
     private let fullUserSelections = [
         "basic", "bars", "cooldowns", "travel", "profile", "money", "battlestats",
-        "properties", "stocks", "organizedcrime", "refills", "education", "bounties",
+        "properties", "stocks", "icons", "organizedcrime", "refills", "education", "bounties",
         "notifications", "events", "attacks",
     ]
 
@@ -88,6 +88,15 @@ final class KeyValidationTests: XCTestCase {
         let fast = try XCTUnwrap(result.availability.first { $0.endpointID == "user.fast" })
         XCTAssertFalse(fast.available)
         XCTAssertEqual(fast.missingSelections, ["battlestats"])
+    }
+
+    func testCustomKeyWithoutIconsStillHasTheFastPoll() throws {
+        let selections = fullUserSelections.filter { $0 != "icons" }
+        let info = try decode(keyInfoJSON(level: 3, type: "Custom", userSelections: selections))
+        let fast = try XCTUnwrap(KeyValidator.validate(info).availability.first { $0.endpointID == "user.fast" })
+
+        XCTAssertTrue(fast.available)
+        XCTAssertEqual(fast.missingSelections, [])
     }
 
     func testEmptyFactionSelectionsBlocksFaction() throws {

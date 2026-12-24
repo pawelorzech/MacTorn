@@ -108,6 +108,9 @@
 		AAA0008C /* TravelConflictEvaluatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008C /* TravelConflictEvaluatorTests.swift */; };
 		AAA000D0 /* StockBenefitBlockPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D0 /* StockBenefitBlockPlan.swift */; };
 		AAA000D1 /* StockBenefitBlockPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D1 /* StockBenefitBlockPlanTests.swift */; };
+		AAA000D2 /* StatusIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D2 /* StatusIcon.swift */; };
+		AAA000D3 /* StatusIconStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D3 /* StatusIconStripView.swift */; };
+		AAA000D4 /* StatusIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D4 /* StatusIconTests.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -356,6 +359,9 @@
 		AAA1008C /* TravelConflictEvaluatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TravelConflictEvaluatorTests.swift"; sourceTree = "<group>"; };
 		AAA100D0 /* StockBenefitBlockPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockBenefitBlockPlan.swift"; sourceTree = "<group>"; };
 		AAA100D1 /* StockBenefitBlockPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StockBenefitBlockPlanTests.swift"; sourceTree = "<group>"; };
+		AAA100D2 /* StatusIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIcon.swift"; sourceTree = "<group>"; };
+		AAA100D3 /* StatusIconStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIconStripView.swift"; sourceTree = "<group>"; };
+		AAA100D4 /* StatusIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "StatusIconTests.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -563,6 +569,7 @@
 			isa = PBXGroup;
 			children = (
 				AAA100D0 /* StockBenefitBlockPlan.swift */,
+				AAA100D2 /* StatusIcon.swift */,
 				AAA100C1 /* NPCLoot.swift */,
 				AAA10087 /* StockPriceAlert.swift */,
 				AAA10084 /* TornPlayerStatus.swift */,
@@ -679,6 +686,7 @@
 		AAA30006 /* Components */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100D3 /* StatusIconStripView.swift */,
 				AAA10085 /* PlayerStatusBadge.swift */,
 				AAA10008 /* ModuleSwitches.swift */,
 				AAA10013 /* ChainView.swift */,
@@ -794,6 +802,7 @@
 			isa = PBXGroup;
 			children = (
 				AAA100D1 /* StockBenefitBlockPlanTests.swift */,
+				AAA100D4 /* StatusIconTests.swift */,
 				AAA1008A /* NotificationActionRouterTests.swift */,
 				AAA1008C /* TravelConflictEvaluatorTests.swift */,
 				AAA10088 /* StockPriceAlertTests.swift */,
@@ -1065,6 +1074,8 @@
 				AAA000C6 /* CommunityFeedRefreshController.swift in Sources */,
 				AAA000C5 /* CommunityFeedSupport.swift in Sources */,
 				AAA000D0 /* StockBenefitBlockPlan.swift in Sources */,
+				AAA000D3 /* StatusIconStripView.swift in Sources */,
+				AAA000D2 /* StatusIcon.swift in Sources */,
 				AAA00089 /* NotificationActionRouter.swift in Sources */,
 				AAA00087 /* StockPriceAlert.swift in Sources */,
 				AAA00085 /* PlayerStatusBadge.swift in Sources */,
@@ -1202,6 +1213,7 @@
 			files = (
 				AAA000C7 /* CommunityFeedSupportTests.swift in Sources */,
 				AAA000D1 /* StockBenefitBlockPlanTests.swift in Sources */,
+				AAA000D4 /* StatusIconTests.swift in Sources */,
 				AAA0008A /* NotificationActionRouterTests.swift in Sources */,
 				AAA0008C /* TravelConflictEvaluatorTests.swift in Sources */,
 				AAA00088 /* StockPriceAlertTests.swift in Sources */,

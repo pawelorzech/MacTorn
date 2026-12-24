@@ -164,7 +164,9 @@ enum KeyValidator {
             missing = []
         } else {
             let granted = info.grantedNames(for: endpoint)
-            missing = required.filter { !granted.contains($0) }
+            missing = required.filter {
+                !granted.contains($0) && !endpoint.optionalSelections.contains($0)
+            }
         }
         // Selection-bearing endpoints are governed by the authoritative selection list:
         // a Custom/Minimal key with one readable selection still gets a narrowed request.
