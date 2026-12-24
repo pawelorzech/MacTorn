@@ -370,6 +370,7 @@ class AppState {
             factionStore,
             companionStore,
             notificationStore,
+            forumWatchService,
             tornRequester,
             pollingStore,
             resolvedAccountSession,

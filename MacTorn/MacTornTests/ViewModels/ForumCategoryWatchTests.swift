@@ -487,4 +487,83 @@ final class ForumCategoryWatchTests: XCTestCase {
         XCTAssertTrue(service.hasUnsavedCategoryInput("46"))
         XCTAssertTrue(service.hasUnsavedCategoryInput("invalid"))
     }
+
+    // MARK: - Category check status
+
+    func testApplyCategoryRecordsLastCheckedAndClearsError() {
+        let service = makeService(watching: 4)
+        let checkedAt = Date(timeIntervalSince1970: 1_700_000_123)
+        service.setCategoryError("Temporary error", for: 4)
+        XCTAssertEqual(service.categoryError, "Temporary error")
+
+        _ = service.applyCategory(threads([1, 2]), for: 4, checkedAt: checkedAt)
+
+        XCTAssertEqual(service.categoryLastChecked, checkedAt)
+        XCTAssertNil(service.categoryError)
+    }
+
+    func testSetCategoryErrorPreservesLastCheckedAndIgnoresMismatchedCategory() {
+        let service = makeService(watching: 4)
+        let checkedAt = Date(timeIntervalSince1970: 1_700_000_456)
+        _ = service.applyCategory(threads([1]), for: 4, checkedAt: checkedAt)
+
+        service.setCategoryError("Stale category error", for: 99)
+        XCTAssertNil(service.categoryError)
+
+        service.setCategoryError("Server error (503). Please try again.", for: 4)
+        XCTAssertEqual(service.categoryError, "Server error (503). Please try again.")
+        XCTAssertEqual(service.categoryLastChecked, checkedAt)
+    }
+
+    func testCategoryStatusClearsOnDisableCategoryChangeClearAndAccountReset() {
+        let service = makeService(watching: 4)
+        service.setCategoryMonitoring(true)
+        let checkedAt = Date(timeIntervalSince1970: 1_700_000_789)
+
+        _ = service.applyCategory(threads([1]), for: 4, checkedAt: checkedAt)
+        service.setCategoryError("Error", for: 4)
+        service.setCategoryMonitoring(false)
+        XCTAssertNil(service.categoryLastChecked)
+        XCTAssertNil(service.categoryError)
+        XCTAssertFalse(service.isCheckingCategory)
+
+        service.setCategoryMonitoring(true)
+        _ = service.applyCategory(threads([1]), for: 4, checkedAt: checkedAt)
+        service.setCategoryError("Error", for: 4)
+        service.setCategory(7)
+        XCTAssertNil(service.categoryLastChecked)
+        XCTAssertNil(service.categoryError)
+
+        _ = service.applyCategory(threads([2]), for: 7, checkedAt: checkedAt)
+        service.setCategoryError("Error", for: 7)
+        XCTAssertEqual(service.commitCategoryInput(""), .cleared)
+        XCTAssertNil(service.categoryLastChecked)
+        XCTAssertNil(service.categoryError)
+
+        service.setCategory(9)
+        _ = service.applyCategory(threads([3]), for: 9, checkedAt: checkedAt)
+        service.setCategoryError("Account A error", for: 9)
+        service.resetForAccountChange()
+        XCTAssertNil(service.categoryLastChecked)
+        XCTAssertNil(service.categoryError)
+        XCTAssertFalse(service.isCheckingCategory)
+        XCTAssertEqual(service.config.factionForumCategoryId, 9,
+                       "account reset clears transient status while keeping local preferences")
+    }
+
+    func testBeginAndEndCategoryCheckIgnoreStaleTokens() throws {
+        let service = makeService(watching: 4)
+        XCTAssertNil(service.beginCategoryCheck(for: 4), "inactive monitoring must not begin a check")
+
+        service.setCategoryMonitoring(true)
+        let first = try XCTUnwrap(service.beginCategoryCheck(for: 4))
+        XCTAssertTrue(service.isCheckingCategory)
+
+        let second = try XCTUnwrap(service.beginCategoryCheck(for: 4))
+        service.endCategoryCheck(first)
+        XCTAssertTrue(service.isCheckingCategory, "an older check finishing must not clear a newer check")
+
+        service.endCategoryCheck(second)
+        XCTAssertFalse(service.isCheckingCategory)
+    }
 }
