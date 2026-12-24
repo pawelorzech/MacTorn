@@ -80,21 +80,29 @@ final class NPCLootStore {
         onEnabledChanged?()
     }
 
+    /// Absolute date at which manual or automatic refresh becomes allowed again,
+    /// derived from observable attempt timestamps without reading `@ObservationIgnored` `time`.
+    var refreshGateDate: Date? {
+        if let nextAllowedAttemptAt {
+            return nextAllowedAttemptAt
+        }
+        if let lastAttemptAt {
+            return lastAttemptAt.addingTimeInterval(Self.minimumRefreshCooldown)
+        }
+        return nil
+    }
+
     var canRefreshNow: Bool {
         secondsUntilNextRefresh() == 0
     }
 
+    func canRefresh(at now: Date) -> Bool {
+        secondsUntilNextRefresh(at: now) == 0
+    }
+
     func secondsUntilNextRefresh(at now: Date? = nil) -> Int {
         let reference = now ?? time.now
-        let gateDate: Date?
-        if let nextAllowedAttemptAt {
-            gateDate = nextAllowedAttemptAt
-        } else if let lastAttemptAt {
-            gateDate = lastAttemptAt.addingTimeInterval(Self.minimumRefreshCooldown)
-        } else {
-            gateDate = nil
-        }
-        guard let gateDate else { return 0 }
+        guard let gateDate = refreshGateDate else { return 0 }
         let remaining = gateDate.timeIntervalSince(reference)
         guard remaining > 0 else { return 0 }
         return Int(ceil(remaining))
