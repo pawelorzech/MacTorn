@@ -385,7 +385,12 @@ final class CompanionStore: AccountResettable {
         let key = stockPriceAlertsDefaultsKey(for: accountKey)
         guard let data = defaults.data(forKey: key) else { return [:] }
         guard let decoded = try? JSONDecoder().decode([LossyStockPriceAlertRule].self, from: data) else {
+            backUpStockPriceAlerts(data, forKey: key, in: defaults)
             return nil
+        }
+        // A single rule that does not decode is dropped here, and the next save would lose it.
+        if decoded.contains(where: { $0.value == nil }) {
+            backUpStockPriceAlerts(data, forKey: key, in: defaults)
         }
         var rules: [Int: StockPriceAlertRule] = [:]
         for entry in decoded {
@@ -395,8 +400,22 @@ final class CompanionStore: AccountResettable {
         return rules
     }
 
+    /// Copies bytes that could not be fully read to the first free `.unreadable` slot. A backup is
+    /// never overwritten: a later, already reduced list must not replace the one that still has
+    /// every rule.
+    private static func backUpStockPriceAlerts(_ data: Data, forKey key: String, in defaults: UserDefaults) {
+        var slot = "\(key).unreadable"
+        var number = 1
+        while let existing = defaults.data(forKey: slot) {
+            guard existing != data else { return }
+            number += 1
+            slot = "\(key).unreadable.\(number)"
+        }
+        defaults.set(data, forKey: slot)
+    }
+
     private func persistStockPriceAlerts() {
-        // Never overwrite a blob that could not be read.
+        // Never overwrite an unreadable blob during background saves; explicit user edits clear the guard first.
         guard !stockPriceAlertsUnreadable else { return }
         let key = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
         let sorted = stockPriceAlerts.values.sorted { $0.stockId < $1.stockId }
@@ -407,6 +426,11 @@ final class CompanionStore: AccountResettable {
         if let data = try? JSONEncoder().encode(sorted) {
             defaults.set(data, forKey: key)
         }
+    }
+
+    private func persistStockPriceAlertsAfterUserEdit() {
+        stockPriceAlertsUnreadable = false
+        persistStockPriceAlerts()
     }
 
     func stockPriceAlertRule(for stockId: Int) -> StockPriceAlertRule? {
@@ -467,11 +491,12 @@ final class CompanionStore: AccountResettable {
         }
 
         if !updated.hasAnyTarget && !updated.isWatched {
+            guard existing != nil else { return }
             stockPriceAlerts.removeValue(forKey: stockId)
         } else {
             stockPriceAlerts[stockId] = updated
         }
-        persistStockPriceAlerts()
+        persistStockPriceAlertsAfterUserEdit()
     }
 
     /// Clears buy-below and sell-above targets for a stock, removing the rule unless it is watched.
@@ -488,7 +513,7 @@ final class CompanionStore: AccountResettable {
         } else {
             stockPriceAlerts.removeValue(forKey: stockId)
         }
-        persistStockPriceAlerts()
+        persistStockPriceAlertsAfterUserEdit()
     }
 
     /// Adds an unowned stock to the Watched stocks list with optional buy-below / sell-above targets.
@@ -513,7 +538,7 @@ final class CompanionStore: AccountResettable {
     /// Removes a stock from the Watched stocks list and clears its unowned alert rule.
     func unwatchStock(stockId: Int) {
         guard stockPriceAlerts.removeValue(forKey: stockId) != nil else { return }
-        persistStockPriceAlerts()
+        persistStockPriceAlertsAfterUserEdit()
     }
 
     /// Searches loaded `stockReferences` by acronym or name, prioritizing acronym prefix matches.

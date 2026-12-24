@@ -120,4 +120,84 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertThrowsError(try store.write(.preview))
         XCTAssertNil(store.read())
     }
+
+    func testReadyActionableEventsPersistPastPublishDebounce() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let app = AppState(defaults: .createMockDefaults(), time: clock)
+        app.player.lastFetchTime = clock.now
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+        app.player.refills = Refills(energy: false, nerve: true, token: true)
+        app.companion.enabled.insert(.stocks)
+        app.companion.fetchedAt["user.stocksv2"] = clock.now
+        app.companion.stocks = [
+            StockV2(
+                id: 1,
+                shares: 1_000,
+                bonus: .init(available: true, increment: 1, progress: 7, frequency: 7),
+                transactions: []
+            )
+        ]
+        app.player.moneyData = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 0)
+        app.player.racing = RacingStatus(activeRace: ActiveRace(id: 88, title: "Mudpit", finishesAt: 1_700_000_000))
+
+        let snapshot = try XCTUnwrap(app.makeWidgetSnapshot())
+        let expectedIDs = [
+            NextActionCategory.refills.rawValue,
+            NextActionCategory.stockBonus.rawValue,
+            NextActionCategory.cityBank.rawValue,
+            NextActionCategory.racing.rawValue
+        ]
+        XCTAssertEqual(snapshot.events.map(\.id), expectedIDs)
+        XCTAssertTrue(snapshot.events.allSatisfy(\.persistsPastDate))
+
+        // publishWidgets() debounces 100ms before reloading WidgetKit timelines,
+        // so ready events with date == now must remain in upcoming(at:) past the debounce.
+        let upcomingAfterDebounce = snapshot.upcoming(at: clock.now.addingTimeInterval(0.15))
+        XCTAssertEqual(upcomingAfterDebounce.map(\.id), expectedIDs)
+    }
+
+    func testFutureCityBankAndRacingPersistAtMaturityWhileTimedCategoriesExpire() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let app = AppState(defaults: .createMockDefaults(), time: clock)
+        app.player.lastFetchTime = clock.now
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("""
+        {
+            "energy":{"current":100,"maximum":150,"fulltime":300},
+            "nerve":{"current":60,"maximum":60,"fulltime":0},
+            "happy":{"current":5000,"maximum":5000,"fulltime":0},
+            "life":{"current":4000,"maximum":4000,"fulltime":0},
+            "travel":{"destination":"Japan","timestamp":1700000500,"departed":1699999500,"time_left":500}
+        }
+        """.utf8))
+        app.player.cooldownEnds = CooldownEnds(drugEndsAt: 1_700_000_400, boosterEndsAt: 0, medicalEndsAt: 0)
+        app.player.moneyData = MoneyData(cityBankAmount: 2_000_000_000, cityBankTimeLeft: 600)
+        app.player.racing = RacingStatus(activeRace: ActiveRace(id: 88, title: "Mudpit", finishesAt: 1_700_000_700))
+
+        let snapshot = try XCTUnwrap(app.makeWidgetSnapshot())
+        let byID = Dictionary(uniqueKeysWithValues: snapshot.events.map { ($0.id, $0) })
+
+        XCTAssertEqual(byID[NextActionCategory.energy.rawValue]?.persistsPastDate, false)
+        XCTAssertEqual(byID[NextActionCategory.drug.rawValue]?.persistsPastDate, false)
+        XCTAssertEqual(byID[NextActionCategory.travel.rawValue]?.persistsPastDate, false)
+        XCTAssertEqual(byID[NextActionCategory.cityBank.rawValue]?.persistsPastDate, true)
+        XCTAssertEqual(byID[NextActionCategory.racing.rawValue]?.persistsPastDate, true)
+
+        // At City Bank maturity (t + 600s), timed-only events have expired while City Bank
+        // transitions to Ready and Racing continues counting down.
+        let atBankMaturity = snapshot.upcoming(at: clock.now.addingTimeInterval(600))
+        XCTAssertEqual(atBankMaturity.map(\.id), [
+            NextActionCategory.cityBank.rawValue,
+            NextActionCategory.racing.rawValue
+        ])
+
+        // At and past race finish (t + 700s, t + 760s), both City Bank and Racing remain visible.
+        XCTAssertEqual(snapshot.upcoming(at: clock.now.addingTimeInterval(700)).map(\.id), [
+            NextActionCategory.cityBank.rawValue,
+            NextActionCategory.racing.rawValue
+        ])
+        XCTAssertEqual(snapshot.upcoming(at: clock.now.addingTimeInterval(760)).map(\.id), [
+            NextActionCategory.cityBank.rawValue,
+            NextActionCategory.racing.rawValue
+        ])
+    }
 }
