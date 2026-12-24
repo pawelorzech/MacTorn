@@ -6,19 +6,14 @@ import Observation
 /// until the user opts in via Settings › Modules.
 @MainActor @Observable
 final class ForeignStockStore {
-    enum FetchOrigin: Equatable, Sendable {
-        case foreground
-        case backgroundPolling
-    }
+    typealias FetchOrigin = CommunityFeedFetchOrigin
 
-    static let minimumRefreshCooldown: TimeInterval = 60
+    static let minimumRefreshCooldown: TimeInterval = CommunityFeedRefreshController.defaultMinimumRefreshCooldown
 
     @ObservationIgnored private let service: ForeignStockService
     @ObservationIgnored private let preferences: PreferencesStore
     @ObservationIgnored private let time: TimeSource
-    @ObservationIgnored private var generation: UInt = 0
-    @ObservationIgnored private(set) var fetchTask: Task<Void, Never>?
-    @ObservationIgnored private(set) var activeFetchOrigin: FetchOrigin?
+    @ObservationIgnored private let refreshController: CommunityFeedRefreshController
     @ObservationIgnored private var watchRulesStorage = PersistedList<ForeignStockWatchRule>(
         key: StoredPreference.foreignStockWatchRules
     )
@@ -65,9 +60,12 @@ final class ForeignStockStore {
     }
     /// Monotonic version bumped whenever `snapshot` updates, enabling O(1) change detection.
     private(set) var snapshotVersion: UInt = 0
-    private(set) var isLoading = false
     private(set) var statusNotice: String?
-    private(set) var lastAttemptAt: Date?
+
+    var fetchTask: Task<Void, Never>? { refreshController.fetchTask }
+    var activeFetchOrigin: FetchOrigin? { refreshController.activeFetchOrigin }
+    var isLoading: Bool { refreshController.isLoading }
+    var lastAttemptAt: Date? { refreshController.lastAttemptAt }
 
     init(
         session: NetworkSession = URLSession.shared,
@@ -79,6 +77,10 @@ final class ForeignStockStore {
         self.service = ForeignStockService(session: session, providers: providers)
         self.preferences = preferences
         self.time = time
+        self.refreshController = CommunityFeedRefreshController(
+            time: time,
+            minimumRefreshCooldown: Self.minimumRefreshCooldown
+        )
         if loadPersistedState {
             loadWatchRules()
         }
@@ -260,16 +262,11 @@ final class ForeignStockStore {
     }
 
     var canRefreshNow: Bool {
-        secondsUntilNextRefresh() == 0
+        refreshController.canRefreshNow
     }
 
     func secondsUntilNextRefresh(at now: Date? = nil) -> Int {
-        guard let lastAttemptAt else { return 0 }
-        let reference = now ?? time.now
-        let elapsed = max(0, reference.timeIntervalSince(lastAttemptAt))
-        let remaining = Self.minimumRefreshCooldown - elapsed
-        guard remaining > 0 else { return 0 }
-        return Int(ceil(remaining))
+        refreshController.secondsUntilNextRefresh(at: now)
     }
 
     /// Refreshes live foreign stocks if enabled, connected, idle, and past the cooldown.
@@ -294,16 +291,11 @@ final class ForeignStockStore {
     /// Cancels an in-flight fetch only if it was started by background restock polling,
     /// leaving panel-initiated initial loads and manual refreshes untouched.
     func cancelBackgroundPollingFetch() {
-        guard activeFetchOrigin == .backgroundPolling else { return }
-        cancel()
+        refreshController.cancelBackgroundPollingFetch()
     }
 
     func cancel() {
-        generation &+= 1
-        fetchTask?.cancel()
-        fetchTask = nil
-        activeFetchOrigin = nil
-        isLoading = false
+        refreshController.cancel()
     }
 
     private func startAndAwaitFetch(origin: FetchOrigin) async {
@@ -313,40 +305,35 @@ final class ForeignStockStore {
 
     @discardableResult
     private func startFetchTask(origin: FetchOrigin) -> Task<Void, Never>? {
-        guard isEnabled, !isLoading else { return nil }
-        generation &+= 1
-        let token = generation
-        isLoading = true
-        activeFetchOrigin = origin
-        lastAttemptAt = time.now
-
-        let task = Task { [weak self] in
-            guard let self else { return }
-            let outcome = await self.service.fetchLatest(now: self.time.now)
-            guard self.generation == token, self.isEnabled, !Task.isCancelled else { return }
-
-            var loadedSnapshot: ForeignStockSnapshot?
-            switch outcome {
-            case .loaded(let newSnapshot, let fallbackNotice):
-                self.snapshot = newSnapshot
-                self.statusNotice = fallbackNotice
-                loadedSnapshot = newSnapshot
-            case .failed(let message):
-                if self.snapshot != nil {
-                    self.statusNotice = "\(message) Showing the last valid snapshot."
-                } else {
-                    self.statusNotice = message
+        let service = self.service
+        let time = self.time
+        return refreshController.startFetch(
+            origin: origin,
+            isEnabled: { [weak self] in self?.isEnabled ?? false },
+            operation: {
+                await service.fetchLatest(now: time.now)
+            },
+            onComplete: { [weak self] outcome, _ in
+                guard let self else { return nil }
+                var loadedSnapshot: ForeignStockSnapshot?
+                switch outcome {
+                case .loaded(let newSnapshot, let fallbackNotice):
+                    self.snapshot = newSnapshot
+                    self.statusNotice = fallbackNotice
+                    loadedSnapshot = newSnapshot
+                case .failed(let message):
+                    if self.snapshot != nil {
+                        self.statusNotice = "\(message) Showing the last valid snapshot."
+                    } else {
+                        self.statusNotice = message
+                    }
+                }
+                guard let loadedSnapshot else { return nil }
+                return { [weak self] in
+                    self?.onSnapshotUpdated?(loadedSnapshot)
                 }
             }
-            self.isLoading = false
-            self.fetchTask = nil
-            self.activeFetchOrigin = nil
-            if let loadedSnapshot {
-                self.onSnapshotUpdated?(loadedSnapshot)
-            }
-        }
-        fetchTask = task
-        return task
+        )
     }
 }
 

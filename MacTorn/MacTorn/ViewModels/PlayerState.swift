@@ -38,7 +38,13 @@ final class PlayerState {
     var recentAttacks: [AttackResult]?
     var activityEvents: [TornEvent] = []
     var unreadMessages: Int = 0
-    var propertiesData: [PropertyInfo]?
+    var propertiesData: [PropertyInfo]? {
+        didSet {
+            if propertiesData != oldValue {
+                nextActionInputsVersion &+= 1
+            }
+        }
+    }
     var stocksData: [StockHolding] = []
     var organizedCrime: OrganizedCrime2? {
         didSet {

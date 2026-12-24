@@ -88,4 +88,96 @@ final class PropertyInfoTests: XCTestCase {
         XCTAssertEqual(property.status, "")
         XCTAssertFalse(property.rented)
     }
+
+    func testPropertyInfo_leaseRoleClassificationDistinguishesOwnAndTenantLeases() {
+        let ownRented = PropertyInfo(
+            id: 1,
+            propertyType: "Private Island",
+            status: "Rented from Landlord",
+            rented: true,
+            rentDaysLeft: 3
+        )
+        XCTAssertEqual(ownRented.leaseRole, .rentedByPlayer)
+
+        let ownRentedCaseInsensitive = PropertyInfo(
+            id: 2,
+            propertyType: "Private Island",
+            status: "  rented from Someone  ",
+            rented: false,
+            rentDaysLeft: 2
+        )
+        XCTAssertEqual(ownRentedCaseInsensitive.leaseRole, .rentedByPlayer)
+
+        let tenantByStatus = PropertyInfo(
+            id: 3,
+            propertyType: "Mansion",
+            status: "Owned by you and rented to Tenant",
+            rented: true,
+            rentDaysLeft: 2
+        )
+        XCTAssertEqual(tenantByStatus.leaseRole, .rentedToTenant)
+
+        let tenantByRentedFlag = PropertyInfo(
+            id: 4,
+            propertyType: "Palace",
+            status: "",
+            rented: true,
+            rentDaysLeft: 1
+        )
+        XCTAssertEqual(tenantByRentedFlag.leaseRole, .rentedToTenant)
+
+        let ownedNoLease = PropertyInfo(
+            id: 5,
+            propertyType: "Private Island",
+            status: "Owned by them",
+            rented: false,
+            rentDaysLeft: nil
+        )
+        XCTAssertEqual(ownedNoLease.leaseRole, .none)
+
+        let defaultProperty = PropertyInfo(id: 6, propertyType: "   ")
+        XCTAssertEqual(defaultProperty.leaseRole, .none)
+        XCTAssertEqual(defaultProperty.displayPropertyType, "Property")
+    }
+
+    func testPropertyInfo_isEligibleForRentAlertRespectsThresholdAndTenantToggle() {
+        let ownUrgent = PropertyInfo(
+            id: 10,
+            propertyType: "Private Island",
+            status: "Rented from Alice",
+            rented: true,
+            rentDaysLeft: 3
+        )
+        XCTAssertTrue(ownUrgent.isEligibleForRentAlert(leadDays: 3, includeTenants: false))
+        XCTAssertFalse(ownUrgent.isEligibleForRentAlert(leadDays: 1, includeTenants: false))
+        XCTAssertTrue(ownUrgent.isEligibleForRentAlert(leadDays: 7, includeTenants: false))
+
+        let ownZeroDays = PropertyInfo(
+            id: 11,
+            propertyType: "Private Island",
+            status: "Rented from Alice",
+            rented: true,
+            rentDaysLeft: 0
+        )
+        XCTAssertFalse(ownZeroDays.isEligibleForRentAlert(leadDays: 7, includeTenants: true))
+
+        let tenantUrgent = PropertyInfo(
+            id: 12,
+            propertyType: "Mansion",
+            status: "Owned by you and rented to Bob",
+            rented: true,
+            rentDaysLeft: 2
+        )
+        XCTAssertFalse(tenantUrgent.isEligibleForRentAlert(leadDays: 3, includeTenants: false))
+        XCTAssertTrue(tenantUrgent.isEligibleForRentAlert(leadDays: 3, includeTenants: true))
+
+        let noLeaseWithDays = PropertyInfo(
+            id: 13,
+            propertyType: "Villa",
+            status: "Owned by them",
+            rented: false,
+            rentDaysLeft: 1
+        )
+        XCTAssertFalse(noLeaseWithDays.isEligibleForRentAlert(leadDays: 3, includeTenants: true))
+    }
 }

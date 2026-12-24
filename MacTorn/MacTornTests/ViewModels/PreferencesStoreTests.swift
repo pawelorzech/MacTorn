@@ -12,6 +12,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(store.reduceTransparency)
         XCTAssertEqual(store.preferredBrowser, .system)
         XCTAssertEqual(store.boosterCooldownTarget, .boosters)
+        XCTAssertTrue(store.menuBarActiveChain)
         XCTAssertFalse(store.menuBarNextEvent)
         XCTAssertEqual(store.menuBarStyle, .compact)
         XCTAssertEqual(store.travelFlightMethod, .standard)
@@ -29,6 +30,7 @@ final class PreferencesStoreTests: XCTestCase {
         store.reduceTransparency = true
         store.preferredBrowser = .firefox
         store.boosterCooldownTarget = .alcohol
+        store.menuBarActiveChain = false
         store.menuBarNextEvent = true
         store.menuBarStyle = .verbose
         store.travelFlightMethod = .airstrip
@@ -42,6 +44,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.reduceTransparency)
         XCTAssertEqual(reloaded.preferredBrowser, .firefox)
         XCTAssertEqual(reloaded.boosterCooldownTarget, .alcohol)
+        XCTAssertFalse(reloaded.menuBarActiveChain)
         XCTAssertTrue(reloaded.menuBarNextEvent)
         XCTAssertEqual(reloaded.menuBarStyle, .verbose)
         XCTAssertEqual(reloaded.travelFlightMethod, .airstrip)
@@ -146,6 +149,42 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(app.liveTimer.isRunning)
     }
 
+    func testMenuBarActiveChainToggleWritesOnceAndUpdatesAppStateLiveTimer() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let defaults = WriteCountingUserDefaults(suiteName: "com.mactorn.tests.\(UUID().uuidString)")!
+        let preferences = PreferencesStore(defaults: defaults)
+        let app = AppState(defaults: defaults, preferences: preferences, time: clock)
+        defer { app.liveTimer.stop() }
+        app.alertPreferences.chainExpiringEnabled = false
+        app.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+        app.faction.basic = FactionData(
+            chain: FactionChain(current: 42, max: 100, timeout: 1120, cooldown: 0)
+        )
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .activeChain(current: 42, maximum: 100, seconds: 120))
+        XCTAssertTrue(app.liveTimer.isRunning)
+
+        defaults.writeCounts.removeAll()
+
+        // Mutating via PreferencesStore writes UserDefaults once and stops the live timer.
+        preferences.menuBarActiveChain = false
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarActiveChain], 1)
+        XCTAssertFalse(app.menuBarActiveChainEnabled)
+        XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
+        XCTAssertFalse(app.liveTimer.isRunning)
+
+        // Setting the same value again performs zero additional writes.
+        preferences.menuBarActiveChain = false
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarActiveChain], 1)
+
+        // Mutating via AppState pass-through also writes once and restarts the live timer.
+        app.menuBarActiveChainEnabled = true
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarActiveChain], 2)
+        XCTAssertTrue(preferences.menuBarActiveChain)
+        XCTAssertEqual(app.player.menuBarDisplay, .activeChain(current: 42, maximum: 100, seconds: 120))
+        XCTAssertTrue(app.liveTimer.isRunning)
+    }
+
     func testBrowserManagerAndSentryManagerRespectInjectedDefaults() {
         let defaults = UserDefaults.createMockDefaults()
         let preferences = PreferencesStore(defaults: defaults)
@@ -159,8 +198,70 @@ final class PreferencesStoreTests: XCTestCase {
         preferences.sentryEnabled = true
         XCTAssertTrue(SentryManager.isEnabled(in: defaults))
 
-        SentryManager.markPromptShown(in: defaults)
-        XCTAssertEqual(defaults.string(forKey: SentryManager.promptShownKey), BuildInfo.appVersion)
+        XCTAssertFalse(SentryManager.hasRecordedPromptDecision(in: defaults))
+        SentryManager.recordPromptDecision(in: defaults)
+        XCTAssertTrue(defaults.bool(forKey: SentryManager.promptDecisionRecordedKey))
+        XCTAssertTrue(SentryManager.hasRecordedPromptDecision(in: defaults))
+    }
+
+    func testSentryLegacyPromptVersionMigratesToLastingDecision() {
+        let defaults = UserDefaults.createMockDefaults()
+        defaults.set("1.0.0", forKey: SentryManager.legacyPromptShownVersionKey)
+
+        XCTAssertFalse(defaults.bool(forKey: SentryManager.promptDecisionRecordedKey))
+        XCTAssertTrue(SentryManager.hasRecordedPromptDecision(in: defaults))
+        XCTAssertTrue(defaults.bool(forKey: SentryManager.promptDecisionRecordedKey))
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: false,
+            hasRecordedDecision: SentryManager.hasRecordedPromptDecision(in: defaults),
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
+
+        let blankDefaults = UserDefaults.createMockDefaults()
+        blankDefaults.set("", forKey: SentryManager.legacyPromptShownVersionKey)
+        XCTAssertFalse(SentryManager.hasRecordedPromptDecision(in: blankDefaults))
+        XCTAssertFalse(blankDefaults.bool(forKey: SentryManager.promptDecisionRecordedKey))
+    }
+
+    func testSettingsCoordinatorSentryOptOutSuppressesFuturePrompts() {
+        let defaults = UserDefaults.createMockDefaults()
+        let preferences = PreferencesStore(defaults: defaults)
+        let appState = AppState(defaults: defaults, preferences: preferences, time: MutableTimeSource())
+        let coordinator = SettingsCoordinator(appState: appState, preferences: preferences)
+
+        XCTAssertFalse(SentryManager.hasRecordedPromptDecision(in: defaults))
+
+        coordinator.sentryEnabled = true
+        XCTAssertTrue(preferences.sentryEnabled)
+        XCTAssertTrue(SentryManager.hasRecordedPromptDecision(in: defaults))
+
+        coordinator.sentryEnabled = false
+        XCTAssertFalse(preferences.sentryEnabled)
+        XCTAssertTrue(SentryManager.hasRecordedPromptDecision(in: defaults))
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: SentryManager.isEnabled(in: defaults),
+            hasRecordedDecision: SentryManager.hasRecordedPromptDecision(in: defaults),
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
+
+        // Direct opt-out also records a lasting decision even when crash reporting is already off.
+        let directDefaults = UserDefaults.createMockDefaults()
+        let directPreferences = PreferencesStore(defaults: directDefaults)
+        let directAppState = AppState(defaults: directDefaults, preferences: directPreferences, time: MutableTimeSource())
+        let directCoordinator = SettingsCoordinator(appState: directAppState, preferences: directPreferences)
+        directCoordinator.sentryEnabled = false
+        XCTAssertTrue(SentryManager.hasRecordedPromptDecision(in: directDefaults))
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: SentryManager.isEnabled(in: directDefaults),
+            hasRecordedDecision: SentryManager.hasRecordedPromptDecision(in: directDefaults),
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
     }
 
     func testTransparencyPolicyEffectiveCombinations() {

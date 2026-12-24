@@ -6,12 +6,17 @@ private let logger = Logger(subsystem: TornConstants.logSubsystem, category: "Se
 
 /// Opt-in crash + error reporting via the Sentry SDK, sent to a self-hosted GlitchTip.
 ///
-/// Off by default. User must enable explicitly via Settings or the post-update prompt.
+/// Off by default. User must enable explicitly via Settings or the one-time opt-in prompt.
 /// All breadcrumbs and event URLs run through `tornRedactedURL` to strip the `key=`
 /// query value before egress — Torn API keys must never leave the device.
 enum SentryManager {
     static let enabledKey = "sentryEnabled"
-    static let promptShownKey = "sentryPromptShownVersion"
+    static let promptDecisionRecordedKey = "sentryPromptDecisionRecorded"
+    static let legacyPromptShownVersionKey = "sentryPromptShownVersion"
+
+    /// Shared plain-text privacy disclosure used by both the opt-in modal and Privacy settings.
+    static let privacyDisclosureSummary =
+        "Reports go to a self-hosted GlitchTip server in Germany (EU). No IP address is stored, and reports are deleted after 30 days."
 
     /// Public DSN — safe to embed in client builds (ingest endpoint, not a secret).
     /// Points at the developer's self-hosted GlitchTip (Sentry-compatible), org `orzech`, project `mactorn`.
@@ -23,8 +28,23 @@ enum SentryManager {
         defaults.bool(forKey: enabledKey)
     }
 
-    /// The opt-in prompt is offered once per app version, never once crash reporting is on,
-    /// and never during first-run onboarding or before live Torn data has loaded.
+    /// Returns whether the user has already answered the crash reporting prompt or toggled
+    /// the setting. Any legacy non-empty `sentryPromptShownVersion` value is migrated to
+    /// `promptDecisionRecordedKey` so returning users are never re-prompted after upgrading.
+    static func hasRecordedPromptDecision(in defaults: UserDefaults = .standard) -> Bool {
+        if defaults.bool(forKey: promptDecisionRecordedKey) {
+            return true
+        }
+        if hasLegacyPromptDecision(defaults.string(forKey: legacyPromptShownVersionKey)) {
+            defaults.set(true, forKey: promptDecisionRecordedKey)
+            return true
+        }
+        return false
+    }
+
+    /// The opt-in prompt is offered at most once until the user makes a choice (Keep off,
+    /// Enable, Escape, or toggling Settings), never once crash reporting is on, and never
+    /// during first-run onboarding or before live Torn data has loaded.
     static func isPromptDue(
         in defaults: UserDefaults = .standard,
         hasLoadedLiveData: Bool = true,
@@ -32,33 +52,39 @@ enum SentryManager {
     ) -> Bool {
         shouldShowPrompt(
             isEnabled: isEnabled(in: defaults),
-            promptShownVersion: defaults.string(forKey: promptShownKey),
-            currentVersion: BuildInfo.appVersion,
+            hasRecordedDecision: hasRecordedPromptDecision(in: defaults),
             isIsolated: UITestConfiguration.isIsolated,
             hasLoadedLiveData: hasLoadedLiveData,
             isDeferringForOnboarding: isDeferringForOnboarding
         )
     }
 
-    /// Pure prompt-gating policy so onboarding deferral and opt-in defaults stay unit-testable
-    /// even when `UITestConfiguration.isIsolated` is true under XCTest.
+    /// Pure prompt-gating policy so onboarding deferral, opt-in defaults, and legacy
+    /// version-key migration stay unit-testable even when `UITestConfiguration.isIsolated`
+    /// is true under XCTest.
     static func shouldShowPrompt(
         isEnabled: Bool,
-        promptShownVersion: String?,
-        currentVersion: String,
+        hasRecordedDecision: Bool,
+        legacyPromptShownVersion: String? = nil,
         isIsolated: Bool,
         hasLoadedLiveData: Bool,
         isDeferringForOnboarding: Bool
     ) -> Bool {
-        !isIsolated
+        let hasPriorDecision = hasRecordedDecision || hasLegacyPromptDecision(legacyPromptShownVersion)
+        return !isIsolated
             && !isEnabled
             && hasLoadedLiveData
             && !isDeferringForOnboarding
-            && promptShownVersion != currentVersion
+            && !hasPriorDecision
     }
 
-    static func markPromptShown(in defaults: UserDefaults = .standard) {
-        defaults.set(BuildInfo.appVersion, forKey: promptShownKey)
+    static func recordPromptDecision(in defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: promptDecisionRecordedKey)
+    }
+
+    private static func hasLegacyPromptDecision(_ version: String?) -> Bool {
+        guard let version else { return false }
+        return !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Call once at app launch. Starts the SDK only if the user has opted in.
@@ -80,10 +106,6 @@ enum SentryManager {
             SentrySDK.close()
             isStarted = false
         }
-    }
-
-    static func applyState(in defaults: UserDefaults = .standard) {
-        applyState(isEnabled: isEnabled(in: defaults))
     }
 
     private static func start() {

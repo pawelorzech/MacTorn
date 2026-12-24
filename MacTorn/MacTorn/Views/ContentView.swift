@@ -195,7 +195,7 @@ struct ContentView: View {
 
     private func handleEscape() {
         if showSentryOptIn {
-            SentryManager.markPromptShown(in: appState.defaults)
+            SentryManager.recordPromptDecision(in: appState.defaults)
             showSentryOptIn = false
             return
         }

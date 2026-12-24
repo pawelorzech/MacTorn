@@ -168,8 +168,7 @@ final class UITestHarnessTests: XCTestCase {
         // Never prompt during UI/unit tests.
         XCTAssertFalse(SentryManager.shouldShowPrompt(
             isEnabled: false,
-            promptShownVersion: nil,
-            currentVersion: "1.0.0",
+            hasRecordedDecision: false,
             isIsolated: true,
             hasLoadedLiveData: true,
             isDeferringForOnboarding: false
@@ -177,8 +176,7 @@ final class UITestHarnessTests: XCTestCase {
         // Never prompt before live Torn data has loaded.
         XCTAssertFalse(SentryManager.shouldShowPrompt(
             isEnabled: false,
-            promptShownVersion: nil,
-            currentVersion: "1.0.0",
+            hasRecordedDecision: false,
             isIsolated: false,
             hasLoadedLiveData: false,
             isDeferringForOnboarding: false
@@ -186,8 +184,7 @@ final class UITestHarnessTests: XCTestCase {
         // Never prompt during the initial onboarding session.
         XCTAssertFalse(SentryManager.shouldShowPrompt(
             isEnabled: false,
-            promptShownVersion: nil,
-            currentVersion: "1.0.0",
+            hasRecordedDecision: false,
             isIsolated: false,
             hasLoadedLiveData: true,
             isDeferringForOnboarding: true
@@ -195,17 +192,33 @@ final class UITestHarnessTests: XCTestCase {
         // Never prompt once crash reporting is already opted in.
         XCTAssertFalse(SentryManager.shouldShowPrompt(
             isEnabled: true,
-            promptShownVersion: nil,
-            currentVersion: "1.0.0",
+            hasRecordedDecision: false,
             isIsolated: false,
             hasLoadedLiveData: true,
             isDeferringForOnboarding: false
         ))
-        // Never re-prompt for the same app version.
+        // Never re-prompt once a lasting decision (e.g. Keep off, Escape, or Settings) is recorded.
         XCTAssertFalse(SentryManager.shouldShowPrompt(
             isEnabled: false,
-            promptShownVersion: "1.0.0",
-            currentVersion: "1.0.0",
+            hasRecordedDecision: true,
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
+        // Legacy per-version key from an older release counts as a completed decision across updates.
+        XCTAssertFalse(SentryManager.shouldShowPrompt(
+            isEnabled: false,
+            hasRecordedDecision: false,
+            legacyPromptShownVersion: "1.0.0",
+            isIsolated: false,
+            hasLoadedLiveData: true,
+            isDeferringForOnboarding: false
+        ))
+        // Blank legacy value does not suppress the prompt.
+        XCTAssertTrue(SentryManager.shouldShowPrompt(
+            isEnabled: false,
+            hasRecordedDecision: false,
+            legacyPromptShownVersion: "   ",
             isIsolated: false,
             hasLoadedLiveData: true,
             isDeferringForOnboarding: false
@@ -213,12 +226,19 @@ final class UITestHarnessTests: XCTestCase {
         // Present on a subsequent open once live data has loaded and onboarding deferral cleared.
         XCTAssertTrue(SentryManager.shouldShowPrompt(
             isEnabled: false,
-            promptShownVersion: nil,
-            currentVersion: "1.0.0",
+            hasRecordedDecision: false,
             isIsolated: false,
             hasLoadedLiveData: true,
             isDeferringForOnboarding: false
         ))
+    }
+
+    func testSentryPrivacyDisclosureSummaryCoversServerLocationIPAndRetention() {
+        let summary = SentryManager.privacyDisclosureSummary
+        XCTAssertTrue(summary.contains("self-hosted GlitchTip"))
+        XCTAssertTrue(summary.contains("Germany (EU)"))
+        XCTAssertTrue(summary.contains("No IP address"))
+        XCTAssertTrue(summary.contains("30 days"))
     }
 
     func testSentryConfigurationRemainsCrashOnlyAndPIIFree() throws {
