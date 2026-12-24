@@ -1,16 +1,9 @@
 import Foundation
 import Observation
 
-/// Distinguishes user-initiated or tab-visible refreshes from background alert polling
-/// so stopping background polling never cancels an in-flight foreground load.
-enum CommunityFeedFetchOrigin: Equatable, Sendable {
-    case foreground
-    case backgroundPolling
-}
-
 /// Shared cooldown and failure backoff defaults for opt-in community feeds.
 enum CommunityFeedRefreshPolicy {
-    static let minimumRefreshCooldown: TimeInterval = 60
+    static let minimumRefreshCooldown: TimeInterval = CommunityFeedRefreshController.defaultMinimumRefreshCooldown
     /// Exponential backoff steps after consecutive failed refreshes: 2m, 5m, 10m, 30m.
     static let failureBackoffLadder: [TimeInterval] = [120, 300, 600, 1_800]
 }
@@ -41,9 +34,7 @@ final class CommunityFeedRefreshCoordinator<
     @ObservationIgnored private let messages: CommunityFeedRefreshMessages
     @ObservationIgnored private let isEnabledProvider: @MainActor () -> Bool
     @ObservationIgnored private let fetch: FetchHandler
-    @ObservationIgnored private var generation: UInt = 0
-    @ObservationIgnored private(set) var fetchTask: Task<Void, Never>?
-    @ObservationIgnored private(set) var activeFetchOrigin: FetchOrigin?
+    @ObservationIgnored private let refreshController: CommunityFeedRefreshController
     @ObservationIgnored private var providerRetryAfter: [Provider: Date] = [:]
     @ObservationIgnored var onSnapshotUpdated: ((Snapshot) -> Void)?
 
@@ -54,11 +45,14 @@ final class CommunityFeedRefreshCoordinator<
     }
     /// Monotonic version bumped whenever `snapshot` updates, enabling O(1) change detection.
     private(set) var snapshotVersion: UInt = 0
-    private(set) var isLoading = false
     private(set) var statusNotice: String?
-    private(set) var lastAttemptAt: Date?
-    private(set) var nextAllowedAttemptAt: Date?
     private(set) var backoff: RetryBackoff
+
+    var fetchTask: Task<Void, Never>? { refreshController.fetchTask }
+    var activeFetchOrigin: FetchOrigin? { refreshController.activeFetchOrigin }
+    var isLoading: Bool { refreshController.isLoading }
+    var lastAttemptAt: Date? { refreshController.lastAttemptAt }
+    var nextAllowedAttemptAt: Date? { refreshController.nextAllowedAttemptAt }
 
     var consecutiveFailures: Int {
         backoff.failures
@@ -78,26 +72,34 @@ final class CommunityFeedRefreshCoordinator<
         self.messages = messages
         self.isEnabledProvider = isEnabled
         self.fetch = fetch
+        self.refreshController = CommunityFeedRefreshController(
+            time: time,
+            minimumRefreshCooldown: Self.minimumRefreshCooldown
+        )
+    }
+
+    /// Absolute date at which manual or automatic refresh becomes allowed again,
+    /// derived from observable attempt timestamps without reading `@ObservationIgnored` `time`.
+    var refreshGateDate: Date? {
+        if let nextAllowedAttemptAt {
+            return nextAllowedAttemptAt
+        }
+        if let lastAttemptAt {
+            return lastAttemptAt.addingTimeInterval(Self.minimumRefreshCooldown)
+        }
+        return nil
     }
 
     var canRefreshNow: Bool {
-        secondsUntilNextRefresh() == 0
+        refreshController.canRefreshNow
+    }
+
+    func canRefresh(at now: Date) -> Bool {
+        secondsUntilNextRefresh(at: now) == 0
     }
 
     func secondsUntilNextRefresh(at now: Date? = nil) -> Int {
-        let reference = now ?? time.now
-        let gateDate: Date?
-        if let nextAllowedAttemptAt {
-            gateDate = nextAllowedAttemptAt
-        } else if let lastAttemptAt {
-            gateDate = lastAttemptAt.addingTimeInterval(Self.minimumRefreshCooldown)
-        } else {
-            gateDate = nil
-        }
-        guard let gateDate else { return 0 }
-        let remaining = gateDate.timeIntervalSince(reference)
-        guard remaining > 0 else { return 0 }
-        return Int(ceil(remaining))
+        refreshController.secondsUntilNextRefresh(at: now)
     }
 
     /// Refreshes the feed if enabled, connected, idle, and past the cooldown/backoff window.
@@ -122,16 +124,11 @@ final class CommunityFeedRefreshCoordinator<
     /// Cancels an in-flight fetch only if it was started by background polling,
     /// leaving foreground loads and manual refreshes untouched.
     func cancelBackgroundPollingFetch() {
-        guard activeFetchOrigin == .backgroundPolling else { return }
-        cancel()
+        refreshController.cancelBackgroundPollingFetch()
     }
 
     func cancel(clearStatusNotice: Bool = false) {
-        generation &+= 1
-        fetchTask?.cancel()
-        fetchTask = nil
-        activeFetchOrigin = nil
-        isLoading = false
+        refreshController.cancel()
         if clearStatusNotice {
             statusNotice = nil
         }
@@ -193,54 +190,50 @@ final class CommunityFeedRefreshCoordinator<
 
     @discardableResult
     private func startFetchTask(origin: FetchOrigin) -> Task<Void, Never>? {
-        guard isEnabledProvider(), !isLoading else { return nil }
-        generation &+= 1
-        let token = generation
-        isLoading = true
-        activeFetchOrigin = origin
-        let startedAt = time.now
-        lastAttemptAt = startedAt
-        nextAllowedAttemptAt = startedAt.addingTimeInterval(Self.minimumRefreshCooldown)
-        let skipped = activeSkippedProviders(at: startedAt)
         let fetch = self.fetch
-
-        let task = Task { [weak self] in
-            guard let self else { return }
-            let outcome = await fetch(self.time.now, skipped)
-            guard self.generation == token, self.isEnabledProvider(), !Task.isCancelled else { return }
-
-            let completedAt = self.time.now
-            var loadedSnapshot: Snapshot?
-            switch outcome {
-            case .loaded(let newSnapshot, let fallbackNotice, let providerDelays):
-                self.recordProviderRetryAfter(providerDelays, at: completedAt)
-                self.backoff.succeed()
-                self.nextAllowedAttemptAt = completedAt.addingTimeInterval(Self.minimumRefreshCooldown)
-                self.snapshot = newSnapshot
-                self.statusNotice = fallbackNotice
-                loadedSnapshot = newSnapshot
-            case .failed(let message, let retryAfter, let providerDelays):
-                self.recordProviderRetryAfter(providerDelays, at: completedAt)
-                let globalRetryAfter = self.globalRetryAfterFloor(
-                    reportedRetryAfter: retryAfter,
-                    at: completedAt
+        let time = self.time
+        return refreshController.startFetch(
+            origin: origin,
+            isEnabled: isEnabledProvider,
+            prepare: { startedAt in
+                refreshController.setNextAllowedAttemptAt(
+                    startedAt.addingTimeInterval(Self.minimumRefreshCooldown)
                 )
-                self.backoff.fail(at: completedAt, minimumDelay: globalRetryAfter)
-                self.nextAllowedAttemptAt = self.backoff.retryAfter
-                if self.snapshot != nil {
-                    self.statusNotice = "\(message) \(self.messages.cachedSnapshotSuffix)"
-                } else {
-                    self.statusNotice = message
+                let skipped = activeSkippedProviders(at: startedAt)
+                return { await fetch(time.now, skipped) }
+            },
+            onComplete: { [weak self] outcome, completedAt in
+                guard let self else { return nil }
+                var loadedSnapshot: Snapshot?
+                switch outcome {
+                case .loaded(let newSnapshot, let fallbackNotice, let providerDelays):
+                    self.recordProviderRetryAfter(providerDelays, at: completedAt)
+                    self.backoff.succeed()
+                    self.refreshController.setNextAllowedAttemptAt(
+                        completedAt.addingTimeInterval(Self.minimumRefreshCooldown)
+                    )
+                    self.snapshot = newSnapshot
+                    self.statusNotice = fallbackNotice
+                    loadedSnapshot = newSnapshot
+                case .failed(let message, let retryAfter, let providerDelays):
+                    self.recordProviderRetryAfter(providerDelays, at: completedAt)
+                    let globalRetryAfter = self.globalRetryAfterFloor(
+                        reportedRetryAfter: retryAfter,
+                        at: completedAt
+                    )
+                    self.backoff.fail(at: completedAt, minimumDelay: globalRetryAfter)
+                    self.refreshController.setNextAllowedAttemptAt(self.backoff.retryAfter)
+                    if self.snapshot != nil {
+                        self.statusNotice = "\(message) \(self.messages.cachedSnapshotSuffix)"
+                    } else {
+                        self.statusNotice = message
+                    }
+                }
+                guard let loadedSnapshot else { return nil }
+                return { [weak self] in
+                    self?.onSnapshotUpdated?(loadedSnapshot)
                 }
             }
-            self.isLoading = false
-            self.fetchTask = nil
-            self.activeFetchOrigin = nil
-            if let loadedSnapshot {
-                self.onSnapshotUpdated?(loadedSnapshot)
-            }
-        }
-        fetchTask = task
-        return task
+        )
     }
 }

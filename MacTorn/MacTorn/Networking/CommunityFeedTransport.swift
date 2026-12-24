@@ -13,28 +13,7 @@ enum CommunityFeedParser {
     /// Parses a JSON value into an `Int`, rejecting real JSON booleans (`true`/`false`)
     /// while safely converting bounded integers, floating-point numbers, `NSNumber`s, and strings.
     nonisolated static func parseInt(_ raw: Any?) -> Int? {
-        guard let raw else { return nil }
-        // JSONSerialization bridges 0 and 1 to NSNumber, which `is Bool` also matches;
-        // only reject real JSON booleans.
-        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
-        if let intValue = raw as? Int { return intValue }
-        if let doubleValue = raw as? Double {
-            guard doubleValue.isFinite,
-                  doubleValue >= Double(Int.min / 2),
-                  doubleValue <= Double(Int.max / 2) else { return nil }
-            return Int(doubleValue)
-        }
-        if let number = raw as? NSNumber {
-            let doubleValue = number.doubleValue
-            guard doubleValue.isFinite,
-                  doubleValue >= Double(Int.min / 2),
-                  doubleValue <= Double(Int.max / 2) else { return nil }
-            return Int(doubleValue)
-        }
-        if let stringValue = raw as? String {
-            return Int(stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return nil
+        CommunityFeedSupport.parseInt(raw)
     }
 }
 
@@ -196,12 +175,10 @@ final class CommunityFeedTransport<
     }
 
     private func fetch(provider: Provider, now: Date) async -> ProviderFetchResult {
-        var request = URLRequest(url: provider.url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = Self.requestTimeout
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("MacTorn", forHTTPHeaderField: "User-Agent")
+        let request = CommunityFeedSupport.makeAnonymousJSONRequest(
+            url: provider.url,
+            timeout: Self.requestTimeout
+        )
 
         do {
             let (data, response) = try await session.data(for: request)

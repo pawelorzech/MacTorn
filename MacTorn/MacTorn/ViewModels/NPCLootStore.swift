@@ -8,7 +8,6 @@ import Observation
 @MainActor @Observable
 final class NPCLootStore {
     typealias FetchOrigin = CommunityFeedFetchOrigin
-
     static let minimumRefreshCooldown = CommunityFeedRefreshPolicy.minimumRefreshCooldown
     /// Exponential backoff steps after consecutive failed refreshes: 2m, 5m, 10m, 30m.
     static let failureBackoffLadder = CommunityFeedRefreshPolicy.failureBackoffLadder
@@ -87,8 +86,18 @@ final class NPCLootStore {
         onEnabledChanged?()
     }
 
+    /// Absolute date at which manual or automatic refresh becomes allowed again,
+    /// derived from observable attempt timestamps without reading `@ObservationIgnored` `time`.
+    var refreshGateDate: Date? {
+        coordinator.refreshGateDate
+    }
+
     var canRefreshNow: Bool {
         coordinator.canRefreshNow
+    }
+
+    func canRefresh(at now: Date) -> Bool {
+        coordinator.canRefresh(at: now)
     }
 
     func secondsUntilNextRefresh(at now: Date? = nil) -> Int {

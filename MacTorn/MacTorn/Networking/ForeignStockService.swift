@@ -14,7 +14,7 @@ enum ForeignStockFeedParser {
             return nil
         }
 
-        let topTimestamp = CommunityFeedParser.parseInt(root["timestamp"]).map(ForeignStockLimits.validatedTimestamp) ?? 0
+        let topTimestamp = CommunityFeedSupport.parseInt(root["timestamp"]).map(ForeignStockLimits.validatedTimestamp) ?? 0
         var entries: [ForeignStockEntry] = []
         var countryUpdatedAt: [TornDestination: Int] = [:]
         var seenIDs = Set<String>()
@@ -51,9 +51,9 @@ enum ForeignStockFeedParser {
             guard let destination = TornDestination.fromFeedCode(countryKey),
                   let countryDict = rawCountryPayload as? [String: Any] else { continue }
 
-            let rawUpdate = CommunityFeedParser.parseInt(countryDict["update"])
-                ?? CommunityFeedParser.parseInt(countryDict["updated"])
-                ?? CommunityFeedParser.parseInt(countryDict["last_updated"])
+            let rawUpdate = CommunityFeedSupport.parseInt(countryDict["update"])
+                ?? CommunityFeedSupport.parseInt(countryDict["updated"])
+                ?? CommunityFeedSupport.parseInt(countryDict["last_updated"])
                 ?? fallbackTimestamp
             let updatedAt = ForeignStockLimits.validatedTimestamp(rawUpdate)
             if updatedAt > 0 {
@@ -81,7 +81,7 @@ enum ForeignStockFeedParser {
         destination: TornDestination,
         defaultUpdatedAt: Int
     ) -> ForeignStockEntry? {
-        guard let itemId = CommunityFeedParser.parseInt(row["id"]) ?? CommunityFeedParser.parseInt(row["item_id"]),
+        guard let itemId = CommunityFeedSupport.parseInt(row["id"]) ?? CommunityFeedSupport.parseInt(row["item_id"]),
               itemId > 0 else { return nil }
 
         guard let rawName = row["name"] as? String else { return nil }
@@ -91,16 +91,16 @@ enum ForeignStockFeedParser {
         )
         guard !name.isEmpty else { return nil }
 
-        guard let rawQuantity = CommunityFeedParser.parseInt(row["quantity"]) ?? CommunityFeedParser.parseInt(row["stock"]),
-              let rawCost = CommunityFeedParser.parseInt(row["cost"]) ?? CommunityFeedParser.parseInt(row["price"]),
+        guard let rawQuantity = CommunityFeedSupport.parseInt(row["quantity"]) ?? CommunityFeedSupport.parseInt(row["stock"]),
+              let rawCost = CommunityFeedSupport.parseInt(row["cost"]) ?? CommunityFeedSupport.parseInt(row["price"]),
               let validatedPrice = ForeignStockLimits.validatedPrice(rawCost) else {
             return nil
         }
 
         let quantity = ForeignStockLimits.validatedQuantity(rawQuantity)
-        let rowUpdated = CommunityFeedParser.parseInt(row["update"])
-            ?? CommunityFeedParser.parseInt(row["updated"])
-            ?? CommunityFeedParser.parseInt(row["last_updated"])
+        let rowUpdated = CommunityFeedSupport.parseInt(row["update"])
+            ?? CommunityFeedSupport.parseInt(row["updated"])
+            ?? CommunityFeedSupport.parseInt(row["last_updated"])
             ?? defaultUpdatedAt
         let updatedAt = ForeignStockLimits.validatedTimestamp(rowUpdated)
 
