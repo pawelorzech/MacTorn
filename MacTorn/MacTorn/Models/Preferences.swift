@@ -111,6 +111,14 @@ struct NotificationRule: Codable, Identifiable, Equatable, Sendable {
         id == "life_low"
     }
 
+    static let risingThresholdPresets: [Int] = [80, 90, 95, 100]
+    static let fallingThresholdPresets: [Int] = [10, 20, 40, 60]
+
+    /// Quick-pick threshold percentages shown as preset chips in Settings -> Alerts.
+    var thresholdPresets: [Int] {
+        isFallingThreshold ? Self.fallingThresholdPresets : Self.risingThresholdPresets
+    }
+
     /// The rule's own sound, or nil to use the global alert sound ("default" or an unknown name).
     var soundOverride: NotificationSound? {
         guard let sound = NotificationSound(rawValue: soundName), sound != .default else { return nil }

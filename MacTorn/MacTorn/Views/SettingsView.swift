@@ -78,6 +78,7 @@ private struct SettingsShellView: View {
     @State private var showDiagnostics = false
     @State private var isQuickLinksInterceptingEscape = false
     @State private var quickLinksEscapeRequestToken = 0
+    @State private var visitedSections: Set<SettingsSection> = []
     @FocusState private var settingsFocus: SettingsFocus?
 
     private let onDismiss: () -> Void
@@ -125,22 +126,31 @@ private struct SettingsShellView: View {
                 sectionPicker
             }
 
-            BoardPage(showsBanner: visibleSection == .quickLinks && quickLinksUndo.pending != nil) {
-                VStack(alignment: .leading, spacing: 18) {
-                    sectionBody
-                }
-                .accessibilityElement(children: .contain)
-                .id(visibleSection.anchorID)
-                .uiTestID("uitest.settingsContent.\(visibleSection.rawValue)")
-            } banner: {
-                if visibleSection == .quickLinks {
-                    PendingUndoBanner(controller: quickLinksUndo, message: \.message) {
-                        undoQuickLinksPending()
+            ZStack(alignment: .topLeading) {
+                ForEach(SettingsSection.allCases) { section in
+                    if section == visibleSection || visitedSections.contains(section) {
+                        let isActive = section == visibleSection
+                        sectionPage(for: section)
+                            .opacity(isActive ? 1 : 0)
+                            .allowsHitTesting(isActive)
+                            .disabled(!isActive)
+                            .accessibilityHidden(!isActive)
+                            .zIndex(isActive ? 1 : 0)
                     }
                 }
             }
-            .id(visibleSection)
-            .scrollIndicators(.automatic)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .onChange(of: visibleSection) { _, newSection in
+                visitedSections.insert(newSection)
+                if newSection != .account && settingsFocus == .apiKey {
+                    settingsFocus = nil
+                }
+            }
+            .onChange(of: isFirstRun) { _, nowFirstRun in
+                if nowFirstRun {
+                    visitedSections = [.account]
+                }
+            }
 
             if isFirstRun {
                 // No rail on first run, so this is the only way to quit.
@@ -157,6 +167,7 @@ private struct SettingsShellView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Board.surface)
         .onAppear {
+            visitedSections.insert(visibleSection)
             coordinator.syncInputKey()
             // First run: put the cursor in the key field so setup needs no pointer.
             // Deferred one runloop turn, because focus set during onAppear is otherwise dropped.
@@ -251,9 +262,27 @@ private struct SettingsShellView: View {
         .uiTestID("uitest.welcomeIntro")
     }
 
+    private func sectionPage(for section: SettingsSection) -> some View {
+        BoardPage(showsBanner: section == .quickLinks && quickLinksUndo.pending != nil) {
+            VStack(alignment: .leading, spacing: 18) {
+                sectionBody(for: section)
+            }
+            .accessibilityElement(children: .contain)
+            .id(section.anchorID)
+            .uiTestID("uitest.settingsContent.\(section.rawValue)")
+        } banner: {
+            if section == .quickLinks {
+                PendingUndoBanner(controller: quickLinksUndo, message: \.message) {
+                    undoQuickLinksPending()
+                }
+            }
+        }
+        .scrollIndicators(.automatic)
+    }
+
     @ViewBuilder
-    private var sectionBody: some View {
-        switch visibleSection {
+    private func sectionBody(for section: SettingsSection) -> some View {
+        switch section {
         case .account:
             BoardSection("Account") {
                 AccountSettingsSection(coordinator: coordinator, settingsFocus: $settingsFocus)
@@ -303,7 +332,7 @@ private struct SettingsShellView: View {
     }
 
     private func handleEscape() {
-        if isQuickLinksInterceptingEscape {
+        if visibleSection == .quickLinks && isQuickLinksInterceptingEscape {
             quickLinksEscapeRequestToken += 1
         } else if settingsFocus != nil {
             settingsFocus = nil
