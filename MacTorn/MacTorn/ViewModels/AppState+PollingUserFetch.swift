@@ -19,6 +19,7 @@ extension AppState {
     func stopPolling() {
         backgroundServicesTask?.cancel()
         backgroundServicesTask = nil
+        cancelCompanyPreResetAlertSchedule()
         polling.stopPolling()
     }
 
@@ -60,6 +61,7 @@ extension AppState {
         }
 
         companion.start()
+        checkCompanyPreResetAlerts()
         guard !apiKey.isEmpty else {
             errorMsg = "API Key required"
             logger.warning("Fetch aborted: API Key required")

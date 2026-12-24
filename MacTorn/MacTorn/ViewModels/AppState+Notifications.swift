@@ -82,6 +82,46 @@ extension AppState {
         )
     }
 
+    func cancelCompanyPreResetAlertSchedule() {
+        companyPreResetTask?.cancel()
+        companyPreResetTask = nil
+    }
+
+    /// Evaluates company pre-reset alerts immediately and schedules a timer for the next
+    /// pre-reset window entry so cached director data can alert as soon as the window opens
+    /// without waiting for the 300-second company refresh interval.
+    func syncCompanyPreResetAlertSchedule() {
+        cancelCompanyPreResetAlertSchedule()
+        checkCompanyPreResetAlerts()
+
+        let hasCompanyAccess = requester.keyInfo?.access.company == true
+            && requester.keyInfo?.user.companyId != nil
+        guard alertPreferences.masterEnabled,
+              alertPreferences.hasAnyCompanyAlertEnabled,
+              hasCompanyAccess else {
+            return
+        }
+
+        let now = serverNow
+        let leadSeconds = TimeInterval(alertPreferences.effectiveCompanyResetLeadMinutes * 60)
+        let nextReset = CompanyResetSchedule.nextResetDate(after: now)
+        var targetWindowStart = nextReset.addingTimeInterval(-leadSeconds)
+        if targetWindowStart <= now {
+            let followingReset = CompanyResetSchedule.nextResetDate(after: nextReset)
+            targetWindowStart = followingReset.addingTimeInterval(-leadSeconds)
+        }
+
+        let delay = targetWindowStart.timeIntervalSince(now)
+        guard delay > 0 else { return }
+
+        let sleep = companyPreResetSleep
+        companyPreResetTask = Task { [weak self] in
+            try? await sleep(delay)
+            guard !Task.isCancelled else { return }
+            self?.syncCompanyPreResetAlertSchedule()
+        }
+    }
+
     func updateChainThreshold(id: String, enabled: Bool) {
         notifications.updateChainThreshold(id: id, enabled: enabled)
     }

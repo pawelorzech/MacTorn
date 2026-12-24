@@ -136,6 +136,16 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || suppressionChanged {
                 onCooldownReleaseAlertPreferencesChanged?()
             }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.companyAddictionAlertEnabled != oldValue.companyAddictionAlertEnabled
+                || alertPreferences.companyAddictionThreshold != oldValue.companyAddictionThreshold
+                || alertPreferences.companyInactiveEmployeesAlertEnabled != oldValue.companyInactiveEmployeesAlertEnabled
+                || alertPreferences.companyInactiveDaysThreshold != oldValue.companyInactiveDaysThreshold
+                || alertPreferences.companyLowStockAlertEnabled != oldValue.companyLowStockAlertEnabled
+                || alertPreferences.companyLowStockDaysThreshold != oldValue.companyLowStockDaysThreshold
+                || alertPreferences.companyResetLeadMinutes != oldValue.companyResetLeadMinutes {
+                onCompanyAlertPreferencesChanged?()
+            }
             if !isApplyingHydration {
                 notifier.updateAlertPreferences(alertPreferences)
                 if alertPreferences.bannerSnoozeDuration != oldValue.bannerSnoozeDuration {
@@ -194,6 +204,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onCooldownReleaseAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var onCompanyAlertPreferencesChanged: (() -> Void)?
     private static var scheduledNPCLootKey: String { "npcLootScheduledAlerts" }
     /// Pending NPC loot requests (identifier to dedup key). Persisted because the system keeps
     /// pending notifications across relaunches and they must stay cancellable.
@@ -1272,6 +1283,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         }
         deliverSuppressedDigestIfNeeded()
         scheduleSuppressionEndTimer()
+        onCompanyAlertPreferencesChanged?()
     }
 
     func updateTravelNotificationSetting(_ setting: TravelNotificationSetting, travel: Travel?, serverClock: ServerClock) {

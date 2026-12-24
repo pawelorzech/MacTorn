@@ -234,6 +234,41 @@ final class CompanyFeatureTests: XCTestCase {
         XCTAssertEqual(UserWorkStats.formatCompact(stats.endurance), "850")
     }
 
+    func testJobPointsDecodesOmittedAndNullCompaniesAsEmptyArray() throws {
+        let omittedCompaniesJSON = """
+        {
+          "jobpoints": {
+            "jobs": {
+              "army": 7
+            }
+          }
+        }
+        """
+        let decodedOmitted = try JSONDecoder().decode(
+            JobPointsResponse.self,
+            from: Data(omittedCompaniesJSON.utf8)
+        ).jobpoints
+        XCTAssertEqual(decodedOmitted.jobs["army"], 7)
+        XCTAssertTrue(decodedOmitted.companies.isEmpty)
+
+        let nullCompaniesJSON = """
+        {
+          "jobpoints": {
+            "jobs": {
+              "medical": 3
+            },
+            "companies": null
+          }
+        }
+        """
+        let decodedNull = try JSONDecoder().decode(
+            JobPointsResponse.self,
+            from: Data(nullCompaniesJSON.utf8)
+        ).jobpoints
+        XCTAssertEqual(decodedNull.jobs["medical"], 3)
+        XCTAssertTrue(decodedNull.companies.isEmpty)
+    }
+
     func testCompanyProfileEmployeesAndStockDecoding() throws {
         let profileJSON = """
         {
@@ -431,17 +466,23 @@ final class CompanyFeatureTests: XCTestCase {
     }
 
     @MainActor
-    private func makeApp(session: NetworkSession, defaults: UserDefaults = .createMockDefaults()) -> AppState {
+    private func makeApp(
+        session: NetworkSession,
+        defaults: UserDefaults = .createMockDefaults(),
+        time: TimeSource = SystemTimeSource(),
+        notifier: Notifying = SilentNotifier()
+    ) -> AppState {
         AppState(
             session: session,
             connectivity: ControllableConnectivity(),
             defaults: defaults,
-            time: SystemTimeSource(),
+            time: time,
             accountSession: AccountSessionStore(
                 defaults: defaults,
                 credentialStore: CompanyTestKeyStore(),
                 hydrateSynchronously: true
-            )
+            ),
+            notifier: notifier
         )
     }
 
@@ -640,6 +681,115 @@ final class CompanyFeatureTests: XCTestCase {
             at: nextDayWindow
         )
         XCTAssertEqual(notifier.sent.count, 6)
+    }
+
+    @MainActor
+    func testEnablingCompanyAlertInsideWindowAlertsImmediatelyOnCachedData() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let insideWindow = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 16, minute: 30, second: 0))!
+
+        let session = CompanyRoutedSession(routes: Self.directorRoutes)
+        let notifier = RecordingNotifier()
+        let clock = MutableTimeSource(insideWindow)
+        let app = makeApp(session: session, time: clock, notifier: notifier)
+        app.requester.testKeyInfo = try makeKeyInfo(companyAccess: true, companyID: 98765)
+        app.companion.setEnabled(.company, true)
+        app.companion.start()
+
+        for task in Array(app.companion.featureTasks.values) {
+            await task.value
+        }
+
+        let requestCountAfterFetch = session.requestedPaths.count
+        XCTAssertTrue(notifier.sent.isEmpty)
+        XCTAssertNil(app.companyPreResetTask)
+
+        var scheduledDelays: [TimeInterval] = []
+        app.companyPreResetSleep = { delay in
+            scheduledDelays.append(delay)
+            try await Task.sleep(for: .seconds(60))
+        }
+
+        app.alertPreferences.companyResetLeadMinutes = 120
+        app.alertPreferences.companyLowStockAlertEnabled = true
+
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .companyLowStock)
+        XCTAssertEqual(session.requestedPaths.count, requestCountAfterFetch)
+        XCTAssertNotNil(app.companyPreResetTask)
+
+        for _ in 0..<20 where scheduledDelays.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // Already inside today's window -> next timer targets tomorrow's 16:00 TCT window start (23.5h away).
+        XCTAssertEqual(scheduledDelays.count, 1)
+        XCTAssertEqual(scheduledDelays[0], 23.5 * 3600, accuracy: 0.01)
+
+        var resyncCallbackCount = 0
+        app.notifications.onCompanyAlertPreferencesChanged = { resyncCallbackCount += 1 }
+        app.notifications.resyncAfterSettingsReplaced()
+        XCTAssertEqual(resyncCallbackCount, 1)
+
+        app.stopPolling()
+        XCTAssertNil(app.companyPreResetTask)
+        app.companion.reset()
+    }
+
+    @MainActor
+    func testCompanyPreResetTimerEvaluatesAtWindowEntryWithoutNewFetch() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let beforeWindow = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 15, minute: 55, second: 0))!
+        let windowStart = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 16, minute: 0, second: 0))!
+
+        let session = CompanyRoutedSession(routes: Self.directorRoutes)
+        let notifier = RecordingNotifier()
+        let clock = MutableTimeSource(beforeWindow)
+        let app = makeApp(session: session, time: clock, notifier: notifier)
+        app.requester.testKeyInfo = try makeKeyInfo(companyAccess: true, companyID: 98765)
+        app.companion.setEnabled(.company, true)
+        app.companion.start()
+
+        for task in Array(app.companion.featureTasks.values) {
+            await task.value
+        }
+
+        let requestCountAfterFetch = session.requestedPaths.count
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        var scheduledDelays: [TimeInterval] = []
+        app.companyPreResetSleep = { delay in
+            scheduledDelays.append(delay)
+            if scheduledDelays.count == 1 {
+                clock.set(windowStart)
+                return
+            }
+            try await Task.sleep(for: .seconds(60))
+        }
+
+        app.alertPreferences.companyResetLeadMinutes = 120
+        app.alertPreferences.companyLowStockAlertEnabled = true
+
+        // Still outside window before the scheduled wake fires.
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        for _ in 0..<50 where scheduledDelays.count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .companyLowStock)
+        XCTAssertEqual(session.requestedPaths.count, requestCountAfterFetch)
+        XCTAssertEqual(scheduledDelays.count, 2)
+        XCTAssertEqual(scheduledDelays[0], 300, accuracy: 0.01)
+        XCTAssertEqual(scheduledDelays[1], 86_400, accuracy: 0.01)
+
+        // Account reset cancels any pending pre-reset timer.
+        app.resetAccountScopedState()
+        XCTAssertNil(app.companyPreResetTask)
+        app.stopPolling()
+        app.companion.reset()
     }
 
     // MARK: - Navigation Shortcut Overflow Protection

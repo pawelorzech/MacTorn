@@ -223,6 +223,10 @@ class AppState {
     }
     @ObservationIgnored private var hasStartedLaunchServices = false
     @ObservationIgnored var backgroundServicesTask: Task<Void, Never>?
+    @ObservationIgnored var companyPreResetTask: Task<Void, Never>?
+    @ObservationIgnored var companyPreResetSleep: @MainActor (TimeInterval) async throws -> Void = {
+        try await Task.sleep(for: .seconds($0))
+    }
     var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults {
         didSet {
             if !isApplyingQuickLinksHydration {
@@ -400,7 +404,7 @@ class AppState {
             self?.player.organizedCrime != nil
         }
         companionStore.onCompanyDataUpdated = { [weak self] in
-            self?.checkCompanyPreResetAlerts()
+            self?.syncCompanyPreResetAlertSchedule()
         }
         liveNextActionStore.playerProvider = { [weak self] in
             self?.player ?? PlayerState()
@@ -457,6 +461,9 @@ class AppState {
         }
         notificationStore.onCooldownReleaseAlertPreferencesChanged = { [weak self] in
             self?.syncScheduledCooldownAndReleaseNotifications()
+        }
+        notificationStore.onCompanyAlertPreferencesChanged = { [weak self] in
+            self?.syncCompanyPreResetAlertSchedule()
         }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
@@ -709,6 +716,7 @@ class AppState {
     /// Removes data that belongs to the previously authenticated Torn account. Local
     /// preferences (watchlist, watched threads, appearance) intentionally remain.
     func resetAccountScopedState() {
+        cancelCompanyPreResetAlertSchedule()
         clearWidgets()
         player = PlayerState()
         for store in accountResettableStores {
