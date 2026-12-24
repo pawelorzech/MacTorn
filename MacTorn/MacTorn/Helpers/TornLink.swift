@@ -18,6 +18,7 @@ enum TornLink {
     static let jail = page("jailview.php")
     static let gym = page("gym.php")
     static let crimes = page("crimes.php")
+    static let computer = page("pc.php")
     static let missions = page("missions.php")
     static let racing = page("page.php?sid=racing")
     static let company = page("companies.php")

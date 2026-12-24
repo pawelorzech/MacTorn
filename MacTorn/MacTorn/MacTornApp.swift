@@ -111,6 +111,14 @@ struct MacTornCommands: Commands {
         }
 
         CommandMenu("Commands") {
+            Button(MacTornCommand.commandPalette.title) {
+                navigation.toggleCommandPalette()
+            }
+            .keyboardShortcut(
+                KeyEquivalent(MacTornCommand.commandPalette.keyEquivalent),
+                modifiers: .command
+            )
+
             Button(MacTornCommand.refresh.title) {
                 appState.refreshNow()
             }

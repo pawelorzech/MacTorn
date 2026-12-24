@@ -61,6 +61,7 @@ enum AppTab: String, CaseIterable {
 /// The keyboard contract for MacTorn itself, shared by the macOS command menu and the
 /// popover's Commands menu. Torn website shortcuts are separate and user-customisable.
 enum MacTornCommand: Hashable, Identifiable {
+    case commandPalette
     case refresh
     case settings
     case go(AppTab)
@@ -69,6 +70,7 @@ enum MacTornCommand: Hashable, Identifiable {
 
     var id: String {
         switch self {
+        case .commandPalette: return "commandPalette"
         case .refresh: return "refresh"
         case .settings: return "settings"
         case .go(let tab): return "go.\(tab.rawValue)"
@@ -77,6 +79,7 @@ enum MacTornCommand: Hashable, Identifiable {
 
     var title: String {
         switch self {
+        case .commandPalette: return "Command Palette…"
         case .refresh: return "Refresh"
         case .settings: return "Settings…"
         case .go(let tab): return "Go to \(tab.rawValue)"
@@ -85,6 +88,7 @@ enum MacTornCommand: Hashable, Identifiable {
 
     var keyEquivalent: Character {
         switch self {
+        case .commandPalette: return "k"
         case .refresh: return "r"
         case .settings: return ","
         case .go(let tab):
@@ -106,27 +110,51 @@ enum MacTornCommand: Hashable, Identifiable {
 final class AppNavigationState {
     private(set) var selectedTab: AppTab
     private(set) var isShowingSettings: Bool
+    private(set) var isShowingCommandPalette: Bool
     /// Which Settings section is open. Lives here rather than in the view so a module can
     /// send the player straight to its own switches.
     var settingsSection: SettingsSection = .account
 
-    init(selectedTab: AppTab = .status, isShowingSettings: Bool = false) {
+    init(
+        selectedTab: AppTab = .status,
+        isShowingSettings: Bool = false,
+        isShowingCommandPalette: Bool = false
+    ) {
         self.selectedTab = selectedTab
         self.isShowingSettings = isShowingSettings
+        self.isShowingCommandPalette = isShowingCommandPalette
     }
 
     func select(_ tab: AppTab) {
         selectedTab = tab
         isShowingSettings = false
+        isShowingCommandPalette = false
     }
 
     func showSettings(_ section: SettingsSection? = nil) {
         if let section { settingsSection = section }
         isShowingSettings = true
+        isShowingCommandPalette = false
     }
 
     func toggleSettings() {
         isShowingSettings.toggle()
+        isShowingCommandPalette = false
+    }
+
+    func showCommandPalette() {
+        isShowingCommandPalette = true
+    }
+
+    func toggleCommandPalette() {
+        isShowingCommandPalette.toggle()
+    }
+
+    @discardableResult
+    func dismissCommandPalette() -> Bool {
+        guard isShowingCommandPalette else { return false }
+        isShowingCommandPalette = false
+        return true
     }
 
     @discardableResult

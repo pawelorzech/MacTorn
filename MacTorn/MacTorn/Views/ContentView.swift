@@ -37,8 +37,12 @@ struct ContentView: View {
         !appState.player.hasLoadedSnapshot && appState.isLoading
     }
 
+    private var isShowingCommandPaletteOverlay: Bool {
+        navigation.isShowingCommandPalette && !showSentryOptIn && !appState.showFeedbackPrompt
+    }
+
     private var isShowingModalPrompt: Bool {
-        appState.showFeedbackPrompt || showSentryOptIn
+        appState.showFeedbackPrompt || showSentryOptIn || isShowingCommandPaletteOverlay
     }
 
     private var currentTab: AppTab {
@@ -68,6 +72,33 @@ struct ContentView: View {
 
                 SentryOptInPromptView(isPresented: $showSentryOptIn)
                     .accessibilityAddTraits(.isModal)
+            }
+
+            // Command Palette — lowest modal priority so Sentry opt-in and Feedback prompts
+            // are never blocked, and at most one modal overlay appears at a time.
+            if isShowingCommandPaletteOverlay {
+                BoardScrim()
+                    .onTapGesture {
+                        navigation.dismissCommandPalette()
+                    }
+
+                CommandPaletteView()
+                    .accessibilityAddTraits(.isModal)
+            }
+        }
+        .background {
+            // On first run, ModuleRail is hidden; keep Cmd+K active inside the popover.
+            if appState.apiKey.isEmpty {
+                Button("") {
+                    navigation.toggleCommandPalette()
+                }
+                .keyboardShortcut(
+                    KeyEquivalent(MacTornCommand.commandPalette.keyEquivalent),
+                    modifiers: .command
+                )
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
             }
         }
         .frame(width: Board.panelWidth)
@@ -201,6 +232,9 @@ struct ContentView: View {
         }
         if appState.showFeedbackPrompt {
             appState.feedbackDismissed()
+            return
+        }
+        if navigation.dismissCommandPalette() {
             return
         }
         _ = navigation.dismissSettings(hasConfiguredAccount: !appState.apiKey.isEmpty)
