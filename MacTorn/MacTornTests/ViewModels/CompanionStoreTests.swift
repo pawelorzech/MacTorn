@@ -30,11 +30,21 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(session.requestedURLs.isEmpty)
     }
 
+    private func makeTempCacheURL() -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacTornCompanionTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir.appendingPathComponent("item-catalog-cache.json", isDirectory: false)
+    }
+
     private func makeApp(_ session: NetworkSession, defaults: UserDefaults = .createMockDefaults(),
                          time: TimeSource = SystemTimeSource()) -> AppState {
         AppState(session: session, connectivity: ControllableConnectivity(), defaults: defaults,
                  time: time,
-                 accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true))
+                 accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true),
+                 itemCatalogCacheURL: makeTempCacheURL())
     }
 
     private func waitForCompanion(_ app: AppState) async {
@@ -1927,7 +1937,16 @@ private final class MockCompanionEnvironment: CompanionEnvironment {
         let connectivity = ControllableConnectivity()
         let accountSession = AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true)
         let requester = TornRequester(session: session, time: time, account: accountSession)
-        let catalogStore = ReferenceCatalogStore(defaults: defaults, time: time, requester: requester, accountSession: accountSession)
+        let cacheURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacTornCompanionEnv-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("item-catalog-cache.json", isDirectory: false)
+        let catalogStore = ReferenceCatalogStore(
+            defaults: defaults,
+            time: time,
+            requester: requester,
+            accountSession: accountSession,
+            itemCatalogCacheURL: cacheURL
+        )
         let notificationSettings = NotificationSettingsStore(defaults: defaults, notifier: notifier, time: time)
         self.requester = requester
         self.connectivity = connectivity

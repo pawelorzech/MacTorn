@@ -728,23 +728,31 @@ final class ForeignStockTests: XCTestCase {
 
     func testColdCatalogCacheHydratesOffMainActorWithoutSyncDecodeAndRefreshesProfits() async throws {
         let defaults = UserDefaults.createMockDefaults()
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacTornForeignStockTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: cacheDir)
+        }
+        let cacheURL = cacheDir.appendingPathComponent("item-catalog-cache.json", isDirectory: false)
         let app = AppState(
             session: MockNetworkSession(),
             connectivity: ControllableConnectivity(),
             defaults: defaults,
-            time: MutableTimeSource()
+            time: MutableTimeSource(),
+            itemCatalogCacheURL: cacheURL
         )
         XCTAssertTrue(app.companion.shops.isEmpty)
         XCTAssertTrue(app.addToWatchlist(itemId: 258, name: "Jaguar Plushie"))
         app.watchlist.items[0].lowestPrice = 22_000
 
-        // Seed a cold itemCatalogCache after init and hold the off-MainActor decoder open.
+        // Seed a cold item-catalog-cache.json after init and hold the off-MainActor decoder open.
         let coldCatalog: [Int: CachedCatalogItem] = [
             258: CachedCatalogItem(name: "Jaguar Plushie", marketPrice: 18_000, shops: [], type: "Plushie"),
             384: CachedCatalogItem(name: "Camel Plushie", marketPrice: 64_000, shops: [], type: "Plushie"),
             206: CachedCatalogItem(name: "Xanax", marketPrice: 830_000, shops: [], type: "Drug"),
         ]
-        defaults.set(try JSONEncoder().encode(coldCatalog), forKey: "itemCatalogCache")
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(coldCatalog).write(to: cacheURL, options: .atomic)
         defaults.set(Date().timeIntervalSince1970, forKey: "itemCatalogFetchedAt")
 
         let decodeGate = SuspendedCatalogHydrationGate()
