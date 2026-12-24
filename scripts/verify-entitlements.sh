@@ -9,7 +9,7 @@
 set -euo pipefail
 
 APP="${1:?usage: verify-entitlements.sh <path-to-MacTorn.app>}"
-EXPECTED=$'com.apple.security.app-sandbox\ncom.apple.security.network.client'
+EXPECTED=$'com.apple.security.app-sandbox\ncom.apple.security.files.user-selected.read-write\ncom.apple.security.network.client'
 
 [[ -d "$APP" ]] || { echo "verify-entitlements: app not found: $APP" >&2; exit 2; }
 

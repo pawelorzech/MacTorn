@@ -10,7 +10,7 @@ import os.log
 final class PollingSessionCoordinator: AccountResettable {
     private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "PollingSession")
 
-    static let refreshIntervals = [15, 30, 60, 120]
+    nonisolated static let refreshIntervals = [15, 30, 60, 120]
     static let manualRefreshMinInterval: TimeInterval = 3
     static let keyInfoMaxAge: TimeInterval = 3_600
     static let priceAlertPollInterval: TimeInterval = 300
@@ -112,6 +112,24 @@ final class PollingSessionCoordinator: AccountResettable {
            Self.refreshIntervals.contains(stored) {
             self.refreshInterval = stored
         }
+    }
+
+    struct BackupState {
+        let refreshInterval: Int
+        let rawEntry: UserDefaultsBackupEntry
+    }
+
+    func captureBackupState() -> BackupState {
+        BackupState(
+            refreshInterval: refreshInterval,
+            rawEntry: defaults.captureBackupEntry(forKey: "refreshInterval")
+        )
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        refreshInterval = state.refreshInterval
+        return defaults.restoreBackupEntry(state.rawEntry)
     }
 
     private var canTalkToTorn: Bool {

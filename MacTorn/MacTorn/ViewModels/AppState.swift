@@ -803,6 +803,33 @@ class AppState {
         quickLinks = KeyboardShortcut.defaults
     }
 
+    struct QuickLinksBackupState {
+        let quickLinks: [KeyboardShortcut]
+        let rawEntry: UserDefaultsBackupEntry
+    }
+
+    func captureQuickLinksBackupState() -> QuickLinksBackupState {
+        QuickLinksBackupState(
+            quickLinks: quickLinks,
+            rawEntry: defaults.captureBackupEntry(forKey: QuickLinks.storageKey)
+        )
+    }
+
+    @discardableResult
+    func applyPreEncodedQuickLinks(_ shortcuts: [KeyboardShortcut], encodedData: Data) -> Bool {
+        quickLinks = shortcuts
+        defaults.set(encodedData, forKey: QuickLinks.storageKey)
+        return UserDefaults.backupValuesEqual(defaults.object(forKey: QuickLinks.storageKey), encodedData)
+    }
+
+    @discardableResult
+    func restoreQuickLinksBackupState(_ state: QuickLinksBackupState) -> Bool {
+        isApplyingQuickLinksHydration = true
+        quickLinks = state.quickLinks
+        isApplyingQuickLinksHydration = false
+        return defaults.restoreBackupEntry(state.rawEntry)
+    }
+
     func restoreQuickLinks(_ shortcuts: [KeyboardShortcut]) {
         quickLinks = shortcuts
         QuickLinks.save(quickLinks, to: defaults)

@@ -167,4 +167,75 @@ final class PreferencesStore {
             self.foreignStockFilters = ForeignStockFilterPreferences()
         }
     }
+
+    struct BackupState {
+        let appearanceMode: AppearanceMode
+        let reduceTransparency: Bool
+        let preferredBrowser: PreferredBrowser
+        let boosterCooldownTarget: BoosterCooldownTarget
+        let menuBarActiveChain: Bool
+        let menuBarNextEvent: Bool
+        let menuBarStyle: MenuBarStyle
+        let travelFlightMethod: TornDestination.FlightMethod
+        let sentryEnabled: Bool
+        let liveForeignStocksEnabled: Bool
+        let npcLootTimersEnabled: Bool
+        let travelItemCapacity: Int
+        let rawEntries: [UserDefaultsBackupEntry]
+    }
+
+    func captureBackupState() -> BackupState {
+        let keys = [
+            StoredPreference.appearanceMode,
+            StoredPreference.reduceTransparency,
+            StoredPreference.preferredBrowser,
+            StoredPreference.boosterCooldownTarget,
+            StoredPreference.menuBarActiveChain,
+            StoredPreference.menuBarNextEvent,
+            StoredPreference.menuBarStyle,
+            StoredPreference.travelFlightMethod,
+            SentryManager.enabledKey,
+            StoredPreference.liveForeignStocksEnabled,
+            StoredPreference.npcLootTimersEnabled,
+            StoredPreference.travelItemCapacity,
+        ]
+        return BackupState(
+            appearanceMode: appearanceMode,
+            reduceTransparency: reduceTransparency,
+            preferredBrowser: preferredBrowser,
+            boosterCooldownTarget: boosterCooldownTarget,
+            menuBarActiveChain: menuBarActiveChain,
+            menuBarNextEvent: menuBarNextEvent,
+            menuBarStyle: menuBarStyle,
+            travelFlightMethod: travelFlightMethod,
+            sentryEnabled: sentryEnabled,
+            liveForeignStocksEnabled: liveForeignStocksEnabled,
+            npcLootTimersEnabled: npcLootTimersEnabled,
+            travelItemCapacity: travelItemCapacity,
+            rawEntries: keys.map { defaults.captureBackupEntry(forKey: $0) }
+        )
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        appearanceMode = state.appearanceMode
+        reduceTransparency = state.reduceTransparency
+        preferredBrowser = state.preferredBrowser
+        boosterCooldownTarget = state.boosterCooldownTarget
+        menuBarActiveChain = state.menuBarActiveChain
+        menuBarNextEvent = state.menuBarNextEvent
+        menuBarStyle = state.menuBarStyle
+        travelFlightMethod = state.travelFlightMethod
+        sentryEnabled = state.sentryEnabled
+        liveForeignStocksEnabled = state.liveForeignStocksEnabled
+        npcLootTimersEnabled = state.npcLootTimersEnabled
+        travelItemCapacity = state.travelItemCapacity
+        var allRestored = true
+        for entry in state.rawEntries {
+            if !defaults.restoreBackupEntry(entry) {
+                allRestored = false
+            }
+        }
+        return allRestored
+    }
 }

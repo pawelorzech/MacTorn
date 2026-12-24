@@ -143,6 +143,74 @@ final class ForumWatchService: AccountResettable {
         }
     }
 
+    struct BackupState {
+        let threads: [WatchedThread]
+        let config: ForumWatchConfig
+        let threadsDirty: Bool
+        let lastPersistedConfig: ForumWatchConfig?
+        let persistedThreads: PersistedList<WatchedThread>.BackupState
+        let configEntry: UserDefaultsBackupEntry
+    }
+
+    func captureBackupState() -> BackupState {
+        BackupState(
+            threads: threads,
+            config: config,
+            threadsDirty: threadsDirty,
+            lastPersistedConfig: lastPersistedConfig,
+            persistedThreads: storedThreads.captureBackupState(from: defaults),
+            configEntry: defaults.captureBackupEntry(forKey: Self.configKey)
+        )
+    }
+
+    @discardableResult
+    func applyPreEncodedAll(
+        threads newThreads: [WatchedThread],
+        threadsData: Data,
+        config validatedConfig: ForumWatchConfig,
+        configData: Data
+    ) -> Bool {
+        allowPersistenceAfterUserEdit()
+        threads = newThreads
+        config = validatedConfig
+        let savedThreads = storedThreads.writePreEncoded(threadsData, elements: newThreads, to: defaults)
+        threadsDirty = false
+        defaults.set(configData, forKey: Self.configKey)
+        lastPersistedConfig = validatedConfig
+        return savedThreads && UserDefaults.backupValuesEqual(defaults.object(forKey: Self.configKey), configData)
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        isApplyingHydration = true
+        threads = state.threads
+        config = state.config
+        isApplyingHydration = false
+        threadsDirty = state.threadsDirty
+        lastPersistedConfig = state.lastPersistedConfig
+        let restoredThreads = storedThreads.restoreBackupState(state.persistedThreads, to: defaults)
+        let restoredConfig = defaults.restoreBackupEntry(state.configEntry)
+        return restoredThreads && restoredConfig
+    }
+
+    @discardableResult
+    func replaceAll(threads newThreads: [WatchedThread], config newConfig: ForumWatchConfig) -> Bool {
+        var validatedConfig = newConfig
+        if !ForumWatchConfig.pollingIntervals.contains(validatedConfig.pollingIntervalSeconds) {
+            validatedConfig.pollingIntervalSeconds = ForumWatchConfig.defaultPollingInterval
+        }
+        guard let threadsData = try? JSONEncoder().encode(newThreads),
+              let configData = try? configEncoder.encode(validatedConfig) else {
+            return false
+        }
+        return applyPreEncodedAll(
+            threads: newThreads,
+            threadsData: threadsData,
+            config: validatedConfig,
+            configData: configData
+        )
+    }
+
     private func allowPersistenceAfterUserEdit() {
         threadsHydrationGeneration &+= 1
         storedThreads.userEdited()

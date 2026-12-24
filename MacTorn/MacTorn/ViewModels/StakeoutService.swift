@@ -140,6 +140,77 @@ final class StakeoutService {
         }
     }
 
+    struct BackupState {
+        let targets: [StakeoutTarget]
+        let config: StakeoutConfig
+        let targetsDirty: Bool
+        let lastPersistedConfig: StakeoutConfig?
+        let persistedTargets: PersistedList<StakeoutTarget>.BackupState
+        let configEntry: UserDefaultsBackupEntry
+    }
+
+    func captureBackupState() -> BackupState {
+        BackupState(
+            targets: targets,
+            config: config,
+            targetsDirty: targetsDirty,
+            lastPersistedConfig: lastPersistedConfig,
+            persistedTargets: storedTargets.captureBackupState(from: defaults),
+            configEntry: defaults.captureBackupEntry(forKey: Self.configKey)
+        )
+    }
+
+    @discardableResult
+    func applyPreEncodedAll(
+        targets boundedTargets: [StakeoutTarget],
+        targetsData: Data,
+        config validatedConfig: StakeoutConfig,
+        configData: Data
+    ) -> Bool {
+        allowPersistenceAfterUserEdit()
+        targets = boundedTargets
+        config = validatedConfig
+        let savedTargets = storedTargets.writePreEncoded(targetsData, elements: boundedTargets, to: defaults)
+        targetsDirty = false
+        defaults.set(configData, forKey: Self.configKey)
+        lastPersistedConfig = validatedConfig
+        onTargetsChanged()
+        return savedTargets && UserDefaults.backupValuesEqual(defaults.object(forKey: Self.configKey), configData)
+    }
+
+    @discardableResult
+    func restoreBackupState(_ state: BackupState) -> Bool {
+        isApplyingHydration = true
+        targets = state.targets
+        config = state.config
+        isApplyingHydration = false
+        targetsDirty = state.targetsDirty
+        lastPersistedConfig = state.lastPersistedConfig
+        let restoredTargets = storedTargets.restoreBackupState(state.persistedTargets, to: defaults)
+        let restoredConfig = defaults.restoreBackupEntry(state.configEntry)
+        onTargetsChanged()
+        return restoredTargets && restoredConfig
+    }
+
+    @discardableResult
+    func replaceAll(targets newTargets: [StakeoutTarget], config newConfig: StakeoutConfig) -> Bool {
+        let boundedTargets = Array(newTargets.prefix(StakeoutConfig.maxTargets))
+        var validatedConfig = newConfig
+        if !StakeoutConfig.pollingIntervals.contains(validatedConfig.pollingIntervalSeconds) {
+            validatedConfig.pollingIntervalSeconds = StakeoutConfig.defaultPollingInterval
+        }
+        guard let targetsData = try? JSONEncoder().encode(boundedTargets),
+              let configData = try? configEncoder.encode(validatedConfig) else {
+            return false
+        }
+        return applyPreEncodedAll(
+            targets: boundedTargets,
+            targetsData: targetsData,
+            config: validatedConfig,
+            configData: configData
+        )
+    }
+
     private func allowPersistenceAfterUserEdit() {
         targetsHydrationGeneration &+= 1
         storedTargets.userEdited()

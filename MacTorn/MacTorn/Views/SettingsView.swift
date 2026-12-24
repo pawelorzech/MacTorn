@@ -288,6 +288,9 @@ private struct SettingsShellView: View {
                 AccountSettingsSection(coordinator: coordinator, settingsFocus: $settingsFocus)
             }
             if !isFirstRun {
+                BoardSection("Backup & Restore") {
+                    BackupRestoreSettingsSection(coordinator: coordinator)
+                }
                 BoardSection("Privacy") {
                     PrivacySettingsSection(coordinator: coordinator)
                 }

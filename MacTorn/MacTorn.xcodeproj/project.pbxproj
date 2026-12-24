@@ -226,6 +226,10 @@
 		9A8B7C6D5E4F30211203000A /* DiagnosticsSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F30211203100A /* DiagnosticsSettingsSection.swift */; };
 		9A8B7C6D5E4F30211203000B /* PreferencesStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F30211203100B /* PreferencesStoreTests.swift */; };
 		9A8B7C6D5E4F30211203000C /* SettingsCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A8B7C6D5E4F30211203100C /* SettingsCoordinatorTests.swift */; };
+		B4C0DE015E77000000000001 /* SettingsBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4C0DE015E77000000001001 /* SettingsBackup.swift */; };
+		B4C0DE015E77000000000002 /* SettingsBackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4C0DE015E77000000001002 /* SettingsBackupService.swift */; };
+		B4C0DE015E77000000000003 /* BackupRestoreSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4C0DE015E77000000001003 /* BackupRestoreSettingsSection.swift */; };
+		B4C0DE015E77000000000004 /* SettingsBackupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4C0DE015E77000000001004 /* SettingsBackupTests.swift */; };
 		F1A2B3C4D5E60718293A4B5C /* LaunchAtLoginManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E60718293A4B5D /* LaunchAtLoginManagerTests.swift */; };
 		F1A2B3C4D5E60718293A4B5E /* BrowserManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E60718293A4B5F /* BrowserManagerTests.swift */; };
 /* End PBXBuildFile section */
@@ -490,6 +494,10 @@
 		9A8B7C6D5E4F30211203100A /* DiagnosticsSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsSettingsSection.swift; sourceTree = "<group>"; };
 		9A8B7C6D5E4F30211203100B /* PreferencesStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesStoreTests.swift; sourceTree = "<group>"; };
 		9A8B7C6D5E4F30211203100C /* SettingsCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsCoordinatorTests.swift; sourceTree = "<group>"; };
+		B4C0DE015E77000000001001 /* SettingsBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackup.swift; sourceTree = "<group>"; };
+		B4C0DE015E77000000001002 /* SettingsBackupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackupService.swift; sourceTree = "<group>"; };
+		B4C0DE015E77000000001003 /* BackupRestoreSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupRestoreSettingsSection.swift; sourceTree = "<group>"; };
+		B4C0DE015E77000000001004 /* SettingsBackupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsBackupTests.swift; sourceTree = "<group>"; };
 		F1A2B3C4D5E60718293A4B5D /* LaunchAtLoginManagerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LaunchAtLoginManagerTests.swift; sourceTree = "<group>"; };
 		F1A2B3C4D5E60718293A4B5F /* BrowserManagerTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserManagerTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -584,6 +592,7 @@
 				AAA100D2 /* StatusIcon.swift */,
 				AAA100C1 /* NPCLoot.swift */,
 				AAA10087 /* StockPriceAlert.swift */,
+				B4C0DE015E77000000001001 /* SettingsBackup.swift */,
 				AAA10084 /* TornPlayerStatus.swift */,
 				AAA10071 /* StakeoutTarget.swift */,
 				AAA1006C /* ForeignStock.swift */,
@@ -637,6 +646,7 @@
 				F532C521C0EDD5772B67773D /* AppState+Watchlist.swift */,
 				9A8B7C6D5E4F302112031001 /* PreferencesStore.swift */,
 				9A8B7C6D5E4F302112031002 /* SettingsCoordinator.swift */,
+				B4C0DE015E77000000001002 /* SettingsBackupService.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -679,6 +689,7 @@
 				9A8B7C6D5E4F302112031006 /* NotificationsSettingsSection.swift */,
 				9A8B7C6D5E4F302112031007 /* ModulesSettingsSection.swift */,
 				9A8B7C6D5E4F302112031008 /* PrivacySettingsSection.swift */,
+				B4C0DE015E77000000001003 /* BackupRestoreSettingsSection.swift */,
 				9A8B7C6D5E4F302112031009 /* GeneralSettingsSection.swift */,
 				9A8B7C6D5E4F30211203100A /* DiagnosticsSettingsSection.swift */,
 			);
@@ -898,6 +909,7 @@
 				A1B2C3D4E5F60718293A4B5D /* MenuBarNextEventTests.swift */,
 				9A8B7C6D5E4F30211203100B /* PreferencesStoreTests.swift */,
 				9A8B7C6D5E4F30211203100C /* SettingsCoordinatorTests.swift */,
+				B4C0DE015E77000000001004 /* SettingsBackupTests.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -1225,6 +1237,9 @@
 				9A8B7C6D5E4F302112030008 /* PrivacySettingsSection.swift in Sources */,
 				9A8B7C6D5E4F302112030009 /* GeneralSettingsSection.swift in Sources */,
 				9A8B7C6D5E4F30211203000A /* DiagnosticsSettingsSection.swift in Sources */,
+				B4C0DE015E77000000000001 /* SettingsBackup.swift in Sources */,
+				B4C0DE015E77000000000002 /* SettingsBackupService.swift in Sources */,
+				B4C0DE015E77000000000003 /* BackupRestoreSettingsSection.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1308,6 +1323,7 @@
 				D4A1F2B3C4E5061728394A5D /* QuickLinksTests.swift in Sources */,
 				9A8B7C6D5E4F30211203000B /* PreferencesStoreTests.swift in Sources */,
 				9A8B7C6D5E4F30211203000C /* SettingsCoordinatorTests.swift in Sources */,
+				B4C0DE015E77000000000004 /* SettingsBackupTests.swift in Sources */,
 				F1A2B3C4D5E60718293A4B5C /* LaunchAtLoginManagerTests.swift in Sources */,
 				F1A2B3C4D5E60718293A4B5E /* BrowserManagerTests.swift in Sources */,
 			);
