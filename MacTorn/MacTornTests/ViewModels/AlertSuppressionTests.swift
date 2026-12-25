@@ -1291,6 +1291,140 @@ final class AlertSuppressionTests: XCTestCase {
         )
         XCTAssertTrue(relaunched.notifications.suppressedAlerts.isEmpty)
     }
+
+    func testExpiredMuteRetainsPersistedStockPriceAlertUntilCredentialHydrationCompletes() async {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let defaults = UserDefaults.createMockDefaults()
+        let apiKey = "account-scoped-stock-key"
+
+        // Seed an authenticated session with an account-scoped stock price alert and a muted alert.
+        let seedSession = AccountSessionStore(
+            defaults: defaults,
+            credentialStore: InMemoryAPIKeyStore(apiKey),
+            hydrateSynchronously: true
+        )
+        let seedApp = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            accountSession: seedSession,
+            notifier: RecordingNotifier(),
+            hydratePersistedStateSynchronously: true
+        )
+        seedApp.companion.setStockPriceAlert(
+            stockId: 1,
+            acronym: "SYMP",
+            name: "Symbiotic Ltd.",
+            priceFalls: nil,
+            priceReaches: 700.0
+        )
+        seedApp.muteAlerts(for: .thirtyMinutes)
+        seedApp.sendAlert(title: "SYMP Reached $700", body: "Target hit", type: .stockPriceAlert)
+        XCTAssertEqual(seedApp.notifications.suppressedAlerts.count, 1)
+
+        // Advance past mute expiry before relaunch.
+        clock.advance(30 * 60 + 1)
+
+        // Relaunch with asynchronous credential hydration held open.
+        let heldStore = HeldAPIKeyStore(apiKey)
+        let relaunchedSession = AccountSessionStore(
+            defaults: defaults,
+            credentialStore: heldStore,
+            hydrateSynchronously: false
+        )
+        let notifier = RecordingNotifier()
+        let relaunched = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            accountSession: relaunchedSession,
+            notifier: notifier
+        )
+        defer { relaunched.stopPolling() }
+
+        let credentialTask = Task {
+            await relaunched.hydrateCredentialsIfNeeded()
+        }
+
+        // Wait for persisted-state hydration to finish while credentials are still held.
+        await relaunched.persistedStateHydrationTask?.value
+        XCTAssertFalse(relaunched.isHydratingPersistedState)
+        XCTAssertTrue(relaunched.accountSession.isHydratingCredentials)
+        XCTAssertFalse(relaunched.companion.hasConfiguredStockPriceTargets)
+        XCTAssertTrue(
+            notifier.sent.isEmpty,
+            "suppressed digest must not be delivered before credential hydration finishes"
+        )
+        XCTAssertEqual(
+            relaunched.notifications.suppressedAlerts.map(\.title),
+            ["SYMP Reached $700"],
+            "persisted account-scoped stock alert must be retained while credential hydration is pending"
+        )
+
+        // Release credential hydration -> companion reloads account-scoped stock rules and delivers digest.
+        heldStore.release()
+        await credentialTask.value
+
+        XCTAssertFalse(relaunched.accountSession.isHydratingCredentials)
+        XCTAssertTrue(relaunched.companion.hasConfiguredStockPriceTargets)
+        XCTAssertEqual(notifier.sent.map(\.title), ["1 alert while muted"])
+        XCTAssertEqual(notifier.sent.first?.body, "SYMP Reached $700")
+        XCTAssertEqual(notifier.sent.first?.type, .stockPriceAlert)
+        XCTAssertTrue(relaunched.notifications.suppressedAlerts.isEmpty)
+    }
+}
+
+private final class HeldAPIKeyStore: APIKeyStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: String?
+    private var continuation: CheckedContinuation<String?, Never>?
+    private var isReleased = false
+
+    init(_ value: String?) {
+        self.value = value
+    }
+
+    func get() -> String? { lock.withLock { value } }
+
+    @discardableResult
+    func set(_ value: String) -> Bool {
+        lock.withLock { self.value = value.isEmpty ? nil : value }
+        return true
+    }
+
+    @discardableResult
+    func delete() -> Bool {
+        lock.withLock { self.value = nil }
+        return true
+    }
+
+    func getAsync() async -> String? {
+        await withCheckedContinuation { continuation in
+            let immediate: (Bool, String?) = lock.withLock {
+                if isReleased {
+                    return (true, value)
+                }
+                self.continuation = continuation
+                return (false, nil)
+            }
+            if immediate.0 {
+                continuation.resume(returning: immediate.1)
+            }
+        }
+    }
+
+    func release() {
+        let pending: (CheckedContinuation<String?, Never>?, String?) = lock.withLock {
+            isReleased = true
+            let cont = continuation
+            continuation = nil
+            return (cont, value)
+        }
+        pending.0?.resume(returning: pending.1)
+    }
 }
 
 private final class DelayedPendingSnoozeCenter: @unchecked Sendable {

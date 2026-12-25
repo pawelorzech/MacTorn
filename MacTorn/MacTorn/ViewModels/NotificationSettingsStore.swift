@@ -195,6 +195,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onCooldownReleaseAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var externalAlertTypeEnabledProvider: ((NotificationType) -> Bool)?
+    @ObservationIgnored var isSuppressedDigestDeliveryDeferredProvider: (() -> Bool)?
     private static var scheduledNPCLootKey: String { "npcLootScheduledAlerts" }
     /// Pending NPC loot requests (identifier to dedup key). Persisted because the system keeps
     /// pending notifications across relaunches and they must stay cancellable.
@@ -464,6 +465,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
     /// Posts everything held back as one banner, once neither mute nor quiet hours apply.
     func deliverSuppressedDigestIfNeeded() {
+        guard isSuppressedDigestDeliveryDeferredProvider?() != true else { return }
         guard suppressionState() == .active else { return }
         let queue = suppressedAlerts
         guard !queue.isEmpty else { return }

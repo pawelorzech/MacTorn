@@ -347,9 +347,10 @@ class AppState {
         )
         let companionStore = CompanionStore(defaults: resolvedDefaults, environment: companionEnvironment)
 
-        resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore] in
+        resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore, weak notificationStore] in
             tornRequester?.restoreCachedKeyInfo()
             companionStore?.reloadStockPriceAlerts()
+            notificationStore?.deliverSuppressedDigestIfNeeded()
         }
 
         self.preferences = resolvedPreferences
@@ -478,6 +479,10 @@ class AppState {
             default:
                 return true
             }
+        }
+        notificationStore.isSuppressedDigestDeliveryDeferredProvider = { [weak self] in
+            guard let self else { return false }
+            return self.isHydratingPersistedState || self.accountSession.isHydratingCredentials
         }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
@@ -617,11 +622,9 @@ class AppState {
         persistedStateHydrationTask = Task { @MainActor [weak self] in
             let payload = await decode(snapshot)
             guard let self else { return }
-            defer {
+            guard !Task.isCancelled else {
                 self.isHydratingPersistedState = false
                 self.persistedStateHydrationTask = nil
-            }
-            guard !Task.isCancelled else {
                 return
             }
 
@@ -673,6 +676,9 @@ class AppState {
                 payload.quickLinks,
                 expectedGeneration: expectedQuickLinksGeneration
             )
+            self.isHydratingPersistedState = false
+            self.persistedStateHydrationTask = nil
+            self.notifications.deliverSuppressedDigestIfNeeded()
         }
     }
 
