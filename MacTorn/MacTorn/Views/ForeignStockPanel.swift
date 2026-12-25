@@ -304,6 +304,20 @@ struct ForeignStockPanel: View {
         return count
     }
 
+    static func clearingFilters(
+        _ filters: ForeignStockFilterPreferences,
+        isTimerFilterAvailable: Bool
+    ) -> ForeignStockFilterPreferences {
+        var updated = filters
+        updated.itemType = .all
+        updated.inStockOnly = false
+        updated.watchedOnly = false
+        if isTimerFilterAvailable {
+            updated.fitsTimerWindow = false
+        }
+        return updated
+    }
+
     private var activeSecondaryFilterCount: Int {
         Self.secondaryFilterCount(
             selectedCountry: selectedCountry,
@@ -395,12 +409,20 @@ struct ForeignStockPanel: View {
 
     private func clearAllFilters() {
         selectedCountry = nil
-        var updated = preferences.foreignStockFilters
-        updated.itemType = .all
-        updated.inStockOnly = false
-        updated.watchedOnly = false
-        updated.fitsTimerWindow = false
-        preferences.foreignStockFilters = updated
+        preferences.foreignStockFilters = Self.clearingFilters(
+            preferences.foreignStockFilters,
+            isTimerFilterAvailable: isPlayerInTorn
+        )
+    }
+
+    private func timerFilterBinding(for conflictState: TimerConflictState) -> Binding<Bool> {
+        Binding(
+            get: { isTimerFilterActive },
+            set: { newValue in
+                guard conflictState.isAvailable else { return }
+                preferences.foreignStockFilters.fitsTimerWindow = newValue
+            }
+        )
     }
 
     private func controls(conflictState: TimerConflictState) -> some View {
@@ -445,6 +467,7 @@ struct ForeignStockPanel: View {
 
             if !chips.isEmpty {
                 activeFilterChipsStrip(chips)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
 
             if showFilters {
@@ -513,7 +536,7 @@ struct ForeignStockPanel: View {
                             .lineLimit(1)
                     }
 
-                    Toggle("Fits timer window", isOn: $preferences.foreignStockFilters.fitsTimerWindow)
+                    Toggle("Fits timer window", isOn: timerFilterBinding(for: conflictState))
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
                         .font(.boardDetail)
@@ -526,6 +549,7 @@ struct ForeignStockPanel: View {
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
+        .animation(reduceMotion ? nil : .default, value: chips.map(\.id))
         .padding(.top, 10)
         .padding(.bottom, Board.Space.s)
     }
@@ -557,7 +581,6 @@ struct ForeignStockPanel: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(reduceMotion ? nil : .default, value: chips.map(\.id))
     }
 
     // MARK: - Table
@@ -587,13 +610,17 @@ struct ForeignStockPanel: View {
                     ) {
                         HStack(spacing: Board.Space.s) {
                             Button("Turn off timer filter") {
-                                preferences.foreignStockFilters.fitsTimerWindow = false
+                                withAnimation(reduceMotion ? nil : .default) {
+                                    preferences.foreignStockFilters.fitsTimerWindow = false
+                                }
                             }
                             .buttonStyle(.board)
 
                             if hasNonTimerFilters {
                                 Button("Reset filters") {
-                                    resetFilters()
+                                    withAnimation(reduceMotion ? nil : .default) {
+                                        resetFilters()
+                                    }
                                 }
                                 .buttonStyle(.boardInline)
                             }
@@ -605,7 +632,9 @@ struct ForeignStockPanel: View {
                         detail: "Try widening your search, type, or filter settings."
                     ) {
                         Button("Reset filters") {
-                            resetFilters()
+                            withAnimation(reduceMotion ? nil : .default) {
+                                resetFilters()
+                            }
                         }
                         .buttonStyle(.boardInline)
                     }
@@ -897,11 +926,13 @@ struct ForeignStockPanel: View {
         }
 
         return Button {
-            if watchRule != nil {
-                expandedWatchRuleID = expandedWatchRuleID == entry.id ? nil : entry.id
-            } else {
-                app.foreignStocks.addWatchRule(for: entry)
-                expandedWatchRuleID = entry.id
+            withAnimation(reduceMotion ? nil : .default) {
+                if watchRule != nil {
+                    expandedWatchRuleID = expandedWatchRuleID == entry.id ? nil : entry.id
+                } else {
+                    app.foreignStocks.addWatchRule(for: entry)
+                    expandedWatchRuleID = entry.id
+                }
             }
         } label: {
             Image(systemName: iconName)
@@ -931,7 +962,9 @@ struct ForeignStockPanel: View {
         }
 
         return Button {
-            expandedWatchRuleID = expandedWatchRuleID == rule.id ? nil : rule.id
+            withAnimation(reduceMotion ? nil : .default) {
+                expandedWatchRuleID = expandedWatchRuleID == rule.id ? nil : rule.id
+            }
         } label: {
             Image(systemName: isEffectivelyActive ? "bell.fill" : "bell.slash")
                 .font(.system(size: 12, weight: .medium))
@@ -959,6 +992,7 @@ struct ForeignStockPanel: View {
             }
         )
         .id(rule.id)
+        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
     }
 
     private func removeWatchRuleWithUndo(_ rule: ForeignStockWatchRule) {
