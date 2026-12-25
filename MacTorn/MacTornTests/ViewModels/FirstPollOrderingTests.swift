@@ -483,6 +483,128 @@ final class FirstPollOrderingTests: XCTestCase {
         }
     }
 
+    func testCode16AutomaticRefreshAfterGrantClearsPermissionPauseAndMakesEndpointDue() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = FirstPollRoutingSession(holdKeyInfo: false, keyInfoFactionID: 555)
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: .createMockDefaults(),
+            time: clock
+        )
+        defer { app.stopPolling() }
+        app.apiKey = "code16-grant-\(UUID().uuidString)"
+
+        // Record a recent attempt so faction.news is not due before the capability grant.
+        XCTAssertNotNil(app.requester.prepare("faction.news"))
+        XCTAssertFalse(app.requester.isDue("faction.news"))
+
+        let limited = TornKeyInfo(
+            access: .init(level: 2, type: "Minimal Access", faction: false, company: false),
+            user: .init(id: 42, factionId: nil, companyId: nil),
+            selections: .init(
+                user: ["basic", "bars"], faction: [], market: [], property: [],
+                torn: [], racing: [], forum: [], key: ["info"], company: []
+            )
+        )
+        XCTAssertFalse(app.requester.adopt(limited, at: clock.now))
+
+        // Pause faction.news via a second code 16, and add a non-permission pause that must survive.
+        XCTAssertTrue(app.requester.gate.beginPermissionRetry(for: "faction.news"))
+        app.handleAccountError(
+            .insufficientPermissions(code: 16, message: "Access level of this key is not high enough"),
+            for: "faction.news"
+        )
+        XCTAssertTrue(app.requester.isPaused("faction.news"))
+        XCTAssertFalse(app.requester.isDue("faction.news"))
+        app.requester.gate.pause("user.activity", for: 60, reason: .rateLimit)
+
+        // Trigger the automatic code-16 capability refresh path (forgetKeyInfo -> startFirstFetch -> adopt).
+        app.handleAccountError(
+            .insufficientPermissions(code: 16, message: "Access level of this key is not high enough"),
+            for: "faction.basic"
+        )
+        XCTAssertNil(app.requester.keyInfo, "code 16 must invalidate active keyInfo before refreshing")
+
+        let reconciled = await eventually {
+            app.requester.keyInfo?.user.factionId == 555
+                && !app.requester.isPaused("faction.news")
+                && session.requestedPaths().contains("/v2/faction/news")
+        }
+        XCTAssertTrue(
+            reconciled,
+            "automatic code-16 refresh after grant must adopt expanded capabilities, clear permission pauses, make faction.news due, and fetch /v2/faction/news"
+        )
+        XCTAssertNil(app.requester.denial("faction.news"),
+                     "paused endpoint whose capability was newly granted must no longer be denied")
+        XCTAssertTrue(app.requester.gate.beginPermissionRetry(for: "faction.news"),
+                      "permission retry latch must reset after automatic refresh detects capability expansion")
+        if case .paused(_, let reason) = app.requester.denial("user.activity") {
+            XCTAssertEqual(reason, .rateLimit)
+        } else {
+            XCTFail(".rateLimit pause must survive automatic code-16 capability refresh")
+        }
+
+        await settle()
+        XCTAssertEqual(session.requestedPaths().filter { $0 == "/v2/key/info" }.count, 1)
+        XCTAssertEqual(session.userPolls(), 1,
+                       "automatic code-16 refresh must not trigger a duplicate user poll alongside startFirstFetch")
+    }
+
+    func testCode16AutomaticRefreshWithoutGrantPreservesPermissionRetryLatch() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let session = FirstPollRoutingSession(holdKeyInfo: false, keyInfoFactionID: nil)
+        let app = AppState(
+            session: session,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: .createMockDefaults(),
+            time: clock
+        )
+        defer { app.stopPolling() }
+        app.apiKey = "code16-unchanged-\(UUID().uuidString)"
+
+        let unchanged = TornKeyInfo(
+            access: .init(level: 4, type: "Full Access", faction: false, company: false),
+            user: .init(id: 42, factionId: nil, companyId: nil),
+            selections: .init(
+                user: ["basic", "bars", "cooldowns", "travel", "profile",
+                       "money", "battlestats", "properties", "stocks", "icons",
+                       "organizedcrime", "refills", "education", "bounties",
+                       "notifications", "events", "attacks"],
+                faction: [],
+                market: ["itemmarket"],
+                property: [],
+                torn: ["stocks", "items"],
+                racing: [],
+                forum: [],
+                key: ["info"],
+                company: []
+            )
+        )
+        app.requester.adopt(unchanged, at: clock.now)
+
+        app.handleAccountError(
+            .insufficientPermissions(code: 16, message: "Access level of this key is not high enough"),
+            for: "faction.basic"
+        )
+        let refreshed = await eventually {
+            session.requestedPaths().filter { $0 == "/v2/key/info" }.count == 1
+                && app.requester.keyInfo != nil
+        }
+        XCTAssertTrue(refreshed)
+
+        // A second code 16 after an unchanged refresh must pause instead of retrying again.
+        app.handleAccountError(
+            .insufficientPermissions(code: 16, message: "Access level of this key is not high enough"),
+            for: "faction.basic"
+        )
+        if case .paused(_, let reason) = app.requester.denial("faction.basic") {
+            XCTAssertEqual(reason, .insufficientPermissions)
+        } else {
+            XCTFail("unchanged code-16 refresh must preserve permissionRetryAttempted so a second code 16 pauses")
+        }
+    }
+
     func testValidateKeyClearsPermissionPauseAndTriggersFollowUpFetch() async {
         let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
         let session = FirstPollRoutingSession(holdKeyInfo: false, keyInfoFactionID: 555)

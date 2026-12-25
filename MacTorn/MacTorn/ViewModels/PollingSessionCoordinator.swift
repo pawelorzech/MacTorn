@@ -510,7 +510,9 @@ final class PollingSessionCoordinator: AccountResettable {
                self.accountSession.isCurrent(request.identity),
                !self.accountSession.isHalted {
                 Self.logger.info("Key capabilities expanded; triggering follow-up refresh")
-                _ = self.onFetchData?(false)
+                if !self.awaitingFirstKeyInfo {
+                    _ = self.onFetchData?(false)
+                }
                 self.onTriggerReferenceData?()
             }
         }

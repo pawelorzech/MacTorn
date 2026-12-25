@@ -95,6 +95,10 @@ final class TornRequester: AccountResettable {
     /// What `/key/info` says this key can read. `nil` until known; the gate then allows
     /// everything rather than guessing.
     private(set) var keyInfo: TornKeyInfo?
+    /// Last known capabilities for the active account, retained across same-account
+    /// `forgetKeyInfo()` invalidations so an automatic code-16 refresh can still detect
+    /// newly granted capabilities and reconcile paused endpoints. Cleared on `reset()`.
+    @ObservationIgnored private var lastKnownKeyInfo: (identity: AccountIdentity, info: TornKeyInfo)?
     @ObservationIgnored private(set) var keyInfoLoadedAt: Date?
     /// True when `keyInfo` was restored from `UserDefaults` and has not yet been
     /// refreshed from `/v2/key/info` during the current session.
@@ -141,6 +145,7 @@ final class TornRequester: AccountResettable {
         gate.reset()
         health.reset()
         keyInfo = nil
+        lastKnownKeyInfo = nil
         keyInfoLoadedAt = nil
         isKeyInfoFromCache = false
         lastAttempt.removeAll()
@@ -171,6 +176,7 @@ final class TornRequester: AccountResettable {
             return
         }
         keyInfo = persisted.info
+        lastKnownKeyInfo = (account.identity, persisted.info)
         keyInfoLoadedAt = persisted.loadedAt
         isKeyInfoFromCache = true
     }
@@ -189,13 +195,17 @@ final class TornRequester: AccountResettable {
     }
 
     /// Adopts live `/v2/key/info` capabilities, persists them, and reconciles permission
-    /// pauses and due timestamps when capabilities expand over the prior state.
+    /// pauses and due timestamps when capabilities expand over the prior same-account state.
     ///
-    /// - Returns: `true` when `info` expanded capabilities over the previously held `keyInfo`.
+    /// - Returns: `true` when `info` expanded capabilities over the previously held or
+    ///   recently invalidated same-account `keyInfo`.
     @discardableResult
     func adopt(_ info: TornKeyInfo, at loadedAt: Date) -> Bool {
-        let previous = keyInfo
+        let currentIdentity = account.identity
+        let retainedPrevious = lastKnownKeyInfo?.identity == currentIdentity ? lastKnownKeyInfo?.info : nil
+        let previous = keyInfo ?? retainedPrevious
         keyInfo = info
+        lastKnownKeyInfo = (currentIdentity, info)
         keyInfoLoadedAt = loadedAt
         isKeyInfoFromCache = false
         if let defaults,
@@ -213,7 +223,12 @@ final class TornRequester: AccountResettable {
     }
 
     /// Capabilities are re-read before the next request; until then the gate allows all.
+    /// Retains the prior same-account snapshot in `lastKnownKeyInfo` so a subsequent
+    /// `adopt(_:at:)` can detect expansions after a code-16 capability refresh.
     func forgetKeyInfo() {
+        if let current = keyInfo {
+            lastKnownKeyInfo = (account.identity, current)
+        }
         keyInfo = nil
         keyInfoLoadedAt = nil
         isKeyInfoFromCache = false
