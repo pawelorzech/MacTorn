@@ -594,6 +594,59 @@ final class CompanyFeatureTests: XCTestCase {
         app.companion.reset()
     }
 
+    @MainActor
+    func testCachedKeyInfoWithoutCompanyAccessPreservesLoadedCompanyStateUntilLiveCapabilitiesConfirmLoss() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let session = CompanyRoutedSession(routes: Self.directorRoutes)
+        let app = makeApp(session: session, defaults: defaults)
+        app.requester.testKeyInfo = try makeKeyInfo(companyAccess: true, companyID: 98765)
+        app.companion.setEnabled(.company, true)
+        app.companion.start()
+
+        for task in Array(app.companion.featureTasks.values) {
+            await task.value
+        }
+
+        XCTAssertEqual(app.companion.companyProfile?.name, "Apex")
+        XCTAssertEqual(app.companion.companyEmployees.count, 1)
+        XCTAssertEqual(app.companion.companyStock.count, 1)
+
+        // Persist a stale cached keyInfo lacking company access and restore it as cached.
+        let seedApp = makeApp(session: MockNetworkSession(), defaults: defaults)
+        app.requester.forgetKeyInfo()
+        seedApp.requester.adopt(try makeKeyInfo(companyAccess: false, companyID: 98765), at: Date())
+        app.requester.restoreCachedKeyInfo()
+        XCTAssertTrue(app.requester.isKeyInfoFromCache)
+        XCTAssertEqual(app.requester.keyInfo?.access.company, false)
+
+        // Trigger a company refresh while capabilities are still from cache: company state must stay intact.
+        app.requester.makeDue(["user.jobpoints", "user.workstats"])
+        app.companion.start()
+        for task in Array(app.companion.featureTasks.values) {
+            await task.value
+        }
+
+        XCTAssertEqual(app.companion.companyProfile?.name, "Apex",
+                       "cached capabilities must not clear previously loaded company profile")
+        XCTAssertEqual(app.companion.companyEmployees.count, 1,
+                       "cached capabilities must not clear previously loaded company employees")
+        XCTAssertEqual(app.companion.companyStock.count, 1,
+                       "cached capabilities must not clear previously loaded company stock")
+
+        // Once live capabilities confirm missing company access, state clears on the next refresh.
+        app.requester.adopt(try makeKeyInfo(companyAccess: false, companyID: 98765), at: Date())
+        XCTAssertFalse(app.requester.isKeyInfoFromCache)
+        app.companion.start()
+        for task in Array(app.companion.featureTasks.values) {
+            await task.value
+        }
+
+        XCTAssertNil(app.companion.companyProfile)
+        XCTAssertTrue(app.companion.companyEmployees.isEmpty)
+        XCTAssertTrue(app.companion.companyStock.isEmpty)
+        app.companion.reset()
+    }
+
     // MARK: - Pre-Reset Alerts & Once-Per-Cycle Deduplication
 
     @MainActor
