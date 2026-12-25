@@ -118,6 +118,7 @@ extension AppState {
     @discardableResult
     func restoreWatchlistThreshold(itemId: Int, threshold: Int?, lastAlertedPrice: Int?) -> Bool {
         guard let index = watchlist.items.firstIndex(where: { $0.id == itemId }) else { return false }
+        guard watchlist.items[index].priceThreshold == nil else { return false }
         watchlist.items[index].priceThreshold = threshold
         watchlist.items[index].lastAlertedPrice = lastAlertedPrice
         watchlist.save()
