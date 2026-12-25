@@ -1351,4 +1351,188 @@ final class SettingsBackupTests: XCTestCase {
         )
         XCTAssertNil(directDefaults.stringArray(forKey: "travelScheduledAlerts"))
     }
+
+    func testLegacySameIDPendingAlertWithAbsentTrackerAndNilTravelIsCancelledOnDirectDisableAndLeadTimeChange() throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let start = Date(timeIntervalSince1970: 1_797_955_200)
+        let clock = MutableTimeSource(start)
+
+        // Simulate first upgraded launch: persisted default and custom enabled travel slots exist,
+        // no travelScheduledAlerts tracker exists, and travel snapshot is nil.
+        let legacyDefault = TravelNotificationSetting(id: "travel_1min", secondsBefore: 60, enabled: true)
+        let legacyCustom = TravelNotificationSetting(id: "legacy_custom_45s", secondsBefore: 45, enabled: true)
+        let encoded = try JSONEncoder().encode([legacyDefault, legacyCustom])
+        defaults.set(encoded, forKey: "travelNotificationSettings")
+        XCTAssertNil(defaults.object(forKey: "travelScheduledAlerts"))
+
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: clock
+        )
+        XCTAssertEqual(store.travelNotificationSettings, [legacyDefault, legacyCustom])
+        XCTAssertNil(defaults.object(forKey: "travelScheduledAlerts"))
+
+        // 1. Direct disable of same default ID with nil travel cancels immediately and does not reschedule.
+        let cancelledBeforeDefaultDisable = notifier.cancelled.count
+        store.updateTravelNotificationSetting(
+            TravelNotificationSetting(id: "travel_1min", secondsBefore: 60, enabled: false),
+            travel: nil,
+            serverClock: .synchronized
+        )
+        let defaultDisableCancelled = notifier.cancelled.dropFirst(cancelledBeforeDefaultDisable).flatMap { $0 }
+        XCTAssertEqual(defaultDisableCancelled, [legacyDefault.notificationIdentifier])
+        XCTAssertTrue(notifier.scheduled.isEmpty, "Must not reschedule when travel snapshot is nil")
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+
+        // 2. Direct secondsBefore change of same custom ID with nil travel cancels obsolete trigger
+        //    immediately and waits for an authoritative travel snapshot before rescheduling.
+        let cancelledBeforeLeadChange = notifier.cancelled.count
+        store.updateTravelNotificationSetting(
+            TravelNotificationSetting(id: "legacy_custom_45s", secondsBefore: 90, enabled: true),
+            travel: nil,
+            serverClock: .synchronized
+        )
+        let leadChangeCancelled = notifier.cancelled.dropFirst(cancelledBeforeLeadChange).flatMap { $0 }
+        XCTAssertEqual(leadChangeCancelled, [legacyCustom.notificationIdentifier])
+        XCTAssertTrue(notifier.scheduled.isEmpty, "Must not reschedule lead-time change without travel snapshot")
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+
+        // 3. Authoritative travel snapshot reschedules only the enabled slot at its new lead time (90s).
+        let arrivalDate = start.addingTimeInterval(15 * 60)
+        let activeTravel = makeTravel(
+            destination: "Japan",
+            timestamp: Int(arrivalDate.timeIntervalSince1970),
+            departed: Int(start.timeIntervalSince1970),
+            timeLeft: 15 * 60
+        )
+        store.syncScheduledTravelNotifications(travel: activeTravel, serverClock: .synchronized)
+        XCTAssertEqual(notifier.scheduled, [legacyCustom.notificationIdentifier])
+        XCTAssertEqual(
+            notifier.scheduledEntries.last?.date,
+            arrivalDate.addingTimeInterval(-90)
+        )
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), [legacyCustom.notificationIdentifier])
+
+        // 4. Direct disable of same custom ID with absent tracker and nil travel cancels immediately.
+        defaults.removeObject(forKey: "travelScheduledAlerts")
+        let cancelledBeforeCustomDisable = notifier.cancelled.count
+        let scheduledBeforeCustomDisable = notifier.scheduled.count
+        store.updateTravelNotificationSetting(
+            TravelNotificationSetting(id: "legacy_custom_45s", secondsBefore: 90, enabled: false),
+            travel: nil,
+            serverClock: .synchronized
+        )
+        let customDisableCancelled = notifier.cancelled.dropFirst(cancelledBeforeCustomDisable).flatMap { $0 }
+        XCTAssertEqual(customDisableCancelled, [legacyCustom.notificationIdentifier])
+        XCTAssertEqual(notifier.scheduled.count, scheduledBeforeCustomDisable)
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+    }
+
+    func testLegacySameIDPendingAlertWithAbsentTrackerAndNilTravelIsCancelledOnBackupReplacement() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let start = Date(timeIntervalSince1970: 1_797_955_200)
+        let clock = MutableTimeSource(start)
+
+        // Simulate first upgraded launch: persisted enabled slots (default + custom),
+        // absent tracker, and nil travel snapshot (no poll yet).
+        let legacyDefault = TravelNotificationSetting(id: "travel_1min", secondsBefore: 60, enabled: true)
+        let legacyCustom = TravelNotificationSetting(id: "legacy_custom_45s", secondsBefore: 45, enabled: true)
+        let legacyRescheduled = TravelNotificationSetting(id: "legacy_custom_120s", secondsBefore: 120, enabled: true)
+        let initialSettings = [legacyDefault, legacyCustom, legacyRescheduled]
+        defaults.set(try JSONEncoder().encode(initialSettings), forKey: "travelNotificationSettings")
+        XCTAssertNil(defaults.object(forKey: "travelScheduledAlerts"))
+
+        let notifier = RecordingNotifier()
+        let (appState, _, _) = makeAppState(
+            apiKey: "TEST_LEGACY_SAME_ID",
+            defaults: defaults,
+            notifier: notifier,
+            time: clock
+        )
+        XCTAssertNil(appState.data)
+        XCTAssertEqual(appState.notifications.travelNotificationSettings, initialSettings)
+        XCTAssertNil(defaults.object(forKey: "travelScheduledAlerts"))
+
+        var alertPrefs = AlertPreferences()
+        alertPrefs.masterEnabled = true
+        let replacementSettings = [
+            TravelNotificationSetting(id: "travel_1min", secondsBefore: 60, enabled: false),
+            TravelNotificationSetting(id: "legacy_custom_45s", secondsBefore: 45, enabled: false),
+            TravelNotificationSetting(id: "legacy_custom_120s", secondsBefore: 180, enabled: true),
+        ]
+        let replacementBackup = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: start,
+            appVersion: "2.4.0",
+            notifications: NotificationsBackup(
+                notificationRules: NotificationRule.defaults,
+                travelNotificationSettings: replacementSettings,
+                alertPreferences: alertPrefs
+            )
+        )
+
+        // 1. Failed backup replacement rolls back without cancelling still-active alerts.
+        var didThrow = false
+        do {
+            try await SettingsBackupService.apply(
+                replacementBackup,
+                to: appState,
+                writeStepHook: { step in
+                    if step == .quickLinks {
+                        throw SettingsBackupError.persistenceFailed("simulated failure after notifications")
+                    }
+                }
+            )
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+        XCTAssertEqual(appState.notifications.travelNotificationSettings, initialSettings)
+        XCTAssertTrue(
+            notifier.cancelled.flatMap { $0 }.isEmpty,
+            "Rollback must not cancel still-active same-ID travel alerts"
+        )
+
+        // 2. Clear tracker again to test absent tracker + nil travel on successful backup replace.
+        defaults.removeObject(forKey: "travelScheduledAlerts")
+        XCTAssertNil(defaults.object(forKey: "travelScheduledAlerts"))
+
+        let cancelledBeforeReplace = notifier.cancelled.count
+        try await SettingsBackupService.apply(replacementBackup, to: appState)
+        let replaceCancelled = Set(notifier.cancelled.dropFirst(cancelledBeforeReplace).flatMap { $0 })
+
+        XCTAssertEqual(appState.notifications.travelNotificationSettings, replacementSettings)
+        XCTAssertEqual(
+            replaceCancelled,
+            Set([
+                legacyDefault.notificationIdentifier,
+                legacyCustom.notificationIdentifier,
+                legacyRescheduled.notificationIdentifier,
+            ]),
+            "Backup replace with nil travel must immediately cancel disabled and lead-time-changed same-ID slots (including defaults)"
+        )
+        XCTAssertTrue(notifier.scheduled.isEmpty, "Must not reschedule without an authoritative travel snapshot")
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+
+        // 3. Authoritative travel snapshot schedules only the remaining enabled slot at its updated 180s lead time.
+        let arrivalDate = start.addingTimeInterval(15 * 60)
+        let activeTravel = makeTravel(
+            destination: "Japan",
+            timestamp: Int(arrivalDate.timeIntervalSince1970),
+            departed: Int(start.timeIntervalSince1970),
+            timeLeft: 15 * 60
+        )
+        appState.notifications.syncScheduledTravelNotifications(travel: activeTravel, serverClock: .synchronized)
+        XCTAssertEqual(notifier.scheduled, [legacyRescheduled.notificationIdentifier])
+        XCTAssertEqual(
+            notifier.scheduledEntries.last?.date,
+            arrivalDate.addingTimeInterval(-180)
+        )
+        XCTAssertEqual(
+            defaults.stringArray(forKey: "travelScheduledAlerts"),
+            [legacyRescheduled.notificationIdentifier]
+        )
+    }
 }
