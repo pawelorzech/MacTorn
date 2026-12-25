@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-25
+
+Organized Crime item and idle alerts, a muted-alerts strip in the header, two more flight types, and
+fixes to backup restore, alerts and keyboard use.
+
+### Added
+- **Missing OC item alert.** On by default. It tells you when your slot needs an item you do not have and
+  opens the Item Market; the Faction tab shows the same. An item already missing the first time it is checked
+  is not announced.
+- **"No OC joined" alert (opt-in)**, and a matching notice on the Faction tab.
+- **Flight methods:** Private Jet and Business Class.
+- A strip under the header while alerts are muted or in quiet hours, with Resume or Settings.
+- Enable Company directly from its tab or from Alerts.
+- Running timers in the command palette open their tab in the app; mute and resume from the palette.
+- Alert Settings in the menus.
+
+### Changed
+- Mute and quiet-hours times follow your 12 or 24 hour system setting.
+- Settings backup also covers the status icon and foreign stock filters, and a restore restarts the
+  affected modules.
+- Restore is available on first run. Stock price alerts from the file apply after you save your API key.
+- Clearing filters while abroad keeps the timer filter.
+
+### Fixed
+- Muted alerts are no longer dropped when the summary comes due during startup.
+- Company reset alerts fire when the window opens, and only from fresh data.
+- Sections paused for a missing key permission resume once the key gets it.
+- Landing alerts with custom lead times are cancelled and rescheduled correctly.
+- Undo in the Watchlist no longer overwrites a newer target; editor focus and Escape behave.
+- Escape cancels a backup preview.
+- Easier to use threshold steppers and rows with the keyboard and VoiceOver.
+
 ## [2.2.0] - 2026-12-24
 
 A command palette, a Company tab, quieter alerts and a way to back up your settings. New modules and

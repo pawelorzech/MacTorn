@@ -26,7 +26,7 @@ forum updates without keeping the game open.
 - **Built around the countdown:** Status lists what is ready now and everything that is
   counting down, soonest first, in one timeline; colour means state and nothing else.
 - **Actionable notifications:** bar thresholds, cooldowns, landing, release, chain
-  expiry, Organized Crime readiness, virus completion, bounties, item prices, forum posts
+  expiry, Organized Crime readiness and missing items, virus completion, bounties, item prices, forum posts
   and threads, and app updates.
 - **Budget-aware polling:** fast point-in-time data stays separate from throttled,
   row-based feeds, and MacTorn reads your key's permissions to skip requests that cannot
@@ -46,8 +46,8 @@ forum updates without keeping the game open.
   bounties; waiting messages, events, awards and competitions; recent events; and eight
   Torn quick links.
 - **Travel:** the landing countdown with departure and arrival times, flight times to all
-  11 destinations for standard and Private Island airstrip travel, pre-arrival alerts,
-  and travel links.
+  11 destinations for standard, Private Island airstrip, Private Jet and Business Class
+  travel, pre-arrival alerts, and travel links.
 - **Attacks:** battle stats, total battle stat score, and recent attack outcomes with
   direct links to relevant Torn pages.
 
@@ -58,7 +58,8 @@ forum updates without keeping the game open.
 - **Stocks:** scrollable holdings with names, acronyms, market value, and cost basis.
 - **Company:** current job/company summary, 18:00 TCT daily reset countdown, job points,
   work stats, and opt-in director alerts for employee inactivity, addiction penalties, and low stock.
-- **Faction:** faction and chain state, the player's Organized Crime 2.0 status,
+- **Faction:** faction and chain state, the player's Organized Crime 2.0 status
+  with missing item and optional idle alerts,
   active ranked war progress, recent faction news, and armory shortcuts.
 
 ### Watch
@@ -97,6 +98,8 @@ search for **MacTorn**. Keep MacTorn running for fresh data; macOS controls refr
 
 ### Quality of life
 
+- Settings backup to a JSON file, without the API key.
+- Quiet hours and quick mute, with a summary of held alerts.
 - Automatic update checks against GitHub Releases.
 - Launch at Login, preferred-browser selection, light/dark/system appearance, and
   configurable main polling (15/30/60/120 seconds).
