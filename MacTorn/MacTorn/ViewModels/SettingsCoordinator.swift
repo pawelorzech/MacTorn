@@ -60,6 +60,8 @@ final class SettingsCoordinator {
     var isBackupControlsDisabled: Bool {
         appState.isHydratingPersistedState
             || appState.accountSession.isHydratingCredentials
+            || isConnecting
+            || appState.isAPIKeySaveInFlight
             || isBackupOperationInFlight
     }
 
@@ -100,8 +102,9 @@ final class SettingsCoordinator {
     var canSaveKey: Bool {
         !isConnecting
             && appState.keyValidation != .validating
-            && !appState.accountSession.isSavingAPIKey
+            && !appState.isAPIKeySaveInFlight
             && !appState.accountSession.isHydratingCredentials
+            && !isBackupOperationInFlight
             && !trimmedInputKey.isEmpty
             && !(appState.isLoading && trimmedInputKey == appState.apiKey)
     }
@@ -119,7 +122,8 @@ final class SettingsCoordinator {
 
     func saveAndConnect() async {
         guard !isConnecting,
-              !appState.accountSession.isSavingAPIKey,
+              !appState.isAPIKeySaveInFlight,
+              !isBackupOperationInFlight,
               appState.keyValidation != .validating else { return }
         let candidate = trimmedInputKey
         guard !candidate.isEmpty else { return }
@@ -152,7 +156,9 @@ final class SettingsCoordinator {
     }
 
     func confirmLimitedKeyAndConnect() async {
-        guard !isConnecting, !appState.accountSession.isSavingAPIKey else { return }
+        guard !isConnecting,
+              !appState.isAPIKeySaveInFlight,
+              !isBackupOperationInFlight else { return }
         guard let candidate = pendingLimitedKey, candidate == trimmedInputKey else { return }
 
         isConnecting = true
@@ -291,12 +297,12 @@ final class SettingsCoordinator {
     // MARK: - Backup & Restore
 
     func exportSettings(now: Date = Date()) async {
-        guard !isBackupOperationInFlight else { return }
+        guard !isBackupOperationInFlight, !isConnecting, !appState.isAPIKeySaveInFlight else { return }
         activeBackupOperation = .exporting
         defer { activeBackupOperation = nil }
 
         await appState.waitForHydration()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !isConnecting, !appState.isAPIKeySaveInFlight else { return }
 
         let suggestedName = SettingsBackupService.defaultExportFilename(at: now)
         guard let destinationURL = backupFilePanel.selectExportURL(suggestedFileName: suggestedName) else {
@@ -386,12 +392,15 @@ final class SettingsCoordinator {
         writeStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil,
         rollbackStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil
     ) async {
-        guard !isBackupOperationInFlight, let preview = pendingBackupImport else { return }
+        guard !isBackupOperationInFlight,
+              !isConnecting,
+              !appState.isAPIKeySaveInFlight,
+              let preview = pendingBackupImport else { return }
         activeBackupOperation = .restoring
         defer { activeBackupOperation = nil }
 
         await appState.waitForHydration()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !isConnecting, !appState.isAPIKeySaveInFlight else { return }
 
         do {
             try await SettingsBackupService.apply(

@@ -23,54 +23,109 @@ class AppState {
     /// Suppresses the Sentry opt-in modal during first-run onboarding until the player has
     /// viewed live dashboard data and closed the panel.
     var isDeferringSentryPromptForOnboarding = false
+    /// True while `updateAPIKey(_:)` is durably binding pending backup state and persisting to Keychain.
+    private(set) var isPreparingAPIKeySave = false
+
+    var isAPIKeySaveInFlight: Bool {
+        isPreparingAPIKeySave || accountSession.isSavingAPIKey
+    }
 
     // MARK: - Persisted Account & Polling Facade
     var apiKey: String {
         get { accountSession.apiKey }
         set {
+            guard !isAPIKeySaveInFlight else { return }
             let previousKey = accountSession.apiKey
-            let didBindPendingBackup = preparePendingBackupBindingIfNeeded(
+            let bindingResult = preparePendingBackupBindingIfNeeded(
                 previousKey: previousKey,
                 newValue: newValue
             )
+            let boundGeneration: UInt?
+            switch bindingResult {
+            case .notNeeded:
+                boundGeneration = nil
+            case .bound(let generation):
+                boundGeneration = generation
+            case .failed:
+                accountSession.recordPersistenceError(
+                    "Could not save pending backup settings before updating your API key. Try again."
+                )
+                return
+            }
             guard accountSession.updateAPIKeySynchronously(newValue) else {
-                if didBindPendingBackup {
-                    companion.clearPendingBackupStockPriceAlertsTargetBinding()
+                if let boundGeneration {
+                    companion.clearPendingBackupStockPriceAlertsTargetBinding(expectedGeneration: boundGeneration)
                 }
                 return
             }
-            applyAPIKeyChange(newValue, previousKey: previousKey)
+            applyAPIKeyChange(newValue, previousKey: previousKey, boundPendingGeneration: boundGeneration)
         }
     }
 
     @discardableResult
     func updateAPIKey(_ newValue: String) async -> Bool {
-        guard !accountSession.isSavingAPIKey else { return false }
+        guard !isAPIKeySaveInFlight else { return false }
+        isPreparingAPIKeySave = true
+        defer { isPreparingAPIKeySave = false }
+
         let previousKey = accountSession.apiKey
-        let didBindPendingBackup = preparePendingBackupBindingIfNeeded(
+        let bindingResult = await preparePendingBackupBindingIfNeededAsync(
             previousKey: previousKey,
             newValue: newValue
         )
+        let boundGeneration: UInt?
+        switch bindingResult {
+        case .notNeeded:
+            boundGeneration = nil
+        case .bound(let generation):
+            boundGeneration = generation
+        case .failed:
+            accountSession.recordPersistenceError(
+                "Could not save pending backup settings before updating your API key. Try again."
+            )
+            return false
+        }
         guard await accountSession.updateAPIKey(newValue) else {
-            if didBindPendingBackup {
-                companion.clearPendingBackupStockPriceAlertsTargetBinding()
+            if let boundGeneration {
+                await companion.clearPendingBackupStockPriceAlertsTargetBindingAsync(
+                    expectedGeneration: boundGeneration
+                )
             }
             return false
         }
-        applyAPIKeyChange(newValue, previousKey: previousKey)
+        applyAPIKeyChange(newValue, previousKey: previousKey, boundPendingGeneration: boundGeneration)
         return true
     }
 
-    private func preparePendingBackupBindingIfNeeded(previousKey: String, newValue: String) -> Bool {
+    private func preparePendingBackupBindingIfNeeded(
+        previousKey: String,
+        newValue: String
+    ) -> PendingBackupBindingResult {
         guard !accountSession.isHydratingCredentials,
               previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return false
+            return .notNeeded
         }
         return companion.bindPendingBackupStockPriceAlerts(toAPIKey: newValue)
     }
 
-    private func applyAPIKeyChange(_ newValue: String, previousKey: String) {
+    private func preparePendingBackupBindingIfNeededAsync(
+        previousKey: String,
+        newValue: String
+    ) async -> PendingBackupBindingResult {
+        guard !accountSession.isHydratingCredentials,
+              previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .notNeeded
+        }
+        return await companion.bindPendingBackupStockPriceAlertsAsync(toAPIKey: newValue)
+    }
+
+    private func applyAPIKeyChange(
+        _ newValue: String,
+        previousKey: String,
+        boundPendingGeneration: UInt?
+    ) {
         resetAccountScopedState()
         // Dedup latches are per-account facts (this chain already alerted, this OC was announced, this
         // bounty was reported), so switching accounts must forget them. Done here rather than in
@@ -88,7 +143,7 @@ class AppState {
             stopEnemyRosterPolling()
         } else {
             if previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                companion.applyPendingBackupStockPriceAlertsIfNeeded()
+                companion.applyPendingBackupStockPriceAlertsIfNeeded(expectedGeneration: boundPendingGeneration)
             }
             requester.restoreCachedKeyInfo()
         }
@@ -317,7 +372,8 @@ class AppState {
          notifier: Notifying = SilentNotifier(),
          hydratePersistedStateSynchronously: Bool = false,
          startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil,
-         itemCatalogCacheURL: URL? = nil) {
+         itemCatalogCacheURL: URL? = nil,
+         pendingBackupStockAlertsStore: (any PendingBackupStockAlertsStoring)? = nil) {
         let resolvedDefaults = preferences?.defaults ?? defaults
         let resolvedPreferences = preferences ?? PreferencesStore(defaults: resolvedDefaults)
         let resolvedConnectivity = connectivity ?? NetworkMonitor.shared
@@ -382,7 +438,11 @@ class AppState {
             catalogStore: referenceCatalogStore,
             alertDispatcher: notificationStore
         )
-        let companionStore = CompanionStore(defaults: resolvedDefaults, environment: companionEnvironment)
+        let companionStore = CompanionStore(
+            defaults: resolvedDefaults,
+            environment: companionEnvironment,
+            pendingBackupStore: pendingBackupStockAlertsStore ?? InMemoryPendingBackupStockAlertsStore()
+        )
 
         resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore] in
             tornRequester?.restoreCachedKeyInfo()

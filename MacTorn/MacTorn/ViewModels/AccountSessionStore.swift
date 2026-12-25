@@ -267,6 +267,10 @@ final class AccountSessionStore: AccountResettable {
         return true
     }
 
+    func recordPersistenceError(_ message: String) {
+        persistenceError = message
+    }
+
     func isCurrent(_ identity: AccountIdentity) -> Bool {
         self.identity == identity
     }
