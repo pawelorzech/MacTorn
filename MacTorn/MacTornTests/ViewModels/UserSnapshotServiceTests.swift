@@ -126,7 +126,81 @@ final class UserSnapshotServiceTests: XCTestCase {
         XCTAssertEqual(payload.snapshot.name, "TestPlayer")
         XCTAssertEqual(payload.money.cash, 123)
         XCTAssertEqual(payload.battleStats.strength, 456)
+        XCTAssertNil(payload.battleStats.strengthModifier)
+        XCTAssertFalse(payload.battleStats.hasModifiers)
+        XCTAssertTrue(payload.battleStats.strengthInfo.isEmpty)
         XCTAssertEqual(bytes, data.count)
+    }
+
+    func testParsesBattleStatModifiersAndInfoArrays() async throws {
+        let service = UserSnapshotService(session: MockNetworkSession())
+        var json = TornAPIFixtures.validFullResponse()
+        json["strength"] = 1_204_332_118
+        json["defense"] = 987_654_321
+        json["speed"] = 1_102_938_475
+        json["dexterity"] = 845_112_009
+        json["strength_modifier"] = 24
+        json["defense_modifier"] = 18
+        json["speed_modifier"] = -8
+        json["dexterity_modifier"] = 12
+        json["strength_info"] = ["+20% Education & Merits", "+4% Faction Steadfast"]
+        json["defense_info"] = ["+18% Education & Merits"]
+        json["speed_info"] = ["-8% Passive Debuff"]
+        json["dexterity_info"] = ["+12% Merits"]
+        let data = try TornAPIFixtures.toData(json)
+
+        let result = await service.parseSnapshot(
+            data: data,
+            requestedSelections: ["basic", "bars", "battlestats"],
+            grantedSelections: nil
+        )
+
+        guard case .success(let payload, _) = result else {
+            return XCTFail("Expected a typed snapshot payload")
+        }
+        let stats = payload.battleStats
+        XCTAssertTrue(stats.hasModifiers)
+        XCTAssertEqual(stats.strengthModifier, 24)
+        XCTAssertEqual(stats.defenseModifier, 18)
+        XCTAssertEqual(stats.speedModifier, -8)
+        XCTAssertEqual(stats.dexterityModifier, 12)
+        XCTAssertEqual(stats.strengthInfo, ["+20% Education & Merits", "+4% Faction Steadfast"])
+        XCTAssertEqual(stats.defenseInfo, ["+18% Education & Merits"])
+        XCTAssertEqual(stats.speedInfo, ["-8% Passive Debuff"])
+        XCTAssertEqual(stats.dexterityInfo, ["+12% Merits"])
+        XCTAssertEqual(stats.effectiveStrength, 1_493_371_826)
+        XCTAssertEqual(stats.effectiveDefense, 1_165_432_098)
+        XCTAssertEqual(stats.effectiveSpeed, 1_014_703_397)
+        XCTAssertEqual(stats.effectiveDexterity, 946_525_450)
+        XCTAssertEqual(stats.effectiveTotal, 4_620_032_771)
+        XCTAssertEqual(stats.effectiveTotalModifierPercent, 12)
+    }
+
+    func testLenientlyIgnoresMalformedBattleStatModifiersAndInfo() async throws {
+        let service = UserSnapshotService(session: MockNetworkSession())
+        var json = TornAPIFixtures.validFullResponse()
+        json["strength"] = 1_000
+        json["defense"] = 2_000
+        json["speed"] = 3_000
+        json["dexterity"] = 4_000
+        json["strength_modifier"] = "invalid"
+        json["defense_info"] = 42
+        let data = try TornAPIFixtures.toData(json)
+
+        let result = await service.parseSnapshot(
+            data: data,
+            requestedSelections: ["basic", "bars", "battlestats"],
+            grantedSelections: nil
+        )
+
+        guard case .success(let payload, _) = result else {
+            return XCTFail("Expected malformed modifier fields to decode leniently")
+        }
+        XCTAssertEqual(payload.battleStats.strength, 1_000)
+        XCTAssertNil(payload.battleStats.strengthModifier)
+        XCTAssertFalse(payload.battleStats.hasModifiers)
+        XCTAssertTrue(payload.battleStats.defenseInfo.isEmpty)
+        XCTAssertNil(payload.battleStats.effectiveTotal)
     }
 
     func testRejectsEmptySnapshotWithoutPublishingDefaults() async throws {

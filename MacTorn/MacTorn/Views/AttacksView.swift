@@ -9,6 +9,9 @@ struct AttacksView: View {
     @State private var targetInput = ""
     @State private var targetInputError: String?
     @State private var undo = UndoController<RemovedStakeoutTarget>()
+    @State private var expandedBattleStats: Set<String> = []
+    @State private var showSpecialtyGymTargets = true
+    @AppStorage("battleStats.selectedSpecialtyGym") private var selectedSpecialtyGymRawValue = SpecialtyGym.balboas.rawValue
 
     #if DEBUG
     private let onBodyEvaluation: (@MainActor () -> Void)?
@@ -398,32 +401,105 @@ struct AttacksView: View {
 
     // MARK: - Battle stats
 
+    private var selectedSpecialtyGym: SpecialtyGym {
+        SpecialtyGym(rawValue: selectedSpecialtyGymRawValue) ?? .balboas
+    }
+
+    private var selectedSpecialtyGymBinding: Binding<SpecialtyGym> {
+        Binding(
+            get: { selectedSpecialtyGym },
+            set: { selectedSpecialtyGymRawValue = $0.rawValue }
+        )
+    }
+
     @ViewBuilder
     private var battleStatsSection: some View {
-        BoardSection("Battle stats") {
+        BoardSection(title: "Battle stats", trailing: {
+            if appState.player.battleStats?.hasModifiers == true {
+                Text("Modifiers active")
+            }
+        }) {
             if let stats = appState.player.battleStats {
                 let total = stats.total.map(formatStat) ?? "Unavailable"
+                let effectiveTotalText = formatEffectiveTotal(stats)
+
                 BoardRow(verticalPadding: Board.Space.m) {
-                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
-                        Text("Total")
-                            .font(.boardStrong)
-                            .foregroundStyle(Board.inkSecondary)
-                        Spacer(minLength: Board.Space.s)
-                        Text(total)
-                            .font(stats.total == nil ? .boardBody : .figureHero)
-                            .foregroundStyle(Board.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
+                    VStack(spacing: Board.Space.xs) {
+                        HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                            Text("Total")
+                                .font(.boardStrong)
+                                .foregroundStyle(Board.inkSecondary)
+                            Spacer(minLength: Board.Space.s)
+                            Text(total)
+                                .font(stats.total == nil ? .boardBody : .figureHero)
+                                .foregroundStyle(Board.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                        }
+
+                        if stats.hasModifiers {
+                            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                                Text("Effective")
+                                    .font(.boardCaption)
+                                    .foregroundStyle(Board.inkSecondary)
+                                Spacer(minLength: Board.Space.s)
+                                Text(effectiveTotalText)
+                                    .font(stats.effectiveTotal == nil ? .boardBody : .figureValue)
+                                    .foregroundStyle(
+                                        stats.effectiveTotal == nil
+                                            ? Board.inkSecondary
+                                            : modifierColor(stats.effectiveTotalModifierPercent)
+                                    )
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                        }
                     }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Total: \(total)")
+                .accessibilityLabel(
+                    stats.hasModifiers
+                        ? "Total: \(total), Effective: \(effectiveTotalText)"
+                        : "Total: \(total)"
+                )
                 .uiTestID("uitest.battleStats.total")
 
-                statRow("Strength", stats.strength)
-                statRow("Defense", stats.defense)
-                statRow("Speed", stats.speed)
-                statRow("Dexterity", stats.dexterity)
+                statRow(
+                    label: "Strength",
+                    raw: stats.strength,
+                    modifier: stats.strengthModifier,
+                    effective: stats.effectiveStrength,
+                    info: stats.strengthInfo,
+                    share: stats.statShare(for: stats.strength)
+                )
+                statRow(
+                    label: "Defense",
+                    raw: stats.defense,
+                    modifier: stats.defenseModifier,
+                    effective: stats.effectiveDefense,
+                    info: stats.defenseInfo,
+                    share: stats.statShare(for: stats.defense)
+                )
+                statRow(
+                    label: "Speed",
+                    raw: stats.speed,
+                    modifier: stats.speedModifier,
+                    effective: stats.effectiveSpeed,
+                    info: stats.speedInfo,
+                    share: stats.statShare(for: stats.speed)
+                )
+                statRow(
+                    label: "Dexterity",
+                    raw: stats.dexterity,
+                    modifier: stats.dexterityModifier,
+                    effective: stats.effectiveDexterity,
+                    info: stats.dexterityInfo,
+                    share: stats.statShare(for: stats.dexterity)
+                )
+
+                if let rawTotal = stats.total, rawTotal > 0 {
+                    specialtyGymTargetsRow(for: stats)
+                }
             } else if appState.isLoading {
                 BoardEmptyState(title: "Loading stats")
             } else {
@@ -441,9 +517,261 @@ struct AttacksView: View {
         }
     }
 
-    private func statRow(_ label: String, _ value: Int) -> some View {
-        ValueRow(label: label, value: formatStat(value))
+    @ViewBuilder
+    private func statRow(
+        label: String,
+        raw: Int,
+        modifier: Int?,
+        effective: Int?,
+        info: [String],
+        share: Double?
+    ) -> some View {
+        if modifier == nil && info.isEmpty {
+            ValueRow(
+                label: label,
+                value: formatStat(raw),
+                detail: share.map { "\(formatShare($0)) share" }
+            )
             .uiTestID("uitest.battleStats.\(label)")
+        } else {
+            let isExpanded = expandedBattleStats.contains(label)
+            let canExpand = !info.isEmpty
+            let primaryValue = modifier != nil ? (effective.map(formatStat) ?? "Unavailable") : formatStat(raw)
+            let isFigureValue = modifier == nil || effective != nil
+            let detailLine = battleStatDetail(share: share, raw: raw, hasModifier: modifier != nil)
+            let accessibilityText = battleStatAccessibilityLabel(
+                label: label,
+                raw: raw,
+                modifier: modifier,
+                effective: effective,
+                share: share
+            )
+
+            BoardRow {
+                VStack(alignment: .leading, spacing: 0) {
+                    if canExpand {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .default) {
+                                if isExpanded {
+                                    expandedBattleStats.remove(label)
+                                } else {
+                                    expandedBattleStats.insert(label)
+                                }
+                            }
+                        } label: {
+                            battleStatRowHeader(
+                                label: label,
+                                detailLine: detailLine,
+                                primaryValue: primaryValue,
+                                isFigureValue: isFigureValue,
+                                modifier: modifier,
+                                showChevron: true,
+                                isExpanded: isExpanded
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(accessibilityText)
+                        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+                        .uiTestID("uitest.battleStats.\(label)")
+                    } else {
+                        battleStatRowHeader(
+                            label: label,
+                            detailLine: detailLine,
+                            primaryValue: primaryValue,
+                            isFigureValue: isFigureValue,
+                            modifier: modifier,
+                            showChevron: false,
+                            isExpanded: false
+                        )
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(accessibilityText)
+                        .uiTestID("uitest.battleStats.\(label)")
+                    }
+
+                    if canExpand && isExpanded {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(info.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.boardDetail)
+                                    .foregroundStyle(Board.inkSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(.top, Board.Space.xs)
+                        .padding(.leading, Board.Space.s)
+                    }
+                }
+            }
+        }
+    }
+
+    private func battleStatRowHeader(
+        label: String,
+        detailLine: String?,
+        primaryValue: String,
+        isFigureValue: Bool,
+        modifier: Int?,
+        showChevron: Bool,
+        isExpanded: Bool
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Board.Space.m) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(label)
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+                    if showChevron {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Board.inkSecondary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                if let detailLine {
+                    Text(detailLine)
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: Board.Space.s)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(primaryValue)
+                    .font(isFigureValue ? .figureValue : .boardBody)
+                    .foregroundStyle(Board.ink)
+                    .multilineTextAlignment(.trailing)
+                if let modifier {
+                    Text(formatSignedPercent(modifier))
+                        .font(.boardDetail.monospacedDigit())
+                        .foregroundStyle(modifierColor(modifier))
+                }
+            }
+        }
+    }
+
+    private func specialtyGymTargetsRow(for stats: BattleStats) -> some View {
+        let gym = selectedSpecialtyGym
+        let target = stats.specialtyGymTarget(for: gym)
+        let statusText: String = {
+            guard let target else { return "Unavailable" }
+            if target.isReady {
+                return target.delta > 0 ? "Ready · +\(formatStat(target.delta))" : "Ready"
+            }
+            return "Need +\(formatStat(target.delta))"
+        }()
+        let statusColor: Color = {
+            guard let target else { return Board.inkSecondary }
+            return target.isReady ? Board.Tone.ready.ink : Board.Tone.counting.ink
+        }()
+
+        return BoardRow(verticalPadding: Board.Space.s) {
+            VStack(alignment: .leading, spacing: Board.Space.xs) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .default) {
+                        showSpecialtyGymTargets.toggle()
+                    }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.xs) {
+                        Image(systemName: showSpecialtyGymTargets ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Board.inkSecondary)
+                            .frame(width: 10)
+                            .accessibilityHidden(true)
+                        Text("Specialty gym targets")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+                        Spacer(minLength: Board.Space.s)
+                        Text(statusText)
+                            .font(.boardDetail.weight(.medium).monospacedDigit())
+                            .foregroundStyle(statusColor)
+                            .lineLimit(1)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Specialty gym targets, \(gym.displayName), \(statusText)")
+                .accessibilityValue(showSpecialtyGymTargets ? "Expanded" : "Collapsed")
+                .uiTestID("uitest.battleStats.gymTargets.toggle")
+
+                if showSpecialtyGymTargets {
+                    Picker("Specialty gym target", selection: selectedSpecialtyGymBinding) {
+                        ForEach(SpecialtyGym.allCases) { option in
+                            Text(option.displayName).tag(option)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel("Specialty gym target")
+                    .uiTestID("uitest.battleStats.gymTargets.picker")
+
+                    Text(gym.ruleSummary)
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func formatEffectiveTotal(_ stats: BattleStats) -> String {
+        guard let effectiveTotal = stats.effectiveTotal else {
+            return "Unavailable"
+        }
+        let formatted = formatStat(effectiveTotal)
+        if let deltaPercent = stats.effectiveTotalModifierPercent {
+            return "\(formatted) (\(formatSignedPercent(deltaPercent)))"
+        }
+        return formatted
+    }
+
+    private func battleStatDetail(share: Double?, raw: Int, hasModifier: Bool) -> String? {
+        if hasModifier {
+            if let share {
+                return "\(formatShare(share)) share · Raw \(formatStat(raw))"
+            }
+            return "Raw \(formatStat(raw))"
+        }
+        return share.map { "\(formatShare($0)) share" }
+    }
+
+    private func battleStatAccessibilityLabel(
+        label: String,
+        raw: Int,
+        modifier: Int?,
+        effective: Int?,
+        share: Double?
+    ) -> String {
+        var parts: [String] = []
+        if let modifier {
+            let effectiveText = effective.map(formatStat) ?? "Unavailable"
+            parts.append("\(label): \(effectiveText)")
+            parts.append(formatSignedPercent(modifier))
+            parts.append("Raw \(formatStat(raw))")
+        } else {
+            parts.append("\(label): \(formatStat(raw))")
+        }
+        if let share {
+            parts.append("\(formatShare(share)) share")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private func modifierColor(_ percent: Int?) -> Color {
+        guard let percent else { return Board.inkSecondary }
+        if percent > 0 { return Board.Tone.ready.ink }
+        if percent < 0 { return Board.Tone.alert.ink }
+        return Board.inkSecondary
+    }
+
+    private func formatSignedPercent(_ value: Int) -> String {
+        if value > 0 { return "+\(value)%" }
+        return "\(value)%"
+    }
+
+    private func formatShare(_ value: Double) -> String {
+        String(format: "%.1f%%", value)
     }
 
     private func formatStat(_ value: Int) -> String {

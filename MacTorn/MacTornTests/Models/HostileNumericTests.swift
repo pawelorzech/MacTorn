@@ -26,6 +26,160 @@ final class HostileNumericTests: XCTestCase {
         XCTAssertEqual(BattleStats(strength: 40, defense: 2).total, 42)
     }
 
+    func testBattleStatsEffectiveModifiersClampAndGuardOverflow() {
+        let clamped = BattleStats(
+            strength: 1_000,
+            defense: 2_000,
+            speed: 3_000,
+            dexterity: 4_000,
+            strengthModifier: -100,
+            defenseModifier: -150,
+            speedModifier: Int.min,
+            dexterityModifier: 25
+        )
+        XCTAssertEqual(clamped.effectiveStrength, 0)
+        XCTAssertEqual(clamped.effectiveDefense, 0)
+        XCTAssertEqual(clamped.effectiveSpeed, 0)
+        XCTAssertEqual(clamped.effectiveDexterity, 5_000)
+        XCTAssertEqual(clamped.effectiveTotal, 5_000)
+        XCTAssertEqual(clamped.effectiveTotalModifierPercent, -50)
+
+        // Absent modifiers never invent zero modifiers.
+        let withoutModifiers = BattleStats(strength: 1_000, defense: 1_000, speed: 1_000, dexterity: 1_000)
+        XCTAssertFalse(withoutModifiers.hasModifiers)
+        XCTAssertNil(withoutModifiers.effectiveStrength)
+        XCTAssertNil(withoutModifiers.effectiveTotal)
+        XCTAssertNil(withoutModifiers.effectiveTotalModifierPercent)
+
+        // Overflow in an individual effective stat or their sum returns nil.
+        let individualOverflow = BattleStats(
+            strength: Int.max / 2,
+            defense: 100,
+            speed: 100,
+            dexterity: 100,
+            strengthModifier: 200,
+            defenseModifier: 0,
+            speedModifier: 0,
+            dexterityModifier: 0
+        )
+        XCTAssertNil(individualOverflow.effectiveStrength)
+        XCTAssertNil(individualOverflow.effectiveTotal)
+
+        let sumOverflow = BattleStats(
+            strength: Int.max / 4,
+            defense: Int.max / 4,
+            speed: Int.max / 4,
+            dexterity: 100,
+            strengthModifier: 50,
+            defenseModifier: 50,
+            speedModifier: 50,
+            dexterityModifier: 0
+        )
+        XCTAssertNotNil(sumOverflow.total)
+        XCTAssertNotNil(sumOverflow.effectiveStrength)
+        XCTAssertNil(sumOverflow.effectiveTotal)
+
+        // Negative raw stat is rejected even with a clamping modifier.
+        let negativeRaw = BattleStats(strength: -10, strengthModifier: -100)
+        XCTAssertNil(negativeRaw.effectiveStrength)
+    }
+
+    func testBattleStatsZeroTotalSkipsShareAndGymTargetDivision() {
+        let zeroStats = BattleStats(strength: 0, defense: 0, speed: 0, dexterity: 0)
+        XCTAssertNil(zeroStats.statShare(for: zeroStats.strength))
+        for gym in SpecialtyGym.allCases {
+            XCTAssertNil(zeroStats.specialtyGymTarget(for: gym))
+        }
+
+        let normalStats = BattleStats(strength: 100, defense: 200, speed: 300, dexterity: 400)
+        XCTAssertEqual(normalStats.statShare(for: normalStats.strength) ?? -1, 10.0, accuracy: 0.001)
+        XCTAssertEqual(normalStats.statShare(for: normalStats.dexterity) ?? -1, 40.0, accuracy: 0.001)
+    }
+
+    func testBattleStatsSpecialtyGymTargetsCoverAllSixGyms() {
+        // Balboas Gym: Def + Dex >= 1.25 * (Str + Spd)
+        let balboasNeeded = BattleStats(strength: 100, defense: 60, speed: 100, dexterity: 60)
+        XCTAssertEqual(
+            balboasNeeded.specialtyGymTarget(for: .balboas),
+            SpecialtyGymTarget(gym: .balboas, isReady: false, delta: 130)
+        )
+        let balboasExact = BattleStats(strength: 100, defense: 125, speed: 100, dexterity: 125)
+        XCTAssertEqual(
+            balboasExact.specialtyGymTarget(for: .balboas),
+            SpecialtyGymTarget(gym: .balboas, isReady: true, delta: 0)
+        )
+        let balboasReady = BattleStats(strength: 100, defense: 150, speed: 100, dexterity: 150)
+        XCTAssertEqual(
+            balboasReady.specialtyGymTarget(for: .balboas),
+            SpecialtyGymTarget(gym: .balboas, isReady: true, delta: 40)
+        )
+
+        // Frontline Fitness: Str + Spd >= 1.25 * (Def + Dex)
+        let frontlineNeeded = BattleStats(strength: 100, defense: 100, speed: 100, dexterity: 100)
+        XCTAssertEqual(
+            frontlineNeeded.specialtyGymTarget(for: .frontlineFitness),
+            SpecialtyGymTarget(gym: .frontlineFitness, isReady: false, delta: 50)
+        )
+        let frontlineReady = BattleStats(strength: 200, defense: 100, speed: 175, dexterity: 100)
+        XCTAssertEqual(
+            frontlineReady.specialtyGymTarget(for: .frontlineFitness),
+            SpecialtyGymTarget(gym: .frontlineFitness, isReady: true, delta: 100)
+        )
+
+        // Gym 3000: Str >= 1.25 * max(Def, Spd, Dex)
+        let gym3000Needed = BattleStats(strength: 124, defense: 100, speed: 80, dexterity: 50)
+        XCTAssertEqual(
+            gym3000Needed.specialtyGymTarget(for: .gym3000),
+            SpecialtyGymTarget(gym: .gym3000, isReady: false, delta: 1)
+        )
+        let gym3000Ready = BattleStats(strength: 150, defense: 100, speed: 80, dexterity: 50)
+        XCTAssertEqual(
+            gym3000Ready.specialtyGymTarget(for: .gym3000),
+            SpecialtyGymTarget(gym: .gym3000, isReady: true, delta: 20)
+        )
+
+        // Mr. Isoyamas: Def >= 1.25 * max(Str, Spd, Dex)
+        let isoyamasNeeded = BattleStats(strength: 101, defense: 126, speed: 50, dexterity: 50)
+        XCTAssertEqual(
+            isoyamasNeeded.specialtyGymTarget(for: .mrIsoyamas),
+            SpecialtyGymTarget(gym: .mrIsoyamas, isReady: false, delta: 1)
+        )
+        let isoyamasReady = BattleStats(strength: 101, defense: 127, speed: 50, dexterity: 50)
+        XCTAssertEqual(
+            isoyamasReady.specialtyGymTarget(for: .mrIsoyamas),
+            SpecialtyGymTarget(gym: .mrIsoyamas, isReady: true, delta: 0)
+        )
+
+        // Total Rebound: Spd >= 1.25 * max(Str, Def, Dex)
+        let reboundNeeded = BattleStats(strength: 100, defense: 200, speed: 200, dexterity: 100)
+        XCTAssertEqual(
+            reboundNeeded.specialtyGymTarget(for: .totalRebound),
+            SpecialtyGymTarget(gym: .totalRebound, isReady: false, delta: 50)
+        )
+        let reboundReady = BattleStats(strength: 100, defense: 200, speed: 300, dexterity: 100)
+        XCTAssertEqual(
+            reboundReady.specialtyGymTarget(for: .totalRebound),
+            SpecialtyGymTarget(gym: .totalRebound, isReady: true, delta: 40)
+        )
+
+        // Elites: Dex >= 1.25 * max(Str, Def, Spd)
+        let elitesNeeded = BattleStats(strength: 400, defense: 100, speed: 100, dexterity: 450)
+        XCTAssertEqual(
+            elitesNeeded.specialtyGymTarget(for: .elites),
+            SpecialtyGymTarget(gym: .elites, isReady: false, delta: 50)
+        )
+        let elitesReady = BattleStats(strength: 400, defense: 100, speed: 100, dexterity: 550)
+        XCTAssertEqual(
+            elitesReady.specialtyGymTarget(for: .elites),
+            SpecialtyGymTarget(gym: .elites, isReady: true, delta: 40)
+        )
+
+        // Overflowing stats return nil cleanly.
+        let overflowStats = BattleStats(strength: Int.max, defense: 1, speed: 0, dexterity: 0)
+        XCTAssertNil(overflowStats.specialtyGymTarget(for: .balboas))
+        XCTAssertNil(overflowStats.specialtyGymTarget(for: .gym3000))
+    }
+
     func testOverflowingDurationsAndOrdinaryDeadline() throws {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let clock = ServerClock.synchronized

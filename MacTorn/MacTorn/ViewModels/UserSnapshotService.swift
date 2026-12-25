@@ -285,6 +285,14 @@ private struct RawUserSnapshotEnvelope: Decodable {
         case money, moneyOnhand = "money_onhand", vaultAmount = "vault_amount"
         case propertyVault = "property_vault", points, donator, caymanBank = "cayman_bank", cityBank = "city_bank", networth
         case strength, defense, speed, dexterity
+        case strengthModifier = "strength_modifier"
+        case defenseModifier = "defense_modifier"
+        case speedModifier = "speed_modifier"
+        case dexterityModifier = "dexterity_modifier"
+        case strengthInfo = "strength_info"
+        case defenseInfo = "defense_info"
+        case speedInfo = "speed_info"
+        case dexterityInfo = "dexterity_info"
     }
 
     private enum MoneyNestedKeys: String, CodingKey { case vault }
@@ -411,7 +419,15 @@ private struct RawUserSnapshotEnvelope: Decodable {
             strength: (try? c.decode(Int.self, forKey: .strength)) ?? 0,
             defense: (try? c.decode(Int.self, forKey: .defense)) ?? 0,
             speed: (try? c.decode(Int.self, forKey: .speed)) ?? 0,
-            dexterity: (try? c.decode(Int.self, forKey: .dexterity)) ?? 0
+            dexterity: (try? c.decode(Int.self, forKey: .dexterity)) ?? 0,
+            strengthModifier: try? c.decode(Int.self, forKey: .strengthModifier),
+            defenseModifier: try? c.decode(Int.self, forKey: .defenseModifier),
+            speedModifier: try? c.decode(Int.self, forKey: .speedModifier),
+            dexterityModifier: try? c.decode(Int.self, forKey: .dexterityModifier),
+            strengthInfo: (try? c.decode([String].self, forKey: .strengthInfo)) ?? [],
+            defenseInfo: (try? c.decode([String].self, forKey: .defenseInfo)) ?? [],
+            speedInfo: (try? c.decode([String].self, forKey: .speedInfo)) ?? [],
+            dexterityInfo: (try? c.decode([String].self, forKey: .dexterityInfo)) ?? []
         )
     }
 
