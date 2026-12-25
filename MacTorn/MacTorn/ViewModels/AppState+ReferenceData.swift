@@ -114,10 +114,6 @@ extension AppState {
         referenceCatalog.cachedShopItems()
     }
 
-    nonisolated static func parseItemCatalog(json: [String: Any], logger: Logger) -> [Int: CachedCatalogItem] {
-        ReferenceCatalogStore.parseItemCatalog(json: json, logger: logger)
-    }
-
     func itemName(for itemID: Int) -> String {
         referenceCatalog.itemName(for: itemID)
     }

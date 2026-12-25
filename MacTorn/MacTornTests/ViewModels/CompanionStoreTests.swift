@@ -1,6 +1,5 @@
 import Observation
 import XCTest
-import os.log
 @testable import MacTorn
 
 @MainActor
@@ -75,8 +74,9 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(other.competition).isElimination)
     }
     func testShopsUseNewArrayWithNullablePrices() throws {
-        let catalog = AppState.parseItemCatalog(json: jsonObject(Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flower shop","buy_price":50,"sell_price":null}]}}]}"#.utf8)),
-                                                logger: Logger(subsystem: "tests", category: "shops"))
+        let catalog = ReferenceCatalogStore.decodeItemCatalogResponse(
+            from: Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flower shop","buy_price":50,"sell_price":null}]}}]}"#.utf8)
+        )
         let shop = try XCTUnwrap(catalog[2]?.shops.first)
         XCTAssertEqual(shop.buyPrice, 50)
         XCTAssertNil(shop.sellPrice)
