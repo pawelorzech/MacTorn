@@ -197,7 +197,6 @@ struct InteractiveBoardRow<Content: View>: View {
                 }
             }
         }
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(accessibilityHint ?? "")
     }
