@@ -459,6 +459,8 @@ enum AlertKey {
     static let released = "status.released"
     static let virusReady = "virus.ready"
     static let ocReady = "oc.ready"
+    static let ocMissingItem = "oc.missingItem"
+    static let ocIdle = "oc.idle"
     static let cityBankReady = "cityBank.ready"
     static let educationComplete = "education.complete"
     static let raceFinished = "racing.finished"

@@ -324,6 +324,8 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var chainThresholds: [ChainAlertSetting] = ChainAlertSetting.defaults
     var chainSound: NotificationSound? = nil
     var ocReadyEnabled: Bool = true
+    var ocMissingItemEnabled: Bool = true
+    var ocIdleEnabled: Bool = false
     var virusReadyEnabled: Bool = true
     var educationCompleteEnabled: Bool = true
     var raceFinishedEnabled: Bool = true
@@ -573,6 +575,8 @@ extension AlertPreferences {
         let rawChainSound = try container.decodeIfPresent(String.self, forKey: .chainSound)
         chainSound = rawChainSound.flatMap(NotificationSound.init(rawValue:))
         ocReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocReadyEnabled) ?? true
+        ocMissingItemEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocMissingItemEnabled) ?? true
+        ocIdleEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocIdleEnabled) ?? false
         virusReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .virusReadyEnabled) ?? true
         educationCompleteEnabled = try container.decodeIfPresent(Bool.self, forKey: .educationCompleteEnabled) ?? true
         raceFinishedEnabled = try container.decodeIfPresent(Bool.self, forKey: .raceFinishedEnabled) ?? true

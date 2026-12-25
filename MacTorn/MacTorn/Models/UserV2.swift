@@ -44,9 +44,55 @@ struct OrganizedCrime2: Codable, Equatable, Identifiable {
     var filledSlots: Int { slots?.filter { $0.user != nil }.count ?? 0 }
     var totalSlots: Int { slots?.count ?? 0 }
 
+    /// The signed-in player's assigned slot, if they hold one.
+    func mySlot(playerId: Int) -> OCSlot? {
+        slots?.first { $0.user?.id == playerId }
+    }
+
     /// The signed-in player's progress (0–100) in their slot, if they hold one.
     func myProgress(playerId: Int) -> Double? {
-        slots?.first { $0.user?.id == playerId }?.user?.progress
+        mySlot(playerId: playerId)?.user?.progress
+    }
+
+    /// The signed-in player's missing item requirement when their slot requires an item
+    /// that is not currently available (`isAvailable == false`).
+    func missingItemRequirement(playerId: Int) -> OCItemRequirement? {
+        guard let requirement = mySlot(playerId: playerId)?.itemRequirement,
+              requirement.isAvailable == false else {
+            return nil
+        }
+        return requirement
+    }
+}
+
+struct OCItemRequirement: Codable, Equatable, Sendable {
+    let id: Int?
+    let isReusable: Bool?
+    let isAvailable: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case isReusable = "is_reusable"
+        case isAvailable = "is_available"
+    }
+
+    init(id: Int? = nil, isReusable: Bool? = nil, isAvailable: Bool? = nil) {
+        self.id = id
+        self.isReusable = isReusable
+        self.isAvailable = isAvailable
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try? container.decodeIfPresent(Int.self, forKey: .id)
+        isReusable = try? container.decodeIfPresent(Bool.self, forKey: .isReusable)
+        isAvailable = try? container.decodeIfPresent(Bool.self, forKey: .isAvailable)
+    }
+
+    /// Human-readable consumption label ("Reusable" or "Consumed") when known.
+    var usageLabel: String? {
+        guard let isReusable else { return nil }
+        return isReusable ? "Reusable" : "Consumed"
     }
 }
 
@@ -54,14 +100,32 @@ struct OCSlot: Codable, Equatable {
     let position: String?
     let checkpointPassRate: Int?
     let user: OCSlotUser?
+    let itemRequirement: OCItemRequirement?
 
     enum CodingKeys: String, CodingKey {
         case position, user
         case checkpointPassRate = "checkpoint_pass_rate"
+        case itemRequirement = "item_requirement"
     }
 
-    init(position: String? = nil, checkpointPassRate: Int? = nil, user: OCSlotUser? = nil) {
-        self.position = position; self.checkpointPassRate = checkpointPassRate; self.user = user
+    init(
+        position: String? = nil,
+        checkpointPassRate: Int? = nil,
+        user: OCSlotUser? = nil,
+        itemRequirement: OCItemRequirement? = nil
+    ) {
+        self.position = position
+        self.checkpointPassRate = checkpointPassRate
+        self.user = user
+        self.itemRequirement = itemRequirement
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        position = try container.decodeIfPresent(String.self, forKey: .position)
+        checkpointPassRate = try container.decodeIfPresent(Int.self, forKey: .checkpointPassRate)
+        user = try container.decodeIfPresent(OCSlotUser.self, forKey: .user)
+        itemRequirement = try? container.decodeIfPresent(OCItemRequirement.self, forKey: .itemRequirement)
     }
 }
 

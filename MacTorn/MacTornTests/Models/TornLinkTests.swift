@@ -80,4 +80,14 @@ final class TornLinkTests: XCTestCase {
         XCTAssertEqual(TornLink.properties.absoluteString, "https://www.torn.com/properties.php")
         XCTAssertEqual(NotificationType.propertyRentExpiring.url, TornLink.properties)
     }
+
+    func testOCNotificationLinks_matchFactionCrimesAndItemMarket() {
+        XCTAssertEqual(NotificationType.ocReady.url, TornLink.factionCrimes)
+        XCTAssertEqual(NotificationType.ocIdle.url, TornLink.factionCrimes)
+        XCTAssertEqual(NotificationType.ocMissingItem.url, TornLink.itemMarket)
+        XCTAssertEqual(
+            TornLink.itemMarket(itemID: 206).absoluteString,
+            "https://www.torn.com/page.php?sid=ItemMarket#/market/view=item&itemID=206"
+        )
+    }
 }

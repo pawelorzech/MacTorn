@@ -104,4 +104,85 @@ final class UserV2ModelsTests: XCTestCase {
         let news = try JSONDecoder().decode(FactionNews.self, from: data)
         XCTAssertEqual(news.plainText, "Steven attacked & won")
     }
+
+    // MARK: - Organized Crime 2.0 Slot Item Requirement
+
+    func testOCSlot_decodesItemRequirement() throws {
+        let json: [String: Any] = [
+            "id": 910,
+            "name": "Blast from the Past",
+            "difficulty": 6,
+            "status": "Planning",
+            "slots": [
+                [
+                    "position": "Picklock",
+                    "checkpoint_pass_rate": 72,
+                    "user": ["id": 101, "progress": 68.5, "joined_at": 1_780_000_000],
+                    "item_requirement": [
+                        "id": 206,
+                        "is_reusable": false,
+                        "is_available": false,
+                    ],
+                ],
+                [
+                    "position": "Driver",
+                    "checkpoint_pass_rate": 90,
+                    "user": ["id": 202, "progress": 100.0, "joined_at": 1_780_000_010],
+                    "item_requirement": [
+                        "id": 309,
+                        "is_reusable": true,
+                        "is_available": true,
+                    ],
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: json)
+        let oc = try JSONDecoder().decode(OrganizedCrime2.self, from: data)
+
+        let slot = try XCTUnwrap(oc.mySlot(playerId: 101))
+        XCTAssertEqual(slot.position, "Picklock")
+        XCTAssertEqual(slot.itemRequirement?.id, 206)
+        XCTAssertEqual(slot.itemRequirement?.isReusable, false)
+        XCTAssertEqual(slot.itemRequirement?.isAvailable, false)
+        XCTAssertEqual(slot.itemRequirement?.usageLabel, "Consumed")
+
+        let missing = try XCTUnwrap(oc.missingItemRequirement(playerId: 101))
+        XCTAssertEqual(missing.id, 206)
+        XCTAssertNil(oc.missingItemRequirement(playerId: 202), "available item must not be flagged missing")
+        XCTAssertEqual(oc.mySlot(playerId: 202)?.itemRequirement?.usageLabel, "Reusable")
+        XCTAssertNil(oc.missingItemRequirement(playerId: 999), "unassigned player has no missing item")
+    }
+
+    func testOCSlot_degradesCleanlyWhenItemRequirementAbsentNullOrMalformed() throws {
+        let json: [String: Any] = [
+            "id": 911,
+            "name": "Stage Fright",
+            "slots": [
+                [
+                    "position": "Scout",
+                    "user": ["id": 1],
+                ],
+                [
+                    "position": "Lookout",
+                    "user": ["id": 2],
+                    "item_requirement": NSNull(),
+                ],
+                [
+                    "position": "Hacker",
+                    "user": ["id": 3],
+                    "item_requirement": "unexpected-shape",
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: json)
+        let oc = try JSONDecoder().decode(OrganizedCrime2.self, from: data)
+
+        XCTAssertEqual(oc.slots?.count, 3)
+        XCTAssertNil(oc.mySlot(playerId: 1)?.itemRequirement)
+        XCTAssertNil(oc.mySlot(playerId: 2)?.itemRequirement)
+        XCTAssertNil(oc.mySlot(playerId: 3)?.itemRequirement)
+        XCTAssertNil(oc.missingItemRequirement(playerId: 1))
+        XCTAssertNil(oc.missingItemRequirement(playerId: 2))
+        XCTAssertNil(oc.missingItemRequirement(playerId: 3))
+    }
 }

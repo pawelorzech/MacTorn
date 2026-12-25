@@ -539,6 +539,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     private func isAlertTypeEnabled(_ type: NotificationType) -> Bool {
         switch type {
         case .ocReady: return alertPreferences.ocReadyEnabled
+        case .ocMissingItem: return alertPreferences.ocMissingItemEnabled
+        case .ocIdle: return alertPreferences.ocIdleEnabled
         case .virusReady: return alertPreferences.virusReadyEnabled
         case .educationComplete: return alertPreferences.educationCompleteEnabled
         case .raceFinished: return alertPreferences.raceFinishedEnabled
