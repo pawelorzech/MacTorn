@@ -1138,6 +1138,389 @@ final class AlertSuppressionTests: XCTestCase {
         store.resumeAlerts()
         XCTAssertEqual(notifier.scheduled, [identifier, identifier])
     }
+
+    func testCooldownReleaseAndLandingTogglesGateSendAlertAndDigest() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let notifier = RecordingNotifier()
+        let store = makeDigestStore(defaults: .createMockDefaults(), notifier: notifier, clock: clock)
+        store.alertPreferences.allowCriticalAlertsDuringQuietHours = false
+
+        store.muteAlerts(for: .thirtyMinutes)
+        store.sendAlert(title: "Drug Ready", body: "Ready", type: .drugReady)
+        store.sendAlert(title: "Medical Ready", body: "Ready", type: .medicalReady)
+        store.sendAlert(title: "Booster Ready", body: "Ready", type: .boosterReady)
+        store.sendAlert(title: "Released", body: "Out", type: .released)
+        store.sendAlert(title: "Landed", body: "Arrived", type: .landed)
+        XCTAssertEqual(store.suppressedAlerts.count, 5)
+
+        store.alertPreferences.drugReadyEnabled = false
+        store.alertPreferences.medicalReadyEnabled = false
+        store.alertPreferences.boosterReadyEnabled = false
+        store.alertPreferences.releasedEnabled = false
+        store.alertPreferences.landedEnabled = false
+
+        clock.advance(30 * 60 + 1)
+        store.handleSuppressionWindowEnd()
+
+        XCTAssertTrue(notifier.sent.isEmpty, "alerts disabled before mute ends must be dropped from the digest")
+        XCTAssertTrue(store.suppressedAlerts.isEmpty)
+
+        store.sendAlert(title: "Drug Ready", body: "Ready", type: .drugReady)
+        store.sendAlert(title: "Medical Ready", body: "Ready", type: .medicalReady)
+        store.sendAlert(title: "Booster Ready", body: "Ready", type: .boosterReady)
+        store.sendAlert(title: "Released", body: "Out", type: .released)
+        store.sendAlert(title: "Landed", body: "Arrived", type: .landed)
+        XCTAssertTrue(notifier.sent.isEmpty, "disabled cooldown, release, and landing alerts must not send")
+    }
+
+    func testChainExpiringToggleAndThresholdsGateSendAlertAndDigest() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let notifier = RecordingNotifier()
+        let store = makeDigestStore(defaults: .createMockDefaults(), notifier: notifier, clock: clock)
+        store.alertPreferences.allowCriticalAlertsDuringQuietHours = false
+
+        // Disabling chainExpiringEnabled drops queued chain alerts and blocks new sends.
+        store.muteAlerts(for: .thirtyMinutes)
+        store.sendAlert(title: "Chain Expiring", body: "60s left", type: .chainExpiring)
+        XCTAssertEqual(store.suppressedAlerts.count, 1)
+
+        store.alertPreferences.chainExpiringEnabled = false
+        clock.advance(30 * 60 + 1)
+        store.handleSuppressionWindowEnd()
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        store.sendAlert(title: "Chain Expiring", body: "60s left", type: .chainExpiring)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Re-enabling chainExpiringEnabled with all thresholds disabled still blocks chain alerts.
+        store.alertPreferences.chainExpiringEnabled = true
+        store.muteAlerts(for: .thirtyMinutes)
+        store.sendAlert(title: "Chain Expiring", body: "60s left", type: .chainExpiring)
+        XCTAssertEqual(store.suppressedAlerts.count, 1)
+
+        for index in store.alertPreferences.chainThresholds.indices {
+            store.alertPreferences.chainThresholds[index].enabled = false
+        }
+        clock.advance(30 * 60 + 1)
+        store.handleSuppressionWindowEnd()
+        XCTAssertTrue(notifier.sent.isEmpty, "chain alerts must be dropped when all thresholds are disabled")
+
+        store.sendAlert(title: "Chain Expiring", body: "60s left", type: .chainExpiring)
+        XCTAssertTrue(notifier.sent.isEmpty)
+    }
+
+    func testBarAndTravelRulesGateSendAlertAndDigest() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let notifier = RecordingNotifier()
+        let store = makeDigestStore(defaults: .createMockDefaults(), notifier: notifier, clock: clock)
+        store.alertPreferences.allowCriticalAlertsDuringQuietHours = false
+
+        // Default rules have happy and life disabled.
+        store.sendAlert(title: "Happy Full", body: "100%", type: .happy)
+        store.sendAlert(title: "Life Low", body: "10%", type: .life)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Enable all bar rules (including both energy rules) and queue alerts while muted.
+        for index in store.notificationRules.indices {
+            store.notificationRules[index].enabled = true
+        }
+        store.muteAlerts(for: .thirtyMinutes)
+        store.sendAlert(title: "Energy Full", body: "100%", type: .energy)
+        store.sendAlert(title: "Nerve Full", body: "100%", type: .nerve)
+        store.sendAlert(title: "Happy Full", body: "100%", type: .happy)
+        store.sendAlert(title: "Life Low", body: "10%", type: .life)
+        store.sendAlert(title: "Landing Soon", body: "1m", type: .travelApproaching)
+        XCTAssertEqual(store.suppressedAlerts.count, 5)
+
+        // Disable one energy rule (leaving the other enabled) and disable all nerve, happy, life, and travel rules.
+        for index in store.notificationRules.indices {
+            let rule = store.notificationRules[index]
+            if rule.id == "energy_full" || rule.barType != .energy {
+                store.notificationRules[index].enabled = false
+            }
+        }
+        for index in store.travelNotificationSettings.indices {
+            store.travelNotificationSettings[index].enabled = false
+        }
+
+        clock.advance(30 * 60 + 1)
+        store.handleSuppressionWindowEnd()
+
+        XCTAssertEqual(notifier.sent.map(\.title), ["1 alert while muted"])
+        XCTAssertEqual(notifier.sent.first?.body, "Energy Full")
+
+        // Disabling the remaining energy rule gates all bar and travel sends.
+        for index in store.notificationRules.indices {
+            store.notificationRules[index].enabled = false
+        }
+        store.sendAlert(title: "Energy High", body: "80%", type: .energy)
+        store.sendAlert(title: "Nerve Full", body: "100%", type: .nerve)
+        store.sendAlert(title: "Happy Full", body: "100%", type: .happy)
+        store.sendAlert(title: "Life Low", body: "10%", type: .life)
+        store.sendAlert(title: "Landing Soon", body: "1m", type: .travelApproaching)
+        XCTAssertEqual(notifier.sent.count, 1)
+    }
+
+    func testExternalAlertTypesGateSendAlertAndDigestThroughAppState() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let notifier = RecordingNotifier()
+        let app = AppState(
+            connectivity: ControllableConnectivity(),
+            defaults: .createMockDefaults(),
+            time: clock,
+            notifier: notifier
+        )
+
+        let externalTypes: [NotificationType] = [
+            .ocOpportunity,
+            .stockBonus,
+            .tradeChanged,
+            .stockPriceAlert,
+            .priceAlert,
+            .forumNewPosts,
+            .factionNewThread
+        ]
+
+        // All external alert sources are disabled by default.
+        for type in externalTypes {
+            app.sendAlert(title: type.rawValue, body: "Body", type: type)
+        }
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Enable every external alert source and queue them during mute.
+        app.companion.setAlerts(.recruiting, true)
+        app.companion.setAlerts(.stocks, true)
+        app.companion.setAlerts(.trades, true)
+        app.companion.setStockPriceAlert(
+            stockId: 1,
+            acronym: "SYMP",
+            name: "Symbiotic Ltd.",
+            priceFalls: nil,
+            priceReaches: 700.0
+        )
+        app.watchlist.items = [
+            WatchlistItem(
+                id: 206,
+                name: "Xanax",
+                lowestPrice: 0,
+                lowestPriceQuantity: 0,
+                secondLowestPrice: 0,
+                lastUpdated: nil,
+                error: nil,
+                priceThreshold: 800_000
+            )
+        ]
+        app.forumWatch.threads = [
+            WatchedThread(id: 100, title: "Faction Thread", notificationsEnabled: true)
+        ]
+        app.forumWatch.setCategory(42)
+        app.forumWatch.setCategoryMonitoring(true)
+
+        app.muteAlerts(for: .thirtyMinutes)
+        for type in externalTypes {
+            app.sendAlert(title: type.rawValue, body: "Body", type: type)
+        }
+        XCTAssertEqual(app.notifications.suppressedAlerts.count, externalTypes.count)
+
+        // Disable every external alert source before mute ends.
+        app.companion.setAlerts(.recruiting, false)
+        app.companion.setAlerts(.stocks, false)
+        app.companion.setAlerts(.trades, false)
+        app.companion.setStockPriceAlert(
+            stockId: 1,
+            acronym: "SYMP",
+            name: "Symbiotic Ltd.",
+            priceFalls: nil,
+            priceReaches: 700.0,
+            isEnabled: false
+        )
+        app.watchlist.items[0].priceThreshold = nil
+        app.forumWatch.threads[0].notificationsEnabled = false
+        app.forumWatch.setCategoryMonitoring(false)
+
+        clock.advance(30 * 60 + 1)
+        app.notifications.handleSuppressionWindowEnd()
+
+        XCTAssertTrue(notifier.sent.isEmpty, "externally disabled alerts must be filtered from the digest")
+        XCTAssertTrue(app.notifications.suppressedAlerts.isEmpty)
+    }
+
+    func testStartupHydrationAppliesBarAndTravelRulesBeforeDeliveringSuppressedDigest() async {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let defaults = UserDefaults.createMockDefaults()
+
+        let store = makeDigestStore(defaults: defaults, notifier: RecordingNotifier(), clock: clock)
+        store.alertPreferences.allowCriticalAlertsDuringQuietHours = false
+        store.muteAlerts(for: .thirtyMinutes)
+        store.sendAlert(title: "Energy Full", body: "100%", type: .energy)
+        store.sendAlert(title: "Landing Soon", body: "1m", type: .travelApproaching)
+        XCTAssertEqual(store.suppressedAlerts.count, 2)
+
+        for index in store.notificationRules.indices where store.notificationRules[index].barType == .energy {
+            store.notificationRules[index].enabled = false
+        }
+        store.saveNotificationRules()
+        for index in store.travelNotificationSettings.indices {
+            store.travelNotificationSettings[index].enabled = false
+        }
+        store.saveTravelNotificationSettings()
+
+        clock.advance(30 * 60 + 1)
+
+        let notifier = RecordingNotifier()
+        let relaunched = AppState(
+            connectivity: ControllableConnectivity(),
+            defaults: defaults,
+            time: clock,
+            notifier: notifier
+        )
+        await relaunched.waitForHydration()
+
+        XCTAssertTrue(
+            notifier.sent.isEmpty,
+            "startup hydration must apply persisted bar and travel rules before delivering suppressed digests"
+        )
+        XCTAssertTrue(relaunched.notifications.suppressedAlerts.isEmpty)
+    }
+
+    func testExpiredMuteRetainsPersistedStockPriceAlertUntilCredentialHydrationCompletes() async {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let clock = MutableTimeSource(makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc))
+        let defaults = UserDefaults.createMockDefaults()
+        let apiKey = "account-scoped-stock-key"
+
+        // Seed an authenticated session with an account-scoped stock price alert and a muted alert.
+        let seedSession = AccountSessionStore(
+            defaults: defaults,
+            credentialStore: InMemoryAPIKeyStore(apiKey),
+            hydrateSynchronously: true
+        )
+        let seedApp = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            accountSession: seedSession,
+            notifier: RecordingNotifier(),
+            hydratePersistedStateSynchronously: true
+        )
+        seedApp.companion.setStockPriceAlert(
+            stockId: 1,
+            acronym: "SYMP",
+            name: "Symbiotic Ltd.",
+            priceFalls: nil,
+            priceReaches: 700.0
+        )
+        seedApp.muteAlerts(for: .thirtyMinutes)
+        seedApp.sendAlert(title: "SYMP Reached $700", body: "Target hit", type: .stockPriceAlert)
+        XCTAssertEqual(seedApp.notifications.suppressedAlerts.count, 1)
+
+        // Advance past mute expiry before relaunch.
+        clock.advance(30 * 60 + 1)
+
+        // Relaunch with asynchronous credential hydration held open.
+        let heldStore = HeldAPIKeyStore(apiKey)
+        let relaunchedSession = AccountSessionStore(
+            defaults: defaults,
+            credentialStore: heldStore,
+            hydrateSynchronously: false
+        )
+        let notifier = RecordingNotifier()
+        let relaunched = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            accountSession: relaunchedSession,
+            notifier: notifier
+        )
+        defer { relaunched.stopPolling() }
+
+        let credentialTask = Task {
+            await relaunched.hydrateCredentialsIfNeeded()
+        }
+
+        // Wait for persisted-state hydration to finish while credentials are still held.
+        await relaunched.persistedStateHydrationTask?.value
+        XCTAssertFalse(relaunched.isHydratingPersistedState)
+        XCTAssertTrue(relaunched.accountSession.isHydratingCredentials)
+        XCTAssertFalse(relaunched.companion.hasConfiguredStockPriceTargets)
+        XCTAssertTrue(
+            notifier.sent.isEmpty,
+            "suppressed digest must not be delivered before credential hydration finishes"
+        )
+        XCTAssertEqual(
+            relaunched.notifications.suppressedAlerts.map(\.title),
+            ["SYMP Reached $700"],
+            "persisted account-scoped stock alert must be retained while credential hydration is pending"
+        )
+
+        // Release credential hydration -> companion reloads account-scoped stock rules and delivers digest.
+        heldStore.release()
+        await credentialTask.value
+
+        XCTAssertFalse(relaunched.accountSession.isHydratingCredentials)
+        XCTAssertTrue(relaunched.companion.hasConfiguredStockPriceTargets)
+        XCTAssertEqual(notifier.sent.map(\.title), ["1 alert while muted"])
+        XCTAssertEqual(notifier.sent.first?.body, "SYMP Reached $700")
+        XCTAssertEqual(notifier.sent.first?.type, .stockPriceAlert)
+        XCTAssertTrue(relaunched.notifications.suppressedAlerts.isEmpty)
+    }
+}
+
+private final class HeldAPIKeyStore: APIKeyStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: String?
+    private var continuation: CheckedContinuation<String?, Never>?
+    private var isReleased = false
+
+    init(_ value: String?) {
+        self.value = value
+    }
+
+    func get() -> String? { lock.withLock { value } }
+
+    @discardableResult
+    func set(_ value: String) -> Bool {
+        lock.withLock { self.value = value.isEmpty ? nil : value }
+        return true
+    }
+
+    @discardableResult
+    func delete() -> Bool {
+        lock.withLock { self.value = nil }
+        return true
+    }
+
+    func getAsync() async -> String? {
+        await withCheckedContinuation { continuation in
+            let immediate: (Bool, String?) = lock.withLock {
+                if isReleased {
+                    return (true, value)
+                }
+                self.continuation = continuation
+                return (false, nil)
+            }
+            if immediate.0 {
+                continuation.resume(returning: immediate.1)
+            }
+        }
+    }
+
+    func release() {
+        let pending: (CheckedContinuation<String?, Never>?, String?) = lock.withLock {
+            isReleased = true
+            let cont = continuation
+            continuation = nil
+            return (cont, value)
+        }
+        pending.0?.resume(returning: pending.1)
+    }
 }
 
 private final class DelayedPendingSnoozeCenter: @unchecked Sendable {

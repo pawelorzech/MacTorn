@@ -895,11 +895,27 @@ struct NotificationsSettingsSection: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             if !isModuleEnabled {
-                Text("Enable Company & job in Modules to monitor employees, stock, and pre-reset alerts.")
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
+                BoardRow {
+                    HStack(alignment: .center, spacing: Board.Space.s) {
+                        Text("Company & job is off. Uses Torn API budget for employees, stock, and pre-reset alerts.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Button("Enable") {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                                appState.companion.setEnabled(.company, true)
+                                appState.companion.start()
+                            }
+                        }
+                        .buttonStyle(.board)
+                        .fixedSize()
+                        .accessibilityLabel("Enable Company & job")
+                        .accessibilityHint("Enables Company & job using your Torn API budget and unlocks Company alerts")
+                        .uiTestID("uitest.alerts.enableCompany")
+                    }
+                }
             }
 
             VStack(alignment: .leading, spacing: 0) {
@@ -911,67 +927,55 @@ struct NotificationsSettingsSection: View {
                 .uiTestID("uitest.alerts.companyAddiction")
 
                 if addictionEnabled.wrappedValue {
-                    BoardRow {
-                        Stepper(
-                            value: addictionThreshold,
-                            in: AlertPreferences.companyAddictionThresholdRange
-                        ) {
-                            Text("Warn at -\(appState.alertPreferences.clampedCompanyAddictionThreshold)+ addiction")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .controlSize(.small)
-                    }
-                    .padding(.leading, Board.Space.l)
+                    let addiction = appState.alertPreferences.clampedCompanyAddictionThreshold
+                    ThresholdStepperRow(
+                        title: "Warn at -\(addiction)+ addiction",
+                        value: addictionThreshold,
+                        range: AlertPreferences.companyAddictionThresholdRange,
+                        accessibilityLabel: "Employee addiction warning threshold",
+                        accessibilityValue: "Minus \(addiction) or worse addiction",
+                        testID: "uitest.alerts.companyAddiction.stepper"
+                    )
                 }
 
                 SwitchRow(
                     title: "Inactive employees",
-                    detail: "Alert before 18:00 TCT when staff have been inactive too long.",
+                    detail: "Directors only. Alert before 18:00 TCT when staff have been inactive too long.",
                     isOn: inactiveEnabled
                 )
                 .uiTestID("uitest.alerts.companyInactive")
 
                 if inactiveEnabled.wrappedValue {
-                    BoardRow {
-                        Stepper(
-                            value: inactiveDaysThreshold,
-                            in: AlertPreferences.companyInactiveDaysThresholdRange
-                        ) {
-                            let days = appState.alertPreferences.clampedCompanyInactiveDaysThreshold
-                            Text("Warn at \(days)+ \(days == 1 ? "day" : "days") inactive")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .controlSize(.small)
-                    }
-                    .padding(.leading, Board.Space.l)
+                    let days = appState.alertPreferences.clampedCompanyInactiveDaysThreshold
+                    let unit = days == 1 ? "day" : "days"
+                    ThresholdStepperRow(
+                        title: "Warn at \(days)+ \(unit) inactive",
+                        value: inactiveDaysThreshold,
+                        range: AlertPreferences.companyInactiveDaysThresholdRange,
+                        accessibilityLabel: "Inactive employees threshold",
+                        accessibilityValue: "\(days) or more \(unit) inactive",
+                        testID: "uitest.alerts.companyInactive.stepper"
+                    )
                 }
 
                 SwitchRow(
                     title: "Low company stock",
-                    detail: "Alert before 18:00 TCT when inventory drops below target coverage.",
+                    detail: "Directors only. Alert before 18:00 TCT when inventory drops below target coverage.",
                     isOn: lowStockEnabled
                 )
                 .uiTestID("uitest.alerts.companyLowStock")
 
                 if lowStockEnabled.wrappedValue {
-                    BoardRow {
-                        Stepper(
-                            value: lowStockDaysThreshold,
-                            in: AlertPreferences.companyLowStockDaysThresholdRange
-                        ) {
-                            let days = appState.alertPreferences.clampedCompanyLowStockDaysThreshold
-                            Text("Warn below \(days) \(days == 1 ? "day" : "days") of stock")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .controlSize(.small)
-                    }
-                    .padding(.leading, Board.Space.l)
+                    let days = appState.alertPreferences.clampedCompanyLowStockDaysThreshold
+                    let unit = days == 1 ? "day" : "days"
+                    ThresholdStepperRow(
+                        title: "Warn below \(days) \(unit) of stock",
+                        value: lowStockDaysThreshold,
+                        range: AlertPreferences.companyLowStockDaysThresholdRange,
+                        accessibilityLabel: "Low company stock threshold",
+                        accessibilityValue: "Below \(days) \(unit) of stock",
+                        testID: "uitest.alerts.companyLowStock.stepper"
+                    )
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
