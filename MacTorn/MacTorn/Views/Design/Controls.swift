@@ -251,3 +251,45 @@ struct SwitchRow: View {
         }
     }
 }
+
+/// An indented threshold setting row with monospaced-digit value copy, a small native
+/// stepper, and explicit VoiceOver label and live value announcements.
+struct ThresholdStepperRow: View {
+    let title: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let accessibilityLabel: String
+    let accessibilityValue: String
+    var indent: CGFloat = Board.Space.l
+    var testID: String? = nil
+
+    var body: some View {
+        BoardRow {
+            HStack(spacing: Board.Space.s) {
+                Text(title)
+                    .font(.boardBody.monospacedDigit())
+                    .foregroundStyle(Board.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityHidden(true)
+
+                stepperControl
+            }
+        }
+        .padding(.leading, indent)
+    }
+
+    @ViewBuilder
+    private var stepperControl: some View {
+        let stepper = Stepper("", value: $value, in: range)
+            .labelsHidden()
+            .controlSize(.small)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(accessibilityValue)
+        if let testID {
+            stepper.uiTestID(testID)
+        } else {
+            stepper
+        }
+    }
+}

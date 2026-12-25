@@ -4,33 +4,64 @@ import SwiftUI
 
 // MARK: - Page
 
+/// Identifies an anchor inside a `BoardPage` scroll view to bring into view.
+struct BoardScrollRequest: Equatable {
+    let id: AnyHashable
+    let anchor: UnitPoint
+    let token: UUID
+
+    init(id: AnyHashable, anchor: UnitPoint = .bottom, token: UUID = UUID()) {
+        self.id = id
+        self.anchor = anchor
+        self.token = token
+    }
+}
+
 /// A module's scrolling body: one column, sections separated by generous space.
 /// An optional bottom banner stays pinned outside the scroll view via `safeAreaInset`.
 struct BoardPage<Banner: View, Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let showsBanner: Bool
+    private let scrollRequest: BoardScrollRequest?
     @ViewBuilder var content: () -> Content
     @ViewBuilder var banner: () -> Banner
 
     init(
         showsBanner: Bool = true,
+        scrollRequest: BoardScrollRequest? = nil,
         @ViewBuilder content: @escaping () -> Content,
         @ViewBuilder banner: @escaping () -> Banner
     ) {
         self.showsBanner = showsBanner
+        self.scrollRequest = scrollRequest
         self.content = content
         self.banner = banner
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                content()
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    content()
+                }
+                .padding(.horizontal, Board.gutter)
+                .padding(.top, 2)
+                .padding(.bottom, Board.Space.l)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, Board.gutter)
-            .padding(.top, 2)
-            .padding(.bottom, Board.Space.l)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: scrollRequest) { _, request in
+                guard let request else { return }
+                let shouldReduceMotion = reduceMotion
+                DispatchQueue.main.async {
+                    if shouldReduceMotion {
+                        proxy.scrollTo(request.id, anchor: request.anchor)
+                    } else {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            proxy.scrollTo(request.id, anchor: request.anchor)
+                        }
+                    }
+                }
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showsBanner {
@@ -51,8 +82,16 @@ struct BoardPage<Banner: View, Content: View>: View {
 }
 
 extension BoardPage where Banner == EmptyView {
-    init(@ViewBuilder content: @escaping () -> Content) {
-        self.init(showsBanner: false, content: content, banner: { EmptyView() })
+    init(
+        scrollRequest: BoardScrollRequest? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(
+            showsBanner: false,
+            scrollRequest: scrollRequest,
+            content: content,
+            banner: { EmptyView() }
+        )
     }
 }
 
@@ -125,6 +164,80 @@ struct BoardRow<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Board.hairline.frame(height: 1)
         }
+    }
+}
+
+/// An interactive `BoardRow` wrapped in a plain button with `Board.well` hover highlight,
+/// `Board.accent` keyboard focus ring, optional trailing destination cue, and split
+/// VoiceOver label and hint semantics.
+struct InteractiveBoardRow<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
+
+    let destinationCue: CountdownRow.DestinationCue?
+    let verticalPadding: CGFloat
+    let accessibilityLabel: String
+    let accessibilityHint: String?
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    init(
+        destinationCue: CountdownRow.DestinationCue? = nil,
+        verticalPadding: CGFloat = 8,
+        accessibilityLabel: String,
+        accessibilityHint: String? = nil,
+        action: @escaping () -> Void,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.destinationCue = destinationCue
+        self.verticalPadding = verticalPadding
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityHint = accessibilityHint
+        self.action = action
+        self.content = content
+    }
+
+    var body: some View {
+        Button(action: action) {
+            BoardRow(verticalPadding: verticalPadding) {
+                HStack(alignment: .center, spacing: Board.Space.s) {
+                    content()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let destinationCue {
+                        Image(systemName: destinationCue.systemImage)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Board.inkSecondary)
+                            .frame(width: 12, alignment: .center)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .background(
+                isHovered ? Board.well : Color.clear,
+                in: RoundedRectangle(cornerRadius: Board.Radius.small)
+            )
+            .overlay {
+                if isFocused {
+                    RoundedRectangle(cornerRadius: Board.Radius.small)
+                        .strokeBorder(Board.accent, lineWidth: 1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($isFocused)
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
+            }
+        }
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(accessibilityHint ?? "")
     }
 }
 
