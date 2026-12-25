@@ -816,7 +816,7 @@ final class NextUpDestinationTests: XCTestCase {
             (.energy, TornLink.gym, "Torn Gym"),
             (.happy, TornLink.gym, "Torn Gym"),
             (.nerve, TornLink.crimes, "Torn Crimes"),
-            (.virus, TornLink.crimes, "Torn Crimes"),
+            (.virus, TornLink.computer, "Torn Computer"),
             (.life, TornLink.hospital, "Torn Hospital"),
             (.hospital, TornLink.hospital, "Torn Hospital"),
             (.jail, TornLink.page("jailview.php"), "Torn Jail"),

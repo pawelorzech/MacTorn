@@ -23,24 +23,109 @@ class AppState {
     /// Suppresses the Sentry opt-in modal during first-run onboarding until the player has
     /// viewed live dashboard data and closed the panel.
     var isDeferringSentryPromptForOnboarding = false
+    /// True while `updateAPIKey(_:)` is durably binding pending backup state and persisting to Keychain.
+    private(set) var isPreparingAPIKeySave = false
+
+    var isAPIKeySaveInFlight: Bool {
+        isPreparingAPIKeySave || accountSession.isSavingAPIKey
+    }
 
     // MARK: - Persisted Account & Polling Facade
     var apiKey: String {
         get { accountSession.apiKey }
         set {
-            guard accountSession.updateAPIKeySynchronously(newValue) else { return }
-            applyAPIKeyChange(newValue)
+            guard !isAPIKeySaveInFlight else { return }
+            let previousKey = accountSession.apiKey
+            let bindingResult = preparePendingBackupBindingIfNeeded(
+                previousKey: previousKey,
+                newValue: newValue
+            )
+            let boundGeneration: UInt?
+            switch bindingResult {
+            case .notNeeded:
+                boundGeneration = nil
+            case .bound(let generation):
+                boundGeneration = generation
+            case .failed:
+                accountSession.recordPersistenceError(
+                    "Could not save pending backup settings before updating your API key. Try again."
+                )
+                return
+            }
+            guard accountSession.updateAPIKeySynchronously(newValue) else {
+                if let boundGeneration {
+                    companion.clearPendingBackupStockPriceAlertsTargetBinding(expectedGeneration: boundGeneration)
+                }
+                return
+            }
+            applyAPIKeyChange(newValue, previousKey: previousKey, boundPendingGeneration: boundGeneration)
         }
     }
 
     @discardableResult
     func updateAPIKey(_ newValue: String) async -> Bool {
-        guard await accountSession.updateAPIKey(newValue) else { return false }
-        applyAPIKeyChange(newValue)
+        guard !isAPIKeySaveInFlight else { return false }
+        isPreparingAPIKeySave = true
+        defer { isPreparingAPIKeySave = false }
+
+        let previousKey = accountSession.apiKey
+        let bindingResult = await preparePendingBackupBindingIfNeededAsync(
+            previousKey: previousKey,
+            newValue: newValue
+        )
+        let boundGeneration: UInt?
+        switch bindingResult {
+        case .notNeeded:
+            boundGeneration = nil
+        case .bound(let generation):
+            boundGeneration = generation
+        case .failed:
+            accountSession.recordPersistenceError(
+                "Could not save pending backup settings before updating your API key. Try again."
+            )
+            return false
+        }
+        guard await accountSession.updateAPIKey(newValue) else {
+            if let boundGeneration {
+                await companion.clearPendingBackupStockPriceAlertsTargetBindingAsync(
+                    expectedGeneration: boundGeneration
+                )
+            }
+            return false
+        }
+        applyAPIKeyChange(newValue, previousKey: previousKey, boundPendingGeneration: boundGeneration)
         return true
     }
 
-    private func applyAPIKeyChange(_ newValue: String) {
+    private func preparePendingBackupBindingIfNeeded(
+        previousKey: String,
+        newValue: String
+    ) -> PendingBackupBindingResult {
+        guard !accountSession.isHydratingCredentials,
+              previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .notNeeded
+        }
+        return companion.bindPendingBackupStockPriceAlerts(toAPIKey: newValue)
+    }
+
+    private func preparePendingBackupBindingIfNeededAsync(
+        previousKey: String,
+        newValue: String
+    ) async -> PendingBackupBindingResult {
+        guard !accountSession.isHydratingCredentials,
+              previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .notNeeded
+        }
+        return await companion.bindPendingBackupStockPriceAlertsAsync(toAPIKey: newValue)
+    }
+
+    private func applyAPIKeyChange(
+        _ newValue: String,
+        previousKey: String,
+        boundPendingGeneration: UInt?
+    ) {
         resetAccountScopedState()
         // Dedup latches are per-account facts (this chain already alerted, this OC was announced, this
         // bounty was reported), so switching accounts must forget them. Done here rather than in
@@ -49,10 +134,17 @@ class AppState {
         notifications.resetDeduplicationForAPIKeyChange()
         requester.removePersistedKeyInfo(keeping: newValue.isEmpty ? nil : newValue)
         if newValue.isEmpty {
+            if !previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               companion.pendingBackupStockPriceAlertsTargetFingerprint == nil {
+                companion.clearPendingBackupStockPriceAlerts()
+            }
             stopPolling()
             stopStakeoutPolling()
             stopEnemyRosterPolling()
         } else {
+            if previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                companion.applyPendingBackupStockPriceAlertsIfNeeded(expectedGeneration: boundPendingGeneration)
+            }
             requester.restoreCachedKeyInfo()
         }
         keyValidation = .idle
@@ -223,6 +315,10 @@ class AppState {
     }
     @ObservationIgnored private var hasStartedLaunchServices = false
     @ObservationIgnored var backgroundServicesTask: Task<Void, Never>?
+    @ObservationIgnored var companyPreResetTask: Task<Void, Never>?
+    @ObservationIgnored var companyPreResetSleep: @MainActor (TimeInterval) async throws -> Void = {
+        try await Task.sleep(for: .seconds($0))
+    }
     var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults {
         didSet {
             if !isApplyingQuickLinksHydration {
@@ -280,7 +376,8 @@ class AppState {
          notifier: Notifying = SilentNotifier(),
          hydratePersistedStateSynchronously: Bool = false,
          startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil,
-         itemCatalogCacheURL: URL? = nil) {
+         itemCatalogCacheURL: URL? = nil,
+         pendingBackupStockAlertsStore: (any PendingBackupStockAlertsStoring)? = nil) {
         let resolvedDefaults = preferences?.defaults ?? defaults
         let resolvedPreferences = preferences ?? PreferencesStore(defaults: resolvedDefaults)
         let resolvedConnectivity = connectivity ?? NetworkMonitor.shared
@@ -345,11 +442,16 @@ class AppState {
             catalogStore: referenceCatalogStore,
             alertDispatcher: notificationStore
         )
-        let companionStore = CompanionStore(defaults: resolvedDefaults, environment: companionEnvironment)
+        let companionStore = CompanionStore(
+            defaults: resolvedDefaults,
+            environment: companionEnvironment,
+            pendingBackupStore: pendingBackupStockAlertsStore ?? InMemoryPendingBackupStockAlertsStore()
+        )
 
-        resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore] in
+        resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore, weak notificationStore] in
             tornRequester?.restoreCachedKeyInfo()
             companionStore?.reloadStockPriceAlerts()
+            notificationStore?.deliverSuppressedDigestIfNeeded()
         }
 
         self.preferences = resolvedPreferences
@@ -400,7 +502,10 @@ class AppState {
             self?.player.organizedCrime != nil
         }
         companionStore.onCompanyDataUpdated = { [weak self] in
-            self?.checkCompanyPreResetAlerts()
+            self?.syncCompanyPreResetAlertSchedule()
+        }
+        companionStore.onCompanyEnabledChanged = { [weak self] in
+            self?.syncCompanyPreResetAlertSchedule()
         }
         liveNextActionStore.playerProvider = { [weak self] in
             self?.player ?? PlayerState()
@@ -457,6 +562,34 @@ class AppState {
         }
         notificationStore.onCooldownReleaseAlertPreferencesChanged = { [weak self] in
             self?.syncScheduledCooldownAndReleaseNotifications()
+        }
+        notificationStore.externalAlertTypeEnabledProvider = { [weak self] type in
+            guard let self else { return true }
+            switch type {
+            case .ocOpportunity:
+                return self.companion.alerts.contains(.recruiting)
+            case .stockBonus:
+                return self.companion.alerts.contains(.stocks)
+            case .tradeChanged:
+                return self.companion.alerts.contains(.trades)
+            case .stockPriceAlert:
+                return self.companion.hasConfiguredStockPriceTargets
+            case .priceAlert:
+                return self.watchlist.items.contains { $0.priceThreshold != nil }
+            case .forumNewPosts:
+                return self.forumWatch.threads.contains { $0.notificationsEnabled }
+            case .factionNewThread:
+                return self.forumWatch.activeCategoryID != nil
+            default:
+                return true
+            }
+        }
+        notificationStore.isSuppressedDigestDeliveryDeferredProvider = { [weak self] in
+            guard let self else { return false }
+            return self.isHydratingPersistedState || self.accountSession.isHydratingCredentials
+        }
+        notificationStore.onCompanyAlertPreferencesChanged = { [weak self] in
+            self?.syncCompanyPreResetAlertSchedule()
         }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
@@ -596,11 +729,9 @@ class AppState {
         persistedStateHydrationTask = Task { @MainActor [weak self] in
             let payload = await decode(snapshot)
             guard let self else { return }
-            defer {
+            guard !Task.isCancelled else {
                 self.isHydratingPersistedState = false
                 self.persistedStateHydrationTask = nil
-            }
-            guard !Task.isCancelled else {
                 return
             }
 
@@ -632,10 +763,6 @@ class AppState {
                 payload.stocksMetadataCache,
                 expectedGeneration: expectedStocksMetadataGeneration
             )
-            self.notifications.applyHydratedAlertPreferences(
-                payload.alertPreferences,
-                expectedGeneration: expectedAlertPrefsGeneration
-            )
             self.notifications.applyHydratedNotificationRules(
                 payload.notificationRules,
                 expectedGeneration: expectedNotificationRulesGeneration
@@ -643,6 +770,10 @@ class AppState {
             self.notifications.applyHydratedTravelNotificationSettings(
                 payload.travelNotificationSettings,
                 expectedGeneration: expectedTravelSettingsGeneration
+            )
+            self.notifications.applyHydratedAlertPreferences(
+                payload.alertPreferences,
+                expectedGeneration: expectedAlertPrefsGeneration
             )
             self.foreignStocks.applyHydratedWatchRules(
                 payload.foreignStockWatchRules,
@@ -652,6 +783,9 @@ class AppState {
                 payload.quickLinks,
                 expectedGeneration: expectedQuickLinksGeneration
             )
+            self.isHydratingPersistedState = false
+            self.persistedStateHydrationTask = nil
+            self.notifications.deliverSuppressedDigestIfNeeded()
         }
     }
 
@@ -709,6 +843,7 @@ class AppState {
     /// Removes data that belongs to the previously authenticated Torn account. Local
     /// preferences (watchlist, watched threads, appearance) intentionally remain.
     func resetAccountScopedState() {
+        cancelCompanyPreResetAlertSchedule()
         clearWidgets()
         player = PlayerState()
         for store in accountResettableStores {

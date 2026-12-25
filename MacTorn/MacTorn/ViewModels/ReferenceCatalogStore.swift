@@ -664,46 +664,6 @@ final class ReferenceCatalogStore {
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    nonisolated static func parseItemCatalog(json: [String: Any], logger: Logger) -> [Int: CachedCatalogItem] {
-        guard let items = json["items"] as? [[String: Any]] else {
-            logger.warning("Item catalog: no 'items' array in response")
-            return [:]
-        }
-        var result: [Int: CachedCatalogItem] = [:]
-        result.reserveCapacity(min(items.count, itemCatalogMaxEntries))
-        for item in items {
-            guard result.count < itemCatalogMaxEntries else {
-                logger.warning("Item catalog truncated at \(itemCatalogMaxEntries) entries")
-                break
-            }
-            guard let id = item["id"] as? Int,
-                  let raw = item["name"] as? String else { continue }
-            let name = String(
-                raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .prefix(WatchlistItem.maximumNameLength)
-            )
-            guard !name.isEmpty else { continue }
-            var shops: [CachedCatalogShop] = []
-            var marketPrice = 0
-            if let value = item["value"] as? [String: Any] {
-                marketPrice = value["market_price"] as? Int ?? 0
-                if let rows = value["shops"] as? [[String: Any]] {
-                    shops = rows.compactMap { row in
-                        guard let country = row["country"] as? String,
-                              let shop = row["shop"] as? String else { return nil }
-                        return CachedCatalogShop(country: country, shop: shop,
-                                                 buyPrice: row["buy_price"] as? Int,
-                                                 sellPrice: row["sell_price"] as? Int)
-                    }
-                }
-            }
-            let itemType = (item["type"] as? String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            result[id] = CachedCatalogItem(name: name, marketPrice: marketPrice, shops: shops, type: itemType)
-        }
-        return result
-    }
-
     // MARK: - Lookup & Search
 
     func itemName(for itemID: Int) -> String {

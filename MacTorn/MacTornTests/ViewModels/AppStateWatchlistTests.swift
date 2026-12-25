@@ -1178,6 +1178,8 @@ final class WatchlistHourlyCacheTests: XCTestCase {
     }
 
     func testPostPriceAlertsFormatsZeroSingleAndMultiAlertBatches() {
+        state.watchlist.items = [item(206, threshold: 900_000)]
+
         state.postPriceAlerts([])
         XCTAssertTrue(notifier.sent.isEmpty)
 

@@ -181,6 +181,8 @@ final class PreferencesStore {
         let liveForeignStocksEnabled: Bool
         let npcLootTimersEnabled: Bool
         let travelItemCapacity: Int
+        let hiddenStatusIconCategories: Set<StatusIconCategory>
+        let foreignStockFilters: ForeignStockFilterPreferences
         let rawEntries: [UserDefaultsBackupEntry]
     }
 
@@ -198,6 +200,8 @@ final class PreferencesStore {
             StoredPreference.liveForeignStocksEnabled,
             StoredPreference.npcLootTimersEnabled,
             StoredPreference.travelItemCapacity,
+            StoredPreference.hiddenStatusIconCategories,
+            StoredPreference.foreignStockFilterPreferences,
         ]
         return BackupState(
             appearanceMode: appearanceMode,
@@ -212,6 +216,8 @@ final class PreferencesStore {
             liveForeignStocksEnabled: liveForeignStocksEnabled,
             npcLootTimersEnabled: npcLootTimersEnabled,
             travelItemCapacity: travelItemCapacity,
+            hiddenStatusIconCategories: hiddenStatusIconCategories,
+            foreignStockFilters: foreignStockFilters,
             rawEntries: keys.map { defaults.captureBackupEntry(forKey: $0) }
         )
     }
@@ -230,6 +236,8 @@ final class PreferencesStore {
         liveForeignStocksEnabled = state.liveForeignStocksEnabled
         npcLootTimersEnabled = state.npcLootTimersEnabled
         travelItemCapacity = state.travelItemCapacity
+        hiddenStatusIconCategories = state.hiddenStatusIconCategories
+        foreignStockFilters = state.foreignStockFilters
         var allRestored = true
         for entry in state.rawEntries {
             if !defaults.restoreBackupEntry(entry) {
