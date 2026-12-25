@@ -212,6 +212,22 @@ final class TornEndpointGate {
         pausedUntil[endpointID] = (deadline, reason)
     }
 
+    /// Removes only `.insufficientPermissions` cool-offs and clears the permission-retry
+    /// latch so newly granted endpoints can run immediately, while preserving rate-limit,
+    /// IP-block, temporary-key, and daily-row-limit cool-offs.
+    @discardableResult
+    func clearPermissionPauses() -> Set<String> {
+        var cleared: Set<String> = []
+        for (endpointID, entry) in pausedUntil where entry.reason == .insufficientPermissions {
+            cleared.insert(endpointID)
+        }
+        for endpointID in cleared {
+            pausedUntil.removeValue(forKey: endpointID)
+        }
+        permissionRetryAttempted.removeAll(keepingCapacity: true)
+        return cleared
+    }
+
     /// Forgets every cool-off. Called when the account changes — the new key deserves a
     /// clean slate, and a pause earned by the previous key says nothing about this one.
     func reset() {
