@@ -846,6 +846,78 @@ final class MacTornUITests: XCTestCase {
         assertDisappears(enableTrades)
     }
 
+    /// Settings -> Alerts allows enabling Company & job inline, unlocking the Company
+    /// director alert toggles and their accessible threshold steppers.
+    func testCompanyAlertsInlineActivationAndThresholdSteppers() throws {
+        let app = launch(fixture: "full", apiKey: "sample-company-alerts-inline-user")
+        let win = window(app)
+
+        let settings = win.buttons["uitest.openSettings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.click()
+
+        let alertsTab = win.buttons["settings.section.notifications"]
+        XCTAssertTrue(alertsTab.waitForExistence(timeout: 10))
+        alertsTab.click()
+        assertBecomesSelected(alertsTab)
+
+        let settingsScroll = win.scrollViews.firstMatch
+        let enableCompany = scrollToHittable(
+            { win.buttons["uitest.alerts.enableCompany"] },
+            in: settingsScroll
+        )
+        XCTAssertTrue(enableCompany.exists,
+                      "Company alerts card should show an inline Enable button when off")
+        enableCompany.click()
+        assertDisappears(enableCompany)
+
+        let companyControls: [(toggleID: String, stepperID: String)] = [
+            ("uitest.alerts.companyAddiction", "uitest.alerts.companyAddiction.stepper"),
+            ("uitest.alerts.companyInactive", "uitest.alerts.companyInactive.stepper"),
+            ("uitest.alerts.companyLowStock", "uitest.alerts.companyLowStock.stepper"),
+        ]
+
+        for control in companyControls {
+            let toggle = scrollToHittable(
+                { self.toggleControl(control.toggleID, in: win) },
+                in: settingsScroll
+            )
+            XCTAssertTrue(toggle.exists, "\(control.toggleID) should exist")
+            XCTAssertTrue(toggle.isEnabled, "\(control.toggleID) should unlock after inline enable")
+            toggle.click()
+            assertToggleValue(toggle, equals: true)
+
+            let stepper = scrollToHittable(
+                { win.descendants(matching: .any)[control.stepperID].firstMatch },
+                in: settingsScroll
+            )
+            XCTAssertTrue(stepper.exists, "\(control.stepperID) should appear when \(control.toggleID) is enabled")
+        }
+    }
+
+    /// The Company tab offers an inline Enable button when the Company module is off
+    /// and dismisses the disabled notice once activated.
+    func testCompanyTabInlineActivation() throws {
+        let app = launch(fixture: "full", apiKey: "sample-company-tab-inline-user")
+        let win = window(app)
+
+        let companyTab = win.buttons["uitest.tab.Company"]
+        XCTAssertTrue(companyTab.waitForExistence(timeout: 10), "Company tab should exist on the rail")
+        companyTab.click()
+        assertBecomesSelected(companyTab)
+
+        XCTAssertTrue(
+            win.descendants(matching: .any)["uitest.tabContent.Company"].waitForExistence(timeout: 10),
+            "Company tab content should appear"
+        )
+
+        let enableModule = win.buttons["uitest.company.enableModule"]
+        XCTAssertTrue(enableModule.waitForExistence(timeout: 10),
+                      "Company tab should show an inline Enable button when the module is off")
+        enableModule.click()
+        assertDisappears(enableModule)
+    }
+
     private func assertDisappears(_ element: XCUIElement,
                                   file: StaticString = #filePath,
                                   line: UInt = #line) {

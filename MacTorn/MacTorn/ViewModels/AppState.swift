@@ -315,6 +315,10 @@ class AppState {
     }
     @ObservationIgnored private var hasStartedLaunchServices = false
     @ObservationIgnored var backgroundServicesTask: Task<Void, Never>?
+    @ObservationIgnored var companyPreResetTask: Task<Void, Never>?
+    @ObservationIgnored var companyPreResetSleep: @MainActor (TimeInterval) async throws -> Void = {
+        try await Task.sleep(for: .seconds($0))
+    }
     var quickLinks: [KeyboardShortcut] = KeyboardShortcut.defaults {
         didSet {
             if !isApplyingQuickLinksHydration {
@@ -444,9 +448,10 @@ class AppState {
             pendingBackupStore: pendingBackupStockAlertsStore ?? InMemoryPendingBackupStockAlertsStore()
         )
 
-        resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore] in
+        resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore, weak notificationStore] in
             tornRequester?.restoreCachedKeyInfo()
             companionStore?.reloadStockPriceAlerts()
+            notificationStore?.deliverSuppressedDigestIfNeeded()
         }
 
         self.preferences = resolvedPreferences
@@ -497,7 +502,10 @@ class AppState {
             self?.player.organizedCrime != nil
         }
         companionStore.onCompanyDataUpdated = { [weak self] in
-            self?.checkCompanyPreResetAlerts()
+            self?.syncCompanyPreResetAlertSchedule()
+        }
+        companionStore.onCompanyEnabledChanged = { [weak self] in
+            self?.syncCompanyPreResetAlertSchedule()
         }
         liveNextActionStore.playerProvider = { [weak self] in
             self?.player ?? PlayerState()
@@ -554,6 +562,34 @@ class AppState {
         }
         notificationStore.onCooldownReleaseAlertPreferencesChanged = { [weak self] in
             self?.syncScheduledCooldownAndReleaseNotifications()
+        }
+        notificationStore.externalAlertTypeEnabledProvider = { [weak self] type in
+            guard let self else { return true }
+            switch type {
+            case .ocOpportunity:
+                return self.companion.alerts.contains(.recruiting)
+            case .stockBonus:
+                return self.companion.alerts.contains(.stocks)
+            case .tradeChanged:
+                return self.companion.alerts.contains(.trades)
+            case .stockPriceAlert:
+                return self.companion.hasConfiguredStockPriceTargets
+            case .priceAlert:
+                return self.watchlist.items.contains { $0.priceThreshold != nil }
+            case .forumNewPosts:
+                return self.forumWatch.threads.contains { $0.notificationsEnabled }
+            case .factionNewThread:
+                return self.forumWatch.activeCategoryID != nil
+            default:
+                return true
+            }
+        }
+        notificationStore.isSuppressedDigestDeliveryDeferredProvider = { [weak self] in
+            guard let self else { return false }
+            return self.isHydratingPersistedState || self.accountSession.isHydratingCredentials
+        }
+        notificationStore.onCompanyAlertPreferencesChanged = { [weak self] in
+            self?.syncCompanyPreResetAlertSchedule()
         }
         pollingStore.lastFetchTimeProvider = { [weak self] in
             self?.player.lastFetchTime ?? .distantPast
@@ -693,11 +729,9 @@ class AppState {
         persistedStateHydrationTask = Task { @MainActor [weak self] in
             let payload = await decode(snapshot)
             guard let self else { return }
-            defer {
+            guard !Task.isCancelled else {
                 self.isHydratingPersistedState = false
                 self.persistedStateHydrationTask = nil
-            }
-            guard !Task.isCancelled else {
                 return
             }
 
@@ -729,10 +763,6 @@ class AppState {
                 payload.stocksMetadataCache,
                 expectedGeneration: expectedStocksMetadataGeneration
             )
-            self.notifications.applyHydratedAlertPreferences(
-                payload.alertPreferences,
-                expectedGeneration: expectedAlertPrefsGeneration
-            )
             self.notifications.applyHydratedNotificationRules(
                 payload.notificationRules,
                 expectedGeneration: expectedNotificationRulesGeneration
@@ -740,6 +770,10 @@ class AppState {
             self.notifications.applyHydratedTravelNotificationSettings(
                 payload.travelNotificationSettings,
                 expectedGeneration: expectedTravelSettingsGeneration
+            )
+            self.notifications.applyHydratedAlertPreferences(
+                payload.alertPreferences,
+                expectedGeneration: expectedAlertPrefsGeneration
             )
             self.foreignStocks.applyHydratedWatchRules(
                 payload.foreignStockWatchRules,
@@ -749,6 +783,9 @@ class AppState {
                 payload.quickLinks,
                 expectedGeneration: expectedQuickLinksGeneration
             )
+            self.isHydratingPersistedState = false
+            self.persistedStateHydrationTask = nil
+            self.notifications.deliverSuppressedDigestIfNeeded()
         }
     }
 
@@ -806,6 +843,7 @@ class AppState {
     /// Removes data that belongs to the previously authenticated Torn account. Local
     /// preferences (watchlist, watched threads, appearance) intentionally remain.
     func resetAccountScopedState() {
+        cancelCompanyPreResetAlertSchedule()
         clearWidgets()
         player = PlayerState()
         for store in accountResettableStores {

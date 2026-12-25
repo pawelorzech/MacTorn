@@ -167,6 +167,80 @@ struct BoardRow<Content: View>: View {
     }
 }
 
+/// An interactive `BoardRow` wrapped in a plain button with `Board.well` hover highlight,
+/// `Board.accent` keyboard focus ring, optional trailing destination cue, and split
+/// VoiceOver label and hint semantics.
+struct InteractiveBoardRow<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
+
+    let destinationCue: CountdownRow.DestinationCue?
+    let verticalPadding: CGFloat
+    let accessibilityLabel: String
+    let accessibilityHint: String?
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    init(
+        destinationCue: CountdownRow.DestinationCue? = nil,
+        verticalPadding: CGFloat = 8,
+        accessibilityLabel: String,
+        accessibilityHint: String? = nil,
+        action: @escaping () -> Void,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.destinationCue = destinationCue
+        self.verticalPadding = verticalPadding
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityHint = accessibilityHint
+        self.action = action
+        self.content = content
+    }
+
+    var body: some View {
+        Button(action: action) {
+            BoardRow(verticalPadding: verticalPadding) {
+                HStack(alignment: .center, spacing: Board.Space.s) {
+                    content()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let destinationCue {
+                        Image(systemName: destinationCue.systemImage)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Board.inkSecondary)
+                            .frame(width: 12, alignment: .center)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .background(
+                isHovered ? Board.well : Color.clear,
+                in: RoundedRectangle(cornerRadius: Board.Radius.small)
+            )
+            .overlay {
+                if isFocused {
+                    RoundedRectangle(cornerRadius: Board.Radius.small)
+                        .strokeBorder(Board.accent, lineWidth: 1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($isFocused)
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
+            }
+        }
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(accessibilityHint ?? "")
+    }
+}
+
 /// "Label …… value". The value is a numeral unless told otherwise.
 struct ValueRow: View {
     let label: String
