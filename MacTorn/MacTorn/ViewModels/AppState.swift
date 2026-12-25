@@ -29,17 +29,45 @@ class AppState {
         get { accountSession.apiKey }
         set {
             let previousKey = accountSession.apiKey
-            guard accountSession.updateAPIKeySynchronously(newValue) else { return }
+            let didBindPendingBackup = preparePendingBackupBindingIfNeeded(
+                previousKey: previousKey,
+                newValue: newValue
+            )
+            guard accountSession.updateAPIKeySynchronously(newValue) else {
+                if didBindPendingBackup {
+                    companion.clearPendingBackupStockPriceAlertsTargetBinding()
+                }
+                return
+            }
             applyAPIKeyChange(newValue, previousKey: previousKey)
         }
     }
 
     @discardableResult
     func updateAPIKey(_ newValue: String) async -> Bool {
+        guard !accountSession.isSavingAPIKey else { return false }
         let previousKey = accountSession.apiKey
-        guard await accountSession.updateAPIKey(newValue) else { return false }
+        let didBindPendingBackup = preparePendingBackupBindingIfNeeded(
+            previousKey: previousKey,
+            newValue: newValue
+        )
+        guard await accountSession.updateAPIKey(newValue) else {
+            if didBindPendingBackup {
+                companion.clearPendingBackupStockPriceAlertsTargetBinding()
+            }
+            return false
+        }
         applyAPIKeyChange(newValue, previousKey: previousKey)
         return true
+    }
+
+    private func preparePendingBackupBindingIfNeeded(previousKey: String, newValue: String) -> Bool {
+        guard !accountSession.isHydratingCredentials,
+              previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        return companion.bindPendingBackupStockPriceAlerts(toAPIKey: newValue)
     }
 
     private func applyAPIKeyChange(_ newValue: String, previousKey: String) {
@@ -51,6 +79,10 @@ class AppState {
         notifications.resetDeduplicationForAPIKeyChange()
         requester.removePersistedKeyInfo(keeping: newValue.isEmpty ? nil : newValue)
         if newValue.isEmpty {
+            if !previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               companion.pendingBackupStockPriceAlertsTargetFingerprint == nil {
+                companion.clearPendingBackupStockPriceAlerts()
+            }
             stopPolling()
             stopStakeoutPolling()
             stopEnemyRosterPolling()
