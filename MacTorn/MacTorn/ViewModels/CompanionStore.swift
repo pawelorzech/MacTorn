@@ -1016,12 +1016,21 @@ final class CompanionStore: AccountResettable {
         pendingBackupStockPriceAlerts = [:]
         pendingBackupStockPriceAlertsTargetFingerprint = nil
         pendingBackupGeneration &+= 1
-        _ = pendingBackupStore.delete()
+        discardPendingBackupRecord()
+    }
+
+    /// A record that cannot be deleted is emptied, so it can never be applied a second time
+    /// over changes made since.
+    private func discardPendingBackupRecord() {
+        if !pendingBackupStore.delete() {
+            _ = pendingBackupStore.save(Data())
+        }
     }
 
     /// Consumes stock-price alert rules deferred during a first-run backup restore and persists
-    /// them under the newly confirmed account's scoped namespace, strictly when the active
-    /// account matches the durably bound target fingerprint.
+    /// them under the active account's scoped namespace. A record bound to another account is
+    /// discarded. An unbound record with an active key comes from a restore made while the
+    /// saved key could not be read, so it belongs to that key.
     @discardableResult
     func applyPendingBackupStockPriceAlertsIfNeeded(expectedGeneration: UInt? = nil) -> Bool {
         if let expectedGeneration, pendingBackupGeneration != expectedGeneration {
@@ -1035,7 +1044,8 @@ final class CompanionStore: AccountResettable {
             clearPendingBackupStockPriceAlerts()
             return false
         }
-        guard pendingBackupStockPriceAlertsTargetFingerprint == activeFingerprint else {
+        if let target = pendingBackupStockPriceAlertsTargetFingerprint, target != activeFingerprint {
+            clearPendingBackupStockPriceAlerts()
             return false
         }
 

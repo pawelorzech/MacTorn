@@ -67,6 +67,16 @@ struct NotificationsSettingsSection: View {
                     isOn: $appState.alertPreferences.landedEnabled
                 )
                 SwitchRow(title: "OC ready", isOn: $appState.alertPreferences.ocReadyEnabled)
+                SwitchRow(
+                    title: "OC missing item",
+                    detail: "When your OC slot lacks a required item.",
+                    isOn: $appState.alertPreferences.ocMissingItemEnabled
+                )
+                SwitchRow(
+                    title: "OC idle",
+                    detail: "When you are not in an active OC.",
+                    isOn: $appState.alertPreferences.ocIdleEnabled
+                )
                 SwitchRow(title: "Virus ready", isOn: $appState.alertPreferences.virusReadyEnabled)
                 SwitchRow(title: "City Bank ready", isOn: $appState.alertPreferences.cityBankReadyEnabled)
                 SwitchRow(title: "Education complete", isOn: $appState.alertPreferences.educationCompleteEnabled)

@@ -2072,6 +2072,261 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         }
     }
 
+    func testAlertPreferencesBackwardCompatibleDecodeAndPersistenceForOCAlerts() async throws {
+        let legacy = Data(#"{"masterEnabled":true,"ocReadyEnabled":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacy)
+        XCTAssertFalse(decoded.ocReadyEnabled)
+        XCTAssertTrue(decoded.ocMissingItemEnabled)
+        XCTAssertFalse(decoded.ocIdleEnabled)
+
+        let store = UserDefaults.createMockDefaults()
+        let (firstLaunch, _, _) = makeApp(defaults: store)
+        firstLaunch.alertPreferences.ocMissingItemEnabled = false
+        firstLaunch.alertPreferences.ocIdleEnabled = true
+
+        let (secondLaunch, _, _) = makeApp(defaults: store)
+        await secondLaunch.waitForHydration()
+        XCTAssertFalse(secondLaunch.alertPreferences.ocMissingItemEnabled)
+        XCTAssertTrue(secondLaunch.alertPreferences.ocIdleEnabled)
+    }
+
+    func testOCAlertTogglesGateNotificationsIndependently() {
+        let (app, notifier, _) = makeApp()
+
+        app.alertPreferences.ocMissingItemEnabled = false
+        app.alertPreferences.ocIdleEnabled = false
+        app.sendAlert(title: "Missing OC item", body: "Need Lockpick", type: .ocMissingItem)
+        app.sendAlert(title: "No OC joined", body: "Join an OC", type: .ocIdle)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        app.alertPreferences.ocMissingItemEnabled = true
+        app.sendAlert(title: "Missing OC item", body: "Need Lockpick", type: .ocMissingItem)
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocMissingItem])
+
+        app.alertPreferences.ocIdleEnabled = true
+        app.sendAlert(title: "No OC joined", body: "Join an OC", type: .ocIdle)
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocMissingItem, .ocIdle])
+    }
+
+    func testApplyUserV2PayloadEmitsOCMissingItemOncePerCrimeAndItem() {
+        let (app, notifier, _) = makeApp()
+        app.player.data = makeSnapshot()
+        app.referenceCatalog.itemCatalog = [206: "Lockpick"]
+
+        func ocPayload(_ oc: OrganizedCrime2?) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: .replace(oc),
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        let crimeWithMissing = OrganizedCrime2(
+            id: 501,
+            name: "Blast from the Past",
+            status: "Planning",
+            slots: [
+                OCSlot(
+                    position: "Picklock",
+                    user: OCSlotUser(id: 1, progress: 68),
+                    itemRequirement: OCItemRequirement(id: 206, isReusable: false, isAvailable: false)
+                )
+            ]
+        )
+
+        app.applyUserV2Payload(ocPayload(nil))
+        app.applyUserV2Payload(ocPayload(crimeWithMissing))
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.first?.type, .ocMissingItem)
+        XCTAssertEqual(notifier.sent.first?.title, "Missing OC item")
+        XCTAssertEqual(
+            notifier.sent.first?.body,
+            "Lockpick (Consumed) is needed for Blast from the Past. Click to open Item Market."
+        )
+        XCTAssertEqual(notifier.sent.first?.url, TornLink.itemMarket(itemID: 206))
+
+        // Repeated poll for same crime and item must not duplicate.
+        app.applyUserV2Payload(ocPayload(crimeWithMissing))
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // New crime with unknown catalog item falls back to Item #<id> and Reusable label.
+        let secondCrime = OrganizedCrime2(
+            id: 502,
+            name: "Break the Bank",
+            status: "Planning",
+            slots: [
+                OCSlot(
+                    position: "Hacker",
+                    user: OCSlotUser(id: 1, progress: 20),
+                    itemRequirement: OCItemRequirement(id: 999, isReusable: true, isAvailable: false)
+                )
+            ]
+        )
+        app.applyUserV2Payload(ocPayload(secondCrime))
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(
+            notifier.sent.last?.body,
+            "Item #999 (Reusable) is needed for Break the Bank. Click to open Item Market."
+        )
+        XCTAssertEqual(notifier.sent.last?.url, TornLink.itemMarket(itemID: 999))
+    }
+
+    func testOCMissingItemAlreadyMissingAtFirstSightIsSeededSilently() {
+        let (app, notifier, _) = makeApp()
+        app.player.data = makeSnapshot()
+
+        func crime(_ id: Int) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: .replace(OrganizedCrime2(
+                    id: id,
+                    name: "Vault",
+                    status: "Planning",
+                    slots: [
+                        OCSlot(
+                            position: "Picklock",
+                            user: OCSlotUser(id: 1, progress: 10),
+                            itemRequirement: OCItemRequirement(id: 206, isReusable: false, isAvailable: false)
+                        )
+                    ]
+                )),
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        app.applyUserV2Payload(crime(501))
+        app.applyUserV2Payload(crime(501))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        app.applyUserV2Payload(crime(502))
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocMissingItem])
+    }
+
+    func testOrganizedCrimeIsAnsweredOnlyAfterTornReturnsTheSection() {
+        let (app, _, _) = makeApp()
+
+        func payload(_ section: OrganizedCrimeSection) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: section,
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        XCTAssertFalse(app.player.organizedCrimeAnswered)
+        app.applyUserV2Payload(payload(.unchanged))
+        XCTAssertFalse(app.player.organizedCrimeAnswered)
+        app.applyUserV2Payload(payload(.replace(nil)))
+        XCTAssertTrue(app.player.organizedCrimeAnswered)
+        app.applyUserV2Payload(payload(.unavailable(message: "Faction not migrated")))
+        XCTAssertFalse(app.player.organizedCrimeAnswered)
+    }
+
+    func testApplyUserV2PayloadEmitsOCIdleOnlyOnActiveToNilTransitionForFactionMember() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(clock: clock)
+        app.alertPreferences.ocIdleEnabled = true
+        app.faction.basic = FactionData(
+            name: "Nightfall Syndicate",
+            factionId: 41820,
+            respect: 1_482_910,
+            chain: FactionChain(current: 0, max: 100, timeout: 0, cooldown: 0)
+        )
+
+        func payload(_ section: OrganizedCrimeSection) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: section,
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        let activeOC = OrganizedCrime2(id: 700, name: "Vault", status: "Planning")
+
+        // First sight active -> seeds cleared state, no alert.
+        app.applyUserV2Payload(payload(.replace(activeOC)))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Active -> nil transitions to idle -> emits .ocIdle once.
+        clock.advance(60)
+        app.applyUserV2Payload(payload(.replace(nil)))
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocIdle])
+        XCTAssertEqual(notifier.sent.first?.url, TornLink.factionCrimes)
+
+        // Staying nil does not re-alert.
+        clock.advance(60)
+        app.applyUserV2Payload(payload(.replace(nil)))
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocIdle])
+
+        // Rejoining then hitting error code 27 (.unavailable) must NOT emit .ocIdle.
+        app.applyUserV2Payload(payload(.replace(activeOC)))
+        clock.advance(60)
+        app.applyUserV2Payload(payload(.unavailable(message: "Faction not migrated")))
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocIdle])
+        XCTAssertEqual(app.player.organizedCrimeUnavailableReason, "Faction not migrated")
+    }
+
+    func testApplyUserV2PayloadSeedsOCIdleOnFirstSightAndSuppressesWithoutFaction() {
+        // First sight already nil with faction present must seed silently (no launch burst).
+        let (seededApp, seededNotifier, _) = makeApp()
+        seededApp.alertPreferences.ocIdleEnabled = true
+        seededApp.faction.basic = FactionData(
+            name: "Nightfall Syndicate",
+            factionId: 41820,
+            respect: 1_482_910,
+            chain: FactionChain(current: 0, max: 100, timeout: 0, cooldown: 0)
+        )
+        let nilPayload = UserV2Payload(
+            organizedCrime: .replace(nil),
+            refills: .unchanged,
+            education: .unchanged,
+            bounties: .unchanged,
+            bountiesTimestamp: nil,
+            bountiesDelay: nil,
+            notifications: .unchanged,
+            malformedSelections: []
+        )
+        seededApp.applyUserV2Payload(nilPayload)
+        XCTAssertTrue(seededNotifier.sent.isEmpty, "first sight nil must seed silently")
+
+        // Without factionData, active -> nil must not emit .ocIdle.
+        let (soloApp, soloNotifier, _) = makeApp()
+        soloApp.alertPreferences.ocIdleEnabled = true
+        let activePayload = UserV2Payload(
+            organizedCrime: .replace(OrganizedCrime2(id: 701, name: "Vault", status: "Planning")),
+            refills: .unchanged,
+            education: .unchanged,
+            bounties: .unchanged,
+            bountiesTimestamp: nil,
+            bountiesDelay: nil,
+            notifications: .unchanged,
+            malformedSelections: []
+        )
+        soloApp.applyUserV2Payload(activePayload)
+        soloApp.applyUserV2Payload(nilPayload)
+        XCTAssertTrue(soloNotifier.sent.isEmpty, "players without factionData must not get .ocIdle alerts")
+    }
+
     func testCityBankReadyNotificationFiresOnceAndRespectsToggles() {
         XCTAssertEqual(NotificationType.cityBankReady.url, TornLink.bank)
 

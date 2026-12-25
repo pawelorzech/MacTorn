@@ -226,6 +226,13 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             }
         }
     }
+    /// Arrival of the flight the pending landing alerts belong to, so an edited alert can be
+    /// rescheduled while no travel snapshot is available.
+    private struct ScheduledFlight: Codable {
+        let arrival: Date
+        let destination: String?
+    }
+    private static var scheduledFlightKey: String { "travelScheduledFlight" }
     private static var scheduledNPCLootKey: String { "npcLootScheduledAlerts" }
     /// Pending NPC loot requests (identifier to dedup key). Persisted because the system keeps
     /// pending notifications across relaunches and they must stay cancellable.
@@ -592,6 +599,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
              .tradeChanged:
             return externalAlertTypeEnabledProvider?(type) ?? true
         case .ocReady: return alertPreferences.ocReadyEnabled
+        case .ocMissingItem: return alertPreferences.ocMissingItemEnabled
+        case .ocIdle: return alertPreferences.ocIdleEnabled
         case .virusReady: return alertPreferences.virusReadyEnabled
         case .educationComplete: return alertPreferences.educationCompleteEnabled
         case .raceFinished: return alertPreferences.raceFinishedEnabled
@@ -1362,6 +1371,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         notifier.cancelPending(identifiers: identifiers.sorted())
         scheduledTravelAlertIdentifiers = []
         invalidatedTravelAlertIdentifiers.removeAll()
+        defaults.removeObject(forKey: Self.scheduledFlightKey)
     }
 
     private func preserveInvalidatedTravelAlertIdentifiers(
@@ -1397,6 +1407,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 .filter(\.enabled)
                 .map(\.notificationIdentifier)
         )
+        let changed = invalidatedTravelAlertIdentifiers
         let tracked = scheduledTravelAlertIdentifiers
         let orphaned = Set(tracked)
             .subtracting(activeIdentifiers)
@@ -1405,6 +1416,17 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         notifier.cancelPending(identifiers: orphaned.sorted())
         scheduledTravelAlertIdentifiers = tracked.filter { !orphaned.contains($0) }
         invalidatedTravelAlertIdentifiers.removeAll()
+        rescheduleLandingAlerts(changed)
+    }
+
+    private func rescheduleLandingAlerts(_ identifiers: Set<String>) {
+        guard !identifiers.isEmpty,
+              alertPreferences.masterEnabled,
+              let flight = defaults.decoded(ScheduledFlight.self, forKey: Self.scheduledFlightKey),
+              flight.arrival > time.now else { return }
+        let settings = travelNotificationSettings.filter { identifiers.contains($0.notificationIdentifier) }
+        scheduledTravelAlertIdentifiers = scheduledTravelAlertIdentifiers
+            + scheduleLandingAlerts(settings, flight: flight)
     }
 
     // MARK: - NPC Loot Advance Scheduling
@@ -1689,10 +1711,22 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         guard alertPreferences.masterEnabled else { return }
 
         guard travel.isTraveling, let arrival = travel.timestamp, arrival > 0 else { return }
-        let arrivalDate = serverClock.localDate(forServerTimestamp: arrival)
+        let flight = ScheduledFlight(
+            arrival: serverClock.localDate(forServerTimestamp: arrival),
+            destination: travel.destination
+        )
+        defaults.setEncoded(flight, forKey: Self.scheduledFlightKey)
+        scheduledTravelAlertIdentifiers = scheduleLandingAlerts(travelNotificationSettings, flight: flight)
+    }
 
+    /// Schedules the enabled alerts that are still ahead and returns their identifiers.
+    private func scheduleLandingAlerts(
+        _ settings: [TravelNotificationSetting],
+        flight: ScheduledFlight
+    ) -> [String] {
+        let arrivalDate = flight.arrival
         var scheduledIdentifiers: [String] = []
-        for setting in travelNotificationSettings where setting.enabled {
+        for setting in settings where setting.enabled {
             let notificationDate = arrivalDate.addingTimeInterval(-Double(setting.secondsBefore))
 
             if notificationDate > time.now,
@@ -1712,7 +1746,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
                 notifier.schedule(
                     title: "Landing Soon!",
-                    body: "You will arrive in \(travel.destination ?? "your destination") in \(timeText)",
+                    body: "You will arrive in \(flight.destination ?? "your destination") in \(timeText)",
                     type: .travelApproaching,
                     at: notificationDate,
                     identifier: identifier,
@@ -1721,6 +1755,6 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 scheduledIdentifiers.append(identifier)
             }
         }
-        scheduledTravelAlertIdentifiers = scheduledIdentifiers
+        return scheduledIdentifiers
     }
 }

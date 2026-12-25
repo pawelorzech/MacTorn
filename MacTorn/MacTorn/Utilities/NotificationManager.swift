@@ -19,6 +19,8 @@ enum NotificationType: String, CaseIterable, Sendable {
     case travelApproaching
     case priceAlert
     case ocReady
+    case ocMissingItem
+    case ocIdle
     case bountyOnMe
     case forumNewPosts
     case factionNewThread
@@ -56,13 +58,13 @@ enum NotificationType: String, CaseIterable, Sendable {
             return TornLink.crimes
         case .life:
             return TornLink.hospital
-        case .priceAlert:
+        case .priceAlert, .ocMissingItem:
             return TornLink.itemMarket
         case .stockBonus, .stockPriceAlert:
             return TornLink.stocks
         case .tradeChanged:
             return TornLink.trades
-        case .ocReady, .ocOpportunity:
+        case .ocReady, .ocIdle, .ocOpportunity:
             return TornLink.factionCrimes
         case .bountyOnMe:
             return TornLink.bounties

@@ -37,6 +37,10 @@ final class NotificationActionRouterTests: XCTestCase {
     func testStakeoutCategoryActionsAndSnoozeTitleUpdates() {
         XCTAssertEqual(NotificationType.stakeout.panelTab, .attacks)
         XCTAssertEqual(NotificationType.stakeout.panelActionTitle, "Open Attacks")
+        XCTAssertEqual(NotificationType.ocMissingItem.panelTab, .faction)
+        XCTAssertEqual(NotificationType.ocMissingItem.categoryGroup, .general)
+        XCTAssertEqual(NotificationType.ocIdle.panelTab, .faction)
+        XCTAssertEqual(NotificationType.ocIdle.categoryGroup, .general)
 
         for duration in BannerSnoozeDuration.allCases {
             let categories = NotificationActionRouter.categories(snoozeDuration: duration)

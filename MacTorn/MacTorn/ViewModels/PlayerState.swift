@@ -54,6 +54,9 @@ final class PlayerState {
         }
     }
     var organizedCrimeUnavailableReason: String?
+    /// True once Torn has answered for the OC section. Until then a `nil` crime means
+    /// "unknown" (nothing fetched yet, or the key cannot read it), not "none joined".
+    var organizedCrimeAnswered = false
     var refills: Refills?
     var education: EducationStatus? {
         didSet {

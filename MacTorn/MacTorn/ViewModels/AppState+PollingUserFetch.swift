@@ -391,10 +391,41 @@ extension AppState {
                 if player.organizedCrimeUnavailableReason != nil {
                     player.organizedCrimeUnavailableReason = nil
                 }
+                if !player.organizedCrimeAnswered {
+                    player.organizedCrimeAnswered = true
+                }
                 if shouldNotifyOCReady(value), let value {
                     sendAlert(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
                 }
+                if let missing = shouldNotifyOCMissingItem(value), let oc = value {
+                    let resolvedName = itemName(for: missing.itemID)
+                    let itemLabel = missing.usageLabel.map { "\(resolvedName) (\($0))" } ?? resolvedName
+                    sendAlert(
+                        title: "Missing OC item",
+                        body: "\(itemLabel) is needed for \(oc.name). Click to open Item Market.",
+                        type: .ocMissingItem,
+                        url: TornLink.itemMarket(itemID: missing.itemID)
+                    )
+                }
+                if factionData != nil {
+                    let becameIdle = notificationCoordinator.shouldFireOnEdge(
+                        AlertKey.ocIdle,
+                        active: value == nil,
+                        seedOnFirstSight: true
+                    )
+                    if becameIdle {
+                        sendAlert(
+                            title: "No OC joined",
+                            body: "You are not in an active Organized Crime. Click to join one.",
+                            type: .ocIdle,
+                            url: TornLink.factionCrimes
+                        )
+                    }
+                }
             case .unavailable(let message):
+                if player.organizedCrimeAnswered {
+                    player.organizedCrimeAnswered = false
+                }
                 if player.organizedCrime != nil {
                     player.organizedCrime = nil
                     scheduleChanged = true
@@ -461,6 +492,28 @@ extension AppState {
     func shouldNotifyOCReady(_ oc: OrganizedCrime2?) -> Bool {
         guard let oc, oc.isReady(at: serverNow) else { return false }
         return notificationCoordinator.shouldFireOnce(AlertKey.ocReady, epoch: "\(oc.id)")
+    }
+
+    func shouldNotifyOCMissingItem(_ oc: OrganizedCrime2?) -> (itemID: Int, usageLabel: String?)? {
+        guard let playerId = player.data?.playerId ?? requester.keyInfo?.user.id else {
+            return nil
+        }
+        guard let oc,
+              let requirement = oc.missingItemRequirement(playerId: playerId),
+              let itemID = requirement.id,
+              itemID > 0 else {
+            // Remember that nothing was missing, so a later missing item counts as news.
+            notificationCoordinator.seedEpoch(AlertKey.ocMissingItem, epoch: "none")
+            return nil
+        }
+        guard notificationCoordinator.shouldFireOnce(
+            AlertKey.ocMissingItem,
+            epoch: "\(oc.id):\(itemID)",
+            seedOnFirstSight: true
+        ) else {
+            return nil
+        }
+        return (itemID: itemID, usageLabel: requirement.usageLabel)
     }
 
     func shouldNotifyEducationComplete(previous: CurrentEducation?, current: CurrentEducation?) -> Bool {

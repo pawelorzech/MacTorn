@@ -77,7 +77,7 @@ extension NotificationType {
             return .market
         case .newMessage, .newEvent, .forumNewPosts, .factionNewThread:
             return .inbox
-        case .ocReady, .ocOpportunity, .propertyRentExpiring,
+        case .ocReady, .ocMissingItem, .ocIdle, .ocOpportunity, .propertyRentExpiring,
              .companyAddiction, .companyInactiveEmployees, .companyLowStock:
             return .general
         }
@@ -90,7 +90,7 @@ extension NotificationType {
             return .watchlist
         case .stakeout, .bountyOnMe, .npcLoot, .lootRangers:
             return .attacks
-        case .chainExpiring, .ocReady, .ocOpportunity:
+        case .chainExpiring, .ocReady, .ocMissingItem, .ocIdle, .ocOpportunity:
             return .faction
         case .landed, .travelApproaching, .foreignStockRestock:
             return .travel

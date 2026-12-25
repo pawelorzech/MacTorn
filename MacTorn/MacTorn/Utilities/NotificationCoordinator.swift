@@ -202,14 +202,21 @@ final class NotificationCoordinator {
     /// this OC), so a remembered epoch means "already announced" no matter how long ago —
     /// exactly what should stay suppressed.
     @discardableResult
-    func shouldFireOnce(_ key: String, epoch: String) -> Bool {
-        let alreadyAlerted = (epochs.entry(for: key)?.value == epoch)
+    func shouldFireOnce(_ key: String, epoch: String, seedOnFirstSight: Bool = false) -> Bool {
+        let previous = epochs.entry(for: key)?.value
+        let suppressed = previous == epoch || (previous == nil && seedOnFirstSight)
         let result = epochs.record(key, as: epoch, at: time.now)
         if shouldPersistEpoch(result) {
             epochsDirty = true
             if batchDepth == 0 { flush() }
         }
-        return !alreadyAlerted
+        return !suppressed
+    }
+
+    /// Records `epoch` only when nothing was ever recorded for `key`.
+    func seedEpoch(_ key: String, epoch: String) {
+        guard epochs.entry(for: key) == nil else { return }
+        _ = shouldFireOnce(key, epoch: epoch)
     }
 
     /// Seeds silently on first sight; on subsequent calls (including across app restarts),
@@ -459,6 +466,8 @@ enum AlertKey {
     static let released = "status.released"
     static let virusReady = "virus.ready"
     static let ocReady = "oc.ready"
+    static let ocMissingItem = "oc.missingItem"
+    static let ocIdle = "oc.idle"
     static let cityBankReady = "cityBank.ready"
     static let educationComplete = "education.complete"
     static let raceFinished = "racing.finished"

@@ -38,9 +38,25 @@ struct FactionView: View {
 
             // Organized Crime 2.0 (your own current OC)
             if let oc = appState.player.organizedCrime {
-                OC2StatusView(oc: oc, playerId: appState.player.data?.playerId, serverClock: appState.player.serverClock)
+                OC2StatusView(
+                    oc: oc,
+                    playerId: appState.player.data?.playerId,
+                    serverClock: appState.player.serverClock,
+                    itemName: { appState.itemName(for: $0) }
+                )
             } else if let reason = appState.player.organizedCrimeUnavailableReason {
                 BoardNotice(tone: .idle, message: "OC 2.0 unavailable", detail: reason)
+            } else if appState.factionData != nil && appState.player.organizedCrimeAnswered {
+                BoardNotice(
+                    tone: .idle,
+                    message: "No OC joined",
+                    detail: "Join an Organized Crime in your faction."
+                ) {
+                    Button("Open OC") { openTorn(TornLink.factionCrimes) }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Open Organized Crimes in Torn")
+                }
+                .uiTestID("uitest.faction.ocIdle")
             }
 
             // Active ranked war (score vs target)
@@ -148,6 +164,18 @@ struct OC2StatusView: View {
     let playerId: Int?
     /// Mac↔Torn skew (issue #46): `readyAt` is server-absolute.
     var serverClock: ServerClock = .synchronized
+    var itemName: (Int) -> String = { "Item #\($0)" }
+
+    private static func missingItemLabel(
+        for requirement: OCItemRequirement,
+        itemName: (Int) -> String
+    ) -> String {
+        let name = requirement.id.flatMap { $0 > 0 ? itemName($0) : nil } ?? "Required item"
+        if let usage = requirement.usageLabel {
+            return "\(name) (\(usage))"
+        }
+        return name
+    }
 
     private var detail: String? {
         var parts: [String] = []
@@ -216,6 +244,28 @@ struct OC2StatusView: View {
                 .accessibilityLabel("Organized Crime progress")
                 .accessibilityValue("\(Int(clamped)) percent")
                 .uiTestID("uitest.faction.ocProgress")
+            }
+
+            if let pid = playerId,
+               let slot = oc.mySlot(playerId: pid),
+               let requirement = oc.missingItemRequirement(playerId: pid) {
+                let itemLabel = Self.missingItemLabel(for: requirement, itemName: itemName)
+                let positionText = slot.position.flatMap { $0.isEmpty ? nil : $0 }
+                let noticeDetail = positionText.map { "\(itemLabel) required for \($0)" }
+                    ?? "\(itemLabel) required for your slot"
+                BoardNotice(
+                    tone: .alert,
+                    message: "Missing OC item",
+                    detail: noticeDetail
+                ) {
+                    if let itemID = requirement.id, itemID > 0 {
+                        Button("Buy") { openTorn(TornLink.itemMarket(itemID: itemID)) }
+                            .buttonStyle(.boardInline)
+                            .accessibilityLabel("Buy \(itemName(itemID)) on the Item Market")
+                    }
+                }
+                .padding(.top, Board.Space.s)
+                .uiTestID("uitest.faction.ocMissingItem")
             }
         }
     }

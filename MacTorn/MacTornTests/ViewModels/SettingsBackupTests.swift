@@ -159,10 +159,12 @@ final class SettingsBackupTests: XCTestCase {
         private let lock = NSLock()
         private var data: Data?
         private var shouldFailSave: Bool
+        private let shouldFailDelete: Bool
 
-        init(_ data: Data? = nil, shouldFailSave: Bool = false) {
+        init(_ data: Data? = nil, shouldFailSave: Bool = false, shouldFailDelete: Bool = false) {
             self.data = data
             self.shouldFailSave = shouldFailSave
+            self.shouldFailDelete = shouldFailDelete
         }
 
         func setShouldFailSave(_ fail: Bool) {
@@ -185,10 +187,95 @@ final class SettingsBackupTests: XCTestCase {
         @discardableResult
         func delete() -> Bool {
             lock.withLock {
+                guard !shouldFailDelete else { return false }
                 self.data = nil
                 return true
             }
         }
+    }
+
+    private func pendingRecord(targetFingerprint: String?) throws -> Data {
+        try JSONEncoder().encode(PendingBackupStockPriceAlertsRecord(
+            rules: [StockPriceAlertRule(stockId: 2, acronym: "TSB", priceFalls: 650.5)],
+            targetFingerprint: targetFingerprint
+        ))
+    }
+
+    func testPendingRecordForAnotherKeyIsDiscardedAndEmptiedWhenDeleteFails() throws {
+        let other = CompanionStore.pendingBackupTargetFingerprint(for: "TEST_OTHER_KEY")
+        let store = FailingPendingBackupStockAlertsStore(
+            try pendingRecord(targetFingerprint: other),
+            shouldFailDelete: true
+        )
+        let (appState, _, _) = makeAppState(
+            apiKey: "TEST_ACTIVE_KEY",
+            pendingBackupStockAlertsStore: store
+        )
+        XCTAssertTrue(appState.companion.pendingBackupStockPriceAlerts.isEmpty)
+        XCTAssertNil(appState.companion.stockPriceAlertRule(for: 2))
+        XCTAssertEqual(store.load(), Data())
+    }
+
+    func testRestoreStagedWhileKeyWasUnreadableAppliesOnceAfterHydration() async throws {
+        let store = FailingPendingBackupStockAlertsStore(
+            try pendingRecord(targetFingerprint: nil),
+            shouldFailDelete: true
+        )
+        let (appState, _, _) = makeAppState(
+            apiKey: "TEST_HYDRATED_KEY",
+            pendingBackupStockAlertsStore: store,
+            hydrateCredentialsSynchronously: false
+        )
+        defer { appState.stopPolling() }
+        XCTAssertNil(appState.companion.stockPriceAlertRule(for: 2))
+
+        await appState.hydrateCredentialsIfNeeded()
+
+        XCTAssertEqual(appState.companion.stockPriceAlertRule(for: 2)?.priceFalls, 650.5)
+        XCTAssertTrue(appState.companion.pendingBackupStockPriceAlerts.isEmpty)
+        XCTAssertEqual(store.load(), Data())
+    }
+
+    func testChangedLandingAlertIsRescheduledWhileTravelIsUnknown() {
+        let defaults = UserDefaults.createMockDefaults()
+        let start = Date(timeIntervalSince1970: 1_797_955_200)
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: MutableTimeSource(start)
+        )
+        let arrival = start.addingTimeInterval(15 * 60)
+        store.syncScheduledTravelNotifications(
+            travel: makeTravel(
+                destination: "Japan",
+                timestamp: Int(arrival.timeIntervalSince1970),
+                departed: Int(start.timeIntervalSince1970),
+                timeLeft: 15 * 60
+            ),
+            serverClock: .synchronized
+        )
+        let setting = TravelNotificationSetting(id: "travel_1min", secondsBefore: 90, enabled: true)
+
+        store.updateTravelNotificationSetting(setting, travel: nil, serverClock: .synchronized)
+
+        XCTAssertEqual(notifier.scheduledEntries.last?.date, arrival.addingTimeInterval(-90))
+        XCTAssertTrue(
+            defaults.stringArray(forKey: "travelScheduledAlerts")?.contains(setting.notificationIdentifier) == true
+        )
+    }
+
+    /// Lets queued main-actor work run until `condition` holds, failing after a fixed number of turns.
+    private func waitUntil(
+        _ condition: () -> Bool,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        for _ in 0..<10_000 {
+            if condition() { return }
+            await Task.yield()
+        }
+        XCTFail("Condition was never met", file: file, line: line)
     }
 
     private func makeAppState(
@@ -1593,7 +1680,7 @@ final class SettingsBackupTests: XCTestCase {
             notifier: notifier,
             time: clock
         )
-        XCTAssertNil(appState.data)
+        XCTAssertNil(appState.player.data)
         XCTAssertEqual(appState.notifications.travelNotificationSettings, initialSettings)
         XCTAssertNil(defaults.object(forKey: "travelScheduledAlerts"))
 
@@ -2034,7 +2121,9 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertTrue(enteredB)
         XCTAssertTrue(relaunchedEmpty.companion.stockPriceAlerts.isEmpty)
         XCTAssertNil(unrecoveredDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: keyB)))
-        XCTAssertEqual(relaunchedEmpty.companion.pendingBackupStockPriceAlertsTargetFingerprint, fingerprintA)
+        XCTAssertNil(relaunchedEmpty.companion.pendingBackupStockPriceAlertsTargetFingerprint)
+        XCTAssertTrue(relaunchedEmpty.companion.pendingBackupStockPriceAlerts.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pendingFileURL2.path))
 
         interruptibleStore2.resumeSet()
         _ = await interruptedSaveTask2.value
@@ -2150,7 +2239,7 @@ final class SettingsBackupTests: XCTestCase {
         let exportTask = Task { @MainActor in
             await exportCoordinator.exportSettings()
         }
-        await Task.yield()
+        await waitUntil { exportCoordinator.activeBackupOperation != nil }
 
         XCTAssertEqual(exportCoordinator.activeBackupOperation, .exporting)
         XCTAssertTrue(exportCoordinator.isBackupOperationInFlight)
@@ -2164,6 +2253,8 @@ final class SettingsBackupTests: XCTestCase {
 
         // 2. Restore transitions: nil -> .restoring -> nil, and cancelPendingBackupImport() is guarded in flight.
         let restoreDefaults = UserDefaults.createMockDefaults()
+        // With nothing persisted, hydration finishes at once and the gate would hold nothing.
+        restoreDefaults.set(Data("[]".utf8), forKey: "watchlist")
         let restoreGate = BackupHydrationGate()
         let restoreSnapshotInput = StartupHydrationSnapshot(defaults: restoreDefaults)
         let (restoreApp, _, _) = makeAppState(
@@ -2175,6 +2266,7 @@ final class SettingsBackupTests: XCTestCase {
             }
         )
         defer { restoreApp.stopPolling() }
+        XCTAssertTrue(restoreApp.isHydratingPersistedState)
 
         let restoreCoordinator = SettingsCoordinator(
             appState: restoreApp,
@@ -2190,7 +2282,7 @@ final class SettingsBackupTests: XCTestCase {
         let restoreTask = Task { @MainActor in
             await restoreCoordinator.confirmPendingBackupImport()
         }
-        await Task.yield()
+        await waitUntil { restoreCoordinator.activeBackupOperation != nil }
 
         XCTAssertEqual(restoreCoordinator.activeBackupOperation, .restoring)
         XCTAssertTrue(restoreCoordinator.isBackupOperationInFlight)
