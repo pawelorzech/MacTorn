@@ -210,7 +210,7 @@ struct CommandPaletteView: View {
 
     private func resultRow(item: CommandPaletteItem, isSelected: Bool, isHovered: Bool) -> some View {
         Button {
-            execute(item)
+            executeItem(withID: item.id)
         } label: {
             HStack(spacing: Board.Space.s) {
                 Image(systemName: item.systemImage)
@@ -386,13 +386,28 @@ struct CommandPaletteView: View {
     // MARK: - Actions & Navigation
 
     private func executeSelected() {
-        // Return can arrive through both `onSubmit` and `onKeyPress`. Every action closes
-        // the palette, so the second arrival finds it closed and does nothing.
+        executeValidated(targetID: nil)
+    }
+
+    private func executeItem(withID id: String) {
+        executeValidated(targetID: id)
+    }
+
+    private func executeValidated(targetID: String?) {
+        // Return can arrive through both `onSubmit` and `onKeyPress`, and pointer clicks
+        // can race with dismissal or cross-window state changes. Every action closes the
+        // palette, so a second arrival finds it closed and does nothing.
         guard navigation.isShowingCommandPalette else { return }
         let liveResults = computeResults()
-        let hadSelection = selection.selectedID != nil
-        guard let item = selection.resolveSelectedForActivation(in: liveResults) else {
-            if hadSelection || selection.expiredItemTitle != nil {
+        let hadTarget = targetID != nil || selection.selectedID != nil
+        let resolved: CommandPaletteItem?
+        if let targetID {
+            resolved = selection.resolveForActivation(id: targetID, in: liveResults)
+        } else {
+            resolved = selection.resolveSelectedForActivation(in: liveResults)
+        }
+        guard let item = resolved else {
+            if hadTarget || selection.expiredItemTitle != nil {
                 presentExpiredSelectionFeedback(remainingCount: liveResults.count)
             }
             return

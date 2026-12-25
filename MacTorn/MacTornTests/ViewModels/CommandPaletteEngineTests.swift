@@ -460,6 +460,56 @@ final class CommandPaletteEngineTests: XCTestCase {
         XCTAssertEqual(selection.expiredItemTitle, "Energy full")
     }
 
+    func testPointerActivationValidatesByIDAgainstFreshResults() throws {
+        // Initial snapshot: alerts enabled and temporarily muted, so Resume alerts + Quick Mute are present.
+        let mutedCatalog = engine.items(
+            from: CommandPaletteInput(hasAPIKey: true, alertsEnabled: true, isAlertsTemporarilyMuted: true)
+        )
+        var selection = CommandPaletteSelectionState()
+        selection.reset(with: mutedCatalog)
+        XCTAssertEqual(selection.selectedID, mutedCatalog.first?.id)
+
+        // 1. Clicking a non-highlighted row that is still valid resolves the fresh item by ID.
+        let mute30ID = "command.alerts.mute.\(QuickMutePreset.thirtyMinutes.id)"
+        let resolvedMute = selection.resolveForActivation(id: mute30ID, in: mutedCatalog)
+        XCTAssertEqual(resolvedMute?.id, mute30ID)
+        XCTAssertEqual(resolvedMute?.action, .muteAlerts(.thirtyMinutes))
+        XCTAssertEqual(selection.selectedID, mute30ID)
+        XCTAssertNil(selection.expiredItemTitle)
+
+        // 2. Another window unmutes alerts: clicking stale "Resume alerts" must NOT execute.
+        selection.reset(with: mutedCatalog)
+        let unmutedCatalog = engine.items(
+            from: CommandPaletteInput(hasAPIKey: true, alertsEnabled: true, isAlertsTemporarilyMuted: false)
+        )
+        XCTAssertNil(selection.resolveForActivation(id: "command.alerts.resume", in: unmutedCatalog))
+        XCTAssertNil(selection.selectedID)
+        XCTAssertEqual(selection.displayedItems, unmutedCatalog)
+        XCTAssertEqual(selection.expiredItemTitle, "Resume alerts")
+
+        // 3. Another window disables master alerts: clicking stale Quick Mute must NOT execute.
+        selection.reset(with: unmutedCatalog)
+        let disabledCatalog = engine.items(
+            from: CommandPaletteInput(hasAPIKey: true, alertsEnabled: false, isAlertsTemporarilyMuted: false)
+        )
+        XCTAssertNil(selection.resolveForActivation(id: mute30ID, in: disabledCatalog))
+        XCTAssertNil(selection.selectedID)
+        XCTAssertEqual(selection.displayedItems, disabledCatalog)
+        XCTAssertEqual(selection.expiredItemTitle, QuickMutePreset.thirtyMinutes.menuTitle)
+
+        // 4. Before initial sync (hasSynced == false), pointer activation validates against liveResults.
+        var unsynced = CommandPaletteSelectionState()
+        let unsyncedMatch = try XCTUnwrap(unsynced.resolveForActivation(id: "command.refresh", in: disabledCatalog))
+        XCTAssertEqual(unsyncedMatch.action, .refresh)
+        XCTAssertTrue(unsynced.hasSynced)
+        XCTAssertEqual(unsynced.selectedID, "command.refresh")
+
+        var unsyncedStale = CommandPaletteSelectionState()
+        XCTAssertNil(unsyncedStale.resolveForActivation(id: "command.alerts.resume", in: disabledCatalog))
+        XCTAssertTrue(unsyncedStale.hasSynced)
+        XCTAssertNil(unsyncedStale.selectedID)
+    }
+
     // MARK: - Quick Mute, Resume Alerts & Settings Keywords
 
     func testQuickMuteAndResumeAlertsCommandsRespectSetupAndMasterToggle() {

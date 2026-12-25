@@ -161,12 +161,26 @@ struct CommandPaletteSelectionState: Equatable, Sendable {
         selectedID = displayedItems[nextIndex].id
     }
 
-    /// Resolves and validates the highlighted command by ID against both the displayed snapshot
-    /// and the latest live results. If the highlighted item vanished before activation, updates
-    /// the displayed snapshot, clears selection (requiring reselection), and returns `nil`.
-    mutating func resolveSelectedForActivation(in liveResults: [CommandPaletteItem]) -> CommandPaletteItem? {
-        guard let id = selectedID,
-              let displayedMatch = displayedItems.first(where: { $0.id == id }) else {
+    /// Resolves and validates a specific command by ID against both the displayed snapshot
+    /// and the latest live results (used by both keyboard and pointer activation).
+    /// If the item vanished before activation, updates the displayed snapshot, clears selection
+    /// (requiring reselection), records `expiredItemTitle`, and returns `nil`.
+    mutating func resolveForActivation(
+        id: String,
+        in liveResults: [CommandPaletteItem]
+    ) -> CommandPaletteItem? {
+        if !hasSynced {
+            displayedItems = liveResults
+            hasSynced = true
+            guard let liveMatch = liveResults.first(where: { $0.id == id }) else {
+                selectedID = nil
+                return nil
+            }
+            selectedID = liveMatch.id
+            expiredItemTitle = nil
+            return liveMatch
+        }
+        guard let displayedMatch = displayedItems.first(where: { $0.id == id }) else {
             displayedItems = liveResults
             selectedID = nil
             hasSynced = true
@@ -179,8 +193,22 @@ struct CommandPaletteSelectionState: Equatable, Sendable {
             expiredItemTitle = displayedMatch.title
             return nil
         }
+        selectedID = liveMatch.id
         expiredItemTitle = nil
         return liveMatch
+    }
+
+    /// Resolves and validates the highlighted command by ID against both the displayed snapshot
+    /// and the latest live results. If the highlighted item vanished before activation, updates
+    /// the displayed snapshot, clears selection (requiring reselection), and returns `nil`.
+    mutating func resolveSelectedForActivation(in liveResults: [CommandPaletteItem]) -> CommandPaletteItem? {
+        guard let id = selectedID else {
+            displayedItems = liveResults
+            selectedID = nil
+            hasSynced = true
+            return nil
+        }
+        return resolveForActivation(id: id, in: liveResults)
     }
 }
 
