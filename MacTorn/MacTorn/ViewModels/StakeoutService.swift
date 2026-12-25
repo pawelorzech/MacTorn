@@ -192,25 +192,6 @@ final class StakeoutService {
         return restoredTargets && restoredConfig
     }
 
-    @discardableResult
-    func replaceAll(targets newTargets: [StakeoutTarget], config newConfig: StakeoutConfig) -> Bool {
-        let boundedTargets = Array(newTargets.prefix(StakeoutConfig.maxTargets))
-        var validatedConfig = newConfig
-        if !StakeoutConfig.pollingIntervals.contains(validatedConfig.pollingIntervalSeconds) {
-            validatedConfig.pollingIntervalSeconds = StakeoutConfig.defaultPollingInterval
-        }
-        guard let targetsData = try? JSONEncoder().encode(boundedTargets),
-              let configData = try? configEncoder.encode(validatedConfig) else {
-            return false
-        }
-        return applyPreEncodedAll(
-            targets: boundedTargets,
-            targetsData: targetsData,
-            config: validatedConfig,
-            configData: configData
-        )
-    }
-
     private func allowPersistenceAfterUserEdit() {
         targetsHydrationGeneration &+= 1
         storedTargets.userEdited()
