@@ -1,6 +1,172 @@
 import CryptoKit
+import Darwin
 import Foundation
 import Observation
+
+struct PendingBackupStockPriceAlertsRecord: Codable, Equatable, Sendable {
+    let rules: [StockPriceAlertRule]
+    let targetFingerprint: String?
+}
+
+enum PendingBackupBindingResult: Equatable, Sendable {
+    case notNeeded
+    case bound(generation: UInt)
+    case failed
+}
+
+protocol PendingBackupStockAlertsStoring: Sendable {
+    func load() -> Data?
+    @discardableResult func save(_ data: Data) -> Bool
+    @discardableResult func delete() -> Bool
+
+    func saveAsync(_ data: Data) async -> Bool
+    func deleteAsync() async -> Bool
+}
+
+extension PendingBackupStockAlertsStoring {
+    func saveAsync(_ data: Data) async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            self.save(data)
+        }.value
+    }
+
+    func deleteAsync() async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            self.delete()
+        }.value
+    }
+}
+
+/// Crash-durable file-backed store for first-run pending backup stock-price alerts and their
+/// target-account fingerprint binding. Writes to a sibling temporary file, flushes bytes to
+/// physical storage via `F_FULLFSYNC` (falling back to `fsync`), atomically replaces the target
+/// path via POSIX `rename`, and flushes the parent directory entry before returning.
+struct FilePendingBackupStockAlertsStore: PendingBackupStockAlertsStoring {
+    let fileURL: URL
+
+    init(fileURL: URL) {
+        self.fileURL = fileURL
+    }
+
+    static func defaultURL(fileManager: FileManager = .default) -> URL? {
+        guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return appSupport
+            .appendingPathComponent("MacTorn", isDirectory: true)
+            .appendingPathComponent("pending-backup-stock-alerts.json", isDirectory: false)
+    }
+
+    func load() -> Data? {
+        try? Data(contentsOf: fileURL)
+    }
+
+    @discardableResult
+    func save(_ data: Data) -> Bool {
+        let directoryURL = fileURL.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        } catch {
+            return false
+        }
+
+        let tempURL = directoryURL.appendingPathComponent(
+            ".\(fileURL.lastPathComponent).tmp.\(UUID().uuidString)",
+            isDirectory: false
+        )
+        let tempPath = tempURL.path
+        let destPath = fileURL.path
+
+        let fd = Darwin.open(tempPath, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o600))
+        guard fd >= 0 else { return false }
+
+        var writeSucceeded = true
+        data.withUnsafeBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress else { return }
+            var totalWritten = 0
+            while totalWritten < rawBuffer.count {
+                let written = Darwin.write(fd, baseAddress.advanced(by: totalWritten), rawBuffer.count - totalWritten)
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    writeSucceeded = false
+                    break
+                }
+                if written == 0 {
+                    writeSucceeded = false
+                    break
+                }
+                totalWritten += written
+            }
+        }
+
+        let syncedFile = writeSucceeded && Self.syncFileDescriptor(fd)
+        let closedFile = Darwin.close(fd) == 0
+        guard syncedFile && closedFile else {
+            _ = Darwin.unlink(tempPath)
+            return false
+        }
+
+        guard Darwin.rename(tempPath, destPath) == 0 else {
+            _ = Darwin.unlink(tempPath)
+            return false
+        }
+
+        return Self.syncDirectory(atPath: directoryURL.path)
+    }
+
+    @discardableResult
+    func delete() -> Bool {
+        let destPath = fileURL.path
+        if Darwin.unlink(destPath) != 0 {
+            if errno != ENOENT {
+                return false
+            }
+            return true
+        }
+        return Self.syncDirectory(atPath: fileURL.deletingLastPathComponent().path)
+    }
+
+    private static func syncFileDescriptor(_ fd: Int32) -> Bool {
+        if Darwin.fcntl(fd, F_FULLFSYNC) == 0 {
+            return true
+        }
+        return Darwin.fsync(fd) == 0
+    }
+
+    private static func syncDirectory(atPath path: String) -> Bool {
+        let dirFD = Darwin.open(path, O_RDONLY)
+        guard dirFD >= 0 else { return false }
+        let synced = syncFileDescriptor(dirFD)
+        let closed = Darwin.close(dirFD) == 0
+        return synced && closed
+    }
+}
+
+/// In-memory default store for unit tests so tests never touch the user's Application Support directory.
+final class InMemoryPendingBackupStockAlertsStore: PendingBackupStockAlertsStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+
+    init(_ data: Data? = nil) {
+        self.data = data
+    }
+
+    func load() -> Data? {
+        lock.withLock { data }
+    }
+
+    @discardableResult
+    func save(_ data: Data) -> Bool {
+        lock.withLock { self.data = data }
+        return true
+    }
+
+    @discardableResult
+    func delete() -> Bool {
+        lock.withLock { self.data = nil }
+        return true
+    }
+}
 
 struct ShopSearchIndexEntry: Sendable {
     let item: ShopItem
@@ -142,6 +308,7 @@ final class CompanionStore: AccountResettable {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let environment: any CompanionEnvironment
+    @ObservationIgnored private let pendingBackupStore: any PendingBackupStockAlertsStoring
     var enabled: Set<Feature>
     var alerts: Set<Feature>
     var minimumCPR: Int { didSet { defaults.set(minimumCPR, forKey: "companion.minimumCPR") } }
@@ -156,6 +323,12 @@ final class CompanionStore: AccountResettable {
     /// Persisted per-stock price alert rules and unowned watchlist entries, scoped to the active account.
     private(set) var stockPriceAlerts: [Int: StockPriceAlertRule] = [:]
     @ObservationIgnored private(set) var stockPriceAlertsUnreadable = false
+    /// Stock-price alert rules imported during first-run setup before an API key exists.
+    /// Durably bound to the explicitly confirmed target account's fingerprint before Keychain
+    /// persistence, applied once for that matching account, then cleared.
+    private(set) var pendingBackupStockPriceAlerts: [Int: StockPriceAlertRule] = [:]
+    private(set) var pendingBackupStockPriceAlertsTargetFingerprint: String?
+    @ObservationIgnored private(set) var pendingBackupGeneration: UInt = 0
     var competition: CompetitionV2?
     var teams: [EliminationTeam] = []
     var calendarActivities: [(activity: CalendarActivity, isCompetition: Bool)] = [] {
@@ -213,12 +386,20 @@ final class CompanionStore: AccountResettable {
     @ObservationIgnored private let concurrencyGate = ConcurrencyLimiter(limit: ConcurrencyLimiter.defaultLimit)
     @ObservationIgnored private var shopsLoadedAt: Date?
 
-    init(defaults: UserDefaults, environment: any CompanionEnvironment) {
+    init(
+        defaults: UserDefaults,
+        environment: any CompanionEnvironment,
+        pendingBackupStore: any PendingBackupStockAlertsStoring = InMemoryPendingBackupStockAlertsStore()
+    ) {
         self.defaults = defaults
         self.environment = environment
+        self.pendingBackupStore = pendingBackupStore
         enabled = Set((defaults.stringArray(forKey: "companion.enabled") ?? []).compactMap(Feature.init))
         alerts = Set((defaults.stringArray(forKey: "companion.alerts") ?? []).compactMap(Feature.init))
         minimumCPR = min(100, max(0, defaults.integer(forKey: "companion.minimumCPR")))
+        let loadedPending = Self.loadPendingBackupStockPriceAlerts(from: pendingBackupStore)
+        pendingBackupStockPriceAlerts = loadedPending.rules
+        pendingBackupStockPriceAlertsTargetFingerprint = loadedPending.targetFingerprint
         reloadStockPriceAlerts()
     }
 
@@ -245,10 +426,13 @@ final class CompanionStore: AccountResettable {
         let minimumCPR: Int
         let stockPriceAlerts: [Int: StockPriceAlertRule]
         let stockPriceAlertsUnreadable: Bool
+        let pendingBackupStockPriceAlerts: [Int: StockPriceAlertRule]
+        let pendingBackupStockPriceAlertsTargetFingerprint: String?
         let enabledEntry: UserDefaultsBackupEntry
         let alertsEntry: UserDefaultsBackupEntry
         let minimumCPREntry: UserDefaultsBackupEntry
         let stockPriceAlertsEntry: UserDefaultsBackupEntry
+        let pendingBackupStockPriceAlertsRawData: Data?
     }
 
     func captureBackupState() -> BackupState {
@@ -259,10 +443,13 @@ final class CompanionStore: AccountResettable {
             minimumCPR: minimumCPR,
             stockPriceAlerts: stockPriceAlerts,
             stockPriceAlertsUnreadable: stockPriceAlertsUnreadable,
+            pendingBackupStockPriceAlerts: pendingBackupStockPriceAlerts,
+            pendingBackupStockPriceAlertsTargetFingerprint: pendingBackupStockPriceAlertsTargetFingerprint,
             enabledEntry: defaults.captureBackupEntry(forKey: "companion.enabled"),
             alertsEntry: defaults.captureBackupEntry(forKey: "companion.alerts"),
             minimumCPREntry: defaults.captureBackupEntry(forKey: "companion.minimumCPR"),
-            stockPriceAlertsEntry: defaults.captureBackupEntry(forKey: activeKey)
+            stockPriceAlertsEntry: defaults.captureBackupEntry(forKey: activeKey),
+            pendingBackupStockPriceAlertsRawData: pendingBackupStore.load()
         )
     }
 
@@ -275,6 +462,8 @@ final class CompanionStore: AccountResettable {
         encodedStockAlertsData: Data?,
         deferInvalidation: Bool = false
     ) -> Bool {
+        guard !environment.accountSession.isSavingAPIKey else { return false }
+
         let previousEnabled = enabled
         let previousAlerts = alerts
         let clampedCPR = min(100, max(0, newMinimumCPR))
@@ -289,21 +478,46 @@ final class CompanionStore: AccountResettable {
 
         minimumCPR = clampedCPR
 
-        // Remap stock price alerts strictly to the active player account's scoped key.
-        stockPriceAlertsUnreadable = false
-        stockPriceAlerts = mappedAlerts
-        let activeKey = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
-        if let encodedStockAlertsData {
-            defaults.set(encodedStockAlertsData, forKey: activeKey)
+        let activeAPIKey = environment.accountSession.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let verifiedStockAlerts: Bool
+        let verifiedPendingStockAlerts: Bool
+        if activeAPIKey.isEmpty {
+            // First-run restore before an API key exists: defer account-scoped stock price alerts
+            // in the durable pending store until the user explicitly confirms an API key instead
+            // of writing into the empty-key "default" namespace.
+            pendingBackupStockPriceAlerts = mappedAlerts
+            pendingBackupStockPriceAlertsTargetFingerprint = nil
+            pendingBackupGeneration &+= 1
+            verifiedStockAlerts = true
+            if mappedAlerts.isEmpty {
+                verifiedPendingStockAlerts = pendingBackupStore.delete()
+            } else if let recordData = Self.encodePendingBackupRecord(rules: mappedAlerts, targetFingerprint: nil) {
+                verifiedPendingStockAlerts = pendingBackupStore.save(recordData)
+            } else {
+                verifiedPendingStockAlerts = false
+            }
         } else {
-            defaults.removeObject(forKey: activeKey)
+            // Remap stock price alerts strictly to the active player account's scoped key, and
+            // clear any stale deferred first-run alerts.
+            pendingBackupStockPriceAlerts = [:]
+            pendingBackupStockPriceAlertsTargetFingerprint = nil
+            pendingBackupGeneration &+= 1
+            verifiedPendingStockAlerts = pendingBackupStore.delete()
+            stockPriceAlertsUnreadable = false
+            stockPriceAlerts = mappedAlerts
+            let activeKey = Self.stockPriceAlertsDefaultsKey(for: activeAPIKey)
+            if let encodedStockAlertsData {
+                defaults.set(encodedStockAlertsData, forKey: activeKey)
+            } else {
+                defaults.removeObject(forKey: activeKey)
+            }
+            verifiedStockAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: activeKey), encodedStockAlertsData)
         }
 
         let verifiedEnabled = UserDefaults.backupValuesEqual(defaults.object(forKey: "companion.enabled"), enabledValues)
         let verifiedAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: "companion.alerts"), alertValues)
         let verifiedCPR = defaults.integer(forKey: "companion.minimumCPR") == clampedCPR
-        let verifiedStockAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: activeKey), encodedStockAlertsData)
-        let verified = verifiedEnabled && verifiedAlerts && verifiedCPR && verifiedStockAlerts
+        let verified = verifiedEnabled && verifiedAlerts && verifiedCPR && verifiedStockAlerts && verifiedPendingStockAlerts
 
         if verified && !deferInvalidation {
             commitBackupInvalidation(previousEnabled: previousEnabled, previousAlerts: previousAlerts)
@@ -340,12 +554,22 @@ final class CompanionStore: AccountResettable {
         minimumCPR = state.minimumCPR
         stockPriceAlertsUnreadable = state.stockPriceAlertsUnreadable
         stockPriceAlerts = state.stockPriceAlerts
+        pendingBackupStockPriceAlerts = state.pendingBackupStockPriceAlerts
+        pendingBackupStockPriceAlertsTargetFingerprint = state.pendingBackupStockPriceAlertsTargetFingerprint
+        pendingBackupGeneration &+= 1
 
         let restoredEnabled = defaults.restoreBackupEntry(state.enabledEntry)
         let restoredAlerts = defaults.restoreBackupEntry(state.alertsEntry)
         let restoredCPR = defaults.restoreBackupEntry(state.minimumCPREntry)
         let restoredStockAlerts = defaults.restoreBackupEntry(state.stockPriceAlertsEntry)
+        let restoredPendingStockAlerts: Bool
+        if let rawData = state.pendingBackupStockPriceAlertsRawData {
+            restoredPendingStockAlerts = pendingBackupStore.save(rawData)
+        } else {
+            restoredPendingStockAlerts = pendingBackupStore.delete()
+        }
         return restoredEnabled && restoredAlerts && restoredCPR && restoredStockAlerts
+            && restoredPendingStockAlerts
     }
 
     @discardableResult
@@ -671,6 +895,13 @@ final class CompanionStore: AccountResettable {
 
     // MARK: - Stock Price Alerts & Watchlist
 
+    static func pendingBackupTargetFingerprint(for apiKey: String) -> String? {
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let digest = SHA256.hash(data: Data(trimmed.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     static func stockPriceAlertsDefaultsKey(for apiKey: String) -> String {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return stockPriceAlertsKeyPrefix + "default" }
@@ -680,11 +911,181 @@ final class CompanionStore: AccountResettable {
     }
 
     /// Loads the rules saved for the current key. Runs again once the Keychain read finishes,
-    /// because the key is still empty when the store is created.
+    /// because the key is still empty when the store is created. If an interrupted first-run
+    /// backup import was durably bound to this exact account, recovers and consumes it here.
     func reloadStockPriceAlerts() {
+        if applyPendingBackupStockPriceAlertsIfNeeded() {
+            return
+        }
         let saved = Self.loadStockPriceAlerts(from: defaults, accountKey: environment.accountSession.apiKey)
         stockPriceAlertsUnreadable = saved == nil
         stockPriceAlerts = saved ?? [:]
+    }
+
+    /// Durably binds an unbound first-run pending import to the explicitly confirmed target
+    /// account's fingerprint before Keychain persistence runs.
+    func bindPendingBackupStockPriceAlerts(toAPIKey apiKey: String) -> PendingBackupBindingResult {
+        guard !pendingBackupStockPriceAlerts.isEmpty,
+              pendingBackupStockPriceAlertsTargetFingerprint == nil else {
+            return .notNeeded
+        }
+        guard let fingerprint = Self.pendingBackupTargetFingerprint(for: apiKey),
+              let recordData = Self.encodePendingBackupRecord(
+                  rules: pendingBackupStockPriceAlerts,
+                  targetFingerprint: fingerprint
+              ) else {
+            return .failed
+        }
+        guard pendingBackupStore.save(recordData) else {
+            return .failed
+        }
+        pendingBackupStockPriceAlertsTargetFingerprint = fingerprint
+        pendingBackupGeneration &+= 1
+        return .bound(generation: pendingBackupGeneration)
+    }
+
+    /// Asynchronously durably binds an unbound first-run pending import off `@MainActor`
+    /// before Keychain persistence runs, revalidating `pendingBackupGeneration` upon completion.
+    func bindPendingBackupStockPriceAlertsAsync(toAPIKey apiKey: String) async -> PendingBackupBindingResult {
+        guard !pendingBackupStockPriceAlerts.isEmpty,
+              pendingBackupStockPriceAlertsTargetFingerprint == nil else {
+            return .notNeeded
+        }
+        let expectedGeneration = pendingBackupGeneration
+        let rulesSnapshot = pendingBackupStockPriceAlerts
+        guard let fingerprint = Self.pendingBackupTargetFingerprint(for: apiKey),
+              let recordData = Self.encodePendingBackupRecord(
+                  rules: rulesSnapshot,
+                  targetFingerprint: fingerprint
+              ) else {
+            return .failed
+        }
+        let saved = await pendingBackupStore.saveAsync(recordData)
+        guard saved,
+              pendingBackupGeneration == expectedGeneration,
+              pendingBackupStockPriceAlertsTargetFingerprint == nil,
+              !pendingBackupStockPriceAlerts.isEmpty else {
+            return .failed
+        }
+        pendingBackupStockPriceAlertsTargetFingerprint = fingerprint
+        pendingBackupGeneration &+= 1
+        return .bound(generation: pendingBackupGeneration)
+    }
+
+    func clearPendingBackupStockPriceAlertsTargetBinding(expectedGeneration: UInt? = nil) {
+        if let expectedGeneration, pendingBackupGeneration != expectedGeneration {
+            return
+        }
+        guard !pendingBackupStockPriceAlerts.isEmpty else {
+            clearPendingBackupStockPriceAlerts()
+            return
+        }
+        guard let recordData = Self.encodePendingBackupRecord(
+            rules: pendingBackupStockPriceAlerts,
+            targetFingerprint: nil
+        ), pendingBackupStore.save(recordData) else {
+            return
+        }
+        pendingBackupStockPriceAlertsTargetFingerprint = nil
+        pendingBackupGeneration &+= 1
+    }
+
+    func clearPendingBackupStockPriceAlertsTargetBindingAsync(expectedGeneration: UInt? = nil) async {
+        if let expectedGeneration, pendingBackupGeneration != expectedGeneration {
+            return
+        }
+        guard !pendingBackupStockPriceAlerts.isEmpty else {
+            clearPendingBackupStockPriceAlerts()
+            return
+        }
+        let rulesSnapshot = pendingBackupStockPriceAlerts
+        let beforeSaveGeneration = pendingBackupGeneration
+        guard let recordData = Self.encodePendingBackupRecord(
+            rules: rulesSnapshot,
+            targetFingerprint: nil
+        ) else {
+            return
+        }
+        let saved = await pendingBackupStore.saveAsync(recordData)
+        guard saved, pendingBackupGeneration == beforeSaveGeneration else { return }
+        pendingBackupStockPriceAlertsTargetFingerprint = nil
+        pendingBackupGeneration &+= 1
+    }
+
+    func clearPendingBackupStockPriceAlerts() {
+        pendingBackupStockPriceAlerts = [:]
+        pendingBackupStockPriceAlertsTargetFingerprint = nil
+        pendingBackupGeneration &+= 1
+        _ = pendingBackupStore.delete()
+    }
+
+    /// Consumes stock-price alert rules deferred during a first-run backup restore and persists
+    /// them under the newly confirmed account's scoped namespace, strictly when the active
+    /// account matches the durably bound target fingerprint.
+    @discardableResult
+    func applyPendingBackupStockPriceAlertsIfNeeded(expectedGeneration: UInt? = nil) -> Bool {
+        if let expectedGeneration, pendingBackupGeneration != expectedGeneration {
+            return false
+        }
+        let activeAPIKey = environment.accountSession.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let activeFingerprint = Self.pendingBackupTargetFingerprint(for: activeAPIKey) else {
+            return false
+        }
+        guard !pendingBackupStockPriceAlerts.isEmpty else {
+            clearPendingBackupStockPriceAlerts()
+            return false
+        }
+        guard pendingBackupStockPriceAlertsTargetFingerprint == activeFingerprint else {
+            return false
+        }
+
+        let rulesToApply = pendingBackupStockPriceAlerts
+        let sorted = rulesToApply.values.sorted { $0.stockId < $1.stockId }
+        guard let encoded = try? JSONEncoder().encode(sorted) else { return false }
+
+        let activeKey = Self.stockPriceAlertsDefaultsKey(for: activeAPIKey)
+        defaults.set(encoded, forKey: activeKey)
+        guard UserDefaults.backupValuesEqual(defaults.object(forKey: activeKey), encoded) else {
+            return false
+        }
+
+        stockPriceAlertsUnreadable = false
+        stockPriceAlerts = rulesToApply
+        clearPendingBackupStockPriceAlerts()
+        return true
+    }
+
+    private static func encodePendingBackupRecord(
+        rules: [Int: StockPriceAlertRule],
+        targetFingerprint: String?
+    ) -> Data? {
+        let sorted = rules.values.sorted { $0.stockId < $1.stockId }
+        guard !sorted.isEmpty else { return nil }
+        let record = PendingBackupStockPriceAlertsRecord(
+            rules: sorted,
+            targetFingerprint: targetFingerprint
+        )
+        return try? JSONEncoder().encode(record)
+    }
+
+    private static func loadPendingBackupStockPriceAlerts(
+        from store: any PendingBackupStockAlertsStoring
+    ) -> (rules: [Int: StockPriceAlertRule], targetFingerprint: String?) {
+        guard let data = store.load(),
+              let record = try? JSONDecoder().decode(PendingBackupStockPriceAlertsRecord.self, from: data) else {
+            return ([:], nil)
+        }
+        var rules: [Int: StockPriceAlertRule] = [:]
+        for rule in record.rules {
+            guard rule.stockId > 0, rule.hasAnyTarget || rule.isWatched else { continue }
+            rules[rule.stockId] = rule
+        }
+        guard !rules.isEmpty else {
+            _ = store.delete()
+            return ([:], nil)
+        }
+        let fingerprint = record.targetFingerprint?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (rules, fingerprint?.isEmpty == false ? fingerprint : nil)
     }
 
     /// `nil` when a saved blob exists but cannot be decoded.

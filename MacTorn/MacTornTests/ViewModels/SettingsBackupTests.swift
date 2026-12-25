@@ -53,6 +53,144 @@ final class SettingsBackupTests: XCTestCase {
         }
     }
 
+    private final class InterruptibleAPIKeyStore: APIKeyStoring, @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: String?
+        private var shouldFailSet: Bool
+        private var pauseAfterSet: Bool
+        private var didPersist = false
+        private var didPersistContinuation: CheckedContinuation<Void, Never>?
+        private var canResumeSet = false
+        private var resumeSetContinuation: CheckedContinuation<Void, Never>?
+
+        init(_ value: String? = nil, shouldFailSet: Bool = false, pauseAfterSet: Bool = false) {
+            self.value = value
+            self.shouldFailSet = shouldFailSet
+            self.pauseAfterSet = pauseAfterSet
+        }
+
+        func setShouldFail(_ fail: Bool) {
+            lock.withLock { shouldFailSet = fail }
+        }
+
+        func get() -> String? { lock.withLock { value } }
+
+        @discardableResult
+        func set(_ value: String) -> Bool {
+            lock.withLock {
+                guard !shouldFailSet else { return false }
+                self.value = value.isEmpty ? nil : value
+                return true
+            }
+        }
+
+        @discardableResult
+        func delete() -> Bool {
+            lock.withLock {
+                self.value = nil
+                return true
+            }
+        }
+
+        @discardableResult
+        func setAsync(_ value: String) async -> Bool {
+            let persisted = set(value)
+            guard persisted else { return false }
+
+            let shouldPause: Bool = lock.withLock {
+                guard pauseAfterSet else { return false }
+                didPersist = true
+                return true
+            }
+            if shouldPause {
+                let notify: CheckedContinuation<Void, Never>? = lock.withLock {
+                    let continuation = didPersistContinuation
+                    didPersistContinuation = nil
+                    return continuation
+                }
+                notify?.resume()
+
+                await withCheckedContinuation { continuation in
+                    let resumeNow: Bool = lock.withLock {
+                        if canResumeSet {
+                            canResumeSet = false
+                            return true
+                        }
+                        resumeSetContinuation = continuation
+                        return false
+                    }
+                    if resumeNow {
+                        continuation.resume()
+                    }
+                }
+            }
+            return true
+        }
+
+        func waitUntilPersisted() async {
+            await withCheckedContinuation { continuation in
+                let alreadyPersisted: Bool = lock.withLock {
+                    if didPersist {
+                        return true
+                    }
+                    didPersistContinuation = continuation
+                    return false
+                }
+                if alreadyPersisted {
+                    continuation.resume()
+                }
+            }
+        }
+
+        func resumeSet() {
+            let continuation: CheckedContinuation<Void, Never>? = lock.withLock {
+                if let resumeSetContinuation {
+                    self.resumeSetContinuation = nil
+                    return resumeSetContinuation
+                }
+                canResumeSet = true
+                return nil
+            }
+            continuation?.resume()
+        }
+    }
+
+    private final class FailingPendingBackupStockAlertsStore: PendingBackupStockAlertsStoring, @unchecked Sendable {
+        private let lock = NSLock()
+        private var data: Data?
+        private var shouldFailSave: Bool
+
+        init(_ data: Data? = nil, shouldFailSave: Bool = false) {
+            self.data = data
+            self.shouldFailSave = shouldFailSave
+        }
+
+        func setShouldFailSave(_ fail: Bool) {
+            lock.withLock { shouldFailSave = fail }
+        }
+
+        func load() -> Data? {
+            lock.withLock { data }
+        }
+
+        @discardableResult
+        func save(_ data: Data) -> Bool {
+            lock.withLock {
+                guard !shouldFailSave else { return false }
+                self.data = data
+                return true
+            }
+        }
+
+        @discardableResult
+        func delete() -> Bool {
+            lock.withLock {
+                self.data = nil
+                return true
+            }
+        }
+    }
+
     private func makeAppState(
         apiKey: String = "TEST_KEY_DEFAULT",
         defaults: UserDefaults? = nil,
@@ -60,6 +198,9 @@ final class SettingsBackupTests: XCTestCase {
         connectivity: ControllableConnectivity? = nil,
         notifier: RecordingNotifier? = nil,
         time: MutableTimeSource? = nil,
+        credentialStore: APIKeyStoring? = nil,
+        pendingBackupStockAlertsStore: (any PendingBackupStockAlertsStoring)? = nil,
+        hydrateCredentialsSynchronously: Bool = true,
         hydratePersistedStateSynchronously: Bool = true,
         startupHydrationDecoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)? = nil
     ) -> (AppState, UserDefaults, InMemoryAPIKeyStore) {
@@ -72,8 +213,8 @@ final class SettingsBackupTests: XCTestCase {
         let keyStore = InMemoryAPIKeyStore(apiKey.isEmpty ? nil : apiKey)
         let account = AccountSessionStore(
             defaults: resolvedDefaults,
-            credentialStore: keyStore,
-            hydrateSynchronously: true
+            credentialStore: credentialStore ?? keyStore,
+            hydrateSynchronously: hydrateCredentialsSynchronously
         )
         let appState = AppState(
             session: resolvedSession,
@@ -84,7 +225,8 @@ final class SettingsBackupTests: XCTestCase {
             accountSession: account,
             notifier: resolvedNotifier,
             hydratePersistedStateSynchronously: hydratePersistedStateSynchronously,
-            startupHydrationDecoder: startupHydrationDecoder
+            startupHydrationDecoder: startupHydrationDecoder,
+            pendingBackupStockAlertsStore: pendingBackupStockAlertsStore
         )
         return (appState, resolvedDefaults, keyStore)
     }
@@ -1534,5 +1676,538 @@ final class SettingsBackupTests: XCTestCase {
             defaults.stringArray(forKey: "travelScheduledAlerts"),
             [legacyRescheduled.notificationIdentifier]
         )
+    }
+
+    func testFirstRunRestoreSucceedsWithEmptyAPIKeyAndLeavesKeychainEmpty() async throws {
+        let (sourceState, _, _) = makeAppState(apiKey: "TEST_SOURCE_KEY")
+        populateAllStores(on: sourceState)
+
+        let snapshot = await SettingsBackupService.captureSnapshot(from: sourceState, appVersion: "2.4.0")
+        let data = try SettingsBackupService.encode(snapshot, excluding: sourceState.apiKey)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactorn-pending-firstrun-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let pendingFileURL = tempDir.appendingPathComponent("pending-backup-stock-alerts.json")
+        let pendingStore = FilePendingBackupStockAlertsStore(fileURL: pendingFileURL)
+
+        let (firstRunState, firstRunDefaults, firstRunKeyStore) = makeAppState(
+            apiKey: "",
+            pendingBackupStockAlertsStore: pendingStore
+        )
+        XCTAssertTrue(firstRunState.apiKey.isEmpty)
+        XCTAssertNil(firstRunKeyStore.get())
+
+        let coordinator = SettingsCoordinator(
+            appState: firstRunState,
+            preferences: firstRunState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+
+        coordinator.prepareImport(from: data, fileName: "migration-backup.json")
+        XCTAssertNotNil(coordinator.pendingBackupImport)
+
+        await coordinator.confirmPendingBackupImport()
+
+        XCTAssertNil(coordinator.pendingBackupImport)
+        XCTAssertNil(coordinator.activeBackupOperation)
+        XCTAssertFalse(coordinator.isBackupOperationInFlight)
+        XCTAssertEqual(coordinator.backupNotice?.kind, .success)
+        XCTAssertEqual(
+            coordinator.backupNotice?.detail,
+            "Your Torn API key in Keychain was preserved. 1 stock price alert rule will apply after you save your API key."
+        )
+
+        // API key remains empty and untouched in Keychain.
+        XCTAssertTrue(firstRunState.apiKey.isEmpty)
+        XCTAssertNil(firstRunKeyStore.get())
+
+        // Account-scoped stock price alerts are durably staged on disk instead of written to the empty-key default namespace.
+        XCTAssertTrue(firstRunState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertNil(firstRunDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: "")))
+        XCTAssertEqual(firstRunState.companion.pendingBackupStockPriceAlerts[2]?.acronym, "TSB")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pendingFileURL.path))
+        let persistedRecord = try JSONDecoder().decode(
+            PendingBackupStockPriceAlertsRecord.self,
+            from: Data(contentsOf: pendingFileURL)
+        )
+        XCTAssertEqual(persistedRecord.rules.map(\.stockId), [2])
+        XCTAssertNil(persistedRecord.targetFingerprint)
+
+        // Restored local preference domains are applied and persisted.
+        XCTAssertEqual(firstRunState.preferences.appearanceMode, .dark)
+        XCTAssertEqual(firstRunState.polling.refreshInterval, 60)
+        XCTAssertEqual(firstRunState.watchlist.items.map(\.id), [206, 330])
+        XCTAssertEqual(firstRunState.foreignStocks.watchRules.map(\.itemId), [277])
+        XCTAssertEqual(firstRunState.stakeouts.targets.map(\.id), [1001])
+        XCTAssertEqual(firstRunState.forumWatch.threads.map(\.id), [16234567])
+        XCTAssertEqual(firstRunState.quickLinks.map(\.id), ["custom_gym", "custom_hub"])
+
+        let (reloadedState, _, _) = makeAppState(
+            apiKey: "",
+            defaults: firstRunDefaults,
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore(fileURL: pendingFileURL)
+        )
+        XCTAssertEqual(reloadedState.preferences.appearanceMode, .dark)
+        XCTAssertEqual(reloadedState.polling.refreshInterval, 60)
+        XCTAssertEqual(reloadedState.watchlist.items.map(\.id), [206, 330])
+        XCTAssertEqual(reloadedState.quickLinks.map(\.id), ["custom_gym", "custom_hub"])
+        XCTAssertTrue(reloadedState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertEqual(reloadedState.companion.pendingBackupStockPriceAlerts[2]?.acronym, "TSB")
+    }
+
+    func testFirstRunImportThenSetKeyPersistsStockPriceAlertsWithoutCrossAccountLeak() async throws {
+        let (sourceState, _, _) = makeAppState(apiKey: "TEST_SOURCE_KEY")
+        populateAllStores(on: sourceState)
+
+        let snapshot = await SettingsBackupService.captureSnapshot(from: sourceState, appVersion: "2.4.0")
+        let data = try SettingsBackupService.encode(snapshot, excluding: sourceState.apiKey)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactorn-pending-flow-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let pendingFileURL = tempDir.appendingPathComponent("pending-backup-stock-alerts.json")
+
+        // 1. First-run import before any API key is saved.
+        let (firstRunState, sharedDefaults, _) = makeAppState(
+            apiKey: "",
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore(fileURL: pendingFileURL)
+        )
+        let coordinator = SettingsCoordinator(
+            appState: firstRunState,
+            preferences: firstRunState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+        coordinator.prepareImport(from: data, fileName: "first-run-backup.json")
+        await coordinator.confirmPendingBackupImport()
+
+        XCTAssertEqual(coordinator.backupNotice?.kind, .success)
+        XCTAssertTrue(firstRunState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: "")))
+        XCTAssertEqual(firstRunState.companion.pendingBackupStockPriceAlerts[2]?.priceFalls, 650.5)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pendingFileURL.path))
+
+        // 2. Simulate app relaunch before entering a key: deferred rules reload from disk and default namespace stays empty.
+        let (relaunchedState, _, _) = makeAppState(
+            apiKey: "",
+            defaults: sharedDefaults,
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore(fileURL: pendingFileURL)
+        )
+        XCTAssertTrue(relaunchedState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertEqual(relaunchedState.companion.pendingBackupStockPriceAlerts[2]?.acronym, "TSB")
+
+        // 3. Explicitly save Key A: deferred rules are applied to Key A's namespace and durable staging file is deleted.
+        let keyA = "TEST_FIRST_RUN_KEY_A"
+        let savedA = await relaunchedState.updateAPIKey(keyA)
+        XCTAssertTrue(savedA)
+        XCTAssertEqual(relaunchedState.companion.stockPriceAlertRule(for: 2)?.acronym, "TSB")
+        XCTAssertEqual(relaunchedState.companion.stockPriceAlertRule(for: 2)?.priceFalls, 650.5)
+        XCTAssertEqual(relaunchedState.companion.stockPriceAlertRule(for: 2)?.priceReaches, 725.0)
+        XCTAssertTrue(relaunchedState.companion.pendingBackupStockPriceAlerts.isEmpty)
+        XCTAssertNil(relaunchedState.companion.pendingBackupStockPriceAlertsTargetFingerprint)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pendingFileURL.path))
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: "")))
+
+        // 4. Reloading with Key A preserves the imported rules.
+        let (reloadedKeyA, _, _) = makeAppState(
+            apiKey: keyA,
+            defaults: sharedDefaults,
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore(fileURL: pendingFileURL)
+        )
+        XCTAssertEqual(reloadedKeyA.companion.stockPriceAlertRule(for: 2)?.acronym, "TSB")
+        XCTAssertEqual(reloadedKeyA.companion.stockPriceAlertRule(for: 2)?.priceFalls, 650.5)
+
+        // 5. Switching to Key B must NOT leak Key A's imported rules.
+        let keyB = "TEST_SECOND_ACCOUNT_KEY_B"
+        let savedB = await relaunchedState.updateAPIKey(keyB)
+        XCTAssertTrue(savedB)
+        XCTAssertTrue(relaunchedState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: keyB)))
+
+        // 6. Clearing Key B and setting Key C must also NOT leak Key A's imported rules.
+        let clearedB = await relaunchedState.updateAPIKey("")
+        XCTAssertTrue(clearedB)
+        XCTAssertTrue(relaunchedState.companion.stockPriceAlerts.isEmpty)
+
+        let keyC = "TEST_THIRD_ACCOUNT_KEY_C"
+        let savedC = await relaunchedState.updateAPIKey(keyC)
+        XCTAssertTrue(savedC)
+        XCTAssertTrue(relaunchedState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: keyC)))
+
+        // 7. Switching back to Key A restores Key A's persisted rules.
+        let restoredA = await relaunchedState.updateAPIKey(keyA)
+        XCTAssertTrue(restoredA)
+        XCTAssertEqual(relaunchedState.companion.stockPriceAlertRule(for: 2)?.acronym, "TSB")
+        XCTAssertEqual(relaunchedState.companion.stockPriceAlertRule(for: 2)?.priceReaches, 725.0)
+    }
+
+    func testFirstRunLateRollbackClearsStagedPendingStockPriceAlerts() async throws {
+        let (sourceState, _, _) = makeAppState(apiKey: "TEST_SOURCE_ROLLBACK_KEY")
+        populateAllStores(on: sourceState)
+        let snapshot = await SettingsBackupService.captureSnapshot(from: sourceState, appVersion: "2.4.0")
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactorn-pending-rollback-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let pendingFileURL = tempDir.appendingPathComponent("pending-backup-stock-alerts.json")
+
+        let (firstRunState, defaults, _) = makeAppState(
+            apiKey: "",
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore(fileURL: pendingFileURL)
+        )
+        var didThrow = false
+        do {
+            try await SettingsBackupService.apply(snapshot, to: firstRunState, writeStepHook: { step in
+                if step == .quickLinks {
+                    throw SettingsBackupError.persistenceFailed("late failure after companion")
+                }
+            })
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+        XCTAssertTrue(firstRunState.companion.pendingBackupStockPriceAlerts.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pendingFileURL.path))
+        XCTAssertNil(defaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: "")))
+
+        // Saving a key after a rolled-back first-run import must not apply any rules from the failed import.
+        let saved = await firstRunState.updateAPIKey("TEST_POST_ROLLBACK_KEY")
+        XCTAssertTrue(saved)
+        XCTAssertTrue(firstRunState.companion.stockPriceAlerts.isEmpty)
+    }
+
+    func testInterruptedKeyPersistenceRecoversMatchingAccountAndBlocksCrossAccountSwitch() async throws {
+        let (sourceState, _, _) = makeAppState(apiKey: "TEST_SOURCE_INTERRUPT_KEY")
+        populateAllStores(on: sourceState)
+        let snapshot = await SettingsBackupService.captureSnapshot(from: sourceState, appVersion: "2.4.0")
+        let data = try SettingsBackupService.encode(snapshot, excluding: sourceState.apiKey)
+
+        let keyA = "TEST_INTERRUPTED_ACCOUNT_A"
+        let keyB = "TEST_SWITCHED_ACCOUNT_B"
+        let fingerprintA = CompanionStore.pendingBackupTargetFingerprint(for: keyA)
+        XCTAssertNotNil(fingerprintA)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactorn-pending-interrupt-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. Crash/quit right after Key A is durably persisted to Keychain, before AppState consumes pending backup.
+        let pendingFileURL1 = tempDir.appendingPathComponent("pending-1.json")
+        let sharedDefaults = UserDefaults.createMockDefaults()
+        let interruptibleStore = InterruptibleAPIKeyStore(nil, pauseAfterSet: true)
+        let (firstRunState, _, _) = makeAppState(
+            apiKey: "",
+            defaults: sharedDefaults,
+            credentialStore: interruptibleStore,
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore(fileURL: pendingFileURL1)
+        )
+        let panel = MockBackupFilePanel()
+        let secondImportFile = tempDir.appendingPathComponent("second-import.json")
+        try data.write(to: secondImportFile)
+        panel.importURL = secondImportFile
+        let coordinator = SettingsCoordinator(
+            appState: firstRunState,
+            preferences: firstRunState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: panel
+        )
+        coordinator.prepareImport(from: data, fileName: "interrupted-backup.json")
+        await coordinator.confirmPendingBackupImport()
+        XCTAssertNil(firstRunState.companion.pendingBackupStockPriceAlertsTargetFingerprint)
+
+        let interruptedSaveTask = Task { @MainActor in
+            await firstRunState.updateAPIKey(keyA)
+        }
+        await interruptibleStore.waitUntilPersisted()
+
+        // Key A is already persisted in Keychain, target fingerprint was durably flushed to disk BEFORE Keychain write,
+        // and AppState has NOT yet consumed the pending backup into Key A's namespace.
+        XCTAssertEqual(interruptibleStore.get(), keyA)
+        let onDiskBoundRecord1 = try JSONDecoder().decode(
+            PendingBackupStockPriceAlertsRecord.self,
+            from: Data(contentsOf: pendingFileURL1)
+        )
+        XCTAssertEqual(onDiskBoundRecord1.targetFingerprint, fingerprintA)
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: keyA)))
+
+        // While the async key save is in flight, backup import controls and SettingsBackupService.apply must be blocked
+        // so a fresh import cannot reset the durable target binding mid-write.
+        XCTAssertTrue(firstRunState.isAPIKeySaveInFlight)
+        XCTAssertTrue(coordinator.isBackupControlsDisabled)
+        let boundGenerationBeforeBlockedImport = firstRunState.companion.pendingBackupGeneration
+        coordinator.chooseBackupFileForImport()
+        XCTAssertNil(coordinator.pendingBackupImport)
+        coordinator.prepareImport(from: data, fileName: "fresh-import-during-save.json")
+        await coordinator.confirmPendingBackupImport()
+        XCTAssertNotNil(coordinator.pendingBackupImport)
+        XCTAssertEqual(firstRunState.companion.pendingBackupStockPriceAlertsTargetFingerprint, fingerprintA)
+        XCTAssertEqual(firstRunState.companion.pendingBackupGeneration, boundGenerationBeforeBlockedImport)
+
+        var directApplyBlocked = false
+        do {
+            try await SettingsBackupService.apply(snapshot, to: firstRunState)
+        } catch {
+            directApplyBlocked = true
+        }
+        XCTAssertTrue(directApplyBlocked)
+        XCTAssertEqual(firstRunState.companion.pendingBackupStockPriceAlertsTargetFingerprint, fingerprintA)
+
+        // Simulate relaunch with async credential hydration (production startup path) reading the real file from disk.
+        let (relaunchedA, _, _) = makeAppState(
+            apiKey: keyA,
+            defaults: sharedDefaults,
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore(fileURL: pendingFileURL1),
+            hydrateCredentialsSynchronously: false
+        )
+        defer { relaunchedA.stopPolling() }
+        XCTAssertTrue(relaunchedA.apiKey.isEmpty)
+        XCTAssertTrue(relaunchedA.companion.stockPriceAlerts.isEmpty)
+        XCTAssertEqual(relaunchedA.companion.pendingBackupStockPriceAlertsTargetFingerprint, fingerprintA)
+
+        await relaunchedA.hydrateCredentialsIfNeeded()
+
+        // Hydration recovers the bound import strictly for matching Account A and deletes the durable pending file.
+        XCTAssertEqual(relaunchedA.apiKey, keyA)
+        XCTAssertEqual(relaunchedA.companion.stockPriceAlertRule(for: 2)?.acronym, "TSB")
+        XCTAssertEqual(relaunchedA.companion.stockPriceAlertRule(for: 2)?.priceFalls, 650.5)
+        XCTAssertTrue(relaunchedA.companion.pendingBackupStockPriceAlerts.isEmpty)
+        XCTAssertNil(relaunchedA.companion.pendingBackupStockPriceAlertsTargetFingerprint)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pendingFileURL1.path))
+
+        // Sign out Account A and enter Account B: B must NOT receive A-intended rules, and A keeps its rules.
+        let signedOutA = await relaunchedA.updateAPIKey("")
+        XCTAssertTrue(signedOutA)
+        let savedB = await relaunchedA.updateAPIKey(keyB)
+        XCTAssertTrue(savedB)
+        XCTAssertTrue(relaunchedA.companion.stockPriceAlerts.isEmpty)
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: keyB)))
+        XCTAssertNotNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: keyA)))
+
+        // Unblock the paused first-run task cleanly now that relaunch assertions are complete.
+        interruptibleStore.resumeSet()
+        _ = await interruptedSaveTask.value
+
+        // 2. Interrupted persistence for A followed by relaunch with empty Keychain (no A recovery) then entering B:
+        // A-bound durable pending import must NOT be rebound or applied to Account B.
+        let pendingFileURL2 = tempDir.appendingPathComponent("pending-2.json")
+        let unrecoveredDefaults = UserDefaults.createMockDefaults()
+        let interruptibleStore2 = InterruptibleAPIKeyStore(nil, pauseAfterSet: true)
+        let (firstRunState2, _, _) = makeAppState(
+            apiKey: "",
+            defaults: unrecoveredDefaults,
+            credentialStore: interruptibleStore2,
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore(fileURL: pendingFileURL2)
+        )
+        let coordinator2 = SettingsCoordinator(
+            appState: firstRunState2,
+            preferences: firstRunState2.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+        coordinator2.prepareImport(from: data, fileName: "interrupted-unrecovered.json")
+        await coordinator2.confirmPendingBackupImport()
+
+        let interruptedSaveTask2 = Task { @MainActor in
+            await firstRunState2.updateAPIKey(keyA)
+        }
+        await interruptibleStore2.waitUntilPersisted()
+        let onDiskBoundRecord2 = try JSONDecoder().decode(
+            PendingBackupStockPriceAlertsRecord.self,
+            from: Data(contentsOf: pendingFileURL2)
+        )
+        XCTAssertEqual(onDiskBoundRecord2.targetFingerprint, fingerprintA)
+
+        let (relaunchedEmpty, _, _) = makeAppState(
+            apiKey: "",
+            defaults: unrecoveredDefaults,
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore(fileURL: pendingFileURL2)
+        )
+        XCTAssertEqual(relaunchedEmpty.companion.pendingBackupStockPriceAlertsTargetFingerprint, fingerprintA)
+        let enteredB = await relaunchedEmpty.updateAPIKey(keyB)
+        XCTAssertTrue(enteredB)
+        XCTAssertTrue(relaunchedEmpty.companion.stockPriceAlerts.isEmpty)
+        XCTAssertNil(unrecoveredDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: keyB)))
+        XCTAssertEqual(relaunchedEmpty.companion.pendingBackupStockPriceAlertsTargetFingerprint, fingerprintA)
+
+        interruptibleStore2.resumeSet()
+        _ = await interruptedSaveTask2.value
+
+        // 3. Keychain save failure rolls back the durable target binding so retry succeeds cleanly.
+        let pendingFileURL3 = tempDir.appendingPathComponent("pending-3.json")
+        let retryDefaults = UserDefaults.createMockDefaults()
+        let failingStore = InterruptibleAPIKeyStore(nil, shouldFailSet: true)
+        let (retryState, _, _) = makeAppState(
+            apiKey: "",
+            defaults: retryDefaults,
+            credentialStore: failingStore,
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore(fileURL: pendingFileURL3)
+        )
+        let retryCoordinator = SettingsCoordinator(
+            appState: retryState,
+            preferences: retryState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+        retryCoordinator.prepareImport(from: data, fileName: "retry-backup.json")
+        await retryCoordinator.confirmPendingBackupImport()
+
+        let failedSave = await retryState.updateAPIKey(keyA)
+        XCTAssertFalse(failedSave)
+        XCTAssertNil(retryState.companion.pendingBackupStockPriceAlertsTargetFingerprint)
+        let rolledBackRecord = try JSONDecoder().decode(
+            PendingBackupStockPriceAlertsRecord.self,
+            from: Data(contentsOf: pendingFileURL3)
+        )
+        XCTAssertNil(rolledBackRecord.targetFingerprint)
+        XCTAssertEqual(retryState.companion.pendingBackupStockPriceAlerts[2]?.acronym, "TSB")
+
+        failingStore.setShouldFail(false)
+        let retriedSave = await retryState.updateAPIKey(keyA)
+        XCTAssertTrue(retriedSave)
+        XCTAssertEqual(retryState.companion.stockPriceAlertRule(for: 2)?.acronym, "TSB")
+        XCTAssertTrue(retryState.companion.pendingBackupStockPriceAlerts.isEmpty)
+        XCTAssertNil(retryState.companion.pendingBackupStockPriceAlertsTargetFingerprint)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pendingFileURL3.path))
+
+        // 4. Durable binding failure aborts BEFORE Keychain persistence so Keychain never commits with an unbound record.
+        let failingPendingStore = FailingPendingBackupStockAlertsStore()
+        let guardedKeyStore = InMemoryAPIKeyStore(nil)
+        let (bindFailState, _, _) = makeAppState(
+            apiKey: "",
+            credentialStore: guardedKeyStore,
+            pendingBackupStockAlertsStore: failingPendingStore
+        )
+        let bindFailCoordinator = SettingsCoordinator(
+            appState: bindFailState,
+            preferences: bindFailState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+        bindFailCoordinator.prepareImport(from: data, fileName: "bind-fail-backup.json")
+        await bindFailCoordinator.confirmPendingBackupImport()
+        XCTAssertEqual(bindFailState.companion.pendingBackupStockPriceAlerts[2]?.acronym, "TSB")
+
+        failingPendingStore.setShouldFailSave(true)
+        let abortedSave = await bindFailState.updateAPIKey(keyA)
+        XCTAssertFalse(abortedSave)
+        XCTAssertNil(guardedKeyStore.get())
+        XCTAssertTrue(bindFailState.apiKey.isEmpty)
+        XCTAssertNotNil(bindFailState.accountSession.persistenceError)
+        XCTAssertNil(bindFailState.companion.pendingBackupStockPriceAlertsTargetFingerprint)
+        XCTAssertEqual(bindFailState.companion.pendingBackupStockPriceAlerts[2]?.acronym, "TSB")
+
+        failingPendingStore.setShouldFailSave(false)
+        let recoveredSave = await bindFailState.updateAPIKey(keyA)
+        XCTAssertTrue(recoveredSave)
+        XCTAssertEqual(guardedKeyStore.get(), keyA)
+        XCTAssertEqual(bindFailState.companion.stockPriceAlertRule(for: 2)?.acronym, "TSB")
+        XCTAssertTrue(bindFailState.companion.pendingBackupStockPriceAlerts.isEmpty)
+    }
+
+    func testActiveBackupOperationTransitionsAndCancelGuardWhileRestoring() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let (seedState, _, _) = makeAppState(apiKey: "TEST_OP_KEY", defaults: defaults)
+        populateAllStores(on: seedState)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactorn-active-op-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. Export transitions: nil -> .exporting -> nil
+        let exportGate = BackupHydrationGate()
+        let exportSnapshotInput = StartupHydrationSnapshot(defaults: defaults)
+        let (exportApp, _, _) = makeAppState(
+            apiKey: "TEST_OP_KEY",
+            defaults: defaults,
+            hydratePersistedStateSynchronously: false,
+            startupHydrationDecoder: { _ in
+                await exportGate.wait()
+            }
+        )
+        defer { exportApp.stopPolling() }
+
+        let exportFile = tempDir.appendingPathComponent("op-export.json")
+        let exportPanel = MockBackupFilePanel()
+        exportPanel.exportURL = exportFile
+        let exportCoordinator = SettingsCoordinator(
+            appState: exportApp,
+            preferences: exportApp.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: exportPanel
+        )
+
+        XCTAssertNil(exportCoordinator.activeBackupOperation)
+        XCTAssertFalse(exportCoordinator.isBackupOperationInFlight)
+
+        let exportTask = Task { @MainActor in
+            await exportCoordinator.exportSettings()
+        }
+        await Task.yield()
+
+        XCTAssertEqual(exportCoordinator.activeBackupOperation, .exporting)
+        XCTAssertTrue(exportCoordinator.isBackupOperationInFlight)
+
+        exportGate.resume(returning: StartupHydrationCoordinator.decodeSynchronously(exportSnapshotInput))
+        await exportTask.value
+
+        XCTAssertNil(exportCoordinator.activeBackupOperation)
+        XCTAssertFalse(exportCoordinator.isBackupOperationInFlight)
+        XCTAssertEqual(exportCoordinator.backupNotice?.kind, .success)
+
+        // 2. Restore transitions: nil -> .restoring -> nil, and cancelPendingBackupImport() is guarded in flight.
+        let restoreDefaults = UserDefaults.createMockDefaults()
+        let restoreGate = BackupHydrationGate()
+        let restoreSnapshotInput = StartupHydrationSnapshot(defaults: restoreDefaults)
+        let (restoreApp, _, _) = makeAppState(
+            apiKey: "",
+            defaults: restoreDefaults,
+            hydratePersistedStateSynchronously: false,
+            startupHydrationDecoder: { _ in
+                await restoreGate.wait()
+            }
+        )
+        defer { restoreApp.stopPolling() }
+
+        let restoreCoordinator = SettingsCoordinator(
+            appState: restoreApp,
+            preferences: restoreApp.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+        let exportedData = try Data(contentsOf: exportFile)
+        restoreCoordinator.prepareImport(from: exportedData, fileName: exportFile.lastPathComponent)
+        XCTAssertNotNil(restoreCoordinator.pendingBackupImport)
+        XCTAssertNil(restoreCoordinator.activeBackupOperation)
+
+        let restoreTask = Task { @MainActor in
+            await restoreCoordinator.confirmPendingBackupImport()
+        }
+        await Task.yield()
+
+        XCTAssertEqual(restoreCoordinator.activeBackupOperation, .restoring)
+        XCTAssertTrue(restoreCoordinator.isBackupOperationInFlight)
+
+        // Attempting to cancel while restore is in flight must be ignored.
+        restoreCoordinator.cancelPendingBackupImport()
+        XCTAssertNotNil(restoreCoordinator.pendingBackupImport)
+        XCTAssertEqual(restoreCoordinator.activeBackupOperation, .restoring)
+
+        restoreGate.resume(returning: StartupHydrationCoordinator.decodeSynchronously(restoreSnapshotInput))
+        await restoreTask.value
+
+        XCTAssertNil(restoreCoordinator.activeBackupOperation)
+        XCTAssertFalse(restoreCoordinator.isBackupOperationInFlight)
+        XCTAssertNil(restoreCoordinator.pendingBackupImport)
+        XCTAssertEqual(restoreCoordinator.backupNotice?.kind, .success)
+        XCTAssertEqual(restoreApp.preferences.appearanceMode, .dark)
+        XCTAssertEqual(restoreApp.polling.refreshInterval, 60)
     }
 }

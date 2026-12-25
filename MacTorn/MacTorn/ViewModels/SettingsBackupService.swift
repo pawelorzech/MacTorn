@@ -476,6 +476,9 @@ enum SettingsBackupService {
         rollbackStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil
     ) async throws {
         await appState.waitForHydration()
+        guard !appState.isAPIKeySaveInFlight else {
+            throw SettingsBackupError.persistenceFailed("API key save is in progress")
+        }
 
         let sanitized = snapshot.sanitized()
         let prepared = try prepareWrites(for: sanitized)
