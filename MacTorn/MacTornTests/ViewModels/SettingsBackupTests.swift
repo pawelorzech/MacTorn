@@ -8,6 +8,7 @@ final class SettingsBackupTests: XCTestCase {
         var exportURL: URL?
         var importURL: URL?
         var lastSuggestedFilename: String?
+        var importSelectCount = 0
 
         func selectExportURL(suggestedFileName: String) -> URL? {
             lastSuggestedFilename = suggestedFileName
@@ -15,7 +16,22 @@ final class SettingsBackupTests: XCTestCase {
         }
 
         func selectImportURL() -> URL? {
-            importURL
+            importSelectCount += 1
+            return importURL
+        }
+    }
+
+    private final class LockedProbe<Value>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: Value
+
+        init(_ initialValue: Value) {
+            self.storage = initialValue
+        }
+
+        var value: Value {
+            get { lock.withLock { storage } }
+            set { lock.withLock { storage = newValue } }
         }
     }
 
@@ -862,19 +878,331 @@ final class SettingsBackupTests: XCTestCase {
 
         // Mutate state, then import & cancel first
         appState.preferences.appearanceMode = .light
-        coordinator.chooseBackupFileForImport()
+        await coordinator.chooseBackupFileForImport()
         XCTAssertNotNil(coordinator.pendingBackupImport)
         coordinator.cancelPendingBackupImport()
         XCTAssertNil(coordinator.pendingBackupImport)
         XCTAssertEqual(appState.preferences.appearanceMode, .light)
 
         // Import & confirm
-        coordinator.chooseBackupFileForImport()
+        await coordinator.chooseBackupFileForImport()
         XCTAssertNotNil(coordinator.pendingBackupImport)
         await coordinator.confirmPendingBackupImport()
         XCTAssertNil(coordinator.pendingBackupImport)
         XCTAssertEqual(coordinator.backupNotice?.kind, .success)
         XCTAssertEqual(appState.preferences.appearanceMode, .dark)
         XCTAssertEqual(appState.apiKey, "TEST_COORDINATOR_KEY")
+    }
+
+    // MARK: - Single-Pass Validation, Byte Scan & Off-MainActor Execution
+
+    func testRejectsEmptyNonObjectBooleanFloatNullZeroSchemaAndInvalidUTF8() {
+        XCTAssertThrowsError(try SettingsBackupService.validateAndDecode(data: Data())) { error in
+            XCTAssertEqual(error as? SettingsBackupError, .emptyFile)
+        }
+
+        let nonObject = Data("[1, 2, 3]".utf8)
+        XCTAssertThrowsError(try SettingsBackupService.validateAndDecode(data: nonObject)) { error in
+            XCTAssertEqual(error as? SettingsBackupError, .invalidJSON)
+        }
+
+        for invalidVersionPayload in [
+            "{\"schemaVersion\":true,\"polling\":{\"refreshInterval\":30}}",
+            "{\"schemaVersion\":false,\"polling\":{\"refreshInterval\":30}}",
+            "{\"schemaVersion\":1.5,\"polling\":{\"refreshInterval\":30}}",
+            "{\"schemaVersion\":\"1\",\"polling\":{\"refreshInterval\":30}}",
+            "{\"schemaVersion\":null,\"polling\":{\"refreshInterval\":30}}",
+        ] {
+            XCTAssertThrowsError(
+                try SettingsBackupService.validateAndDecode(data: Data(invalidVersionPayload.utf8)),
+                "Expected missingSchemaVersion for \(invalidVersionPayload)"
+            ) { error in
+                XCTAssertEqual(error as? SettingsBackupError, .missingSchemaVersion)
+            }
+        }
+
+        let zeroVersion = Data("{\"schemaVersion\":0,\"polling\":{\"refreshInterval\":30}}".utf8)
+        XCTAssertThrowsError(try SettingsBackupService.validateAndDecode(data: zeroVersion)) { error in
+            XCTAssertEqual(
+                error as? SettingsBackupError,
+                .unsupportedSchemaVersion(found: 0, maxSupported: SettingsBackupSnapshot.currentSchemaVersion)
+            )
+        }
+
+        let negativeVersion = Data("{\"schemaVersion\":-2,\"preferences\":\"bad-shape\"}".utf8)
+        XCTAssertThrowsError(try SettingsBackupService.validateAndDecode(data: negativeVersion)) { error in
+            XCTAssertEqual(
+                error as? SettingsBackupError,
+                .unsupportedSchemaVersion(found: -2, maxSupported: SettingsBackupSnapshot.currentSchemaVersion)
+            )
+        }
+
+        // Truncated 2-byte sequence and overlong UTF-8 encoding must fail in-place validation.
+        for badUTF8 in [Data([0xC2]), Data([0xC0, 0xAF]), Data([0xED, 0xA0, 0x80])] {
+            XCTAssertThrowsError(try SettingsBackupService.validateAndDecode(data: badUTF8)) { error in
+                XCTAssertEqual(error as? SettingsBackupError, .invalidUTF8)
+            }
+        }
+    }
+
+    func testExportByteScanDetectsTrimmedAPIKeyAndAllowsWhitespaceOnlyKey() async throws {
+        let (appState, _, _) = makeAppState(apiKey: "TEST_TRIM_KEY")
+        appState.restoreQuickLinks([
+            KeyboardShortcut(
+                id: "trimmed_leak",
+                name: "Trimmed Leak",
+                url: "https://api.torn.com/user/?key=TEST_TRIM_KEY",
+                keyEquivalent: "",
+                modifiers: []
+            ),
+        ])
+        let snapshot = await SettingsBackupService.captureSnapshot(from: appState)
+
+        XCTAssertThrowsError(try SettingsBackupService.encode(snapshot, excluding: "  TEST_TRIM_KEY\n ")) { error in
+            XCTAssertEqual(error as? SettingsBackupError, .containsAPIKey)
+        }
+
+        let encoded = try SettingsBackupService.encode(snapshot, excluding: "   \n\t ")
+        XCTAssertFalse(encoded.isEmpty)
+    }
+
+    func testExportImportAndRestoreRunHeavyWorkOffMainActor() async throws {
+        let (sourceState, _, _) = makeAppState(apiKey: "TEST_OFFLOAD_KEY")
+        populateAllStores(on: sourceState)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactorn-offload-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let backupFile = tempDir.appendingPathComponent("offload-backup.json")
+        let panel = MockBackupFilePanel()
+        panel.exportURL = backupFile
+        panel.importURL = backupFile
+
+        let exportOffMainThread = LockedProbe<Bool?>(nil)
+        let importOffMainThread = LockedProbe<Bool?>(nil)
+        let prepareOffMainThread = LockedProbe<Bool?>(nil)
+        let writeStepsOnMainThread = LockedProbe<Bool>(true)
+
+        let coordinator = SettingsCoordinator(
+            appState: sourceState,
+            preferences: sourceState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: panel,
+            backupExportWriter: { snapshot, apiKey, destinationURL in
+                exportOffMainThread.value = !Thread.isMainThread
+                let data = try SettingsBackupService.encode(snapshot, excluding: apiKey)
+                try SettingsBackupService.writeBackupData(data, to: destinationURL)
+            },
+            backupImportReader: { sourceURL in
+                importOffMainThread.value = !Thread.isMainThread
+                let data = try SettingsBackupService.readBackupData(from: sourceURL)
+                return try SettingsBackupService.validateAndDecode(
+                    data: data,
+                    fileName: sourceURL.lastPathComponent
+                )
+            }
+        )
+
+        await coordinator.exportSettings()
+        XCTAssertEqual(exportOffMainThread.value, true)
+        XCTAssertEqual(coordinator.backupNotice?.kind, .success)
+
+        sourceState.preferences.appearanceMode = .light
+        await coordinator.chooseBackupFileForImport()
+        XCTAssertEqual(importOffMainThread.value, true)
+        XCTAssertNotNil(coordinator.pendingBackupImport)
+
+        await coordinator.confirmPendingBackupImport(
+            writeStepHook: { _ in
+                if !Thread.isMainThread {
+                    writeStepsOnMainThread.value = false
+                }
+            },
+            prepareWritesHook: {
+                prepareOffMainThread.value = !Thread.isMainThread
+            }
+        )
+        XCTAssertEqual(prepareOffMainThread.value, true)
+        XCTAssertTrue(writeStepsOnMainThread.value)
+        XCTAssertEqual(coordinator.backupNotice?.kind, .success)
+        XCTAssertEqual(sourceState.preferences.appearanceMode, .dark)
+    }
+
+    func testChooseBackupFileForImportGuardsOverlappingOperations() async throws {
+        let (appState, _, _) = makeAppState(apiKey: "TEST_GUARD_KEY")
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactorn-guard-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let backupFile = tempDir.appendingPathComponent("guard-backup.json")
+        let snapshot = await SettingsBackupService.captureSnapshot(from: appState)
+        let data = try SettingsBackupService.encode(snapshot)
+        try SettingsBackupService.writeBackupData(data, to: backupFile)
+
+        let panel = MockBackupFilePanel()
+        panel.importURL = backupFile
+
+        let readerStarted = DispatchSemaphore(value: 0)
+        let releaseReader = DispatchSemaphore(value: 0)
+        defer { releaseReader.signal() }
+
+        let coordinator = SettingsCoordinator(
+            appState: appState,
+            preferences: appState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: panel,
+            backupImportReader: { sourceURL in
+                XCTAssertFalse(Thread.isMainThread)
+                readerStarted.signal()
+                releaseReader.wait()
+                let fileData = try SettingsBackupService.readBackupData(from: sourceURL)
+                return try SettingsBackupService.validateAndDecode(
+                    data: fileData,
+                    fileName: sourceURL.lastPathComponent
+                )
+            }
+        )
+
+        let firstImport = Task { @MainActor in
+            await coordinator.chooseBackupFileForImport()
+        }
+        await Task.detached {
+            readerStarted.wait()
+        }.value
+
+        XCTAssertTrue(coordinator.isBackupOperationInFlight)
+        XCTAssertTrue(coordinator.isBackupControlsDisabled)
+
+        // Overlapping import attempt while first read/validation is in flight must be ignored.
+        await coordinator.chooseBackupFileForImport()
+        XCTAssertEqual(panel.importSelectCount, 1)
+
+        releaseReader.signal()
+        await firstImport.value
+
+        XCTAssertFalse(coordinator.isBackupOperationInFlight)
+        XCTAssertNotNil(coordinator.pendingBackupImport)
+    }
+
+    func testLargeBackupOffloadsWorkAndMinimizesMainActorBlocking() async throws {
+        let (sourceState, _, _) = makeAppState(apiKey: "TEST_BENCH_KEY")
+        let (destState, _, _) = makeAppState(apiKey: "TEST_BENCH_DEST_KEY")
+
+        // Build a valid multi-megabyte (~3 MiB) snapshot safely under the 5 MiB import cap.
+        let paddedSuffix = String(repeating: "x", count: 36)
+        let largeWatchlist = (1...12_000).map { id in
+            WatchlistItem(
+                id: id,
+                name: "Benchmark Item \(id) \(paddedSuffix)",
+                lowestPrice: 1_000_000 + id,
+                lowestPriceQuantity: 10,
+                secondLowestPrice: 1_050_000 + id,
+                lastUpdated: nil,
+                error: nil,
+                priceThreshold: 900_000
+            )
+        }
+        let largeSnapshot = SettingsBackupSnapshot(
+            schemaVersion: SettingsBackupSnapshot.currentSchemaVersion,
+            exportedAt: Date(timeIntervalSince1970: 1_797_955_200),
+            appVersion: "2.4.0",
+            watchlist: largeWatchlist
+        )
+        try await SettingsBackupService.apply(largeSnapshot, to: sourceState)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactorn-bench-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let baselineFile = tempDir.appendingPathComponent("baseline-large.json")
+        let offloadedFile = tempDir.appendingPathComponent("offloaded-large.json")
+
+        // Baseline synchronous import path (disk read + UTF-8 check + decode + sanitize on caller thread).
+        let encodedBaseline = try SettingsBackupService.encode(largeSnapshot, excluding: "TEST_BENCH_KEY")
+        XCTAssertGreaterThanOrEqual(encodedBaseline.count, 2 * 1024 * 1024)
+        XCTAssertLessThanOrEqual(encodedBaseline.count, SettingsBackupSnapshot.maxImportFileBytes)
+        try SettingsBackupService.writeBackupData(encodedBaseline, to: baselineFile)
+
+        let syncImportStart = ContinuousClock.now
+        let syncReadData = try SettingsBackupService.readBackupData(from: baselineFile)
+        _ = try SettingsBackupService.validateAndDecode(
+            data: syncReadData,
+            fileName: baselineFile.lastPathComponent
+        )
+        let syncImportDuration = ContinuousClock.now - syncImportStart
+
+        // Offloaded async path via SettingsCoordinator.
+        let panel = MockBackupFilePanel()
+        panel.exportURL = offloadedFile
+        panel.importURL = offloadedFile
+
+        let detachedExportDuration = LockedProbe<Duration>(.zero)
+        let detachedImportDuration = LockedProbe<Duration>(.zero)
+        let detachedPrepareDuration = LockedProbe<Duration>(.zero)
+        let allHeavyPhasesOffMainThread = LockedProbe<Bool>(true)
+
+        let exportCoordinator = SettingsCoordinator(
+            appState: sourceState,
+            preferences: sourceState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: panel,
+            backupExportWriter: { snapshot, apiKey, destinationURL in
+                if Thread.isMainThread { allHeavyPhasesOffMainThread.value = false }
+                let start = ContinuousClock.now
+                let data = try SettingsBackupService.encode(snapshot, excluding: apiKey)
+                try SettingsBackupService.writeBackupData(data, to: destinationURL)
+                detachedExportDuration.value = ContinuousClock.now - start
+            }
+        )
+        await exportCoordinator.exportSettings()
+        XCTAssertEqual(exportCoordinator.backupNotice?.kind, .success)
+
+        let importCoordinator = SettingsCoordinator(
+            appState: destState,
+            preferences: destState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: panel,
+            backupImportReader: { sourceURL in
+                if Thread.isMainThread { allHeavyPhasesOffMainThread.value = false }
+                let start = ContinuousClock.now
+                let fileData = try SettingsBackupService.readBackupData(from: sourceURL)
+                let preview = try SettingsBackupService.validateAndDecode(
+                    data: fileData,
+                    fileName: sourceURL.lastPathComponent
+                )
+                detachedImportDuration.value = ContinuousClock.now - start
+                return preview
+            }
+        )
+
+        let asyncImportStart = ContinuousClock.now
+        await importCoordinator.chooseBackupFileForImport()
+        let asyncImportTotalDuration = ContinuousClock.now - asyncImportStart
+        XCTAssertNotNil(importCoordinator.pendingBackupImport)
+
+        await importCoordinator.confirmPendingBackupImport(
+            prepareWritesHook: {
+                if Thread.isMainThread { allHeavyPhasesOffMainThread.value = false }
+                detachedPrepareDuration.value = .nanoseconds(1)
+            }
+        )
+        XCTAssertEqual(importCoordinator.backupNotice?.kind, .success)
+        XCTAssertEqual(destState.watchlist.items.count, largeWatchlist.count)
+
+        XCTAssertTrue(allHeavyPhasesOffMainThread.value)
+        XCTAssertGreaterThan(detachedExportDuration.value, .zero)
+        XCTAssertGreaterThan(detachedImportDuration.value, .zero)
+        XCTAssertGreaterThan(detachedPrepareDuration.value, .zero)
+
+        let mainActorImportSlice = max(.zero, asyncImportTotalDuration - detachedImportDuration.value)
+        XCTAssertLessThan(
+            mainActorImportSlice,
+            syncImportDuration,
+            "Offloaded import main-actor slice (\(mainActorImportSlice)) should be smaller than synchronous import (\(syncImportDuration))"
+        )
     }
 }

@@ -116,7 +116,19 @@ struct SettingsBackupSnapshot: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        let decodedVersion: Int
+        do {
+            decodedVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        } catch {
+            throw SettingsBackupError.missingSchemaVersion
+        }
+        guard decodedVersion >= 1, decodedVersion <= SettingsBackupSnapshot.currentSchemaVersion else {
+            throw SettingsBackupError.unsupportedSchemaVersion(
+                found: decodedVersion,
+                maxSupported: SettingsBackupSnapshot.currentSchemaVersion
+            )
+        }
+        schemaVersion = decodedVersion
         exportedAt = try container.decodeIfPresent(Date.self, forKey: .exportedAt) ?? Date()
         appVersion = try container.decodeIfPresent(String.self, forKey: .appVersion) ?? "Unknown"
         preferences = try container.decodeIfPresent(PreferencesBackup.self, forKey: .preferences)

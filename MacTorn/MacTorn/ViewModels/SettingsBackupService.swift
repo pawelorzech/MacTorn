@@ -77,11 +77,10 @@ struct NativeSettingsBackupFilePanel: SettingsBackupFilePanelHandling {
 /// - Awaits startup persisted-state and credential hydration before capturing or mutating stores.
 /// - Pre-encodes all payloads before mutation and rolls back only touched domains using exact
 ///   pre-import persisted values and lock/unreadable flags if any write step fails.
-@MainActor
 enum SettingsBackupService {
     private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "SettingsBackup")
 
-    static func defaultExportFilename(at date: Date = Date()) -> String {
+    nonisolated static func defaultExportFilename(at date: Date = Date()) -> String {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -92,6 +91,7 @@ enum SettingsBackupService {
 
     /// Captures a complete non-secret snapshot across all nine local preference domains after
     /// awaiting any in-flight startup hydration.
+    @MainActor
     static func captureSnapshot(
         from appState: AppState,
         now: Date = Date(),
@@ -159,7 +159,7 @@ enum SettingsBackupService {
     }
 
     /// Encodes a snapshot into pretty-printed, key-sorted UTF-8 JSON with ISO-8601 timestamps.
-    static func encode(_ snapshot: SettingsBackupSnapshot) throws -> Data {
+    nonisolated static func encode(_ snapshot: SettingsBackupSnapshot) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -168,15 +168,16 @@ enum SettingsBackupService {
 
     /// Encodes for export, refusing output in which free text (a quick link URL, a name)
     /// happens to carry the API key.
-    static func encode(_ snapshot: SettingsBackupSnapshot, excluding apiKey: String) throws -> Data {
+    nonisolated static func encode(_ snapshot: SettingsBackupSnapshot, excluding apiKey: String) throws -> Data {
         let data = try encode(snapshot)
         let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !secret.isEmpty, String(decoding: data, as: UTF8.self).contains(secret) {
+        if !secret.isEmpty, data.range(of: Data(secret.utf8)) != nil {
             throw SettingsBackupError.containsAPIKey
         }
         return data
     }
 
+    @MainActor
     static func optInFeaturesSwitchedOn(
         by snapshot: SettingsBackupSnapshot,
         in appState: AppState
@@ -199,7 +200,7 @@ enum SettingsBackupService {
 
     /// Reads a user-selected backup file with a pre-read size guard so oversized files never
     /// allocate unbounded memory.
-    static func readBackupData(from url: URL) throws -> Data {
+    nonisolated static func readBackupData(from url: URL) throws -> Data {
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed {
@@ -224,7 +225,7 @@ enum SettingsBackupService {
     }
 
     /// Writes encoded backup JSON atomically to a user-selected file URL.
-    static func writeBackupData(_ data: Data, to url: URL) throws {
+    nonisolated static func writeBackupData(_ data: Data, to url: URL) throws {
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed {
@@ -240,7 +241,7 @@ enum SettingsBackupService {
 
     /// Validates file size, UTF-8 encoding, JSON structure, schema version, and per-field bounds,
     /// returning a sanitized preview without modifying any store.
-    static func validateAndDecode(
+    nonisolated static func validateAndDecode(
         data: Data,
         fileName: String = "backup.json"
     ) throws -> SettingsBackupImportPreview {
@@ -253,38 +254,16 @@ enum SettingsBackupService {
                 maxBytes: SettingsBackupSnapshot.maxImportFileBytes
             )
         }
-        guard String(data: data, encoding: .utf8) != nil else {
+        guard isValidUTF8(data) else {
             throw SettingsBackupError.invalidUTF8
-        }
-
-        // Inspect top-level JSON and schemaVersion before full decoding so a future schema
-        // with incompatible field shapes still reports `.unsupportedSchemaVersion`.
-        let rawJSON: Any
-        do {
-            rawJSON = try JSONSerialization.jsonObject(with: data, options: [])
-        } catch {
-            throw SettingsBackupError.invalidJSON
-        }
-        guard let root = rawJSON as? [String: Any] else {
-            throw SettingsBackupError.invalidJSON
-        }
-        guard let versionNumber = root["schemaVersion"] as? NSNumber,
-              CFGetTypeID(versionNumber) != CFBooleanGetTypeID(),
-              versionNumber.doubleValue == floor(versionNumber.doubleValue) else {
-            throw SettingsBackupError.missingSchemaVersion
-        }
-        let version = versionNumber.intValue
-        guard version >= 1, version <= SettingsBackupSnapshot.currentSchemaVersion else {
-            throw SettingsBackupError.unsupportedSchemaVersion(
-                found: version,
-                maxSupported: SettingsBackupSnapshot.currentSchemaVersion
-            )
         }
 
         let decoder = makeDecoder()
         let decoded: SettingsBackupSnapshot
         do {
             decoded = try decoder.decode(SettingsBackupSnapshot.self, from: data)
+        } catch let error as SettingsBackupError {
+            throw error
         } catch {
             throw SettingsBackupError.invalidJSON
         }
@@ -301,7 +280,24 @@ enum SettingsBackupService {
         )
     }
 
-    private struct PreparedBackupWrites {
+    private nonisolated static func isValidUTF8(_ data: Data) -> Bool {
+        data.withUnsafeBytes { rawBuffer in
+            var parser = Unicode.UTF8.ForwardParser()
+            var iterator = rawBuffer.makeIterator()
+            while true {
+                switch parser.parseScalar(from: &iterator) {
+                case .valid:
+                    continue
+                case .emptyInput:
+                    return true
+                case .error:
+                    return false
+                }
+            }
+        }
+    }
+
+    private struct PreparedBackupWrites: Sendable {
         let appearanceMode: AppearanceMode
         let reduceTransparency: Bool
         let preferredBrowser: PreferredBrowser
@@ -350,7 +346,7 @@ enum SettingsBackupService {
         let quickLinksData: Data
     }
 
-    private static func prepareWrites(for snapshot: SettingsBackupSnapshot) throws -> PreparedBackupWrites {
+    private nonisolated static func prepareWrites(for snapshot: SettingsBackupSnapshot) throws -> PreparedBackupWrites {
         let encoder = JSONEncoder()
         let p = snapshot.preferences
 
@@ -458,19 +454,27 @@ enum SettingsBackupService {
     }
 
     /// Applies a validated snapshot atomically across all stores on `@MainActor`, awaiting startup
-    /// hydration, pre-encoding all payloads before mutating any store, and rolling back only
-    /// touched domains using exact pre-import persisted values and lock/unreadable flags if any
-    /// step fails.
+    /// hydration, pre-encoding all payloads off `@MainActor` before mutating any store, and
+    /// rolling back only touched domains using exact pre-import persisted values and
+    /// lock/unreadable flags if any step fails.
+    @MainActor
     static func apply(
         _ snapshot: SettingsBackupSnapshot,
         to appState: AppState,
         writeStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil,
-        rollbackStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil
+        rollbackStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil,
+        prepareWritesHook: (@Sendable () -> Void)? = nil
     ) async throws {
         await appState.waitForHydration()
+        try Task.checkCancellation()
 
-        let sanitized = snapshot.sanitized()
-        let prepared = try prepareWrites(for: sanitized)
+        let (sanitized, prepared) = try await Task.detached(priority: .userInitiated) {
+            prepareWritesHook?()
+            let sanitized = snapshot.sanitized()
+            let prepared = try Self.prepareWrites(for: sanitized)
+            return (sanitized, prepared)
+        }.value
+        try Task.checkCancellation()
 
         var rollbackEntries: [(step: SettingsBackupWriteStep, restore: @MainActor () -> Bool)] = []
         var failedStep: SettingsBackupWriteStep = .preferences
@@ -675,6 +679,7 @@ enum SettingsBackupService {
         }
     }
 
+    @MainActor
     private static func resyncRuntimeState(for appState: AppState) {
         if appState.preferences.sentryEnabled {
             SentryManager.recordPromptDecision(in: appState.defaults)
@@ -696,7 +701,7 @@ enum SettingsBackupService {
         appState.publishWidgets()
     }
 
-    private static func makeDecoder() -> JSONDecoder {
+    private nonisolated static func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         let fractionalFormatter = ISO8601DateFormatter()
         fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

@@ -11,6 +11,8 @@ final class SettingsCoordinator {
     @ObservationIgnored let preferences: PreferencesStore
     @ObservationIgnored private let availableBrowsersLoader: () async -> [PreferredBrowser]
     @ObservationIgnored private let backupFilePanel: any SettingsBackupFilePanelHandling
+    @ObservationIgnored private let backupExportWriter: @Sendable (SettingsBackupSnapshot, String, URL) throws -> Void
+    @ObservationIgnored private let backupImportReader: @Sendable (URL) throws -> SettingsBackupImportPreview
     @ObservationIgnored private var hasLoadedGeneralSystemState = false
 
     struct BackupNotice: Equatable, Sendable {
@@ -66,13 +68,26 @@ final class SettingsCoordinator {
         availableBrowsersLoader: @escaping () async -> [PreferredBrowser] = {
             await PreferredBrowser.loadAvailableBrowsers()
         },
-        backupFilePanel: any SettingsBackupFilePanelHandling = NativeSettingsBackupFilePanel()
+        backupFilePanel: any SettingsBackupFilePanelHandling = NativeSettingsBackupFilePanel(),
+        backupExportWriter: @escaping @Sendable (SettingsBackupSnapshot, String, URL) throws -> Void = { snapshot, apiKey, destinationURL in
+            let data = try SettingsBackupService.encode(snapshot, excluding: apiKey)
+            try SettingsBackupService.writeBackupData(data, to: destinationURL)
+        },
+        backupImportReader: @escaping @Sendable (URL) throws -> SettingsBackupImportPreview = { sourceURL in
+            let data = try SettingsBackupService.readBackupData(from: sourceURL)
+            return try SettingsBackupService.validateAndDecode(
+                data: data,
+                fileName: sourceURL.lastPathComponent
+            )
+        }
     ) {
         self.appState = appState
         self.preferences = preferences
         self.launchAtLogin = launchAtLogin ?? LaunchAtLoginManager()
         self.availableBrowsersLoader = availableBrowsersLoader
         self.backupFilePanel = backupFilePanel
+        self.backupExportWriter = backupExportWriter
+        self.backupImportReader = backupImportReader
         self.inputKey = appState.apiKey
         self.availableBrowsers = PreferredBrowser.initialBrowsers(
             storedValue: preferences.preferredBrowser.rawValue
@@ -295,8 +310,13 @@ final class SettingsCoordinator {
         }
         do {
             let snapshot = await SettingsBackupService.captureSnapshot(from: appState, now: now)
-            let data = try SettingsBackupService.encode(snapshot, excluding: appState.apiKey)
-            try SettingsBackupService.writeBackupData(data, to: destinationURL)
+            guard !Task.isCancelled else { return }
+            let apiKey = appState.apiKey
+            let exportWriter = backupExportWriter
+            try await Task.detached(priority: .userInitiated) {
+                try exportWriter(snapshot, apiKey, destinationURL)
+            }.value
+            guard !Task.isCancelled else { return }
             backupNotice = BackupNotice(
                 kind: .success,
                 message: "Saved \(snapshot.summary.categoriesCount) settings categories to \(destinationURL.lastPathComponent).",
@@ -308,6 +328,8 @@ final class SettingsCoordinator {
                 message: error.localizedDescription,
                 detail: nil
             )
+        } catch is CancellationError {
+            return
         } catch {
             backupNotice = BackupNotice(
                 kind: .error,
@@ -317,14 +339,26 @@ final class SettingsCoordinator {
         }
     }
 
-    func chooseBackupFileForImport() {
+    func chooseBackupFileForImport() async {
         guard !isBackupControlsDisabled else { return }
+        isBackupOperationInFlight = true
+        defer { isBackupOperationInFlight = false }
+
         guard let sourceURL = backupFilePanel.selectImportURL() else {
             return
         }
+        let importReader = backupImportReader
         do {
-            let data = try SettingsBackupService.readBackupData(from: sourceURL)
-            prepareImport(from: data, fileName: sourceURL.lastPathComponent)
+            var preview = try await Task.detached(priority: .userInitiated) {
+                try importReader(sourceURL)
+            }.value
+            guard !Task.isCancelled else { return }
+            preview.optInFeaturesSwitchedOn = SettingsBackupService.optInFeaturesSwitchedOn(
+                by: preview.snapshot,
+                in: appState
+            )
+            pendingBackupImport = preview
+            backupNotice = nil
         } catch let error as SettingsBackupError {
             pendingBackupImport = nil
             backupNotice = BackupNotice(
@@ -332,6 +366,8 @@ final class SettingsCoordinator {
                 message: error.localizedDescription,
                 detail: "Your current settings were not changed."
             )
+        } catch is CancellationError {
+            return
         } catch {
             pendingBackupImport = nil
             backupNotice = BackupNotice(
@@ -375,7 +411,8 @@ final class SettingsCoordinator {
 
     func confirmPendingBackupImport(
         writeStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil,
-        rollbackStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil
+        rollbackStepHook: ((SettingsBackupWriteStep) throws -> Void)? = nil,
+        prepareWritesHook: (@Sendable () -> Void)? = nil
     ) async {
         guard !isBackupOperationInFlight, let preview = pendingBackupImport else { return }
         isBackupOperationInFlight = true
@@ -389,7 +426,8 @@ final class SettingsCoordinator {
                 preview.snapshot,
                 to: appState,
                 writeStepHook: writeStepHook,
-                rollbackStepHook: rollbackStepHook
+                rollbackStepHook: rollbackStepHook,
+                prepareWritesHook: prepareWritesHook
             )
             pendingBackupImport = nil
             backupNotice = BackupNotice(
@@ -410,6 +448,8 @@ final class SettingsCoordinator {
                 message: error.localizedDescription,
                 detail: detail
             )
+        } catch is CancellationError {
+            return
         } catch {
             pendingBackupImport = nil
             backupNotice = BackupNotice(

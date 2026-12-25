@@ -24,7 +24,7 @@ struct BackupRestoreSettingsSection: View {
                 .uiTestID("uitest.backup.export")
 
                 Button("Import Settings…") {
-                    coordinator.chooseBackupFileForImport()
+                    Task { await coordinator.chooseBackupFileForImport() }
                 }
                 .buttonStyle(.boardFill)
                 .disabled(coordinator.isBackupControlsDisabled)
