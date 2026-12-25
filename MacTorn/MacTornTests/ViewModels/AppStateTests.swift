@@ -2139,6 +2139,7 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             ]
         )
 
+        app.applyUserV2Payload(ocPayload(nil))
         app.applyUserV2Payload(ocPayload(crimeWithMissing))
         XCTAssertEqual(notifier.sent.count, 1)
         XCTAssertEqual(notifier.sent.first?.type, .ocMissingItem)
@@ -2173,6 +2174,67 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
             "Item #999 (Reusable) is needed for Break the Bank. Click to open Item Market."
         )
         XCTAssertEqual(notifier.sent.last?.url, TornLink.itemMarket(itemID: 999))
+    }
+
+    func testOCMissingItemAlreadyMissingAtFirstSightIsSeededSilently() {
+        let (app, notifier, _) = makeApp()
+        app.player.data = makeSnapshot()
+
+        func crime(_ id: Int) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: .replace(OrganizedCrime2(
+                    id: id,
+                    name: "Vault",
+                    status: "Planning",
+                    slots: [
+                        OCSlot(
+                            position: "Picklock",
+                            user: OCSlotUser(id: 1, progress: 10),
+                            itemRequirement: OCItemRequirement(id: 206, isReusable: false, isAvailable: false)
+                        )
+                    ]
+                )),
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        app.applyUserV2Payload(crime(501))
+        app.applyUserV2Payload(crime(501))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        app.applyUserV2Payload(crime(502))
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocMissingItem])
+    }
+
+    func testOrganizedCrimeIsAnsweredOnlyAfterTornReturnsTheSection() {
+        let (app, _, _) = makeApp()
+
+        func payload(_ section: OrganizedCrimeSection) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: section,
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        XCTAssertFalse(app.player.organizedCrimeAnswered)
+        app.applyUserV2Payload(payload(.unchanged))
+        XCTAssertFalse(app.player.organizedCrimeAnswered)
+        app.applyUserV2Payload(payload(.replace(nil)))
+        XCTAssertTrue(app.player.organizedCrimeAnswered)
+        app.applyUserV2Payload(payload(.unavailable(message: "Faction not migrated")))
+        XCTAssertFalse(app.player.organizedCrimeAnswered)
     }
 
     func testApplyUserV2PayloadEmitsOCIdleOnlyOnActiveToNilTransitionForFactionMember() {

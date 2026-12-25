@@ -76,6 +76,10 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         didSet {
             if !isApplyingHydration {
                 travelSettingsHydrationGeneration &+= 1
+                preserveInvalidatedTravelAlertIdentifiers(
+                    from: oldValue,
+                    replacingWith: travelNotificationSettings
+                )
             }
         }
     }
@@ -136,6 +140,16 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || suppressionChanged {
                 onCooldownReleaseAlertPreferencesChanged?()
             }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.companyAddictionAlertEnabled != oldValue.companyAddictionAlertEnabled
+                || alertPreferences.companyAddictionThreshold != oldValue.companyAddictionThreshold
+                || alertPreferences.companyInactiveEmployeesAlertEnabled != oldValue.companyInactiveEmployeesAlertEnabled
+                || alertPreferences.companyInactiveDaysThreshold != oldValue.companyInactiveDaysThreshold
+                || alertPreferences.companyLowStockAlertEnabled != oldValue.companyLowStockAlertEnabled
+                || alertPreferences.companyLowStockDaysThreshold != oldValue.companyLowStockDaysThreshold
+                || alertPreferences.companyResetLeadMinutes != oldValue.companyResetLeadMinutes {
+                onCompanyAlertPreferencesChanged?()
+            }
             if !isApplyingHydration {
                 notifier.updateAlertPreferences(alertPreferences)
                 if alertPreferences.bannerSnoozeDuration != oldValue.bannerSnoozeDuration {
@@ -194,6 +208,31 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onCooldownReleaseAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var externalAlertTypeEnabledProvider: ((NotificationType) -> Bool)?
+    @ObservationIgnored var isSuppressedDigestDeliveryDeferredProvider: (() -> Bool)?
+    @ObservationIgnored var onCompanyAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored private var invalidatedTravelAlertIdentifiers: Set<String> = []
+    private static var scheduledTravelKey: String { "travelScheduledAlerts" }
+    /// Pending landing alert identifiers. Persisted because the system keeps pending
+    /// notifications across relaunches and custom/imported travel settings must stay cancellable.
+    private var scheduledTravelAlertIdentifiers: [String] {
+        get { defaults.stringArray(forKey: Self.scheduledTravelKey) ?? [] }
+        set {
+            let normalized = Array(Set(newValue)).sorted()
+            if normalized.isEmpty {
+                defaults.removeObject(forKey: Self.scheduledTravelKey)
+            } else if normalized != scheduledTravelAlertIdentifiers {
+                defaults.set(normalized, forKey: Self.scheduledTravelKey)
+            }
+        }
+    }
+    /// Arrival of the flight the pending landing alerts belong to, so an edited alert can be
+    /// rescheduled while no travel snapshot is available.
+    private struct ScheduledFlight: Codable {
+        let arrival: Date
+        let destination: String?
+    }
+    private static var scheduledFlightKey: String { "travelScheduledFlight" }
     private static var scheduledNPCLootKey: String { "npcLootScheduledAlerts" }
     /// Pending NPC loot requests (identifier to dedup key). Persisted because the system keeps
     /// pending notifications across relaunches and they must stay cancellable.
@@ -463,6 +502,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
     /// Posts everything held back as one banner, once neither mute nor quiet hours apply.
     func deliverSuppressedDigestIfNeeded() {
+        guard isSuppressedDigestDeliveryDeferredProvider?() != true else { return }
         guard suppressionState() == .active else { return }
         let queue = suppressedAlerts
         guard !queue.isEmpty else { return }
@@ -538,6 +578,26 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
     private func isAlertTypeEnabled(_ type: NotificationType) -> Bool {
         switch type {
+        case .drugReady: return alertPreferences.drugReadyEnabled
+        case .medicalReady: return alertPreferences.medicalReadyEnabled
+        case .boosterReady: return alertPreferences.boosterReadyEnabled
+        case .landed: return alertPreferences.landedEnabled
+        case .chainExpiring:
+            return alertPreferences.chainExpiringEnabled && !cachedEnabledChainThresholds.isEmpty
+        case .released: return alertPreferences.releasedEnabled
+        case .energy: return hasEnabledNotificationRule(for: .energy)
+        case .nerve: return hasEnabledNotificationRule(for: .nerve)
+        case .happy: return hasEnabledNotificationRule(for: .happy)
+        case .life: return hasEnabledNotificationRule(for: .life)
+        case .travelApproaching: return travelNotificationSettings.contains { $0.enabled }
+        case .priceAlert,
+             .forumNewPosts,
+             .factionNewThread,
+             .ocOpportunity,
+             .stockBonus,
+             .stockPriceAlert,
+             .tradeChanged:
+            return externalAlertTypeEnabledProvider?(type) ?? true
         case .ocReady: return alertPreferences.ocReadyEnabled
         case .ocMissingItem: return alertPreferences.ocMissingItemEnabled
         case .ocIdle: return alertPreferences.ocIdleEnabled
@@ -558,8 +618,11 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .companyInactiveEmployees: return alertPreferences.companyInactiveEmployeesAlertEnabled
         case .companyLowStock: return alertPreferences.companyLowStockAlertEnabled
         case .propertyRentExpiring: return alertPreferences.propertyRentExpiringEnabled
-        default: return true
         }
+    }
+
+    private func hasEnabledNotificationRule(for barType: NotificationRule.BarType) -> Bool {
+        notificationRules.contains { $0.barType == barType && $0.enabled }
     }
 
     @discardableResult
@@ -1142,8 +1205,10 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     func syncScheduledTravelNotifications(travel: Travel?, serverClock: ServerClock) {
         if let travel, travel.isTraveling {
             scheduleTravelNotifications(for: travel, serverClock: serverClock)
-        } else if !alertPreferences.masterEnabled {
+        } else if travel != nil || !alertPreferences.masterEnabled {
             cancelLandingAlerts()
+        } else {
+            cancelOrphanedLandingAlerts()
         }
     }
 
@@ -1161,6 +1226,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     }
 
     func loadTravelNotificationSettings() {
+        isApplyingHydration = true
+        defer { isApplyingHydration = false }
         if let settings = defaults.decoded([TravelNotificationSetting].self, forKey: Self.travelSettingsKey) {
             travelNotificationSettings = settings
         } else {
@@ -1178,6 +1245,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         let travelNotificationSettings: [TravelNotificationSetting]
         let alertPreferences: AlertPreferences
         let cachedEnabledChainThresholds: [ChainAlertSetting]
+        let invalidatedTravelAlertIdentifiers: Set<String>
         let rulesEntry: UserDefaultsBackupEntry
         let travelEntry: UserDefaultsBackupEntry
         let alertsEntry: UserDefaultsBackupEntry
@@ -1189,6 +1257,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             travelNotificationSettings: travelNotificationSettings,
             alertPreferences: alertPreferences,
             cachedEnabledChainThresholds: cachedEnabledChainThresholds,
+            invalidatedTravelAlertIdentifiers: invalidatedTravelAlertIdentifiers,
             rulesEntry: defaults.captureBackupEntry(forKey: Self.notificationRulesKey),
             travelEntry: defaults.captureBackupEntry(forKey: Self.travelSettingsKey),
             alertsEntry: defaults.captureBackupEntry(forKey: Self.alertPreferencesKey)
@@ -1204,6 +1273,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         alertPreferences newAlertPreferences: AlertPreferences,
         alertPreferencesData: Data
     ) -> Bool {
+        let previousTravelSettings = travelNotificationSettings
         isApplyingHydration = true
         notificationRules = rules
         travelNotificationSettings = travelSettings
@@ -1216,6 +1286,10 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         defaults.set(rulesData, forKey: Self.notificationRulesKey)
         defaults.set(travelData, forKey: Self.travelSettingsKey)
         defaults.set(alertPreferencesData, forKey: Self.alertPreferencesKey)
+        preserveInvalidatedTravelAlertIdentifiers(
+            from: previousTravelSettings,
+            replacingWith: travelSettings
+        )
         notifier.updateBannerSnoozeDuration(newAlertPreferences.bannerSnoozeDuration)
         return UserDefaults.backupValuesEqual(defaults.object(forKey: Self.notificationRulesKey), rulesData)
             && UserDefaults.backupValuesEqual(defaults.object(forKey: Self.travelSettingsKey), travelData)
@@ -1229,6 +1303,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         travelNotificationSettings = state.travelNotificationSettings
         alertPreferences = state.alertPreferences
         cachedEnabledChainThresholds = state.cachedEnabledChainThresholds
+        invalidatedTravelAlertIdentifiers = state.invalidatedTravelAlertIdentifiers
         isApplyingHydration = false
         notifier.updateBannerSnoozeDuration(state.alertPreferences.bannerSnoozeDuration)
         let restoredRules = defaults.restoreBackupEntry(state.rulesEntry)
@@ -1274,20 +1349,84 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         }
         deliverSuppressedDigestIfNeeded()
         scheduleSuppressionEndTimer()
+        onCompanyAlertPreferencesChanged?()
     }
 
     func updateTravelNotificationSetting(_ setting: TravelNotificationSetting, travel: Travel?, serverClock: ServerClock) {
-        if let index = travelNotificationSettings.firstIndex(where: { $0.id == setting.id }) {
-            travelNotificationSettings[index] = setting
-            saveTravelNotificationSettings()
-            if let travel, travel.isTraveling {
-                scheduleTravelNotifications(for: travel, serverClock: serverClock)
-            }
+        guard let index = travelNotificationSettings.firstIndex(where: { $0.id == setting.id }) else { return }
+        let previous = travelNotificationSettings[index]
+        travelNotificationSettings[index] = setting
+        saveTravelNotificationSettings()
+        if !setting.enabled || previous.secondsBefore != setting.secondsBefore {
+            invalidatedTravelAlertIdentifiers.insert(setting.notificationIdentifier)
         }
+        syncScheduledTravelNotifications(travel: travel, serverClock: serverClock)
     }
 
     func cancelLandingAlerts() {
-        notifier.cancelPending(identifiers: TravelNotificationSetting.defaults.map(\.notificationIdentifier))
+        var identifiers = Set(scheduledTravelAlertIdentifiers)
+        identifiers.formUnion(invalidatedTravelAlertIdentifiers)
+        identifiers.formUnion(travelNotificationSettings.map(\.notificationIdentifier))
+        identifiers.formUnion(TravelNotificationSetting.defaults.map(\.notificationIdentifier))
+        notifier.cancelPending(identifiers: identifiers.sorted())
+        scheduledTravelAlertIdentifiers = []
+        invalidatedTravelAlertIdentifiers.removeAll()
+        defaults.removeObject(forKey: Self.scheduledFlightKey)
+    }
+
+    private func preserveInvalidatedTravelAlertIdentifiers(
+        from previousSettings: [TravelNotificationSetting],
+        replacingWith newSettings: [TravelNotificationSetting]
+    ) {
+        let replacementsByIdentifier = Dictionary(
+            newSettings.map { ($0.notificationIdentifier, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let defaultIdentifiers = Set(TravelNotificationSetting.defaults.map(\.notificationIdentifier))
+        var invalidatedIdentifiers: [String] = []
+
+        for previous in previousSettings {
+            let identifier = previous.notificationIdentifier
+            if let replacement = replacementsByIdentifier[identifier] {
+                if previous.enabled && (!replacement.enabled || previous.secondsBefore != replacement.secondsBefore) {
+                    invalidatedIdentifiers.append(identifier)
+                }
+            } else if previous.enabled || !defaultIdentifiers.contains(identifier) {
+                invalidatedIdentifiers.append(identifier)
+            }
+        }
+
+        guard !invalidatedIdentifiers.isEmpty else { return }
+        scheduledTravelAlertIdentifiers = scheduledTravelAlertIdentifiers + invalidatedIdentifiers
+        invalidatedTravelAlertIdentifiers.formUnion(invalidatedIdentifiers)
+    }
+
+    private func cancelOrphanedLandingAlerts() {
+        let activeIdentifiers = Set(
+            travelNotificationSettings
+                .filter(\.enabled)
+                .map(\.notificationIdentifier)
+        )
+        let changed = invalidatedTravelAlertIdentifiers
+        let tracked = scheduledTravelAlertIdentifiers
+        let orphaned = Set(tracked)
+            .subtracting(activeIdentifiers)
+            .union(invalidatedTravelAlertIdentifiers)
+        guard !orphaned.isEmpty else { return }
+        notifier.cancelPending(identifiers: orphaned.sorted())
+        scheduledTravelAlertIdentifiers = tracked.filter { !orphaned.contains($0) }
+        invalidatedTravelAlertIdentifiers.removeAll()
+        rescheduleLandingAlerts(changed)
+    }
+
+    private func rescheduleLandingAlerts(_ identifiers: Set<String>) {
+        guard !identifiers.isEmpty,
+              alertPreferences.masterEnabled,
+              let flight = defaults.decoded(ScheduledFlight.self, forKey: Self.scheduledFlightKey),
+              flight.arrival > time.now else { return }
+        let settings = travelNotificationSettings.filter { identifiers.contains($0.notificationIdentifier) }
+        scheduledTravelAlertIdentifiers = scheduledTravelAlertIdentifiers
+            + scheduleLandingAlerts(settings, flight: flight)
     }
 
     // MARK: - NPC Loot Advance Scheduling
@@ -1572,9 +1711,22 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         guard alertPreferences.masterEnabled else { return }
 
         guard travel.isTraveling, let arrival = travel.timestamp, arrival > 0 else { return }
-        let arrivalDate = serverClock.localDate(forServerTimestamp: arrival)
+        let flight = ScheduledFlight(
+            arrival: serverClock.localDate(forServerTimestamp: arrival),
+            destination: travel.destination
+        )
+        defaults.setEncoded(flight, forKey: Self.scheduledFlightKey)
+        scheduledTravelAlertIdentifiers = scheduleLandingAlerts(travelNotificationSettings, flight: flight)
+    }
 
-        for setting in travelNotificationSettings where setting.enabled {
+    /// Schedules the enabled alerts that are still ahead and returns their identifiers.
+    private func scheduleLandingAlerts(
+        _ settings: [TravelNotificationSetting],
+        flight: ScheduledFlight
+    ) -> [String] {
+        let arrivalDate = flight.arrival
+        var scheduledIdentifiers: [String] = []
+        for setting in settings where setting.enabled {
             let notificationDate = arrivalDate.addingTimeInterval(-Double(setting.secondsBefore))
 
             if notificationDate > time.now,
@@ -1594,13 +1746,15 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
                 notifier.schedule(
                     title: "Landing Soon!",
-                    body: "You will arrive in \(travel.destination ?? "your destination") in \(timeText)",
+                    body: "You will arrive in \(flight.destination ?? "your destination") in \(timeText)",
                     type: .travelApproaching,
                     at: notificationDate,
                     identifier: identifier,
                     sound: alertPreferences.sound
                 )
+                scheduledIdentifiers.append(identifier)
             }
         }
+        return scheduledIdentifiers
     }
 }

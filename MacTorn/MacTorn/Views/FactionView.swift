@@ -46,9 +46,9 @@ struct FactionView: View {
                 )
             } else if let reason = appState.player.organizedCrimeUnavailableReason {
                 BoardNotice(tone: .idle, message: "OC 2.0 unavailable", detail: reason)
-            } else if appState.factionData != nil {
+            } else if appState.factionData != nil && appState.player.organizedCrimeAnswered {
                 BoardNotice(
-                    tone: .alert,
+                    tone: .idle,
                     message: "No OC joined",
                     detail: "Join an Organized Crime in your faction."
                 ) {

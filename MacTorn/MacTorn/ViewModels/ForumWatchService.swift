@@ -193,24 +193,6 @@ final class ForumWatchService: AccountResettable {
         return restoredThreads && restoredConfig
     }
 
-    @discardableResult
-    func replaceAll(threads newThreads: [WatchedThread], config newConfig: ForumWatchConfig) -> Bool {
-        var validatedConfig = newConfig
-        if !ForumWatchConfig.pollingIntervals.contains(validatedConfig.pollingIntervalSeconds) {
-            validatedConfig.pollingIntervalSeconds = ForumWatchConfig.defaultPollingInterval
-        }
-        guard let threadsData = try? JSONEncoder().encode(newThreads),
-              let configData = try? configEncoder.encode(validatedConfig) else {
-            return false
-        }
-        return applyPreEncodedAll(
-            threads: newThreads,
-            threadsData: threadsData,
-            config: validatedConfig,
-            configData: configData
-        )
-    }
-
     private func allowPersistenceAfterUserEdit() {
         threadsHydrationGeneration &+= 1
         storedThreads.userEdited()

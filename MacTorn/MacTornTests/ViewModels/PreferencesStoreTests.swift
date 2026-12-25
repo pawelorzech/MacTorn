@@ -93,6 +93,19 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(store.hiddenStatusIconCategories, [.account])
     }
 
+    func testTravelFlightMethodPersistsWLTAndBusinessClass() {
+        let defaults = UserDefaults.createMockDefaults()
+        let store = PreferencesStore(defaults: defaults)
+
+        store.travelFlightMethod = .wlt
+        XCTAssertEqual(defaults.string(forKey: StoredPreference.travelFlightMethod), "WLT Private Jet")
+        XCTAssertEqual(PreferencesStore(defaults: defaults).travelFlightMethod, .wlt)
+
+        store.travelFlightMethod = .businessClass
+        XCTAssertEqual(defaults.string(forKey: StoredPreference.travelFlightMethod), "Business Class")
+        XCTAssertEqual(PreferencesStore(defaults: defaults).travelFlightMethod, .businessClass)
+    }
+
     func testTravelItemCapacityClampsOnInitAndMutation() {
         let lowDefaults = UserDefaults.createMockDefaults()
         lowDefaults.set(0, forKey: StoredPreference.travelItemCapacity)

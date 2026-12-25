@@ -25,6 +25,8 @@ enum CommandPaletteSection: String, CaseIterable, Hashable, Sendable {
 enum CommandPaletteAction: Equatable, Sendable {
     case selectTab(AppTab)
     case openSettings(SettingsSection?)
+    case muteAlerts(QuickMutePreset)
+    case resumeAlerts
     case refresh
     case quit
     case openURL(URL)
@@ -93,15 +95,20 @@ struct CommandPaletteSelectionState: Equatable, Sendable {
     private(set) var displayedItems: [CommandPaletteItem]
     private(set) var selectedID: String?
     private(set) var hasSynced: Bool
+    /// Title of the previously selected item when a background update or activation check
+    /// cleared selection because that item expired/vanished. Cleared on reselection or reset.
+    private(set) var expiredItemTitle: String?
 
     init(
         displayedItems: [CommandPaletteItem] = [],
         selectedID: String? = nil,
-        hasSynced: Bool = false
+        hasSynced: Bool = false,
+        expiredItemTitle: String? = nil
     ) {
         self.displayedItems = displayedItems
         self.selectedID = selectedID
         self.hasSynced = hasSynced
+        self.expiredItemTitle = expiredItemTitle
     }
 
     /// Currently highlighted item in the displayed snapshot, if still present.
@@ -115,18 +122,25 @@ struct CommandPaletteSelectionState: Equatable, Sendable {
         displayedItems = items
         selectedID = items.first?.id
         hasSynced = true
+        expiredItemTitle = nil
     }
 
     /// Updates the displayed snapshot after a background poll or timer tick without changing the query.
     /// Keeps `selectedID` if it still exists (even if its index shifted); clears selection (`nil`)
     /// if the previously selected item vanished so the user must reselect before activating.
-    mutating func reconcile(with items: [CommandPaletteItem]) {
+    /// Returns `true` when a previously selected item vanished and cleared selection.
+    @discardableResult
+    mutating func reconcile(with items: [CommandPaletteItem]) -> Bool {
+        let previousTitle = selectedItem?.title
         displayedItems = items
         hasSynced = true
-        guard let currentID = selectedID else { return }
+        guard let currentID = selectedID else { return false }
         if !items.contains(where: { $0.id == currentID }) {
             selectedID = nil
+            expiredItemTitle = previousTitle
+            return true
         }
+        return false
     }
 
     /// Moves keyboard selection within `displayedItems`.
@@ -137,6 +151,7 @@ struct CommandPaletteSelectionState: Equatable, Sendable {
             selectedID = nil
             return
         }
+        expiredItemTitle = nil
         guard let currentID = selectedID,
               let currentIndex = displayedItems.firstIndex(where: { $0.id == currentID }) else {
             selectedID = delta >= 0 ? displayedItems.first?.id : displayedItems.last?.id
@@ -146,12 +161,26 @@ struct CommandPaletteSelectionState: Equatable, Sendable {
         selectedID = displayedItems[nextIndex].id
     }
 
-    /// Resolves and validates the highlighted command by ID against both the displayed snapshot
-    /// and the latest live results. If the highlighted item vanished before activation, updates
-    /// the displayed snapshot, clears selection (requiring reselection), and returns `nil`.
-    mutating func resolveSelectedForActivation(in liveResults: [CommandPaletteItem]) -> CommandPaletteItem? {
-        guard let id = selectedID,
-              displayedItems.contains(where: { $0.id == id }) else {
+    /// Resolves and validates a specific command by ID against both the displayed snapshot
+    /// and the latest live results (used by both keyboard and pointer activation).
+    /// If the item vanished before activation, updates the displayed snapshot, clears selection
+    /// (requiring reselection), records `expiredItemTitle`, and returns `nil`.
+    mutating func resolveForActivation(
+        id: String,
+        in liveResults: [CommandPaletteItem]
+    ) -> CommandPaletteItem? {
+        if !hasSynced {
+            displayedItems = liveResults
+            hasSynced = true
+            guard let liveMatch = liveResults.first(where: { $0.id == id }) else {
+                selectedID = nil
+                return nil
+            }
+            selectedID = liveMatch.id
+            expiredItemTitle = nil
+            return liveMatch
+        }
+        guard let displayedMatch = displayedItems.first(where: { $0.id == id }) else {
             displayedItems = liveResults
             selectedID = nil
             hasSynced = true
@@ -161,9 +190,25 @@ struct CommandPaletteSelectionState: Equatable, Sendable {
             displayedItems = liveResults
             selectedID = nil
             hasSynced = true
+            expiredItemTitle = displayedMatch.title
             return nil
         }
+        selectedID = liveMatch.id
+        expiredItemTitle = nil
         return liveMatch
+    }
+
+    /// Resolves and validates the highlighted command by ID against both the displayed snapshot
+    /// and the latest live results. If the highlighted item vanished before activation, updates
+    /// the displayed snapshot, clears selection (requiring reselection), and returns `nil`.
+    mutating func resolveSelectedForActivation(in liveResults: [CommandPaletteItem]) -> CommandPaletteItem? {
+        guard let id = selectedID else {
+            displayedItems = liveResults
+            selectedID = nil
+            hasSynced = true
+            return nil
+        }
+        return resolveForActivation(id: id, in: liveResults)
     }
 }
 
@@ -174,19 +219,25 @@ struct CommandPaletteInput: Equatable, Sendable {
     var readyItems: [CommandPaletteReadyItem]
     var quickLinks: [KeyboardShortcut]
     var boosterTarget: BoosterCooldownTarget
+    var alertsEnabled: Bool
+    var isAlertsTemporarilyMuted: Bool
 
     init(
         hasAPIKey: Bool = true,
         upcomingEvents: [NextEvent] = [],
         readyItems: [CommandPaletteReadyItem] = [],
         quickLinks: [KeyboardShortcut] = [],
-        boosterTarget: BoosterCooldownTarget = .boosters
+        boosterTarget: BoosterCooldownTarget = .boosters,
+        alertsEnabled: Bool = false,
+        isAlertsTemporarilyMuted: Bool = false
     ) {
         self.hasAPIKey = hasAPIKey
         self.upcomingEvents = upcomingEvents
         self.readyItems = readyItems
         self.quickLinks = quickLinks
         self.boosterTarget = boosterTarget
+        self.alertsEnabled = alertsEnabled
+        self.isAlertsTemporarilyMuted = isAlertsTemporarilyMuted
     }
 }
 
@@ -244,7 +295,7 @@ struct CommandPaletteEngine: Sendable {
 
         // 3. Active upcoming "Next up" timers (soonest first).
         for event in input.upcomingEvents where !event.isReady {
-            guard let url = event.destinationURL(boosterTarget: input.boosterTarget) else { continue }
+            guard let destination = event.destination(boosterTarget: input.boosterTarget) else { continue }
             let displayTitle: String
             var keywords: [String] = [event.category.label, event.category.destinationLabel, "timer", "next up"]
             if event.category == .booster && input.boosterTarget == .alcohol {
@@ -253,6 +304,23 @@ struct CommandPaletteEngine: Sendable {
                 keywords.append("booster")
             } else {
                 displayTitle = event.title
+            }
+
+            let action: CommandPaletteAction
+            let isExternalLink: Bool
+            let subtitle: String
+            switch destination.action(hasNavigation: true) {
+            case .selectTab(let tab):
+                action = .selectTab(tab)
+                isExternalLink = false
+                subtitle = "Open \(tab.rawValue) tab"
+                keywords.append(tab.rawValue)
+                keywords.append(tab.group.rawValue)
+                keywords.append("tab")
+            case .openURL(let url):
+                action = .openURL(url)
+                isExternalLink = true
+                subtitle = event.category.destinationLabel
             }
 
             let formattedCountdown = event.eta < CountdownSchedule.coarseThresholdSeconds
@@ -264,12 +332,12 @@ struct CommandPaletteEngine: Sendable {
                     id: "nextUp.\(event.id)",
                     section: .nextUp,
                     title: displayTitle,
-                    subtitle: event.category.destinationLabel,
+                    subtitle: subtitle,
                     keywords: keywords,
                     systemImage: event.systemImage,
                     trailingText: formattedCountdown,
-                    isExternalLink: true,
-                    action: .openURL(url)
+                    isExternalLink: isExternalLink,
+                    action: action
                 )
             )
         }
@@ -299,7 +367,44 @@ struct CommandPaletteEngine: Sendable {
             )
         }
 
-        // 6. Core commands (Refresh, Settings, Quit).
+        // 6. Core commands (Quick Mute / Resume alerts when enabled, Refresh, Settings, Quit).
+        if input.alertsEnabled {
+            if input.isAlertsTemporarilyMuted {
+                catalog.append(
+                    CommandPaletteItem(
+                        id: "command.alerts.resume",
+                        section: .commands,
+                        title: "Resume alerts",
+                        subtitle: "Unmute notifications",
+                        keywords: ["unmute", "alerts", "notifications", "sound", "resume", "pause"],
+                        systemImage: "bell",
+                        action: .resumeAlerts
+                    )
+                )
+            }
+            for preset in QuickMutePreset.allCases {
+                catalog.append(
+                    CommandPaletteItem(
+                        id: "command.alerts.mute.\(preset.id)",
+                        section: .commands,
+                        title: preset.menuTitle,
+                        subtitle: "Pause notifications",
+                        keywords: [
+                            preset.chipTitle.lowercased(),
+                            preset.accessibilityLabel.lowercased(),
+                            "mute",
+                            "pause",
+                            "snooze",
+                            "quiet",
+                            "alerts",
+                            "notifications",
+                        ],
+                        systemImage: "bell.slash",
+                        action: .muteAlerts(preset)
+                    )
+                )
+            }
+        }
         catalog.append(
             CommandPaletteItem(
                 id: "command.refresh",
@@ -420,15 +525,65 @@ struct CommandPaletteEngine: Sendable {
         }
     }
 
+    /// VoiceOver destination hint describing what activating a Command Palette item does.
+    static func accessibilityHint(for item: CommandPaletteItem) -> String {
+        switch item.action {
+        case .selectTab(let tab):
+            return "Opens \(tab.rawValue) tab in MacTorn"
+        case .openSettings(let section):
+            if let section {
+                return "Opens \(section.title) settings in MacTorn"
+            }
+            return "Opens Settings in MacTorn"
+        case .openURL:
+            return "Opens in your browser"
+        case .muteAlerts(let preset):
+            return preset.accessibilityLabel
+        case .resumeAlerts:
+            return "Resumes alert notifications"
+        case .refresh:
+            return "Reloads Torn data"
+        case .quit:
+            return "Quits MacTorn"
+        }
+    }
+
+    /// Spoken VoiceOver announcement posted when arrow-key navigation changes the highlighted row.
+    static func selectionAnnouncement(for item: CommandPaletteItem, index: Int, total: Int) -> String {
+        var parts: [String] = [item.title]
+        if let subtitle = item.subtitle, !subtitle.isEmpty {
+            parts.append(subtitle)
+        } else {
+            parts.append(item.section.rawValue)
+        }
+        if let trailing = item.trailingText, !trailing.isEmpty {
+            parts.append(trailing)
+        }
+        parts.append(accessibilityHint(for: item))
+        if total > 0 {
+            parts.append("\(index + 1) of \(total)")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Status notice and VoiceOver announcement shown when a selected timer expires and clears selection.
+    static func expiredSelectionAnnouncement(expiredTitle: String?, remainingCount: Int) -> String {
+        let subject = expiredTitle.map { "\($0) expired." } ?? "Selected timer expired."
+        if remainingCount > 0 {
+            return "\(subject) Press Down to select another command."
+        }
+        return "\(subject) No matching commands remain."
+    }
+
     // MARK: - Helpers
 
     private func settingsItem(for section: SettingsSection) -> CommandPaletteItem {
         var keywords = ["settings", section.rawValue.lowercased(), section.compactTitle.lowercased()]
         switch section {
         case .account:
-            keywords.append(contentsOf: ["api", "key", "login", "connection"])
+            keywords.append(contentsOf: ["api", "key", "login", "connection", "backup", "restore", "export", "import", "json", "privacy"])
         case .notifications:
-            keywords.append(contentsOf: ["notifications", "alerts", "sound", "banner"])
+            keywords.append(contentsOf: ["notifications", "alerts", "sound", "banner", "mute", "quiet", "quiet hours", "pause", "snooze", "company"])
         case .display:
             keywords.append(contentsOf: ["appearance", "theme", "dark", "light", "menu bar", "browser"])
         case .modules:

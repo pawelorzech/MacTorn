@@ -19,6 +19,7 @@ extension AppState {
     func stopPolling() {
         backgroundServicesTask?.cancel()
         backgroundServicesTask = nil
+        cancelCompanyPreResetAlertSchedule()
         polling.stopPolling()
     }
 
@@ -60,6 +61,7 @@ extension AppState {
         }
 
         companion.start()
+        checkCompanyPreResetAlerts()
         guard !apiKey.isEmpty else {
             errorMsg = "API Key required"
             logger.warning("Fetch aborted: API Key required")
@@ -389,6 +391,9 @@ extension AppState {
                 if player.organizedCrimeUnavailableReason != nil {
                     player.organizedCrimeUnavailableReason = nil
                 }
+                if !player.organizedCrimeAnswered {
+                    player.organizedCrimeAnswered = true
+                }
                 if shouldNotifyOCReady(value), let value {
                     sendAlert(title: "OC Ready! 💼", body: "\(value.name) is ready to execute", type: .ocReady)
                 }
@@ -418,6 +423,9 @@ extension AppState {
                     }
                 }
             case .unavailable(let message):
+                if player.organizedCrimeAnswered {
+                    player.organizedCrimeAnswered = false
+                }
                 if player.organizedCrime != nil {
                     player.organizedCrime = nil
                     scheduleChanged = true
@@ -487,16 +495,21 @@ extension AppState {
     }
 
     func shouldNotifyOCMissingItem(_ oc: OrganizedCrime2?) -> (itemID: Int, usageLabel: String?)? {
+        guard let playerId = player.data?.playerId ?? requester.keyInfo?.user.id else {
+            return nil
+        }
         guard let oc,
-              let playerId = player.data?.playerId ?? requester.keyInfo?.user.id,
               let requirement = oc.missingItemRequirement(playerId: playerId),
               let itemID = requirement.id,
               itemID > 0 else {
+            // Remember that nothing was missing, so a later missing item counts as news.
+            notificationCoordinator.seedEpoch(AlertKey.ocMissingItem, epoch: "none")
             return nil
         }
         guard notificationCoordinator.shouldFireOnce(
             AlertKey.ocMissingItem,
-            epoch: "\(oc.id):\(itemID)"
+            epoch: "\(oc.id):\(itemID)",
+            seedOnFirstSight: true
         ) else {
             return nil
         }

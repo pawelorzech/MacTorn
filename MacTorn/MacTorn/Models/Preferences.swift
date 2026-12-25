@@ -249,30 +249,58 @@ enum QuickMutePreset: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 
     var menuTitle: String {
+        menuTitle(locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
+    }
+
+    var chipTitle: String {
+        chipTitle(locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
+    }
+
+    var accessibilityLabel: String {
+        accessibilityLabel(locale: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
+    }
+
+    func menuTitle(locale: Locale, calendar: Calendar = .autoupdatingCurrent) -> String {
         switch self {
         case .thirtyMinutes: return "Mute 30 min"
         case .oneHour: return "Mute 1 hour"
         case .twoHours: return "Mute 2 hours"
-        case .untilEightAM: return "Mute until 08:00"
+        case .untilEightAM:
+            return "Mute until \(Self.formattedEightAM(locale: locale, calendar: calendar))"
         }
     }
 
-    var chipTitle: String {
+    func chipTitle(locale: Locale, calendar: Calendar = .autoupdatingCurrent) -> String {
         switch self {
         case .thirtyMinutes: return "30m"
         case .oneHour: return "1h"
         case .twoHours: return "2h"
-        case .untilEightAM: return "Until 08:00"
+        case .untilEightAM:
+            return "Until \(Self.formattedEightAM(locale: locale, calendar: calendar))"
         }
     }
 
-    var accessibilityLabel: String {
+    func accessibilityLabel(locale: Locale, calendar: Calendar = .autoupdatingCurrent) -> String {
         switch self {
         case .thirtyMinutes: return "Mute alerts for 30 minutes"
         case .oneHour: return "Mute alerts for 1 hour"
         case .twoHours: return "Mute alerts for 2 hours"
-        case .untilEightAM: return "Mute alerts until 08:00"
+        case .untilEightAM:
+            return "Mute alerts until \(Self.formattedEightAM(locale: locale, calendar: calendar))"
         }
+    }
+
+    private static func formattedEightAM(locale: Locale, calendar: Calendar) -> String {
+        let eightAM = AlertSuppressionEvaluator.localDate(
+            forMinutesOfDay: 8 * 60,
+            on: Date(timeIntervalSinceReferenceDate: 0),
+            calendar: calendar
+        )
+        return AlertSuppressionEvaluator.formattedTime(
+            eightAM,
+            locale: locale,
+            timeZone: calendar.timeZone
+        )
     }
 
     /// Computes the local resume timestamp for this preset relative to `now`.

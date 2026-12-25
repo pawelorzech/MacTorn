@@ -375,6 +375,80 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertEqual(airstripRow.profitPerHour, 352_941)
     }
 
+    func testProfitPerTripAndProfitPerHourForWLTAndBusinessClassFlights() throws {
+        // Mexico: WLT one-way = 12m (24m RT), Business Class one-way = 7m (14m RT).
+        let mexicoEntry = ForeignStockEntry(
+            itemId: 258,
+            name: "Jaguar Plushie",
+            country: .mexico,
+            quantity: 120,
+            buyPrice: 10_000,
+            updatedAt: 1_700_000_000
+        )
+
+        let wltMexico = ForeignStockProfitRow(
+            entry: mexicoEntry,
+            itemType: .plushie,
+            marketPrice: 20_000,
+            marketPriceSource: .catalog,
+            capacity: 20,
+            flightMethod: .wlt
+        )
+        XCTAssertEqual(wltMexico.profitPerTrip, 200_000)
+        XCTAssertEqual(wltMexico.roundTripMinutes, 24)
+        // 200,000 * 60 / 24 = 500,000
+        XCTAssertEqual(wltMexico.profitPerHour, 500_000)
+
+        let businessMexico = ForeignStockProfitRow(
+            entry: mexicoEntry,
+            itemType: .plushie,
+            marketPrice: 20_000,
+            marketPriceSource: .catalog,
+            capacity: 20,
+            flightMethod: .businessClass
+        )
+        XCTAssertEqual(businessMexico.profitPerTrip, 200_000)
+        XCTAssertEqual(businessMexico.roundTripMinutes, 14)
+        // 200,000 * 60 / 14 = 857,142.857... -> 857,143
+        XCTAssertEqual(businessMexico.profitPerHour, 857_143)
+
+        // South Africa: WLT one-way = 141m (282m RT), Business Class one-way = 85m (170m RT).
+        let southAfricaEntry = ForeignStockEntry(
+            itemId: 281,
+            name: "Lion Plushie",
+            country: .southAfrica,
+            quantity: 50,
+            buyPrice: 2_000,
+            updatedAt: 1_700_000_000
+        )
+
+        let wltSA = ForeignStockProfitRow(
+            entry: southAfricaEntry,
+            itemType: .plushie,
+            marketPrice: 52_000,
+            marketPriceSource: .catalog,
+            capacity: 20,
+            flightMethod: .wlt
+        )
+        XCTAssertEqual(wltSA.profitPerTrip, 1_000_000)
+        XCTAssertEqual(wltSA.roundTripMinutes, 282)
+        // 1,000,000 * 60 / 282 = 212,765.957... -> 212,766
+        XCTAssertEqual(wltSA.profitPerHour, 212_766)
+
+        let businessSA = ForeignStockProfitRow(
+            entry: southAfricaEntry,
+            itemType: .plushie,
+            marketPrice: 52_000,
+            marketPriceSource: .catalog,
+            capacity: 20,
+            flightMethod: .businessClass
+        )
+        XCTAssertEqual(businessSA.profitPerTrip, 1_000_000)
+        XCTAssertEqual(businessSA.roundTripMinutes, 170)
+        // 1,000,000 * 60 / 170 = 352,941.176... -> 352,941
+        XCTAssertEqual(businessSA.profitPerHour, 352_941)
+    }
+
     func testWatchlistPriceTakesPriorityOverCatalogPrice() throws {
         let snapshot = try XCTUnwrap(
             ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
@@ -2507,6 +2581,69 @@ final class ForeignStockTests: XCTestCase {
                 isTimerFilterAvailable: false
             ),
             4
+        )
+    }
+
+    func testClearingFiltersResetsTimerFilterInTornAndPreservesItAbroad() {
+        let activeFilters = ForeignStockFilterPreferences(
+            itemType: .plushie,
+            inStockOnly: true,
+            watchedOnly: true,
+            fitsTimerWindow: true,
+            sort: .profitPerTrip
+        )
+
+        let clearedInTorn = ForeignStockPanel.clearingFilters(
+            activeFilters,
+            isTimerFilterAvailable: true
+        )
+        XCTAssertEqual(
+            clearedInTorn,
+            ForeignStockFilterPreferences(
+                itemType: .all,
+                inStockOnly: false,
+                watchedOnly: false,
+                fitsTimerWindow: false,
+                sort: .profitPerTrip
+            )
+        )
+
+        let clearedAbroad = ForeignStockPanel.clearingFilters(
+            activeFilters,
+            isTimerFilterAvailable: false
+        )
+        XCTAssertEqual(
+            clearedAbroad,
+            ForeignStockFilterPreferences(
+                itemType: .all,
+                inStockOnly: false,
+                watchedOnly: false,
+                fitsTimerWindow: true,
+                sort: .profitPerTrip
+            )
+        )
+
+        XCTAssertEqual(
+            ForeignStockPanel.secondaryFilterCount(
+                selectedCountry: nil,
+                selectedItemType: clearedAbroad.itemType,
+                inStockOnly: clearedAbroad.inStockOnly,
+                watchedOnly: clearedAbroad.watchedOnly,
+                fitsTimerWindow: clearedAbroad.fitsTimerWindow,
+                isTimerFilterAvailable: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.secondaryFilterCount(
+                selectedCountry: nil,
+                selectedItemType: clearedAbroad.itemType,
+                inStockOnly: clearedAbroad.inStockOnly,
+                watchedOnly: clearedAbroad.watchedOnly,
+                fitsTimerWindow: clearedAbroad.fitsTimerWindow,
+                isTimerFilterAvailable: true
+            ),
+            1
         )
     }
 

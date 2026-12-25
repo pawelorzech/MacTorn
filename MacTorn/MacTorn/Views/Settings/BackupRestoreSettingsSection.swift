@@ -1,7 +1,10 @@
 import SwiftUI
 
 struct BackupRestoreSettingsSection: View {
+    static let importPreviewAnchorID = "settings.backup.importPreview"
+
     @Bindable var coordinator: SettingsCoordinator
+    var isFirstRun: Bool = false
 
     private let previewColumns = [
         GridItem(.flexible(), spacing: 14),
@@ -16,12 +19,24 @@ struct BackupRestoreSettingsSection: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
-                Button("Export Settings…") {
-                    Task { await coordinator.exportSettings() }
+                if !isFirstRun {
+                    Button {
+                        Task { await coordinator.exportSettings() }
+                    } label: {
+                        if coordinator.activeBackupOperation == .exporting {
+                            HStack(spacing: 5) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Exporting…")
+                            }
+                        } else {
+                            Text("Export Settings…")
+                        }
+                    }
+                    .buttonStyle(.boardFill)
+                    .disabled(coordinator.isBackupControlsDisabled)
+                    .uiTestID("uitest.backup.export")
                 }
-                .buttonStyle(.boardFill)
-                .disabled(coordinator.isBackupControlsDisabled)
-                .uiTestID("uitest.backup.export")
 
                 Button("Import Settings…") {
                     coordinator.chooseBackupFileForImport()
@@ -33,6 +48,7 @@ struct BackupRestoreSettingsSection: View {
 
             if let preview = coordinator.pendingBackupImport {
                 importPreviewCard(preview)
+                    .id(Self.importPreviewAnchorID)
             }
 
             if let notice = coordinator.backupNotice {
@@ -52,6 +68,15 @@ struct BackupRestoreSettingsSection: View {
                 .compactMap { $0 }
                 .joined(separator: " ")
             AccessibilityNotification.Announcement(announcement).post()
+        }
+        .onChange(of: coordinator.pendingBackupImport) { oldPreview, newPreview in
+            if let newPreview {
+                AccessibilityNotification.Announcement(
+                    "Ready to import \(newPreview.fileName). Review the preview and choose Replace Settings or Cancel."
+                ).post()
+            } else if oldPreview != nil, coordinator.backupNotice == nil {
+                AccessibilityNotification.Announcement("Backup import canceled.").post()
+            }
         }
     }
 
@@ -115,6 +140,17 @@ struct BackupRestoreSettingsSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if isFirstRun && preview.summary.stockPriceAlertCount > 0 {
+                HStack(spacing: 6) {
+                    StateDot(tone: .idle)
+                    Text("Stock price alerts (\(preview.summary.stockPriceAlertCount)) will apply after you save your API key.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .uiTestID("uitest.backup.deferredStockAlerts")
+            }
+
             HStack(spacing: 8) {
                 Button("Cancel") {
                     coordinator.cancelPendingBackupImport()
@@ -123,8 +159,18 @@ struct BackupRestoreSettingsSection: View {
                 .disabled(coordinator.isBackupOperationInFlight)
                 .uiTestID("uitest.backup.cancelImport")
 
-                Button("Replace Settings") {
+                Button {
                     Task { await coordinator.confirmPendingBackupImport() }
+                } label: {
+                    if coordinator.activeBackupOperation == .restoring {
+                        HStack(spacing: 5) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Restoring…")
+                        }
+                    } else {
+                        Text("Replace Settings")
+                    }
                 }
                 .buttonStyle(BoardButtonStyle(kind: .primary, fillsWidth: true))
                 .disabled(coordinator.isBackupControlsDisabled)

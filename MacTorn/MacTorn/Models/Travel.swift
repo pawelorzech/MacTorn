@@ -79,6 +79,8 @@ enum TornDestination: String, Codable, CaseIterable, Identifiable, Hashable, Sen
     enum FlightMethod: String, CaseIterable, Sendable {
         case standard = "Standard"
         case airstrip = "Airstrip + pilot"
+        case wlt = "WLT Private Jet"
+        case businessClass = "Business Class"
 
         /// Airstrip travel uses the Private Island, so return-trip shortcuts show 🏝️.
         var usesPrivateIsland: Bool {
@@ -153,6 +155,28 @@ enum TornDestination: String, Codable, CaseIterable, Identifiable, Hashable, Sen
         case (.china, .airstrip): return 160
         case (.uae, .airstrip): return 180
         case (.southAfrica, .airstrip): return 197
+        case (.mexico, .wlt): return 12
+        case (.caymanIslands, .wlt): return 17
+        case (.canada, .wlt): return 20
+        case (.hawaii, .wlt): return 64
+        case (.unitedKingdom, .wlt): return 76
+        case (.argentina, .wlt): return 79
+        case (.switzerland, .wlt): return 83
+        case (.japan, .wlt): return 107
+        case (.china, .wlt): return 115
+        case (.uae, .wlt): return 129
+        case (.southAfrica, .wlt): return 141
+        case (.mexico, .businessClass): return 7
+        case (.caymanIslands, .businessClass): return 10
+        case (.canada, .businessClass): return 12
+        case (.hawaii, .businessClass): return 38
+        case (.unitedKingdom, .businessClass): return 45
+        case (.argentina, .businessClass): return 47
+        case (.switzerland, .businessClass): return 50
+        case (.japan, .businessClass): return 64
+        case (.china, .businessClass): return 69
+        case (.uae, .businessClass): return 77
+        case (.southAfrica, .businessClass): return 85
         }
     }
 
