@@ -2210,4 +2210,42 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(restoreApp.preferences.appearanceMode, .dark)
         XCTAssertEqual(restoreApp.polling.refreshInterval, 60)
     }
+
+    func testBackupRoundTripAndSanitizationForWLTAndBusinessClass() async throws {
+        for method in [TornDestination.FlightMethod.wlt, .businessClass] {
+            let (sourceState, _, _) = makeAppState(apiKey: "TEST_SOURCE_KEY")
+            sourceState.preferences.travelFlightMethod = method
+
+            let snapshot = await SettingsBackupService.captureSnapshot(
+                from: sourceState,
+                now: Date(timeIntervalSince1970: 1_797_955_200),
+                appVersion: "2.4.0"
+            )
+            XCTAssertEqual(snapshot.preferences.travelFlightMethod, method.rawValue)
+
+            let data = try SettingsBackupService.encode(snapshot)
+            let preview = try SettingsBackupService.validateAndDecode(
+                data: data,
+                fileName: "mactorn-backup.json"
+            )
+            XCTAssertEqual(preview.snapshot.preferences.travelFlightMethod, method.rawValue)
+
+            let (destState, _, _) = makeAppState(apiKey: "TEST_DEST_KEY")
+            try await SettingsBackupService.apply(preview.snapshot, to: destState)
+            XCTAssertEqual(destState.preferences.travelFlightMethod, method)
+        }
+
+        XCTAssertEqual(
+            PreferencesBackup(travelFlightMethod: TornDestination.FlightMethod.wlt.rawValue).sanitized().travelFlightMethod,
+            TornDestination.FlightMethod.wlt.rawValue
+        )
+        XCTAssertEqual(
+            PreferencesBackup(travelFlightMethod: TornDestination.FlightMethod.businessClass.rawValue).sanitized().travelFlightMethod,
+            TornDestination.FlightMethod.businessClass.rawValue
+        )
+        XCTAssertEqual(
+            PreferencesBackup(travelFlightMethod: "Teleport").sanitized().travelFlightMethod,
+            TornDestination.FlightMethod.standard.rawValue
+        )
+    }
 }

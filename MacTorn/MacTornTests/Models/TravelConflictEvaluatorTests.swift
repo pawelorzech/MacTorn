@@ -80,6 +80,79 @@ final class TravelConflictEvaluatorTests: XCTestCase {
         )
     }
 
+    func testRoundTripSecondsAndConflictThresholdsForWLTAndBusinessClass() {
+        // South Africa round-trip durations:
+        // Airstrip = 197m * 2 = 394m (6h 34m = 23,640s)
+        // WLT = 141m * 2 = 282m (4h 42m = 16,920s)
+        // Business Class = 85m * 2 = 170m (2h 50m = 10,200s)
+        XCTAssertEqual(TravelConflictEvaluator.roundTripSeconds(for: .southAfrica, method: .airstrip), 23_640)
+        XCTAssertEqual(TravelConflictEvaluator.roundTripSeconds(for: .southAfrica, method: .wlt), 16_920)
+        XCTAssertEqual(TravelConflictEvaluator.roundTripSeconds(for: .southAfrica, method: .businessClass), 10_200)
+
+        // Deadline in 5h (18,000s): conflicts on Airstrip, safe on WLT and Business Class.
+        let fiveHourDeadline = makeSnapshot { $0.drugReadyAt = now + 5 * 3_600 }
+        XCTAssertEqual(
+            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .airstrip, snapshot: fiveHourDeadline).map(\.category),
+            [.drug]
+        )
+        XCTAssertTrue(
+            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .wlt, snapshot: fiveHourDeadline).isEmpty
+        )
+        XCTAssertTrue(
+            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .businessClass, snapshot: fiveHourDeadline).isEmpty
+        )
+
+        // Deadline in 3h (10,800s): conflicts on WLT, safe on Business Class.
+        let threeHourDeadline = makeSnapshot { $0.drugReadyAt = now + 3 * 3_600 }
+        XCTAssertEqual(
+            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .wlt, snapshot: threeHourDeadline).map(\.category),
+            [.drug]
+        )
+        XCTAssertTrue(
+            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .businessClass, snapshot: threeHourDeadline).isEmpty
+        )
+
+        // Exact boundary and +3% variance margin for Mexico WLT (12m * 2 = 1,440s)
+        // and Mexico Business Class (7m * 2 = 840s).
+        let wltExact = makeSnapshot { $0.energyFullAt = now + 1_440 }
+        let wltAfter = makeSnapshot { $0.energyFullAt = now + 1_441 }
+        XCTAssertEqual(
+            TravelConflictEvaluator.conflicts(for: .mexico, method: .wlt, snapshot: wltExact).map(\.category),
+            [.energy]
+        )
+        XCTAssertTrue(
+            TravelConflictEvaluator.conflicts(for: .mexico, method: .wlt, snapshot: wltAfter).isEmpty
+        )
+        XCTAssertEqual(
+            TravelConflictEvaluator.conflicts(
+                for: .mexico,
+                method: .wlt,
+                snapshot: wltAfter,
+                includeVarianceMargin: true
+            ).map(\.category),
+            [.energy]
+        )
+
+        let businessExact = makeSnapshot { $0.energyFullAt = now + 840 }
+        let businessAfter = makeSnapshot { $0.energyFullAt = now + 841 }
+        XCTAssertEqual(
+            TravelConflictEvaluator.conflicts(for: .mexico, method: .businessClass, snapshot: businessExact).map(\.category),
+            [.energy]
+        )
+        XCTAssertTrue(
+            TravelConflictEvaluator.conflicts(for: .mexico, method: .businessClass, snapshot: businessAfter).isEmpty
+        )
+        XCTAssertEqual(
+            TravelConflictEvaluator.conflicts(
+                for: .mexico,
+                method: .businessClass,
+                snapshot: businessAfter,
+                includeVarianceMargin: true
+            ).map(\.category),
+            [.energy]
+        )
+    }
+
     // MARK: - Hidden Categories, Expired Deadlines & Empty Snapshots
 
     func testHiddenCategoriesProduceZeroConflicts() {

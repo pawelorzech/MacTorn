@@ -42,6 +42,82 @@ final class TravelTests: XCTestCase {
         )
     }
 
+    func testFlightMethodCasesAndRawValues() {
+        XCTAssertEqual(
+            TornDestination.FlightMethod.allCases,
+            [.standard, .airstrip, .wlt, .businessClass]
+        )
+        XCTAssertEqual(TornDestination.FlightMethod.standard.rawValue, "Standard")
+        XCTAssertEqual(TornDestination.FlightMethod.airstrip.rawValue, "Airstrip + pilot")
+        XCTAssertEqual(TornDestination.FlightMethod.wlt.rawValue, "WLT Private Jet")
+        XCTAssertEqual(TornDestination.FlightMethod.businessClass.rawValue, "Business Class")
+    }
+
+    func testWLTAndBusinessClassDurationTablesCoverAllDestinations() {
+        let expectedWLT: [TornDestination: Int] = [
+            .mexico: 12,
+            .caymanIslands: 17,
+            .canada: 20,
+            .hawaii: 64,
+            .unitedKingdom: 76,
+            .argentina: 79,
+            .switzerland: 83,
+            .japan: 107,
+            .china: 115,
+            .uae: 129,
+            .southAfrica: 141,
+        ]
+        let expectedBusinessClass: [TornDestination: Int] = [
+            .mexico: 7,
+            .caymanIslands: 10,
+            .canada: 12,
+            .hawaii: 38,
+            .unitedKingdom: 45,
+            .argentina: 47,
+            .switzerland: 50,
+            .japan: 64,
+            .china: 69,
+            .uae: 77,
+            .southAfrica: 85,
+        ]
+
+        XCTAssertEqual(expectedWLT.count, TornDestination.allCases.count)
+        XCTAssertEqual(expectedBusinessClass.count, TornDestination.allCases.count)
+
+        for destination in TornDestination.allCases {
+            XCTAssertEqual(
+                destination.flightTimeMinutes(method: .wlt),
+                expectedWLT[destination],
+                "Unexpected WLT duration for \(destination.rawValue)"
+            )
+            XCTAssertEqual(
+                destination.flightTimeMinutes(method: .businessClass),
+                expectedBusinessClass[destination],
+                "Unexpected Business Class duration for \(destination.rawValue)"
+            )
+        }
+
+        XCTAssertEqual(TornDestination.mexico.flightTimeFormatted(method: .wlt), "12m")
+        XCTAssertEqual(TornDestination.hawaii.flightTimeFormatted(method: .wlt), "1h 4m")
+        XCTAssertEqual(TornDestination.southAfrica.flightTimeFormatted(method: .wlt), "2h 21m")
+        XCTAssertEqual(TornDestination.mexico.flightTimeFormatted(method: .businessClass), "7m")
+        XCTAssertEqual(TornDestination.japan.flightTimeFormatted(method: .businessClass), "1h 4m")
+        XCTAssertEqual(TornDestination.southAfrica.flightTimeFormatted(method: .businessClass), "1h 25m")
+    }
+
+    func testReturnTripFlagRemainsHouseForWLTAndBusinessClass() {
+        XCTAssertFalse(TornDestination.FlightMethod.wlt.usesPrivateIsland)
+        XCTAssertFalse(TornDestination.FlightMethod.businessClass.usesPrivateIsland)
+        XCTAssertEqual(
+            TornDestination.flag(for: "Torn", hasPrivateIsland: TornDestination.FlightMethod.wlt.usesPrivateIsland),
+            "🏠"
+        )
+        XCTAssertEqual(
+            TornDestination.flag(for: "Torn", hasPrivateIsland: TornDestination.FlightMethod.businessClass.usesPrivateIsland),
+            "🏠"
+        )
+    }
+
     func testActiveFlightProgressUsesAPITimestampsNotQuickTravelEstimate() throws {
         let now = Int(Date().timeIntervalSince1970)
         let json: [String: Any] = [
