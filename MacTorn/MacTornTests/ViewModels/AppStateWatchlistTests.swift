@@ -572,6 +572,214 @@ final class AppStateWatchlistTests: XCTestCase {
         XCTAssertEqual(appState.watchlist.items.first?.priceThreshold, 800)
     }
 
+    func testRestoreWatchlistThreshold_returnsFalseWhenThresholdAlreadySet() {
+        appState.watchlist.items = [
+            WatchlistItem(
+                id: 123,
+                name: "Xanax",
+                lowestPrice: 1000,
+                lowestPriceQuantity: 5,
+                secondLowestPrice: 1100,
+                lastUpdated: Date(),
+                error: nil,
+                priceThreshold: 800,
+                lastAlertedPrice: nil
+            )
+        ]
+
+        XCTAssertFalse(appState.restoreWatchlistThreshold(itemId: 123, threshold: 900, lastAlertedPrice: 850))
+        XCTAssertEqual(appState.watchlist.items.first?.priceThreshold, 800)
+        XCTAssertNil(appState.watchlist.items.first?.lastAlertedPrice)
+    }
+
+    func testWatchlistUndoInvalidatesOnlyWhenMatchingItemIsEditedOrReadded() {
+        let controller = UndoController<PendingWatchlistUndo>(window: .seconds(60)) { _ in }
+        let item = WatchlistItem(
+            id: 123,
+            name: "Xanax",
+            lowestPrice: 1000,
+            lowestPriceQuantity: 5,
+            secondLowestPrice: 1100,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: 900,
+            lastAlertedPrice: 850
+        )
+
+        let cleared = PendingWatchlistUndo.thresholdCleared(
+            itemId: 123,
+            name: "Xanax",
+            threshold: 900,
+            lastAlertedPrice: 850
+        )
+        XCTAssertEqual(cleared.itemId, 123)
+        controller.schedule(cleared, reduceMotion: true, announcement: cleared.scheduleAnnouncement) {}
+        XCTAssertEqual(controller.pending, cleared)
+
+        controller.invalidateIfMatching(itemId: 456, reduceMotion: true)
+        XCTAssertEqual(controller.pending, cleared)
+
+        controller.invalidateIfMatching(itemId: 123, reduceMotion: true)
+        XCTAssertNil(controller.pending)
+
+        let removed = PendingWatchlistUndo.itemRemoved(item: item, index: 0)
+        XCTAssertEqual(removed.itemId, 123)
+        controller.schedule(removed, reduceMotion: true, announcement: removed.scheduleAnnouncement) {}
+        XCTAssertEqual(controller.pending, removed)
+
+        controller.invalidateIfMatching(itemId: 456, reduceMotion: true)
+        XCTAssertEqual(controller.pending, removed)
+
+        controller.invalidateIfMatching(itemId: 123, reduceMotion: true)
+        XCTAssertNil(controller.pending)
+    }
+
+    func testApplyThreshold_setNonNil_invalidatesMatchingPendingUndoOnly() {
+        let itemA = WatchlistItem(
+            id: 123,
+            name: "Xanax",
+            lowestPrice: 1000,
+            lowestPriceQuantity: 5,
+            secondLowestPrice: 1100,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: 900,
+            lastAlertedPrice: 850
+        )
+        let itemB = WatchlistItem(
+            id: 456,
+            name: "Donator Pack",
+            lowestPrice: 25_000_000,
+            lowestPriceQuantity: 2,
+            secondLowestPrice: 25_100_000,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: nil,
+            lastAlertedPrice: nil
+        )
+        appState.watchlist.items = [itemA, itemB]
+
+        let undo = UndoController<PendingWatchlistUndo>(window: .seconds(60)) { _ in }
+
+        WatchlistView.applyThreshold(nil, for: itemA, in: appState, undo: undo, reduceMotion: true)
+        XCTAssertEqual(
+            undo.pending,
+            .thresholdCleared(itemId: 123, name: "Xanax", threshold: 900, lastAlertedPrice: 850)
+        )
+
+        // Editing item B must keep item A's pending undo banner active.
+        WatchlistView.applyThreshold(24_000_000, for: itemB, in: appState, undo: undo, reduceMotion: true)
+        XCTAssertEqual(
+            undo.pending,
+            .thresholdCleared(itemId: 123, name: "Xanax", threshold: 900, lastAlertedPrice: 850)
+        )
+        XCTAssertEqual(appState.watchlist.items[1].priceThreshold, 24_000_000)
+
+        // Saving a new threshold on item A invalidates item A's stale undo banner.
+        WatchlistView.applyThreshold(800, for: itemA, in: appState, undo: undo, reduceMotion: true)
+        XCTAssertNil(undo.pending)
+        XCTAssertEqual(appState.watchlist.items[0].priceThreshold, 800)
+    }
+
+    func testUndoPending_suppressesVoiceOverAnnouncementWhenThresholdRestoreFails() {
+        let item = WatchlistItem(
+            id: 123,
+            name: "Xanax",
+            lowestPrice: 1000,
+            lowestPriceQuantity: 5,
+            secondLowestPrice: 1100,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: 900,
+            lastAlertedPrice: 850
+        )
+        appState.watchlist.items = [item]
+
+        var announcements: [String] = []
+        let undo = UndoController<PendingWatchlistUndo>(window: .seconds(60)) { message in
+            announcements.append(message)
+        }
+
+        WatchlistView.applyThreshold(nil, for: item, in: appState, undo: undo, reduceMotion: true)
+        XCTAssertEqual(announcements, ["Xanax price alert cleared. Undo available."])
+
+        // Simulate a newer threshold being written without clearing the undo banner.
+        appState.setWatchlistThreshold(800, for: 123)
+
+        WatchlistView.undoPending(in: appState, undo: undo, reduceMotion: true)
+
+        XCTAssertNil(undo.pending)
+        XCTAssertEqual(appState.watchlist.items.first?.priceThreshold, 800)
+        XCTAssertEqual(announcements, ["Xanax price alert cleared. Undo available."])
+    }
+
+    func testUndoPending_suppressesVoiceOverAnnouncementWhenItemRestoreFails() {
+        let item = WatchlistItem(
+            id: 123,
+            name: "Xanax",
+            lowestPrice: 1000,
+            lowestPriceQuantity: 5,
+            secondLowestPrice: 1100,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: nil,
+            lastAlertedPrice: nil
+        )
+        appState.watchlist.items = [item]
+
+        var announcements: [String] = []
+        let undo = UndoController<PendingWatchlistUndo>(window: .seconds(60)) { message in
+            announcements.append(message)
+        }
+
+        let pending = PendingWatchlistUndo.itemRemoved(item: item, index: 0)
+        undo.schedule(pending, reduceMotion: true, announcement: pending.scheduleAnnouncement) {
+            appState.watchlist.remove(itemID: item.id)
+        }
+        XCTAssertEqual(announcements, ["Xanax removed. Undo available."])
+
+        // Simulate the item being re-added before the stale Undo fires.
+        XCTAssertTrue(appState.addToWatchlist(itemId: 123, name: "Xanax", priceThreshold: 750))
+
+        WatchlistView.undoPending(in: appState, undo: undo, reduceMotion: true)
+
+        XCTAssertNil(undo.pending)
+        XCTAssertEqual(appState.watchlist.items.count, 1)
+        XCTAssertEqual(appState.watchlist.items.first?.priceThreshold, 750)
+        XCTAssertEqual(announcements, ["Xanax removed. Undo available."])
+    }
+
+    func testUndoPending_announcesWhenRestoreSucceeds() {
+        let item = WatchlistItem(
+            id: 123,
+            name: "Xanax",
+            lowestPrice: 1000,
+            lowestPriceQuantity: 5,
+            secondLowestPrice: 1100,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: 900,
+            lastAlertedPrice: 850
+        )
+        appState.watchlist.items = [item]
+
+        var announcements: [String] = []
+        let undo = UndoController<PendingWatchlistUndo>(window: .seconds(60)) { message in
+            announcements.append(message)
+        }
+
+        WatchlistView.applyThreshold(nil, for: item, in: appState, undo: undo, reduceMotion: true)
+        WatchlistView.undoPending(in: appState, undo: undo, reduceMotion: true)
+
+        XCTAssertNil(undo.pending)
+        XCTAssertEqual(appState.watchlist.items.first?.priceThreshold, 900)
+        XCTAssertEqual(appState.watchlist.items.first?.lastAlertedPrice, 850)
+        XCTAssertEqual(
+            announcements,
+            ["Xanax price alert cleared. Undo available.", "Xanax price alert restored."]
+        )
+    }
+
     // MARK: - v2 Error Envelope Contract (market endpoint)
 
     /// The market endpoint is v2 (`/v2/market/{id}`). Torn's v2 error envelope is

@@ -253,6 +253,7 @@ struct WatchlistView: View {
         }
 
         if appState.addToWatchlist(itemId: id, name: name, priceThreshold: parsedThreshold) {
+            undo.invalidateIfMatching(itemId: id, reduceMotion: reduceMotion)
             addItemError = nil
             itemIdInput = ""
             thresholdInput = ""
@@ -303,6 +304,7 @@ struct WatchlistView: View {
             return
         }
 
+        let addedItemId: Int
         switch appState.addToWatchlist(input: itemIdInput, priceThreshold: parsedThreshold) {
         case .notANumber:
             addItemError = "Enter a positive item ID."
@@ -313,9 +315,10 @@ struct WatchlistView: View {
         case .alreadyWatched:
             addItemError = "This item is already on your watchlist."
             return
-        case .added:
-            break
+        case .added(let itemId):
+            addedItemId = itemId
         }
+        undo.invalidateIfMatching(itemId: addedItemId, reduceMotion: reduceMotion)
         itemIdInput = ""
         thresholdInput = ""
         addItemError = nil
@@ -376,6 +379,7 @@ struct WatchlistView: View {
         }
 
         guard threshold == nil else {
+            undo.invalidateIfMatching(itemId: item.id, reduceMotion: reduceMotion)
             appState.setWatchlistThreshold(threshold, for: item.id)
             return
         }
@@ -409,12 +413,31 @@ struct WatchlistView: View {
     }
 
     private func undoPending() {
-        undo.undo(reduceMotion: reduceMotion, announcement: { $0.restoreAnnouncement }) { pending in
+        Self.undoPending(in: appState, undo: undo, reduceMotion: reduceMotion)
+    }
+
+    @MainActor
+    static func undoPending(
+        in appState: AppState,
+        undo: UndoController<PendingWatchlistUndo>,
+        reduceMotion: Bool
+    ) {
+        var didRestore = false
+        undo.undo(
+            reduceMotion: reduceMotion,
+            announcement: { pending in
+                didRestore ? pending.restoreAnnouncement : ""
+            }
+        ) { pending in
             switch pending {
             case .itemRemoved(let item, let index):
-                appState.watchlist.restore(item, at: index)
+                didRestore = appState.watchlist.restore(item, at: index)
             case .thresholdCleared(let itemId, _, let threshold, let lastAlertedPrice):
-                appState.restoreWatchlistThreshold(itemId: itemId, threshold: threshold, lastAlertedPrice: lastAlertedPrice)
+                didRestore = appState.restoreWatchlistThreshold(
+                    itemId: itemId,
+                    threshold: threshold,
+                    lastAlertedPrice: lastAlertedPrice
+                )
             }
         }
     }
@@ -424,6 +447,15 @@ struct WatchlistView: View {
 enum PendingWatchlistUndo: Equatable {
     case itemRemoved(item: WatchlistItem, index: Int)
     case thresholdCleared(itemId: Int, name: String, threshold: Int, lastAlertedPrice: Int?)
+
+    var itemId: Int {
+        switch self {
+        case .itemRemoved(let item, _):
+            return item.id
+        case .thresholdCleared(let itemId, _, _, _):
+            return itemId
+        }
+    }
 
     var message: String {
         switch self {
@@ -448,6 +480,17 @@ enum PendingWatchlistUndo: Equatable {
     }
 }
 
+extension UndoController where Pending == PendingWatchlistUndo {
+    /// Clears a pending undo when the same item is edited or re-added before the undo
+    /// window expires, preventing Undo from overwriting the newer target or duplicating state.
+    func invalidateIfMatching(itemId: Int, reduceMotion: Bool) {
+        guard pending?.itemId == itemId else { return }
+        withAnimation(reduceMotion ? nil : .default) {
+            reset()
+        }
+    }
+}
+
 // MARK: - Watchlist Price Row
 
 /// One watched item: its name and lowest price up front, what sits behind that price and
@@ -461,6 +504,8 @@ struct WatchlistPriceRow: View {
     let onToggleAlertEditor: () -> Void
     let onCollapseAlertEditor: () -> Void
     let onSetThreshold: (Int?) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The lowest price is at or under the alert the player set.
     private var thresholdMet: Bool {
@@ -506,6 +551,7 @@ struct WatchlistPriceRow: View {
                     onCancel: onCollapseAlertEditor
                 )
                 .id(item.id)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
 
             Board.hairline.frame(height: 1)
@@ -623,6 +669,7 @@ private struct WatchlistPriceAlertEditor: View {
 
     @State private var thresholdText: String
     @State private var thresholdError: String?
+    @FocusState private var isThresholdFocused: Bool
 
     init(
         item: WatchlistItem,
@@ -652,6 +699,7 @@ private struct WatchlistPriceAlertEditor: View {
                     .accessibilityLabel("Price alert threshold")
                     .textFieldStyle(.board)
                     .monospacedDigit()
+                    .focused($isThresholdFocused)
                     .onChange(of: thresholdText) { _, newValue in
                         thresholdError = TornPriceInput.errorMessage(for: newValue)
                     }
@@ -712,6 +760,10 @@ private struct WatchlistPriceAlertEditor: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Board.well)
         }
+        .onAppear {
+            isThresholdFocused = true
+        }
+        .onExitCommand(perform: onCancel)
         .onChange(of: item.priceThreshold) { _, newValue in
             thresholdText = newValue.map(String.init) ?? ""
             thresholdError = nil
