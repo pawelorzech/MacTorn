@@ -151,7 +151,7 @@ struct TravelView: View {
             .controlSize(.small)
             .fixedSize()
             .accessibilityLabel("Flight time estimate method")
-            .help("Airstrip estimates require both the Airstrip upgrade and a hired pilot.")
+            .help("Airstrip requires the Private Island Airstrip upgrade and a hired pilot; WLT Private Jet requires the Wind Lines Travel stock benefit block; Business Class requires a Business Class Ticket.")
         }) {
             ForEach(TornDestination.allCases) { destination in
                 let conflict = conflictsByDestination[destination]
@@ -210,9 +210,16 @@ struct TravelView: View {
         let base = "Torn's base times; a real flight can differ by ±\(TornDestination.estimateVariancePercent)%. "
             + "Timer conflicts compare active bars, cooldowns, and OC against base round-trip times. "
             + "A flight in progress counts down from Torn's own arrival time."
-        return selectedFlightMethod == .airstrip
-            ? "Airstrip times need the Private Island Airstrip upgrade and a hired pilot. " + base
-            : base
+        switch selectedFlightMethod {
+        case .standard:
+            return base
+        case .airstrip:
+            return "Airstrip times need the Private Island Airstrip upgrade and a hired pilot. " + base
+        case .wlt:
+            return "WLT Private Jet times require the Wind Lines Travel stock benefit block. " + base
+        case .businessClass:
+            return "Business Class times require a Business Class Ticket. " + base
+        }
     }
 }
 
