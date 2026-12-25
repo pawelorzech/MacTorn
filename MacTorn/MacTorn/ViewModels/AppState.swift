@@ -406,6 +406,9 @@ class AppState {
         companionStore.onCompanyDataUpdated = { [weak self] in
             self?.syncCompanyPreResetAlertSchedule()
         }
+        companionStore.onCompanyEnabledChanged = { [weak self] in
+            self?.syncCompanyPreResetAlertSchedule()
+        }
         liveNextActionStore.playerProvider = { [weak self] in
             self?.player ?? PlayerState()
         }

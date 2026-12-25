@@ -69,14 +69,41 @@ extension AppState {
         notifications.checkRefillReminder(refills, at: serverNow)
     }
 
+    /// Maximum age (in seconds) of cached `company.employees` / `company.stock` responses
+    /// eligible to trigger pre-reset alerts (2x their 300-second refresh interval).
+    static let companyPreResetDataMaxAge: TimeInterval = 600
+
+    private func isCompanyEndpointFresh(_ endpointID: String, at now: Date) -> Bool {
+        guard companion.errors[endpointID] == nil,
+              companion.notAvailable[endpointID] == nil,
+              let checked = companion.fetchedAt[endpointID] else {
+            return false
+        }
+        return now.timeIntervalSince(checked) < Self.companyPreResetDataMaxAge
+    }
+
+    private func hasFreshCompanyAlertData(at now: Date) -> Bool {
+        let needsEmployees = alertPreferences.companyAddictionAlertEnabled
+            || alertPreferences.companyInactiveEmployeesAlertEnabled
+        let needsStock = alertPreferences.companyLowStockAlertEnabled
+        return (needsEmployees && isCompanyEndpointFresh("company.employees", at: now))
+            || (needsStock && isCompanyEndpointFresh("company.stock", at: now))
+    }
+
     /// Evaluates the director-only pre-reset company rules (employee addiction, inactive
-    /// employees, low stock) against the latest company state.
+    /// employees, low stock) against the latest fresh company state when the Company module
+    /// is enabled.
     func checkCompanyPreResetAlerts() {
+        guard companion.enabled.contains(.company) else { return }
         let hasCompanyAccess = requester.keyInfo?.access.company == true
             && requester.keyInfo?.user.companyId != nil
+        let localNow = time.now
+        let freshEmployees = isCompanyEndpointFresh("company.employees", at: localNow) ? companion.companyEmployees : []
+        let freshStock = isCompanyEndpointFresh("company.stock", at: localNow) ? companion.companyStock : []
+        guard !freshEmployees.isEmpty || !freshStock.isEmpty else { return }
         notifications.checkCompanyPreResetAlerts(
-            employees: companion.companyEmployees,
-            stock: companion.companyStock,
+            employees: freshEmployees,
+            stock: freshStock,
             hasCompanyAccess: hasCompanyAccess,
             at: serverNow
         )
@@ -88,17 +115,19 @@ extension AppState {
     }
 
     /// Evaluates company pre-reset alerts immediately and schedules a timer for the next
-    /// pre-reset window entry so cached director data can alert as soon as the window opens
-    /// without waiting for the 300-second company refresh interval.
+    /// pre-reset window entry so fresh cached director data can alert as soon as the window
+    /// opens without waiting for the 300-second company refresh interval.
     func syncCompanyPreResetAlertSchedule() {
         cancelCompanyPreResetAlertSchedule()
         checkCompanyPreResetAlerts()
 
         let hasCompanyAccess = requester.keyInfo?.access.company == true
             && requester.keyInfo?.user.companyId != nil
-        guard alertPreferences.masterEnabled,
+        guard companion.enabled.contains(.company),
+              alertPreferences.masterEnabled,
               alertPreferences.hasAnyCompanyAlertEnabled,
-              hasCompanyAccess else {
+              hasCompanyAccess,
+              hasFreshCompanyAlertData(at: time.now) else {
             return
         }
 

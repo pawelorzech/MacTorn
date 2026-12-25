@@ -792,6 +792,147 @@ final class CompanyFeatureTests: XCTestCase {
         app.companion.reset()
     }
 
+    @MainActor
+    func testDisablingCompanyModuleBetweenFetchAndTimerCancelsScheduleAndPreservesDedup() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let beforeWindow = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 15, minute: 55, second: 0))!
+        let windowStart = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 16, minute: 0, second: 0))!
+        let staleInWindow = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 16, minute: 10, second: 0))!
+
+        let session = CompanyRoutedSession(routes: Self.directorRoutes)
+        let notifier = RecordingNotifier()
+        let clock = MutableTimeSource(beforeWindow)
+        let app = makeApp(session: session, time: clock, notifier: notifier)
+        app.requester.testKeyInfo = try makeKeyInfo(companyAccess: true, companyID: 98765)
+        app.companion.setEnabled(.company, true)
+        app.companion.start()
+
+        for task in Array(app.companion.featureTasks.values) {
+            await task.value
+        }
+
+        var scheduledDelays: [TimeInterval] = []
+        var sleepCancelled = false
+        app.companyPreResetSleep = { delay in
+            scheduledDelays.append(delay)
+            do {
+                try await Task.sleep(for: .seconds(60))
+            } catch {
+                sleepCancelled = true
+                throw error
+            }
+        }
+
+        app.alertPreferences.companyResetLeadMinutes = 120
+        app.alertPreferences.companyLowStockAlertEnabled = true
+        XCTAssertNotNil(app.companyPreResetTask)
+
+        for _ in 0..<20 where scheduledDelays.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(scheduledDelays.count, 1)
+        XCTAssertEqual(scheduledDelays[0], 300, accuracy: 0.01)
+
+        // Disable Company module between fetch and timer firing.
+        app.companion.setEnabled(.company, false)
+        XCTAssertNil(app.companyPreResetTask)
+        // Cached stock/employees remain in memory after disabling.
+        XCTAssertFalse(app.companion.companyStock.isEmpty)
+
+        for _ in 0..<20 where !sleepCancelled {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(sleepCancelled)
+
+        // Advance into the pre-reset window while disabled: neither alerts nor dedup fire.
+        clock.set(windowStart)
+        app.checkCompanyPreResetAlerts()
+        app.syncCompanyPreResetAlertSchedule()
+        XCTAssertTrue(notifier.sent.isEmpty)
+        XCTAssertNil(app.companyPreResetTask)
+
+        // Re-enable after cached data has gone stale (>= 600s old): still silent until fresh fetch.
+        clock.set(staleInWindow)
+        app.companion.setEnabled(.company, true)
+        XCTAssertTrue(notifier.sent.isEmpty)
+        XCTAssertNil(app.companyPreResetTask)
+
+        // Fresh fetch while enabled delivers the alert, proving dedup was not consumed earlier.
+        app.companion.start()
+        for task in Array(app.companion.featureTasks.values) {
+            await task.value
+        }
+
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .companyLowStock)
+        XCTAssertNotNil(app.companyPreResetTask)
+
+        // Backup restore disabling the Company module also cancels the scheduled timer.
+        XCTAssertTrue(
+            app.companion.replaceBackupSettings(
+                enabled: [],
+                alerts: [],
+                minimumCPR: 0,
+                stockPriceAlerts: []
+            )
+        )
+        XCTAssertNil(app.companyPreResetTask)
+
+        app.stopPolling()
+        app.companion.reset()
+    }
+
+    @MainActor
+    func testStaleOrErroredCompanyDataDoesNotFirePreResetAlertOrConsumeDedup() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let beforeWindow = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 15, minute: 55, second: 0))!
+        let freshInWindow = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 16, minute: 0, second: 0))!
+        let staleInWindow = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 16, minute: 5, second: 0))!
+
+        let session = CompanyRoutedSession(routes: Self.directorRoutes)
+        let notifier = RecordingNotifier()
+        let clock = MutableTimeSource(beforeWindow)
+        let app = makeApp(session: session, time: clock, notifier: notifier)
+        app.requester.testKeyInfo = try makeKeyInfo(companyAccess: true, companyID: 98765)
+        app.companion.setEnabled(.company, true)
+        app.companion.start()
+
+        for task in Array(app.companion.featureTasks.values) {
+            await task.value
+        }
+
+        app.companyPreResetSleep = { _ in
+            try await Task.sleep(for: .seconds(60))
+        }
+        app.alertPreferences.companyResetLeadMinutes = 120
+        app.alertPreferences.companyLowStockAlertEnabled = true
+
+        // 1. Stale data (>= 600s since last fetch) must not fire or schedule.
+        clock.set(staleInWindow)
+        app.syncCompanyPreResetAlertSchedule()
+        XCTAssertTrue(notifier.sent.isEmpty)
+        XCTAssertNil(app.companyPreResetTask)
+
+        // 2. Endpoint with an active error must not fire or schedule even within freshness window.
+        clock.set(freshInWindow)
+        app.companion.errors["company.stock"] = "Temporary API error"
+        app.syncCompanyPreResetAlertSchedule()
+        XCTAssertTrue(notifier.sent.isEmpty)
+        XCTAssertNil(app.companyPreResetTask)
+
+        // 3. Clearing the error on fresh data fires the alert, confirming dedup was preserved.
+        app.companion.errors["company.stock"] = nil
+        app.syncCompanyPreResetAlertSchedule()
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .companyLowStock)
+        XCTAssertNotNil(app.companyPreResetTask)
+
+        app.stopPolling()
+        app.companion.reset()
+    }
+
     // MARK: - Navigation Shortcut Overflow Protection
 
     func testCommandKeyEquivalentHandlesTenAndMorePositionsSafely() {
