@@ -132,12 +132,6 @@ final class MarketWatchService {
         return stored.restoreBackupState(state.persistedList, to: defaults)
     }
 
-    @discardableResult
-    func replaceItems(_ newItems: [WatchlistItem]) -> Bool {
-        guard let encoded = try? JSONEncoder().encode(newItems) else { return false }
-        return applyPreEncodedItems(newItems, encodedData: encoded)
-    }
-
     private func allowPersistenceAfterUserEdit() {
         hydrationGeneration &+= 1
         stored.userEdited()

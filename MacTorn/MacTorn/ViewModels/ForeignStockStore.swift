@@ -172,13 +172,6 @@ final class ForeignStockStore {
         return restored
     }
 
-    @discardableResult
-    func replaceWatchRules(_ newRules: [ForeignStockWatchRule]) -> Bool {
-        let deduplicated = ForeignStockWatchRule.deduplicated(newRules)
-        guard let encoded = try? JSONEncoder().encode(deduplicated) else { return false }
-        return applyPreEncodedWatchRules(deduplicated, encodedData: encoded)
-    }
-
     func watchRule(id: String) -> ForeignStockWatchRule? {
         watchRulesByID[id]
     }

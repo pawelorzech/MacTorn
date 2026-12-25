@@ -341,37 +341,6 @@ final class CompanionStore: AccountResettable {
         return restoredEnabled && restoredAlerts && restoredCPR && restoredStockAlerts
     }
 
-    @discardableResult
-    func replaceBackupSettings(
-        enabled newEnabled: Set<Feature>,
-        alerts newAlerts: Set<Feature>,
-        minimumCPR newMinimumCPR: Int,
-        stockPriceAlerts newStockAlerts: [StockPriceAlertRule]
-    ) -> Bool {
-        var mappedAlerts: [Int: StockPriceAlertRule] = [:]
-        for rule in newStockAlerts {
-            guard rule.stockId > 0, rule.hasAnyTarget || rule.isWatched else { continue }
-            mappedAlerts[rule.stockId] = rule
-        }
-        let sortedAlerts = mappedAlerts.values.sorted { $0.stockId < $1.stockId }
-        let encodedAlertsData: Data?
-        if sortedAlerts.isEmpty {
-            encodedAlertsData = nil
-        } else {
-            guard let data = try? JSONEncoder().encode(sortedAlerts) else {
-                return false
-            }
-            encodedAlertsData = data
-        }
-        return applyPreEncodedBackupSettings(
-            enabled: newEnabled,
-            alerts: newAlerts,
-            minimumCPR: newMinimumCPR,
-            stockPriceAlerts: mappedAlerts,
-            encodedStockAlertsData: encodedAlertsData
-        )
-    }
-
     private func forgetAlertBaseline(_ feature: Feature) {
         guard let key = feature.alertKey else { return }
         environment.alertDispatcher.forgetBaseline(forKey: key)

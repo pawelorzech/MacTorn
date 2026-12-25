@@ -1235,28 +1235,6 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         return restoredRules && restoredTravel && restoredAlerts
     }
 
-    @discardableResult
-    func replaceSettings(
-        rules: [NotificationRule],
-        travelSettings: [TravelNotificationSetting],
-        alertPreferences newAlertPreferences: AlertPreferences
-    ) -> Bool {
-        let encoder = JSONEncoder()
-        guard let rulesData = try? encoder.encode(rules),
-              let travelData = try? encoder.encode(travelSettings),
-              let alertsData = try? encoder.encode(newAlertPreferences) else {
-            return false
-        }
-        return applyPreEncodedSettings(
-            rules: rules,
-            rulesData: rulesData,
-            travelSettings: travelSettings,
-            travelData: travelData,
-            alertPreferences: newAlertPreferences,
-            alertPreferencesData: alertsData
-        )
-    }
-
     /// Brings the notifier, pending snoozes and suppression timer up to date after a backup
     /// restore or its rollback, both of which bypass the `alertPreferences` side effects.
     func resyncAfterSettingsReplaced() {
