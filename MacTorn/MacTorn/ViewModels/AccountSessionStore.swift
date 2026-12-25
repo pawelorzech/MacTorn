@@ -194,12 +194,12 @@ final class AccountSessionStore: AccountResettable {
             let resolvedKey = await store.getAsync() ?? ""
 
             guard let self else { return }
-            defer {
+            guard self.hydrationGeneration == expectedGeneration else {
                 self.hasHydratedCredentials = true
                 self.isHydratingCredentials = false
                 self.credentialHydrationTask = nil
+                return
             }
-            guard self.hydrationGeneration == expectedGeneration else { return }
 
             if migratedLegacy {
                 self.defaults.removeObject(forKey: "apiKey")
@@ -208,6 +208,9 @@ final class AccountSessionStore: AccountResettable {
                 self.persistenceError = "Could not move your saved key to Keychain. Unlock Keychain and save the key again."
             }
             self.apiKey = resolvedKey
+            self.hasHydratedCredentials = true
+            self.isHydratingCredentials = false
+            self.credentialHydrationTask = nil
             self.onCredentialsHydrated?()
         }
         credentialHydrationTask = task
@@ -265,6 +268,10 @@ final class AccountSessionStore: AccountResettable {
         apiKey = newValue
         isHalted = false
         return true
+    }
+
+    func recordPersistenceError(_ message: String) {
+        persistenceError = message
     }
 
     func isCurrent(_ identity: AccountIdentity) -> Bool {

@@ -112,7 +112,7 @@ struct JobPointsResponse: Decodable, Sendable {
         let root = try decoder.container(keyedBy: RootKeys.self)
         let container = try root.nestedContainer(keyedBy: PayloadKeys.self, forKey: .jobpoints)
         let jobs = try container.decodeIfPresent([String: Int].self, forKey: .jobs) ?? [:]
-        let v2List = try container.decode([V2CompanyEntry].self, forKey: .companies)
+        let v2List = try container.decodeIfPresent([V2CompanyEntry].self, forKey: .companies) ?? []
         let entries = v2List.map {
             CompanyJobPointsEntry(
                 companyTypeId: $0.company.id,
