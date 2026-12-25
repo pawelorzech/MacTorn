@@ -200,6 +200,7 @@ final class CompanionStore: AccountResettable {
     var companyEmployees: [CompanyEmployee] = []
     var companyStock: [CompanyStockItem] = []
     @ObservationIgnored var onCompanyDataUpdated: (() -> Void)?
+    @ObservationIgnored var onCompanyEnabledChanged: (() -> Void)?
     var errors: [String: String] = [:]
     var fetchedAt: [String: Date] = [:]
     @ObservationIgnored private(set) var featureTasks: [Feature: Task<Void, Never>] = [:]
@@ -227,6 +228,9 @@ final class CompanionStore: AccountResettable {
         // An in-flight response from before this preference change must not publish.
         invalidate(feature)
         forgetAlertBaseline(feature)
+        if feature == .company {
+            onCompanyEnabledChanged?()
+        }
     }
 
     func setAlerts(_ feature: Feature, _ value: Bool) {
@@ -323,6 +327,9 @@ final class CompanionStore: AccountResettable {
         }
         for feature in changedEnabled.union(changedAlerts) {
             forgetAlertBaseline(feature)
+        }
+        if changedEnabled.contains(.company) {
+            onCompanyEnabledChanged?()
         }
     }
 
