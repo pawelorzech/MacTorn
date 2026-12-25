@@ -140,6 +140,16 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || suppressionChanged {
                 onCooldownReleaseAlertPreferencesChanged?()
             }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.companyAddictionAlertEnabled != oldValue.companyAddictionAlertEnabled
+                || alertPreferences.companyAddictionThreshold != oldValue.companyAddictionThreshold
+                || alertPreferences.companyInactiveEmployeesAlertEnabled != oldValue.companyInactiveEmployeesAlertEnabled
+                || alertPreferences.companyInactiveDaysThreshold != oldValue.companyInactiveDaysThreshold
+                || alertPreferences.companyLowStockAlertEnabled != oldValue.companyLowStockAlertEnabled
+                || alertPreferences.companyLowStockDaysThreshold != oldValue.companyLowStockDaysThreshold
+                || alertPreferences.companyResetLeadMinutes != oldValue.companyResetLeadMinutes {
+                onCompanyAlertPreferencesChanged?()
+            }
             if !isApplyingHydration {
                 notifier.updateAlertPreferences(alertPreferences)
                 if alertPreferences.bannerSnoozeDuration != oldValue.bannerSnoozeDuration {
@@ -198,6 +208,9 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onCooldownReleaseAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var externalAlertTypeEnabledProvider: ((NotificationType) -> Bool)?
+    @ObservationIgnored var isSuppressedDigestDeliveryDeferredProvider: (() -> Bool)?
+    @ObservationIgnored var onCompanyAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored private var invalidatedTravelAlertIdentifiers: Set<String> = []
     private static var scheduledTravelKey: String { "travelScheduledAlerts" }
     /// Pending landing alert identifiers. Persisted because the system keeps pending
@@ -482,6 +495,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
     /// Posts everything held back as one banner, once neither mute nor quiet hours apply.
     func deliverSuppressedDigestIfNeeded() {
+        guard isSuppressedDigestDeliveryDeferredProvider?() != true else { return }
         guard suppressionState() == .active else { return }
         let queue = suppressedAlerts
         guard !queue.isEmpty else { return }
@@ -557,6 +571,26 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
     private func isAlertTypeEnabled(_ type: NotificationType) -> Bool {
         switch type {
+        case .drugReady: return alertPreferences.drugReadyEnabled
+        case .medicalReady: return alertPreferences.medicalReadyEnabled
+        case .boosterReady: return alertPreferences.boosterReadyEnabled
+        case .landed: return alertPreferences.landedEnabled
+        case .chainExpiring:
+            return alertPreferences.chainExpiringEnabled && !cachedEnabledChainThresholds.isEmpty
+        case .released: return alertPreferences.releasedEnabled
+        case .energy: return hasEnabledNotificationRule(for: .energy)
+        case .nerve: return hasEnabledNotificationRule(for: .nerve)
+        case .happy: return hasEnabledNotificationRule(for: .happy)
+        case .life: return hasEnabledNotificationRule(for: .life)
+        case .travelApproaching: return travelNotificationSettings.contains { $0.enabled }
+        case .priceAlert,
+             .forumNewPosts,
+             .factionNewThread,
+             .ocOpportunity,
+             .stockBonus,
+             .stockPriceAlert,
+             .tradeChanged:
+            return externalAlertTypeEnabledProvider?(type) ?? true
         case .ocReady: return alertPreferences.ocReadyEnabled
         case .virusReady: return alertPreferences.virusReadyEnabled
         case .educationComplete: return alertPreferences.educationCompleteEnabled
@@ -575,8 +609,11 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .companyInactiveEmployees: return alertPreferences.companyInactiveEmployeesAlertEnabled
         case .companyLowStock: return alertPreferences.companyLowStockAlertEnabled
         case .propertyRentExpiring: return alertPreferences.propertyRentExpiringEnabled
-        default: return true
         }
+    }
+
+    private func hasEnabledNotificationRule(for barType: NotificationRule.BarType) -> Bool {
+        notificationRules.contains { $0.barType == barType && $0.enabled }
     }
 
     @discardableResult
@@ -1303,6 +1340,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         }
         deliverSuppressedDigestIfNeeded()
         scheduleSuppressionEndTimer()
+        onCompanyAlertPreferencesChanged?()
     }
 
     func updateTravelNotificationSetting(_ setting: TravelNotificationSetting, travel: Travel?, serverClock: ServerClock) {
