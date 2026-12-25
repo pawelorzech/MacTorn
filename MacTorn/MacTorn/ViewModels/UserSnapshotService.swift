@@ -20,6 +20,43 @@ struct UserSnapshotPayload {
     let recentAttacks: [AttackResult]?
     let properties: [PropertyInfo]?
     let stocks: [StockHolding]
+    /// True when the decoded JSON carried battle-stat fields. `user.fast` omits `battlestats`,
+    /// so `publishSnapshot` leaves `player.battleStats` untouched when this is `false`.
+    let hasBattleStats: Bool
+    /// True when the decoded JSON carried a `stocks` object. `user.fast` omits `stocks`,
+    /// so `publishSnapshot` leaves `player.stocksData` untouched when this is `false`.
+    let hasStocks: Bool
+
+    init(
+        snapshot: TornResponse,
+        money: MoneyData,
+        battleStats: BattleStats,
+        recentAttacks: [AttackResult]?,
+        properties: [PropertyInfo]?,
+        stocks: [StockHolding],
+        hasBattleStats: Bool = true,
+        hasStocks: Bool = true
+    ) {
+        self.snapshot = snapshot
+        self.money = money
+        self.battleStats = battleStats
+        self.recentAttacks = recentAttacks
+        self.properties = properties
+        self.stocks = stocks
+        self.hasBattleStats = hasBattleStats
+        self.hasStocks = hasStocks
+    }
+}
+
+/// Decoded sections from the throttled `user.slow` endpoint (`profile`, `battlestats`,
+/// `properties`, `stocks`). Every field is `nil` when absent, explicit `null`, or malformed
+/// so partial or failed responses preserve prior player state; an explicit empty object `{}`
+/// for `properties` or `stocks` decodes as `[]` so sold assets clear cleanly.
+struct UserSlowPayload: Equatable {
+    let job: UserJob?
+    let battleStats: BattleStats?
+    let properties: [PropertyInfo]?
+    let stocks: [StockHolding]?
 }
 
 struct UserActivityPayload {
@@ -265,10 +302,89 @@ private func decodeAttacks<K: CodingKey>(
     }
 }
 
+private enum PropertyKeys: String, CodingKey {
+    case propertyId = "property_id", property, status, cost, marketprice, happy, rented
+}
+
+private enum RentedKeys: String, CodingKey {
+    case daysLeft = "days_left"
+}
+
+private func decodeBattleStatsIfPresent<K: CodingKey>(
+    from container: KeyedDecodingContainer<K>,
+    strengthKey: K,
+    defenseKey: K,
+    speedKey: K,
+    dexterityKey: K
+) -> BattleStats? {
+    let strength = try? container.decode(Int.self, forKey: strengthKey)
+    let defense = try? container.decode(Int.self, forKey: defenseKey)
+    let speed = try? container.decode(Int.self, forKey: speedKey)
+    let dexterity = try? container.decode(Int.self, forKey: dexterityKey)
+    guard strength != nil || defense != nil || speed != nil || dexterity != nil else {
+        return nil
+    }
+    return BattleStats(
+        strength: strength ?? 0,
+        defense: defense ?? 0,
+        speed: speed ?? 0,
+        dexterity: dexterity ?? 0
+    )
+}
+
+private func decodePropertiesIfPresent<K: CodingKey>(
+    from container: KeyedDecodingContainer<K>,
+    forKey key: K
+) -> [PropertyInfo]? {
+    guard let map = try? container.nestedContainer(keyedBy: AnyCodingKey.self, forKey: key) else {
+        return nil
+    }
+    var results: [PropertyInfo] = []
+    results.reserveCapacity(map.allKeys.count)
+    for propKey in map.allKeys {
+        guard let prop = try? map.nestedContainer(keyedBy: PropertyKeys.self, forKey: propKey) else {
+            return nil
+        }
+        let rented = try? prop.nestedContainer(keyedBy: RentedKeys.self, forKey: .rented)
+        results.append(
+            PropertyInfo(
+                id: (try? prop.decode(Int.self, forKey: .propertyId)) ?? Int(propKey.stringValue) ?? 0,
+                propertyType: (try? prop.decode(String.self, forKey: .property)) ?? "",
+                status: (try? prop.decode(String.self, forKey: .status)) ?? "",
+                cost: (try? prop.decode(Int.self, forKey: .cost)) ?? 0,
+                marketprice: (try? prop.decode(Int.self, forKey: .marketprice)) ?? 0,
+                happy: (try? prop.decode(Int.self, forKey: .happy)) ?? 0,
+                rented: rented != nil,
+                rentDaysLeft: rented.flatMap { try? $0.decode(Int.self, forKey: .daysLeft) }
+            )
+        )
+    }
+    return results.sorted { $0.id < $1.id }
+}
+
+private func decodeStocksIfPresent<K: CodingKey>(
+    from container: KeyedDecodingContainer<K>,
+    forKey key: K
+) -> [StockHolding]? {
+    guard let map = try? container.nestedContainer(keyedBy: AnyCodingKey.self, forKey: key) else {
+        return nil
+    }
+    var results: [StockHolding] = []
+    results.reserveCapacity(map.allKeys.count)
+    for stockKey in map.allKeys {
+        if let holding = try? map.decode(StockHolding.self, forKey: stockKey) {
+            results.append(holding)
+        } else if (try? map.nestedContainer(keyedBy: AnyCodingKey.self, forKey: stockKey)) == nil {
+            // Mirror `json["stocks"] as? [String: [String: Any]]`: a non-object entry rejects the map.
+            return nil
+        }
+    }
+    return results.sorted { $0.stockId < $1.stockId }
+}
+
 /// Single-pass decoder for the v1 fast-user payload. Checks the Torn error envelope and
-/// semantic contract before decoding `TornResponse`, `MoneyData`, `BattleStats`, attacks,
-/// properties and stocks from the same JSON parse tree — eliminating the double parse and
-/// per-stock `JSONSerialization.data` round-trip.
+/// semantic contract before decoding `TornResponse`, `MoneyData`, and any present optional
+/// sections from the same JSON parse tree.
 private struct RawUserSnapshotEnvelope: Decodable {
     enum Outcome {
         case apiError(TornAPIError)
@@ -289,10 +405,6 @@ private struct RawUserSnapshotEnvelope: Decodable {
 
     private enum MoneyNestedKeys: String, CodingKey { case vault }
     private enum CityBankKeys: String, CodingKey { case amount, timeLeft = "time_left" }
-    private enum PropertyKeys: String, CodingKey {
-        case propertyId = "property_id", property, status, cost, marketprice, happy, rented
-    }
-    private enum RentedKeys: String, CodingKey { case daysLeft = "days_left" }
 
     init(from decoder: Decoder) throws {
         // 1. Torn API error envelope (v1 nested or v2 top-level).
@@ -318,19 +430,27 @@ private struct RawUserSnapshotEnvelope: Decodable {
 
         // 4. Decode companion sections from the same container with identical lenient rules.
         let money = Self.decodeMoney(from: container)
-        let battleStats = Self.decodeBattleStats(from: container)
+        let decodedBattleStats = decodeBattleStatsIfPresent(
+            from: container,
+            strengthKey: .strength,
+            defenseKey: .defense,
+            speedKey: .speed,
+            dexterityKey: .dexterity
+        )
         let attacks = decodeAttacks(from: container, forKey: .attacks)
-        let properties = Self.decodeProperties(from: container)
-        let stocks = Self.decodeStocks(from: container)
+        let properties = decodePropertiesIfPresent(from: container, forKey: .properties)
+        let decodedStocks = decodeStocksIfPresent(from: container, forKey: .stocks)
 
         outcome = .payload(
             UserSnapshotPayload(
                 snapshot: snapshot,
                 money: money,
-                battleStats: battleStats,
+                battleStats: decodedBattleStats ?? BattleStats(strength: 0, defense: 0, speed: 0, dexterity: 0),
                 recentAttacks: attacks,
                 properties: properties,
-                stocks: stocks
+                stocks: decodedStocks ?? [],
+                hasBattleStats: decodedBattleStats != nil,
+                hasStocks: decodedStocks != nil
             )
         )
     }
@@ -405,58 +525,35 @@ private struct RawUserSnapshotEnvelope: Decodable {
             cityBankTimeLeft: cityBankTimeLeft
         )
     }
+}
 
-    private static func decodeBattleStats(from c: KeyedDecodingContainer<Keys>) -> BattleStats {
-        BattleStats(
-            strength: (try? c.decode(Int.self, forKey: .strength)) ?? 0,
-            defense: (try? c.decode(Int.self, forKey: .defense)) ?? 0,
-            speed: (try? c.decode(Int.self, forKey: .speed)) ?? 0,
-            dexterity: (try? c.decode(Int.self, forKey: .dexterity)) ?? 0
+extension UserSlowPayload: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case job
+        case strength, defense, speed, dexterity
+        case properties, stocks
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+
+        if container.contains(.job),
+           (try? container.decodeNil(forKey: .job)) != true,
+           let decodedJob = try? container.decode(UserJob.self, forKey: .job) {
+            job = decodedJob
+        } else {
+            job = nil
+        }
+
+        battleStats = decodeBattleStatsIfPresent(
+            from: container,
+            strengthKey: .strength,
+            defenseKey: .defense,
+            speedKey: .speed,
+            dexterityKey: .dexterity
         )
-    }
-
-    private static func decodeProperties(from c: KeyedDecodingContainer<Keys>) -> [PropertyInfo]? {
-        guard let map = try? c.nestedContainer(keyedBy: AnyCodingKey.self, forKey: .properties) else {
-            return nil
-        }
-        var results: [PropertyInfo] = []
-        results.reserveCapacity(map.allKeys.count)
-        for key in map.allKeys {
-            guard let prop = try? map.nestedContainer(keyedBy: PropertyKeys.self, forKey: key) else {
-                return nil
-            }
-            let rented = try? prop.nestedContainer(keyedBy: RentedKeys.self, forKey: .rented)
-            results.append(
-                PropertyInfo(
-                    id: (try? prop.decode(Int.self, forKey: .propertyId)) ?? Int(key.stringValue) ?? 0,
-                    propertyType: (try? prop.decode(String.self, forKey: .property)) ?? "",
-                    status: (try? prop.decode(String.self, forKey: .status)) ?? "",
-                    cost: (try? prop.decode(Int.self, forKey: .cost)) ?? 0,
-                    marketprice: (try? prop.decode(Int.self, forKey: .marketprice)) ?? 0,
-                    happy: (try? prop.decode(Int.self, forKey: .happy)) ?? 0,
-                    rented: rented != nil,
-                    rentDaysLeft: rented.flatMap { try? $0.decode(Int.self, forKey: .daysLeft) }
-                )
-            )
-        }
-        return results.sorted { $0.id < $1.id }
-    }
-
-    private static func decodeStocks(from c: KeyedDecodingContainer<Keys>) -> [StockHolding] {
-        guard let map = try? c.nestedContainer(keyedBy: AnyCodingKey.self, forKey: .stocks) else {
-            return []
-        }
-        var results: [StockHolding] = []
-        results.reserveCapacity(map.allKeys.count)
-        for key in map.allKeys {
-            if let holding = try? map.decode(StockHolding.self, forKey: key) {
-                results.append(holding)
-            } else if (try? map.nestedContainer(keyedBy: AnyCodingKey.self, forKey: key)) == nil {
-                // Mirror `json["stocks"] as? [String: [String: Any]]`: a non-object entry rejects the map.
-                return []
-            }
-        }
-        return results.sorted { $0.stockId < $1.stockId }
+        properties = decodePropertiesIfPresent(from: container, forKey: .properties)
+        stocks = decodeStocksIfPresent(from: container, forKey: .stocks)
     }
 }
 

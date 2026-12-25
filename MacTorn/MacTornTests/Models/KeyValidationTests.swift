@@ -83,14 +83,25 @@ final class KeyValidationTests: XCTestCase {
     }
 
     func testMissingUserSelectionBlocksTheCriticalFastPoll() throws {
-        // A Custom key that omits battlestats.
-        let selections = fullUserSelections.filter { $0 != "battlestats" }
-        let info = try decode(keyInfoJSON(level: 3, type: "Custom", userSelections: selections))
-        let result = KeyValidator.validate(info)
+        // A Custom key that omits money blocks user.fast.
+        let withoutMoney = fullUserSelections.filter { $0 != "money" }
+        let moneyInfo = try decode(keyInfoJSON(level: 3, type: "Custom", userSelections: withoutMoney))
+        let moneyResult = KeyValidator.validate(moneyInfo)
 
-        let fast = try XCTUnwrap(result.availability.first { $0.endpointID == "user.fast" })
+        let fast = try XCTUnwrap(moneyResult.availability.first { $0.endpointID == "user.fast" })
         XCTAssertFalse(fast.available)
-        XCTAssertEqual(fast.missingSelections, ["battlestats"])
+        XCTAssertEqual(fast.missingSelections, ["money"])
+
+        // A Custom key that omits battlestats blocks user.slow while keeping user.fast available.
+        let withoutBattleStats = fullUserSelections.filter { $0 != "battlestats" }
+        let slowInfo = try decode(keyInfoJSON(level: 3, type: "Custom", userSelections: withoutBattleStats))
+        let slowResult = KeyValidator.validate(slowInfo)
+
+        let fastWithBattleStatsMissing = try XCTUnwrap(slowResult.availability.first { $0.endpointID == "user.fast" })
+        XCTAssertTrue(fastWithBattleStatsMissing.available)
+        let slow = try XCTUnwrap(slowResult.availability.first { $0.endpointID == "user.slow" })
+        XCTAssertFalse(slow.available)
+        XCTAssertEqual(slow.missingSelections, ["battlestats"])
     }
 
     func testCustomKeyWithoutIconsStillHasTheFastPoll() throws {
@@ -303,6 +314,7 @@ final class KeyValidationTests: XCTestCase {
             try XCTUnwrap(TornEndpointRegistry.endpoint(id: id)).keyCategory
         }
         XCTAssertEqual(try category("user.fast"), .user)
+        XCTAssertEqual(try category("user.slow"), .user)
         XCTAssertEqual(try category("user.v2"), .user)
         XCTAssertEqual(try category("faction.basic"), .faction)
         XCTAssertEqual(try category("market.item"), .market)

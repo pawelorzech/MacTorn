@@ -612,6 +612,55 @@ final class DiagnosticsTests: XCTestCase {
         XCTAssertEqual(inFlightChanges.count, 0, "10 unrelated requests must trigger zero in-flight invalidations on user.trade")
         XCTAssertEqual(statusTabChanges.count, 0, "10 unrelated requests and isLoading toggles must trigger zero status tab invalidations when loaded")
     }
+
+    func testSlowTabsTrackUserSlowWith360SecondStalenessAndAttacksIncludesUserSlow() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 10_000))
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: .createMockDefaults(),
+            time: clock
+        )
+        defer { app.stopPolling() }
+
+        // Recording only user.fast must not mark properties, stocks, or company as fresh.
+        app.requester.health.record(endpointID: "user.fast", outcome: .ok, latencyMs: 10, responseBytes: 1200)
+        for tab in [AppTab.properties, .stocks, .company] {
+            XCTAssertNotEqual(
+                app.presentationState(for: tab, hasContent: false).kind,
+                .fresh,
+                "\(tab) must track user.slow rather than user.fast"
+            )
+        }
+
+        // Recording user.slow marks properties, stocks, and company fresh for up to 360s, then stale.
+        app.requester.health.record(endpointID: "user.slow", outcome: .ok, latencyMs: 25, responseBytes: 4096)
+        clock.advance(300)
+        for tab in [AppTab.properties, .stocks, .company] {
+            XCTAssertEqual(
+                app.presentationState(for: tab, hasContent: true).kind,
+                .fresh,
+                "\(tab) should remain fresh at 300s (staleAfter = 360s)"
+            )
+        }
+
+        clock.advance(61)
+        for tab in [AppTab.properties, .stocks, .company] {
+            XCTAssertEqual(
+                app.presentationState(for: tab, hasContent: true).kind,
+                .stale,
+                "\(tab) should become stale after 360s"
+            )
+        }
+
+        // Attacks includes user.slow: a fresh user.slow record makes attacks fresh even without user.activity.
+        app.requester.health.record(endpointID: "user.slow", outcome: .ok, latencyMs: 20, responseBytes: 4096)
+        XCTAssertEqual(
+            app.presentationState(for: .attacks, hasContent: true).kind,
+            .fresh,
+            "attacks should include user.slow in its tracked endpoints"
+        )
+    }
 }
 
 private final class ObservationCounter: @unchecked Sendable {

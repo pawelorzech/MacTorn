@@ -1031,4 +1031,212 @@ final class UserSnapshotServiceTests: XCTestCase {
             semaphore.wait()
         }
     }
+
+    // MARK: - user.slow decoding & payload-split measurements
+
+    func testUserSlowPayloadDecodesAllSectionsAndPreservesMissingOrMalformedSections() async throws {
+        let url = URL(string: "https://api.torn.com/user/?selections=profile,battlestats,properties,stocks")!
+
+        // 1. Full user.slow response decodes job, battleStats, sorted properties, and sorted stocks.
+        let fullData = try TornAPIFixtures.toData([
+            "job": [
+                "job": "Employee",
+                "position": "Analyst",
+                "company_id": 4321,
+                "company_name": "Acme Corp",
+                "company_type": 35,
+                "rating": 8,
+            ],
+            "strength": 100_000,
+            "defense": 200_000,
+            "speed": 300_000,
+            "dexterity": 400_000,
+            "properties": [
+                "20": ["property_id": 20, "property": "Castle", "status": "Owned by them", "cost": 500, "marketprice": 700, "happy": 2500],
+                "10": ["property_id": 10, "property": "Private Island", "status": "Rented from Bob", "cost": 0, "marketprice": 1_000, "happy": 4525, "rented": ["days_left": 3]],
+            ],
+            "stocks": [
+                "25": ["stock_id": 25, "total_shares": 500],
+                "3": ["stock_id": 3, "total_shares": 100, "transactions": ["1": ["shares": 100, "bought_price": 50, "time_bought": 1000]]],
+            ],
+        ])
+        let fullMock = MockNetworkSession(mockData: fullData)
+        guard case .success(let full, let bytes) = try await TornAPIClient.loadDecodable(UserSlowPayload.self, from: url, session: fullMock) else {
+            return XCTFail("Expected decoded UserSlowPayload")
+        }
+        XCTAssertEqual(bytes, fullData.count)
+        XCTAssertEqual(full.job?.companyId, 4321)
+        XCTAssertEqual(full.job?.displayCompanyName, "Acme Corp")
+        XCTAssertEqual(full.job?.displayPosition, "Analyst")
+        XCTAssertEqual(full.battleStats, BattleStats(strength: 100_000, defense: 200_000, speed: 300_000, dexterity: 400_000))
+        XCTAssertEqual(full.properties?.map(\.id), [10, 20])
+        XCTAssertEqual(full.properties?.first?.rentDaysLeft, 3)
+        XCTAssertEqual(full.stocks?.map(\.stockId), [3, 25])
+        XCTAssertEqual(full.stocks?.first?.totalCostBasis, 5_000)
+
+        // 2. Partial response (e.g. narrowed to profile only) leaves absent sections nil.
+        let partialData = try TornAPIFixtures.toData([
+            "job": ["job": "None", "position": "None", "company_id": 0],
+        ])
+        let partialMock = MockNetworkSession(mockData: partialData)
+        guard case .success(let partial, _) = try await TornAPIClient.loadDecodable(UserSlowPayload.self, from: url, session: partialMock) else {
+            return XCTFail("Expected partial UserSlowPayload")
+        }
+        XCTAssertNotNil(partial.job)
+        XCTAssertEqual(partial.job?.isEmployed, false)
+        XCTAssertNil(partial.battleStats)
+        XCTAssertNil(partial.properties)
+        XCTAssertNil(partial.stocks)
+
+        // 3. Explicit nulls and malformed sections decode to nil so prior state is preserved.
+        let malformedData = try TornAPIFixtures.toData([
+            "job": ["unexpected"],
+            "strength": "bad",
+            "properties": NSNull(),
+            "stocks": ["1": "not-an-object"],
+        ])
+        let malformedMock = MockNetworkSession(mockData: malformedData)
+        guard case .success(let malformed, _) = try await TornAPIClient.loadDecodable(UserSlowPayload.self, from: url, session: malformedMock) else {
+            return XCTFail("Expected lenient UserSlowPayload with nil sections")
+        }
+        XCTAssertNil(malformed.job)
+        XCTAssertNil(malformed.battleStats)
+        XCTAssertNil(malformed.properties)
+        XCTAssertNil(malformed.stocks)
+
+        // 4. Explicit empty objects `{}` clear properties and stocks cleanly.
+        let emptyAssetsMock = MockNetworkSession(mockData: Data(#"{"properties":{},"stocks":{}}"#.utf8))
+        guard case .success(let emptyAssets, _) = try await TornAPIClient.loadDecodable(UserSlowPayload.self, from: url, session: emptyAssetsMock) else {
+            return XCTFail("Expected empty-asset UserSlowPayload")
+        }
+        XCTAssertNil(emptyAssets.job)
+        XCTAssertNil(emptyAssets.battleStats)
+        XCTAssertEqual(emptyAssets.properties, [])
+        XCTAssertEqual(emptyAssets.stocks, [])
+    }
+
+    func testUserFastOmitSlowSelectionsLeavesHasBattleStatsAndHasStocksFalse() async throws {
+        let service = UserSnapshotService(session: MockNetworkSession())
+        let fastOnlyData = try TornAPIFixtures.toData([
+            "name": "FastOnly",
+            "player_id": 42,
+            "server_time": 1_700_000_000,
+            "energy": ["current": 100, "maximum": 150],
+            "nerve": ["current": 50, "maximum": 60],
+            "life": ["current": 5000, "maximum": 5000],
+            "happy": ["current": 4000, "maximum": 5000],
+            "cooldowns": ["drug": 0, "medical": 0, "booster": 0],
+            "travel": ["destination": "Torn", "timestamp": 0, "departed": 0, "time_left": 0],
+            "money_onhand": 250_000,
+            "points": 15,
+            "icons": ["icon1": "Online"],
+        ])
+
+        let result = await service.parseSnapshot(
+            data: fastOnlyData,
+            requestedSelections: TornEndpointRegistry.endpoint(id: "user.fast")?.selections ?? [],
+            grantedSelections: nil
+        )
+        guard case .success(let payload, _) = result else {
+            return XCTFail("Expected fast-only snapshot payload")
+        }
+        XCTAssertEqual(payload.snapshot.name, "FastOnly")
+        XCTAssertEqual(payload.money.cash, 250_000)
+        XCTAssertFalse(payload.hasBattleStats)
+        XCTAssertFalse(payload.hasStocks)
+        XCTAssertNil(payload.properties)
+        XCTAssertNil(payload.snapshot.job)
+    }
+
+    /// Deterministic before-vs-after measurement of `user.fast` response bytes, decode
+    /// duration, and daily slow-selection decode count after splitting `user.slow`.
+    func testUserSlowSplitReducesFastPayloadBytesDecodeDurationAndDailySlowDecodes() async throws {
+        let service = UserSnapshotService(session: MockNetworkSession())
+        let fastOnlyJSON: [String: Any] = [
+            "name": "BenchPlayer",
+            "player_id": 42,
+            "server_time": 1_700_000_000,
+            "energy": ["current": 100, "maximum": 150, "increment": 5, "interval": 300, "ticktime": 60, "fulltime": 600],
+            "nerve": ["current": 50, "maximum": 60, "increment": 1, "interval": 300, "ticktime": 120, "fulltime": 1800],
+            "life": ["current": 7500, "maximum": 7500, "increment": 100, "interval": 300, "ticktime": 0, "fulltime": 0],
+            "happy": ["current": 5000, "maximum": 10000, "increment": 50, "interval": 300, "ticktime": 100, "fulltime": 30000],
+            "cooldowns": ["drug": 0, "medical": 0, "booster": 0],
+            "travel": ["destination": "Torn", "timestamp": 0, "departed": 0, "time_left": 0],
+            "status": ["description": "Okay", "details": "", "state": "Okay", "until": 0],
+            "money_onhand": 1_250_000,
+            "vault_amount": 5_000_000,
+            "points": 50,
+            "cayman_bank": 10_000_000,
+            "icons": ["icon1": "Online", "icon3": "Donator"],
+        ]
+
+        var combinedJSON = fastOnlyJSON
+        combinedJSON["job"] = [
+            "job": "Employee", "position": "Director", "company_id": 4321,
+            "company_name": "Bench Corp", "company_type": 35, "rating": 10,
+        ]
+        combinedJSON["strength"] = 500_000_000
+        combinedJSON["defense"] = 450_000_000
+        combinedJSON["speed"] = 480_000_000
+        combinedJSON["dexterity"] = 470_000_000
+        combinedJSON["properties"] = Dictionary(
+            uniqueKeysWithValues: (1...12).map { id in
+                (
+                    String(id),
+                    [
+                        "property_id": id,
+                        "property": "Private Island",
+                        "status": "Owned by them",
+                        "cost": 500_000_000,
+                        "marketprice": 1_050_000_000,
+                        "happy": 4525,
+                        "rented": ["days_left": id],
+                    ] as [String: Any]
+                )
+            }
+        )
+        combinedJSON["stocks"] = Dictionary(
+            uniqueKeysWithValues: (1...24).map { stockID in
+                let transactions = Dictionary(
+                    uniqueKeysWithValues: (1...6).map { tx in
+                        (String(tx), ["shares": 10_000 * tx, "bought_price": 150 + tx, "time_bought": 1_700_000_000 + tx * 100])
+                    }
+                )
+                return (
+                    String(stockID),
+                    ["stock_id": stockID, "total_shares": 210_000, "transactions": transactions] as [String: Any]
+                )
+            }
+        )
+
+        let combinedData = try TornAPIFixtures.toData(combinedJSON)
+        let fastOnlyData = try TornAPIFixtures.toData(fastOnlyJSON)
+
+        // 1. Payload size drops substantially when slow selections move to user.slow.
+        XCTAssertLessThan(fastOnlyData.count, combinedData.count / 4)
+
+        // 2. Decode duration per fast tick drops.
+        let iterations = 50
+        let legacySelections = ["basic", "bars", "cooldowns", "travel", "profile", "money", "battlestats", "properties", "stocks", "icons"]
+        let fastSelections = TornEndpointRegistry.endpoint(id: "user.fast")?.selections ?? []
+
+        let combinedStart = ContinuousClock.now
+        for _ in 0..<iterations {
+            _ = await service.parseSnapshot(data: combinedData, requestedSelections: legacySelections, grantedSelections: nil)
+        }
+        let combinedDuration = combinedStart.duration(to: .now)
+
+        let fastStart = ContinuousClock.now
+        for _ in 0..<iterations {
+            _ = await service.parseSnapshot(data: fastOnlyData, requestedSelections: fastSelections, grantedSelections: nil)
+        }
+        let fastDuration = fastStart.duration(to: .now)
+        XCTAssertLessThan(fastDuration, combinedDuration)
+
+        // 3. Daily slow-selection decode count drops from 2,880-5,760/day to at most 288/day.
+        let slowInterval = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.slow")?.minimumInterval)
+        let dailySlowDecodes = Int(86_400 / slowInterval)
+        XCTAssertLessThanOrEqual(dailySlowDecodes, 288)
+        XCTAssertLessThan(dailySlowDecodes, 86_400 / 30)
+    }
 }

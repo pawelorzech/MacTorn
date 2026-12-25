@@ -264,7 +264,7 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
     /// the app's `try?`-guarded overlays decode into "no extra data" cleanly.
     static func body(for url: URL?, scenario: FixtureScenario) -> Data {
         let s = url?.absoluteString ?? ""
-        let isFastUser = isFastUserURL(url)
+        let isUserSnapshot = isFastUserURL(url) || isSlowUserURL(url)
         let isKeyInfo = s.contains("/key/info")
 
         if scenario == .accessibility,
@@ -278,7 +278,7 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
         }
 
         let json: [String: Any]
-        switch (isKeyInfo, isFastUser, scenario) {
+        switch (isKeyInfo, isUserSnapshot, scenario) {
         case (true, _, .invalidKey):
             json = invalidKeyEnvelope
         case (true, _, .limitedKey):
@@ -390,6 +390,13 @@ final class FixtureNetworkSession: NetworkSession, @unchecked Sendable {
     private static func isFastUserURL(_ url: URL?) -> Bool {
         let value = url?.absoluteString ?? ""
         return value.contains("api.torn.com/user/") && value.contains("bars")
+    }
+
+    private static func isSlowUserURL(_ url: URL?) -> Bool {
+        let value = url?.absoluteString ?? ""
+        return value.contains("api.torn.com/user/")
+            && !value.contains("bars")
+            && (value.contains("profile") || value.contains("battlestats") || value.contains("properties") || value.contains("stocks"))
     }
 
     private static func apiKey(in url: URL?) -> String? {

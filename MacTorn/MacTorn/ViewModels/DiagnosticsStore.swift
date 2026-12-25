@@ -11,10 +11,10 @@ private struct DiagnosticsModuleFacts {
     static let status = DiagnosticsModuleFacts(endpointIDs: ["user.fast", "user.v2", "user.activity"], staleAfter: 120)
     static let travel = DiagnosticsModuleFacts(endpointIDs: ["user.fast"], staleAfter: 120)
     static let money = DiagnosticsModuleFacts(endpointIDs: ["user.fast"], staleAfter: 120, requiredUserSelections: ["money"])
-    static let properties = DiagnosticsModuleFacts(endpointIDs: ["user.fast"], staleAfter: 120, requiredUserSelections: ["properties"])
-    static let stocks = DiagnosticsModuleFacts(endpointIDs: ["user.fast"], staleAfter: 120, requiredUserSelections: ["stocks"])
-    static let company = DiagnosticsModuleFacts(endpointIDs: ["user.fast"], staleAfter: 120, requiredUserSelections: ["profile"])
-    static let attacks = DiagnosticsModuleFacts(endpointIDs: ["user.fast", "user.activity"], staleAfter: 360)
+    static let properties = DiagnosticsModuleFacts(endpointIDs: ["user.slow"], staleAfter: 360, requiredUserSelections: ["properties"])
+    static let stocks = DiagnosticsModuleFacts(endpointIDs: ["user.slow"], staleAfter: 360, requiredUserSelections: ["stocks"])
+    static let company = DiagnosticsModuleFacts(endpointIDs: ["user.slow"], staleAfter: 360, requiredUserSelections: ["profile"])
+    static let attacks = DiagnosticsModuleFacts(endpointIDs: ["user.fast", "user.slow", "user.activity"], staleAfter: 360)
     static let faction = DiagnosticsModuleFacts(
         endpointIDs: ["faction.basic", "faction.rankedwars", "faction.news", "user.v2"], staleAfter: 360)
 }

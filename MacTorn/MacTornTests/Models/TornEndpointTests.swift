@@ -123,6 +123,31 @@ final class TornEndpointTests: XCTestCase {
         XCTAssertEqual(url.path, "/v2/user/races")
     }
 
+    func testUserFastRequestsOnlyLiveSelectionsAndUserSlowIsThrottledTo300Seconds() throws {
+        let fast = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.fast"))
+        XCTAssertEqual(fast.selections, ["basic", "bars", "cooldowns", "travel", "money", "icons"])
+        XCTAssertTrue(fast.critical)
+        XCTAssertNil(fast.minimumInterval)
+
+        let slow = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.slow"))
+        XCTAssertEqual(slow.version, .v1)
+        XCTAssertEqual(slow.selections, ["profile", "battlestats", "properties", "stocks"])
+        XCTAssertEqual(slow.minimumAccessLevel, .limited)
+        XCTAssertEqual(slow.dataShape, .pointInTime)
+        XCTAssertEqual(slow.recordsPerCall, 0)
+        XCTAssertNil(slow.recordLimit)
+        XCTAssertEqual(slow.budget, .core)
+        XCTAssertFalse(slow.critical)
+        XCTAssertEqual(slow.minimumInterval, 300)
+
+        // Selection narrowing keeps partial access working for Minimal or Custom keys.
+        let narrowedURL = try XCTUnwrap(slow.url(key: key, granted: ["profile"]))
+        let narrowedSelections = URLComponents(url: narrowedURL, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "selections" }?.value
+        XCTAssertEqual(narrowedSelections, "profile")
+        XCTAssertNil(slow.url(key: key, granted: ["bars", "cooldowns"]))
+    }
+
     func testMarketUsesTheCanonicalItemMarketPath() throws {
         let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "market.item"))
         let url = try XCTUnwrap(endpoint.url(key: key, parameter: sampleId))

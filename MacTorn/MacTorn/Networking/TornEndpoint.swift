@@ -16,8 +16,8 @@ import Foundation
 /// Since 2026-11-11 `market → itemmarket` is cached for an hour and `user → bounties` for
 /// five minutes (`cache_delay` / `bounties_delay` in the response say so); both are served
 /// a further cache window late. Since 2026-11-12 Torn's patch notes also give
-/// `user → properties` a one-hour global cache; it rides along in the fast poll at no extra
-/// request and its v1 response carries no cache fields, so its countdowns lag by up to that
+/// `user → properties` a one-hour global cache; it rides along in `user.slow` every 5 min
+/// and its v1 response carries no cache fields, so its countdowns lag by up to that
 /// hour. MacTorn reads nothing from `user → bazaar`, which became private on 2026-11-11.
 enum TornAPIVersion: String, Equatable, Sendable {
     case v1
@@ -185,13 +185,26 @@ enum TornEndpointRegistry {
             name: "User (fast poll)",
             version: .v1,
             path: "https://api.torn.com/user/",
-            selections: ["basic", "bars", "cooldowns", "travel", "profile", "money", "battlestats", "properties", "stocks", "icons"],
+            selections: ["basic", "bars", "cooldowns", "travel", "money", "icons"],
             minimumAccessLevel: .limited,
-            purpose: "Live Energy/Nerve/Happy/Life bars, drug/medical/booster cooldowns, travel status, money & net worth, battle stats, properties, stock holdings and status icons.",
+            purpose: "Live Energy/Nerve/Happy/Life bars, drug/medical/booster cooldowns, travel status, money & net worth, and status icons.",
             cadence: "Every refresh interval (default 30s; 15s aggressive)",
             budget: .core,
             critical: true,
             optionalSelections: ["icons"]
+        ),
+        TornEndpoint(
+            id: "user.slow",
+            name: "User (slow poll)",
+            version: .v1,
+            path: "https://api.torn.com/user/",
+            selections: ["profile", "battlestats", "properties", "stocks"],
+            minimumAccessLevel: .limited,
+            purpose: "Job/company profile summary, battle stats, owned/rented properties, and v1 stock holdings.",
+            cadence: "≥5 min (throttled; refreshed on demand)",
+            budget: .core,
+            critical: false,
+            minimumInterval: 300
         ),
         TornEndpoint(
             id: "user.v2",

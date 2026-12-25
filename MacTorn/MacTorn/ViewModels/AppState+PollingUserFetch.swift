@@ -176,13 +176,14 @@ extension AppState {
                 self.liveNextAction.endLiveTimerBatch(flush: flush)
                 self.endWidgetPublicationBatch(flush: flush)
             }
+            async let userSlow: Void = self.fetchUserSlowData()
             async let faction: Void = self.fetchFactionData()
             async let userV2: Void = self.fetchUserV2Data()
             async let factionV2: Void = self.fetchFactionV2Data()
             async let activity: Void = self.fetchActivityData()
             async let virusRead: Void = self.fetchVirusIfNeeded()
             async let racingRead: Void = self.fetchRacingIfNeeded()
-            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead)
+            _ = await (userSlow, faction, userV2, factionV2, activity, virusRead, racingRead)
         }
         return true
     }
@@ -230,8 +231,11 @@ extension AppState {
         if player.moneyData != payload.money {
             player.moneyData = payload.money
         }
-        if player.battleStats != payload.battleStats {
+        if payload.hasBattleStats, player.battleStats != payload.battleStats {
             player.battleStats = payload.battleStats
+        }
+        if let job = decoded.job, player.job != job {
+            player.job = job
         }
         if let attacks = payload.recentAttacks, player.recentAttacks != attacks {
             player.recentAttacks = attacks
@@ -239,7 +243,7 @@ extension AppState {
         if let properties = payload.properties, player.propertiesData != properties {
             player.propertiesData = properties
         }
-        if player.stocksData != payload.stocks {
+        if payload.hasStocks, player.stocksData != payload.stocks {
             player.stocksData = payload.stocks
         }
 
@@ -260,6 +264,36 @@ extension AppState {
     }
 
     // MARK: - Slower user sources
+
+    func fetchUserSlowData() async {
+        guard requester.isDue("user.slow"),
+              let payload = await requester.fetchDecodable("user.slow", as: UserSlowPayload.self).value
+        else { return }
+        applyUserSlowPayload(payload)
+    }
+
+    func applyUserSlowPayload(_ payload: UserSlowPayload) {
+        if let job = payload.job, player.job != job {
+            player.job = job
+        }
+        if let battleStats = payload.battleStats, player.battleStats != battleStats {
+            player.battleStats = battleStats
+        }
+        if let stocks = payload.stocks, player.stocksData != stocks {
+            player.stocksData = stocks
+        }
+        if let properties = payload.properties {
+            let changed = player.propertiesData != properties
+            if changed {
+                player.propertiesData = properties
+            }
+            notifications.checkPropertyRentNotifications(properties)
+            if changed {
+                scheduleLiveTimerUpdate()
+                publishWidgets()
+            }
+        }
+    }
 
     private func fetchActivityData() async {
         guard requester.isDue("user.activity"),

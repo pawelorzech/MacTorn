@@ -445,7 +445,8 @@ final class PollerConcurrencyTests: XCTestCase {
         await session.releaseUserFast()
         let secondWaveStarted = await eventually(timeout: 3) {
             let paths = session.snapshotStartedPaths()
-            return paths.contains("/faction")
+            return paths.contains("/user#slow")
+                && paths.contains("/faction")
                 && paths.contains("/v2/user")
                 && paths.contains("/v2/faction/rankedwars")
                 && paths.contains("/v2/faction/news")
@@ -526,6 +527,7 @@ final class PollerConcurrencyTests: XCTestCase {
 
             XCTAssertEqual(session.snapshotStartedPaths(), ["/user#fast"],
                            "failed user.fast must not send any secondary or reference requests")
+            XCTAssertTrue(app.requester.isDue("user.slow"), "user.slow interval must not be spent on failed user.fast")
             XCTAssertTrue(app.requester.isDue("user.virus"), "virus interval must not be spent on failed user.fast")
             XCTAssertNil(app.player.lastRacingFinishPolledEpoch, "race-finish poll must not be marked done")
             XCTAssertNil(app.player.data)
@@ -557,6 +559,7 @@ final class PollerConcurrencyTests: XCTestCase {
 
             XCTAssertEqual(session.snapshotStartedPaths(), ["/user#fast"],
                            "HTTP 500 on user.fast must not send any secondary or reference requests")
+            XCTAssertTrue(app.requester.isDue("user.slow"), "user.slow 300s interval must remain due after failed user.fast")
             XCTAssertTrue(app.requester.isDue("user.virus"), "virus 30-min interval must remain due after failed user.fast")
             XCTAssertNil(app.player.lastRacingFinishPolledEpoch, "race-finish poll must remain unconsumed after failed user.fast")
         }
@@ -689,7 +692,10 @@ private final class ControlledPollWaveSession: NetworkSession, @unchecked Sendab
 
     private func routeKey(for url: URL) -> String {
         if url.path == "/user" {
-            return (url.query ?? "").contains("bars") ? "/user#fast" : "/user#activity"
+            let query = url.query ?? ""
+            if query.contains("bars") { return "/user#fast" }
+            if query.contains("events") || query.contains("attacks") { return "/user#activity" }
+            return "/user#slow"
         }
         return url.path
     }
@@ -756,6 +762,9 @@ private final class ControlledPollWaveSession: NetworkSession, @unchecked Sendab
         case "/user#fast":
             statusCode = userFastStatusCode
             body = try userFastOverrideBody ?? TornAPIFixtures.toData(TornAPIFixtures.validFullResponse())
+        case "/user#slow":
+            statusCode = 200
+            body = try TornAPIFixtures.toData(TornAPIFixtures.validFullResponse())
         case "/user#activity":
             statusCode = 200
             body = Data(#"{"events":{},"attacks":{}}"#.utf8)

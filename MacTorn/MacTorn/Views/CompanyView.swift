@@ -12,7 +12,7 @@ struct CompanyView: View {
     }
 
     private var job: UserJob? {
-        appState.player.data?.job
+        appState.player.job ?? appState.player.data?.job
     }
 
     private var keyValidationResult: KeyValidationResult? {

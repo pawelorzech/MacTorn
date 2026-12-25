@@ -1380,7 +1380,7 @@ final class AppStateTests: XCTestCase {
         state.fetchData()
         try await Task.sleep(for: .seconds(1))
 
-        for id in ["user.fast", "faction.basic", "user.v2", "user.activity",
+        for id in ["user.fast", "user.slow", "faction.basic", "user.v2", "user.activity",
                    "faction.rankedwars", "faction.news"] {
             XCTAssertEqual(state.requester.health.latest(for: id)?.outcome, .ok,
                            "health should be recorded (ok) for \(id)")
@@ -3433,5 +3433,220 @@ final class PropertyRentAlertTests: XCTestCase {
         app.checkNotifications(newData: response, properties: ownLease)
         XCTAssertEqual(notifier.sent.count, 2)
         XCTAssertEqual(notifier.sent[1].identifier, "propertyRent.703")
+    }
+
+    // MARK: - user.slow split behavior
+
+    func testUserSlowUpdatesSlowStatePreservesLiveDataAndSurvivesFailures() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let mock = MockNetworkSession()
+        let app = AppState(
+            session: mock,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: .createMockDefaults(),
+            time: clock
+        )
+        defer { app.stopPolling() }
+        app.apiKey = "slow-split-\(UUID().uuidString)"
+        app.requester.testKeyInfo = TornKeyInfo.testFixture()
+
+        // 1. Seed initial live snapshot from user.fast (without slow fields).
+        let fastSnapshot = try JSONDecoder().decode(
+            TornResponse.self,
+            from: TornAPIFixtures.toData([
+                "name": "LivePlayer",
+                "player_id": 42,
+                "server_time": 1_700_000_000,
+                "energy": ["current": 120, "maximum": 150],
+                "nerve": ["current": 45, "maximum": 60],
+                "life": ["current": 5000, "maximum": 5000],
+                "happy": ["current": 4000, "maximum": 5000],
+            ])
+        )
+        app.publishSnapshot(
+            UserSnapshotPayload(
+                snapshot: fastSnapshot,
+                money: MoneyData(cash: 900_000),
+                battleStats: BattleStats(strength: 0, defense: 0, speed: 0, dexterity: 0),
+                recentAttacks: nil,
+                properties: nil,
+                stocks: [],
+                hasBattleStats: false,
+                hasStocks: false
+            ),
+            receivedAt: clock.now
+        )
+
+        // 2. user.slow updates battleStats, propertiesData, stocksData, and job without overwriting player.data.
+        try mock.setSuccessResponse(json: [
+            "job": [
+                "job": "Employee",
+                "position": "Analyst",
+                "company_id": 4321,
+                "company_name": "Acme Corp",
+                "company_type": 35,
+                "rating": 7,
+            ],
+            "strength": 111_000,
+            "defense": 222_000,
+            "speed": 333_000,
+            "dexterity": 444_000,
+            "properties": [
+                "10": [
+                    "property_id": 10,
+                    "property": "Private Island",
+                    "status": "Rented from Bob",
+                    "cost": 0,
+                    "marketprice": 1_000_000_000,
+                    "happy": 4525,
+                    "rented": ["days_left": 5],
+                ],
+            ],
+            "stocks": [
+                "1": ["stock_id": 1, "total_shares": 10_000],
+            ],
+        ])
+        await app.fetchUserSlowData()
+
+        XCTAssertEqual(app.player.data?.name, "LivePlayer")
+        XCTAssertEqual(app.player.data?.energy?.current, 120)
+        XCTAssertEqual(app.player.job?.companyId, 4321)
+        XCTAssertEqual(app.player.job?.displayCompanyName, "Acme Corp")
+        XCTAssertEqual(app.player.battleStats, BattleStats(strength: 111_000, defense: 222_000, speed: 333_000, dexterity: 444_000))
+        XCTAssertEqual(app.player.propertiesData?.map(\.id), [10])
+        XCTAssertEqual(app.player.stocksData.map(\.stockId), [1])
+
+        // 3. Subsequent user.fast poll omitting slow selections preserves user.slow state.
+        let updatedFastSnapshot = try JSONDecoder().decode(
+            TornResponse.self,
+            from: TornAPIFixtures.toData([
+                "name": "LivePlayer",
+                "player_id": 42,
+                "server_time": 1_700_000_030,
+                "energy": ["current": 125, "maximum": 150],
+                "nerve": ["current": 46, "maximum": 60],
+                "life": ["current": 5000, "maximum": 5000],
+                "happy": ["current": 4050, "maximum": 5000],
+            ])
+        )
+        app.publishSnapshot(
+            UserSnapshotPayload(
+                snapshot: updatedFastSnapshot,
+                money: MoneyData(cash: 950_000),
+                battleStats: BattleStats(strength: 0, defense: 0, speed: 0, dexterity: 0),
+                recentAttacks: nil,
+                properties: nil,
+                stocks: [],
+                hasBattleStats: false,
+                hasStocks: false
+            ),
+            receivedAt: clock.now.addingTimeInterval(30)
+        )
+        XCTAssertEqual(app.player.data?.energy?.current, 125)
+        XCTAssertEqual(app.player.job?.companyId, 4321)
+        XCTAssertEqual(app.player.battleStats?.strength, 111_000)
+        XCTAssertEqual(app.player.propertiesData?.map(\.id), [10])
+        XCTAssertEqual(app.player.stocksData.map(\.stockId), [1])
+
+        // 4. Failed user.slow call keeps existing state intact.
+        clock.advance(301)
+        mock.setHTTPError(statusCode: 500)
+        await app.fetchUserSlowData()
+
+        XCTAssertEqual(app.player.job?.companyId, 4321)
+        XCTAssertEqual(app.player.battleStats?.strength, 111_000)
+        XCTAssertEqual(app.player.propertiesData?.map(\.id), [10])
+        XCTAssertEqual(app.player.stocksData.map(\.stockId), [1])
+        XCTAssertEqual(app.requester.health.latest(for: "user.slow")?.outcome, .error)
+    }
+
+    func testUserSlowIsThrottledTo300SecondsAndRefreshesOnManualRefreshAfterDebounce() async throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let mock = MockNetworkSession()
+        try mock.setSuccessResponse(json: TornAPIFixtures.validFullResponse())
+        let app = AppState(
+            session: mock,
+            connectivity: ControllableConnectivity(connected: true),
+            defaults: .createMockDefaults(),
+            time: clock
+        )
+        defer { app.stopPolling() }
+        app.apiKey = "slow-throttle-\(UUID().uuidString)"
+        app.requester.testKeyInfo = TornKeyInfo.testFixture()
+
+        func slowRequestCount() -> Int {
+            mock.seenURLs.filter { url in
+                url.path == "/user"
+                    && (url.query ?? "").contains("battlestats")
+                    && !(url.query ?? "").contains("bars")
+            }.count
+        }
+
+        // Initial fetch runs user.slow once.
+        XCTAssertTrue(app.fetchData())
+        let initialLoaded = await eventually(timeout: 2) { slowRequestCount() == 1 }
+        XCTAssertTrue(initialLoaded)
+
+        // Steady-state poll 30s later must NOT re-fetch user.slow.
+        clock.advance(30)
+        XCTAssertTrue(app.fetchData())
+        let secondFast = await eventually(timeout: 2) { mock.userPollCount == 2 }
+        XCTAssertTrue(secondFast)
+        await settle()
+        XCTAssertEqual(slowRequestCount(), 1, "steady-state polling must throttle user.slow to 300s")
+
+        // Manual refresh at >= 30s since last slow read marks user.slow due and refreshes it.
+        app.refreshNow()
+        let manualSlow = await eventually(timeout: 2) { slowRequestCount() == 2 }
+        XCTAssertTrue(manualSlow, "manual refresh after debounce window must refresh user.slow")
+
+        // Immediate manual refresh 5s later (past 3s manual debounce, within 30s slow debounce) skips user.slow.
+        clock.advance(5)
+        app.refreshNow()
+        let fourthFast = await eventually(timeout: 2) { mock.userPollCount == 4 }
+        XCTAssertTrue(fourthFast)
+        await settle()
+        XCTAssertEqual(slowRequestCount(), 2, "manual refresh within 30s slow debounce must not re-fetch user.slow")
+
+        // Steady-state poll after 300s runs user.slow again.
+        clock.advance(300)
+        XCTAssertTrue(app.fetchData())
+        let periodicSlow = await eventually(timeout: 2) { slowRequestCount() == 3 }
+        XCTAssertTrue(periodicSlow, "steady-state poll after 300s must fetch user.slow")
+    }
+
+    func testUserSlowPropertiesUpdateTriggersRentNotificationsLiveTimerAndWidgets() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(clock: clock)
+        defer { app.stopPolling() }
+        app.alertPreferences.masterEnabled = true
+        app.alertPreferences.propertyRentExpiringEnabled = true
+        app.alertPreferences.propertyRentLeadDays = 3
+
+        let versionBefore = app.player.nextActionInputsVersion
+        let expiringLease = [
+            PropertyInfo(
+                id: 801,
+                propertyType: "Private Island",
+                status: "Rented from Alice",
+                rented: true,
+                rentDaysLeft: 2
+            )
+        ]
+
+        app.applyUserSlowPayload(
+            UserSlowPayload(
+                job: nil,
+                battleStats: nil,
+                properties: expiringLease,
+                stocks: nil
+            )
+        )
+
+        XCTAssertEqual(app.player.propertiesData, expiringLease)
+        XCTAssertGreaterThan(app.player.nextActionInputsVersion, versionBefore)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent[0].type, .propertyRentExpiring)
+        XCTAssertEqual(notifier.sent[0].identifier, "propertyRent.801")
     }
 }

@@ -8,6 +8,7 @@ import XCTest
 final class ModuleStateObservationTests: XCTestCase {
     private static let primaryTabEndpoints = [
         "user.fast",
+        "user.slow",
         "user.v2",
         "user.activity",
         "faction.basic",

@@ -12,6 +12,7 @@ final class PollingSessionCoordinator: AccountResettable {
 
     nonisolated static let refreshIntervals = [15, 30, 60, 120]
     static let manualRefreshMinInterval: TimeInterval = 3
+    static let manualSlowRefreshMinInterval: TimeInterval = 30
     static let keyInfoMaxAge: TimeInterval = 3_600
     static let priceAlertPollInterval: TimeInterval = 300
 
@@ -307,6 +308,9 @@ final class PollingSessionCoordinator: AccountResettable {
 
         if !accountSession.apiKey.isEmpty, connectivity.isConnected {
             refreshKeyInfoIfNeeded()
+            if requester.isDue("user.slow", every: Self.manualSlowRefreshMinInterval) {
+                requester.makeDue(["user.slow"])
+            }
         }
 
         guard onFetchData?(false) == true else { return }

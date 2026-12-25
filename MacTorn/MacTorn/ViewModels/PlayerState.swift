@@ -35,6 +35,7 @@ final class PlayerState {
         }
     }
     var battleStats: BattleStats?
+    var job: UserJob?
     var recentAttacks: [AttackResult]?
     var activityEvents: [TornEvent] = []
     var unreadMessages: Int = 0
