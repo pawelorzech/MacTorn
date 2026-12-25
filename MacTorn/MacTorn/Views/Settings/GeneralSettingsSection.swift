@@ -11,19 +11,37 @@ struct GeneralSettingsSection: View {
         VStack(alignment: .leading, spacing: 0) {
             displayGroupHeading("Menu bar & Status")
 
-            SwitchRow(
-                title: "Active chain in the menu bar",
-                detail: "Show active faction chain countdown above cooldowns.",
-                isOn: $preferences.menuBarActiveChain
-            )
+            BoardRow {
+                HStack(spacing: Board.Space.s) {
+                    Text("Menu bar live bar")
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+                    Spacer(minLength: Board.Space.s)
+                    Picker("Menu bar live bar", selection: $preferences.menuBarLiveBar) {
+                        ForEach(MenuBarLiveBar.allCases, id: \.self) { bar in
+                            Text(bar.title).tag(bar)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
 
-            SwitchRow(
-                title: "Next event in the menu bar",
-                detail: "When no travel, hospital, jail, chain or cooldown timer is running, the menu bar shows the soonest Next up event. Off by default.",
-                isOn: $preferences.menuBarNextEvent
-            )
+            if preferences.menuBarLiveBar != .off {
+                SettingChoiceRow(title: "Live bar priority") {
+                    Picker("Live bar priority", selection: $preferences.menuBarLiveBarPriority) {
+                        ForEach(MenuBarLiveBarPriority.allCases, id: \.self) { priority in
+                            Text(priority.title).tag(priority)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                }
+            }
 
-            if preferences.menuBarActiveChain || preferences.menuBarNextEvent {
+            if preferences.menuBarLiveBar != .off || preferences.menuBarActiveChain || preferences.menuBarNextEvent {
                 SettingChoiceRow(title: "Menu bar detail") {
                     Picker("Menu bar detail", selection: $preferences.menuBarStyle) {
                         ForEach(MenuBarStyle.allCases, id: \.self) { style in
@@ -35,6 +53,18 @@ struct GeneralSettingsSection: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+
+            SwitchRow(
+                title: "Active chain in the menu bar",
+                detail: "Show active faction chain countdown above cooldowns.",
+                isOn: $preferences.menuBarActiveChain
+            )
+
+            SwitchRow(
+                title: "Next event in the menu bar",
+                detail: "When no travel, hospital, jail, chain or cooldown timer is running, the menu bar shows the soonest Next up event. Off by default.",
+                isOn: $preferences.menuBarNextEvent
+            )
 
             SwitchRow(
                 title: "Menu bar unread badge",

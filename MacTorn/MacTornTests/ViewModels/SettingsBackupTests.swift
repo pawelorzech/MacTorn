@@ -85,7 +85,7 @@ final class SettingsBackupTests: XCTestCase {
     }
 
     private func populateAllStores(on appState: AppState) {
-        // 1. PreferencesStore (all 12 keys)
+        // 1. PreferencesStore (all 14 keys)
         appState.preferences.appearanceMode = .dark
         appState.preferences.reduceTransparency = true
         appState.preferences.preferredBrowser = .firefox
@@ -93,6 +93,8 @@ final class SettingsBackupTests: XCTestCase {
         appState.preferences.menuBarActiveChain = false
         appState.preferences.menuBarNextEvent = true
         appState.preferences.menuBarStyle = .verbose
+        appState.preferences.menuBarLiveBar = .nerve
+        appState.preferences.menuBarLiveBarPriority = .alwaysPinned
         appState.preferences.travelFlightMethod = .airstrip
         appState.preferences.sentryEnabled = true
         appState.foreignStocks.setEnabled(true)
@@ -210,7 +212,7 @@ final class SettingsBackupTests: XCTestCase {
             data: data,
             fileName: "mactorn-backup-2026-12-22.json"
         )
-        XCTAssertEqual(preview.summary.preferencesCount, 12)
+        XCTAssertEqual(preview.summary.preferencesCount, 14)
         XCTAssertEqual(preview.summary.watchlistCount, 2)
         XCTAssertEqual(preview.summary.foreignStockRuleCount, 1)
         XCTAssertEqual(preview.summary.stakeoutCount, 1)
@@ -232,6 +234,8 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertFalse(destState.preferences.menuBarActiveChain)
         XCTAssertTrue(destState.preferences.menuBarNextEvent)
         XCTAssertEqual(destState.preferences.menuBarStyle, .verbose)
+        XCTAssertEqual(destState.preferences.menuBarLiveBar, .nerve)
+        XCTAssertEqual(destState.preferences.menuBarLiveBarPriority, .alwaysPinned)
         XCTAssertEqual(destState.preferences.travelFlightMethod, .airstrip)
         XCTAssertTrue(destState.preferences.sentryEnabled)
         XCTAssertTrue(destState.preferences.liveForeignStocksEnabled)
@@ -344,6 +348,8 @@ final class SettingsBackupTests: XCTestCase {
             appVersion: "2.4.0",
             preferences: PreferencesBackup(
                 appearanceMode: "UltraNeon",
+                menuBarLiveBar: "mana",
+                menuBarLiveBarPriority: "sometimes",
                 travelItemCapacity: 999
             ),
             polling: PollingBackup(refreshInterval: 7),
@@ -376,6 +382,8 @@ final class SettingsBackupTests: XCTestCase {
         let sanitized = preview.snapshot
 
         XCTAssertEqual(sanitized.preferences.appearanceMode, AppearanceMode.system.rawValue)
+        XCTAssertEqual(sanitized.preferences.menuBarLiveBar, MenuBarLiveBar.off.rawValue)
+        XCTAssertEqual(sanitized.preferences.menuBarLiveBarPriority, MenuBarLiveBarPriority.whenIdle.rawValue)
         XCTAssertEqual(sanitized.preferences.travelItemCapacity, ForeignStockLimits.maxCapacity)
         XCTAssertEqual(sanitized.polling.refreshInterval, 30)
         XCTAssertEqual(sanitized.watchlist.count, 1)
@@ -411,6 +419,8 @@ final class SettingsBackupTests: XCTestCase {
             fileName: "partial.json"
         )
         XCTAssertEqual(preview.snapshot.preferences.appearanceMode, AppearanceMode.dark.rawValue)
+        XCTAssertEqual(preview.snapshot.preferences.menuBarLiveBar, MenuBarLiveBar.off.rawValue)
+        XCTAssertEqual(preview.snapshot.preferences.menuBarLiveBarPriority, MenuBarLiveBarPriority.whenIdle.rawValue)
         XCTAssertEqual(preview.snapshot.preferences.travelItemCapacity, ForeignStockLimits.defaultCapacity)
         XCTAssertEqual(preview.snapshot.polling.refreshInterval, 120)
         XCTAssertEqual(preview.snapshot.notifications.notificationRules, NotificationRule.defaults)

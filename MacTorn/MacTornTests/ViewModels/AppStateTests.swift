@@ -1689,6 +1689,8 @@ final class MenuBarAccessibilityTests: XCTestCase {
             .activeChain(current: 420, maximum: 500, seconds: 102),
             .cooldown(kind: .medical, seconds: 60),
             .nextEvent(category: .energy, seconds: 245),
+            .liveBar(kind: .energy, current: 125, maximum: 150, fulltimeSeconds: 1500),
+            .liveBar(kind: .nerve, current: 60, maximum: 60, fulltimeSeconds: nil),
             .fallbackIcon
         ]
 
@@ -1716,6 +1718,18 @@ final class MenuBarAccessibilityTests: XCTestCase {
         XCTAssertEqual(MenuBarDisplay.nextEvent(category: .energy, seconds: 245)
             .accessibilityDescription,
                        "Energy full in 4 minutes")
+        XCTAssertEqual(MenuBarDisplay.liveBar(kind: .energy, current: 125, maximum: 150, fulltimeSeconds: 1500)
+            .accessibilityDescription,
+                       "Energy 125 of 150, full in 25 minutes")
+        XCTAssertEqual(MenuBarDisplay.liveBar(kind: .happy, current: 4990, maximum: 5000, fulltimeSeconds: 1)
+            .accessibilityDescription,
+                       "Happy 4990 of 5000, full in less than 1 minute")
+        XCTAssertEqual(MenuBarDisplay.liveBar(kind: .nerve, current: 60, maximum: 60, fulltimeSeconds: nil)
+            .accessibilityDescription,
+                       "Nerve 60 of 60, full")
+        XCTAssertEqual(MenuBarDisplay.liveBar(kind: .life, current: 2500, maximum: 5000, fulltimeSeconds: nil)
+            .accessibilityDescription,
+                       "Life 2500 of 5000")
         // Consecutive seconds in the same minute bucket stay identical so VoiceOver stays quiet.
         XCTAssertEqual(MenuBarDisplay.traveling(destination: "Japan", seconds: 155).accessibilityDescription,
                        MenuBarDisplay.traveling(destination: "Japan", seconds: 154).accessibilityDescription)

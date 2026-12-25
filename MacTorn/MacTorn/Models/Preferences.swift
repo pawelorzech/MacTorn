@@ -15,16 +15,60 @@ enum StoredPreference {
     static let menuBarActiveChain = "menuBarActiveChain"
     static let menuBarNextEvent = "menuBarNextEvent"
     static let menuBarStyle = "menuBarStyle"
+    static let menuBarLiveBar = "menuBarLiveBar"
+    static let menuBarLiveBarPriority = "menuBarLiveBarPriority"
     static let travelFlightMethod = "travelFlightMethod"
     static let hiddenStatusIconCategories = "hiddenStatusIconCategories"
 }
 
-/// How much the menu-bar label says when it shows an active chain or the next Next Action event.
+/// How much the menu-bar label says when it shows an active chain, live bar, or the next Next Action event.
 enum MenuBarStyle: String, CaseIterable {
     case compact
     case verbose
 
     var title: String { self == .compact ? "Compact" : "Verbose" }
+}
+
+/// Which single bar (if any) to display live in the macOS menu bar.
+enum MenuBarLiveBar: String, CaseIterable, Codable, Equatable, Sendable {
+    case off
+    case energy
+    case nerve
+    case happy
+    case life
+
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .energy: return "Energy"
+        case .nerve: return "Nerve"
+        case .happy: return "Happy"
+        case .life: return "Life"
+        }
+    }
+
+    var barKind: MenuBarLiveBarKind? {
+        switch self {
+        case .off: return nil
+        case .energy: return .energy
+        case .nerve: return .nerve
+        case .happy: return .happy
+        case .life: return .life
+        }
+    }
+}
+
+/// Whether a selected menu bar live bar only appears when idle or stays pinned ahead of timers.
+enum MenuBarLiveBarPriority: String, CaseIterable, Codable, Equatable, Sendable {
+    case whenIdle
+    case alwaysPinned
+
+    var title: String {
+        switch self {
+        case .whenIdle: return "When idle"
+        case .alwaysPinned: return "Always pinned"
+        }
+    }
 }
 
 enum AppearanceMode: String, CaseIterable {

@@ -15,6 +15,8 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(store.menuBarActiveChain)
         XCTAssertFalse(store.menuBarNextEvent)
         XCTAssertEqual(store.menuBarStyle, .compact)
+        XCTAssertEqual(store.menuBarLiveBar, .off)
+        XCTAssertEqual(store.menuBarLiveBarPriority, .whenIdle)
         XCTAssertEqual(store.travelFlightMethod, .standard)
         XCTAssertFalse(store.sentryEnabled)
         XCTAssertFalse(store.liveForeignStocksEnabled)
@@ -35,6 +37,8 @@ final class PreferencesStoreTests: XCTestCase {
         store.menuBarActiveChain = false
         store.menuBarNextEvent = true
         store.menuBarStyle = .verbose
+        store.menuBarLiveBar = .nerve
+        store.menuBarLiveBarPriority = .alwaysPinned
         store.travelFlightMethod = .airstrip
         store.sentryEnabled = true
         store.liveForeignStocksEnabled = true
@@ -57,6 +61,8 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(reloaded.menuBarActiveChain)
         XCTAssertTrue(reloaded.menuBarNextEvent)
         XCTAssertEqual(reloaded.menuBarStyle, .verbose)
+        XCTAssertEqual(reloaded.menuBarLiveBar, .nerve)
+        XCTAssertEqual(reloaded.menuBarLiveBarPriority, .alwaysPinned)
         XCTAssertEqual(reloaded.travelFlightMethod, .airstrip)
         XCTAssertTrue(reloaded.sentryEnabled)
         XCTAssertTrue(reloaded.liveForeignStocksEnabled)
@@ -81,6 +87,8 @@ final class PreferencesStoreTests: XCTestCase {
         defaults.set("Unknown Browser", forKey: StoredPreference.preferredBrowser)
         defaults.set("candy", forKey: StoredPreference.boosterCooldownTarget)
         defaults.set("extra-verbose", forKey: StoredPreference.menuBarStyle)
+        defaults.set("mana", forKey: StoredPreference.menuBarLiveBar)
+        defaults.set("sometimes", forKey: StoredPreference.menuBarLiveBarPriority)
         defaults.set("Teleport", forKey: StoredPreference.travelFlightMethod)
         defaults.set(["account", "bogusCategory"], forKey: StoredPreference.hiddenStatusIconCategories)
 
@@ -89,6 +97,8 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(store.preferredBrowser, .system)
         XCTAssertEqual(store.boosterCooldownTarget, .boosters)
         XCTAssertEqual(store.menuBarStyle, .compact)
+        XCTAssertEqual(store.menuBarLiveBar, .off)
+        XCTAssertEqual(store.menuBarLiveBarPriority, .whenIdle)
         XCTAssertEqual(store.travelFlightMethod, .standard)
         XCTAssertEqual(store.hiddenStatusIconCategories, [.account])
     }
@@ -215,6 +225,53 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(preferences.menuBarActiveChain)
         XCTAssertEqual(app.player.menuBarDisplay, .activeChain(current: 42, maximum: 100, seconds: 120))
         XCTAssertTrue(app.liveTimer.isRunning)
+    }
+
+    func testMenuBarLiveBarAndPriorityWriteOnceAndUpdateAppStateDisplay() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let defaults = WriteCountingUserDefaults(suiteName: "com.mactorn.tests.\(UUID().uuidString)")!
+        let preferences = PreferencesStore(defaults: defaults)
+        let app = AppState(defaults: defaults, preferences: preferences, time: clock)
+        defer { app.liveTimer.stop() }
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"energy":{"current":125,"maximum":150,"fulltime":1500},"nerve":{"current":40,"maximum":60,"fulltime":0},"life":{"current":5000,"maximum":5000,"fulltime":0},"happy":{"current":5000,"maximum":5000,"fulltime":0}}"#.utf8)
+        )
+        app.player.lastFetchTime = clock.now
+        app.player.cooldownEnds = CooldownEnds(drugEndsAt: 1300, boosterEndsAt: 0, medicalEndsAt: 0)
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 300))
+
+        defaults.writeCounts.removeAll()
+
+        // Selecting a live bar in default When idle mode writes once and yields to the active cooldown.
+        preferences.menuBarLiveBar = .energy
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarLiveBar], 1)
+        XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 300))
+
+        // Assigning the same value performs zero additional writes.
+        preferences.menuBarLiveBar = .energy
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarLiveBar], 1)
+
+        // Switching to Always pinned writes once and immediately displays the live bar at coarse cadence.
+        preferences.menuBarLiveBarPriority = .alwaysPinned
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarLiveBarPriority], 1)
+        XCTAssertEqual(
+            app.player.menuBarDisplay,
+            .liveBar(kind: .energy, current: 125, maximum: 150, fulltimeSeconds: 1500)
+        )
+        XCTAssertTrue(app.liveTimer.isRunning)
+        XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+
+        // Assigning the same priority performs zero additional writes.
+        preferences.menuBarLiveBarPriority = .alwaysPinned
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarLiveBarPriority], 1)
+
+        // Turning the live bar off immediately restores the running cooldown.
+        preferences.menuBarLiveBar = .off
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarLiveBar], 2)
+        XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 300))
+        XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
     }
 
     func testBrowserManagerAndSentryManagerRespectInjectedDefaults() {

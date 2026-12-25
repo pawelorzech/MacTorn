@@ -217,6 +217,21 @@ struct MenuBarLabel: View {
                      ? "\(category.label) \(formatted)"
                      : formatted)
             }
+        case .liveBar(let kind, let current, let maximum, let fulltimeSeconds):
+            if appState.errorMsg != nil {
+                Image(systemName: idleState.icon)
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: kind.systemImage)
+                    Text(Self.formatLiveBarText(
+                        current: current,
+                        maximum: maximum,
+                        fulltimeSeconds: fulltimeSeconds,
+                        style: preferences.menuBarStyle
+                    ))
+                    .monospacedDigit()
+                }
+            }
         case .fallbackIcon:
             Image(systemName: idleState.icon)
         }
@@ -267,10 +282,17 @@ struct MenuBarLabel: View {
     }
 
     private var baseAccessibilityText: String {
-        guard case .fallbackIcon = appState.player.menuBarDisplay, let spoken = idleState.spoken else {
+        switch appState.player.menuBarDisplay {
+        case .fallbackIcon:
+            return idleState.spoken ?? appState.player.menuBarDisplay.accessibilityDescription
+        case .liveBar:
+            if appState.errorMsg != nil, let spoken = IdleState.error.spoken {
+                return spoken
+            }
+            return appState.player.menuBarDisplay.accessibilityDescription
+        default:
             return appState.player.menuBarDisplay.accessibilityDescription
         }
-        return spoken
     }
 
     private var accessibilityText: String {
@@ -337,6 +359,22 @@ struct MenuBarLabel: View {
         case .verbose:
             return "\(current) · \(formatted)"
         }
+    }
+
+    /// Formats a live bar readout for the menu bar: `current/maximum` in compact style,
+    /// and `current/maximum · <coarse fulltime>` in verbose style when filling.
+    static func formatLiveBarText(
+        current: Int,
+        maximum: Int,
+        fulltimeSeconds: Int?,
+        style: MenuBarStyle
+    ) -> String {
+        let ratio = "\(current)/\(maximum)"
+        guard style == .verbose, let fulltimeSeconds, fulltimeSeconds > 0 else {
+            return ratio
+        }
+        let duration = fulltimeSeconds < 60 ? "<1m" : TornFormatter.coarseDuration(fulltimeSeconds)
+        return "\(ratio) · \(duration)"
     }
 
     /// Distant next events (>= 1 hour) render as calm coarse durations ("2h 15m", "2d 3h");

@@ -150,54 +150,66 @@ final class LiveNextActionStore: AccountResettable {
         let displayCadence: LiveTimerCadence?
 
         if let data = player.data {
-            if let travel = data.travel, travel.isTraveling {
-                let secs = travel.remainingSeconds(from: fetchTime, now: now)
-                if secs != player.travelSecondsRemaining {
-                    player.travelSecondsRemaining = secs
+            let isTraveling = data.travel?.isTraveling == true
+            let travelSecs: Int
+            if let travel = data.travel, isTraveling {
+                travelSecs = travel.remainingSeconds(from: fetchTime, now: now)
+                if travelSecs != player.travelSecondsRemaining {
+                    player.travelSecondsRemaining = travelSecs
                 }
-                display = .traveling(destination: travel.destination, seconds: secs)
-                displayCadence = secs > 0 ? .oneSecond : nil
             } else {
+                travelSecs = 0
                 if player.travelSecondsRemaining != 0 {
                     player.travelSecondsRemaining = 0
                 }
+            }
 
-                if let status = data.status, status.isInHospital {
-                    let secs = status.timeRemaining(at: now)
-                    if let travel = data.travel, travel.isAbroad {
-                        display = .hospitalAbroad(destination: travel.destination, seconds: secs)
-                    } else {
-                        display = .hospitalAtHome(seconds: secs)
-                    }
-                    displayCadence = secs > 0 ? .oneSecond : nil
-                } else if let status = data.status, status.isInJail {
-                    let secs = status.timeRemaining(at: now)
-                    display = .jail(seconds: secs)
-                    displayCadence = secs > 0 ? .oneSecond : nil
-                } else if preferences.menuBarActiveChain,
-                          let chain,
-                          chainIsActive,
-                          chainRemaining > 0 {
-                    display = .activeChain(
-                        current: chain.current ?? 0,
-                        maximum: chain.maximum ?? 0,
-                        seconds: chainRemaining
-                    )
-                    displayCadence = .oneSecond
-                } else if let ends = player.cooldownEnds,
-                          let soonest = ends.soonestActive(at: now) {
-                    display = .cooldown(kind: soonest.kind, seconds: soonest.seconds)
-                    displayCadence = .oneSecond
-                } else if let event = upcomingMenuBarEvent(at: nowUnix, localNow: localNow) {
-                    let quantized = MenuBarDisplay.quantizedNextEventSeconds(event.eta)
-                    display = .nextEvent(category: event.category, seconds: quantized)
-                    displayCadence = event.eta >= MenuBarDisplay.coarseNextEventThreshold
-                        ? .coarse
-                        : .oneSecond
+            if preferences.menuBarLiveBarPriority == .alwaysPinned,
+               let liveBar = makeLiveBarDisplay(from: data.bars, player: player, nowUnix: nowUnix) {
+                display = liveBar.display
+                displayCadence = liveBar.cadence
+            } else if let travel = data.travel, isTraveling {
+                display = .traveling(destination: travel.destination, seconds: travelSecs)
+                displayCadence = travelSecs > 0 ? .oneSecond : nil
+            } else if let status = data.status, status.isInHospital {
+                let secs = status.timeRemaining(at: now)
+                if let travel = data.travel, travel.isAbroad {
+                    display = .hospitalAbroad(destination: travel.destination, seconds: secs)
                 } else {
-                    display = .fallbackIcon
-                    displayCadence = nil
+                    display = .hospitalAtHome(seconds: secs)
                 }
+                displayCadence = secs > 0 ? .oneSecond : nil
+            } else if let status = data.status, status.isInJail {
+                let secs = status.timeRemaining(at: now)
+                display = .jail(seconds: secs)
+                displayCadence = secs > 0 ? .oneSecond : nil
+            } else if preferences.menuBarActiveChain,
+                      let chain,
+                      chainIsActive,
+                      chainRemaining > 0 {
+                display = .activeChain(
+                    current: chain.current ?? 0,
+                    maximum: chain.maximum ?? 0,
+                    seconds: chainRemaining
+                )
+                displayCadence = .oneSecond
+            } else if let ends = player.cooldownEnds,
+                      let soonest = ends.soonestActive(at: now) {
+                display = .cooldown(kind: soonest.kind, seconds: soonest.seconds)
+                displayCadence = .oneSecond
+            } else if let event = upcomingMenuBarEvent(at: nowUnix, localNow: localNow) {
+                let quantized = MenuBarDisplay.quantizedNextEventSeconds(event.eta)
+                display = .nextEvent(category: event.category, seconds: quantized)
+                displayCadence = event.eta >= MenuBarDisplay.coarseNextEventThreshold
+                    ? .coarse
+                    : .oneSecond
+            } else if data.travel?.isAbroad != true,
+                      let liveBar = makeLiveBarDisplay(from: data.bars, player: player, nowUnix: nowUnix) {
+                display = liveBar.display
+                displayCadence = liveBar.cadence
+            } else {
+                display = .fallbackIcon
+                displayCadence = nil
             }
         } else {
             if player.travelSecondsRemaining != 0 {
@@ -406,6 +418,33 @@ final class LiveNextActionStore: AccountResettable {
               let timeLeft = money.cityBankTimeLeft,
               timeLeft > 0 else { return nil }
         return player.serverClock.serverTimestamp(fetchedAt: player.lastFetchTime, plus: timeLeft)
+    }
+
+    private func makeLiveBarDisplay(
+        from bars: Bars?,
+        player: PlayerState,
+        nowUnix: Int
+    ) -> (display: MenuBarDisplay, cadence: LiveTimerCadence?)? {
+        guard let kind = preferences.menuBarLiveBar.barKind, let bars else { return nil }
+        let bar = kind.bar(from: bars)
+        let rawRemaining: Int?
+        if let fullAt = barFullAt(bar, player: player) {
+            let remaining = fullAt - nowUnix
+            rawRemaining = remaining > 0 ? remaining : nil
+        } else {
+            rawRemaining = nil
+        }
+        let quantized = MenuBarDisplay.quantizedLiveBarFulltimeSeconds(rawRemaining)
+        let display = MenuBarDisplay.liveBar(
+            kind: kind,
+            current: bar.current,
+            maximum: bar.maximum,
+            fulltimeSeconds: quantized
+        )
+        // Live bars are poll-driven when full/static and coarse-quantized (60s) when filling,
+        // so they never run a 1 Hz timer solely for a bar readout.
+        let cadence: LiveTimerCadence? = quantized != nil ? .coarse : nil
+        return (display, cadence)
     }
 
     private func barFullAt(_ bar: Bar, player: PlayerState) -> Int? {

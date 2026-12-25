@@ -266,9 +266,9 @@ struct SettingsBackupSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// All 12 non-secret display, menu bar, travel, privacy, and module toggles from `PreferencesStore`.
+/// All 14 non-secret display, menu bar, travel, privacy, and module toggles from `PreferencesStore`.
 struct PreferencesBackup: Codable, Equatable, Sendable {
-    static let preferenceCount = 12
+    static let preferenceCount = 14
 
     var appearanceMode: String
     var reduceTransparency: Bool
@@ -277,6 +277,8 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
     var menuBarActiveChain: Bool
     var menuBarNextEvent: Bool
     var menuBarStyle: String
+    var menuBarLiveBar: String
+    var menuBarLiveBarPriority: String
     var travelFlightMethod: String
     var sentryEnabled: Bool
     var liveForeignStocksEnabled: Bool
@@ -291,6 +293,8 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         menuBarActiveChain: Bool = true,
         menuBarNextEvent: Bool = false,
         menuBarStyle: String = MenuBarStyle.compact.rawValue,
+        menuBarLiveBar: String = MenuBarLiveBar.off.rawValue,
+        menuBarLiveBarPriority: String = MenuBarLiveBarPriority.whenIdle.rawValue,
         travelFlightMethod: String = TornDestination.FlightMethod.standard.rawValue,
         sentryEnabled: Bool = false,
         liveForeignStocksEnabled: Bool = false,
@@ -304,6 +308,8 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         self.menuBarActiveChain = menuBarActiveChain
         self.menuBarNextEvent = menuBarNextEvent
         self.menuBarStyle = menuBarStyle
+        self.menuBarLiveBar = menuBarLiveBar
+        self.menuBarLiveBarPriority = menuBarLiveBarPriority
         self.travelFlightMethod = travelFlightMethod
         self.sentryEnabled = sentryEnabled
         self.liveForeignStocksEnabled = liveForeignStocksEnabled
@@ -324,6 +330,10 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         menuBarNextEvent = try container.decodeIfPresent(Bool.self, forKey: .menuBarNextEvent) ?? false
         menuBarStyle = try container.decodeIfPresent(String.self, forKey: .menuBarStyle)
             ?? MenuBarStyle.compact.rawValue
+        menuBarLiveBar = try container.decodeIfPresent(String.self, forKey: .menuBarLiveBar)
+            ?? MenuBarLiveBar.off.rawValue
+        menuBarLiveBarPriority = try container.decodeIfPresent(String.self, forKey: .menuBarLiveBarPriority)
+            ?? MenuBarLiveBarPriority.whenIdle.rawValue
         travelFlightMethod = try container.decodeIfPresent(String.self, forKey: .travelFlightMethod)
             ?? TornDestination.FlightMethod.standard.rawValue
         sentryEnabled = try container.decodeIfPresent(Bool.self, forKey: .sentryEnabled) ?? false
@@ -338,6 +348,8 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         let validBrowser = PreferredBrowser(storedValue: preferredBrowser)
         let validBooster = BoosterCooldownTarget(rawValue: boosterCooldownTarget) ?? .boosters
         let validMenuBarStyle = MenuBarStyle(rawValue: menuBarStyle) ?? .compact
+        let validMenuBarLiveBar = MenuBarLiveBar(rawValue: menuBarLiveBar) ?? .off
+        let validMenuBarLiveBarPriority = MenuBarLiveBarPriority(rawValue: menuBarLiveBarPriority) ?? .whenIdle
         let validFlightMethod = TornDestination.FlightMethod(rawValue: travelFlightMethod) ?? .standard
         return PreferencesBackup(
             appearanceMode: validAppearance.rawValue,
@@ -347,6 +359,8 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
             menuBarActiveChain: menuBarActiveChain,
             menuBarNextEvent: menuBarNextEvent,
             menuBarStyle: validMenuBarStyle.rawValue,
+            menuBarLiveBar: validMenuBarLiveBar.rawValue,
+            menuBarLiveBarPriority: validMenuBarLiveBarPriority.rawValue,
             travelFlightMethod: validFlightMethod.rawValue,
             sentryEnabled: sentryEnabled,
             liveForeignStocksEnabled: liveForeignStocksEnabled,

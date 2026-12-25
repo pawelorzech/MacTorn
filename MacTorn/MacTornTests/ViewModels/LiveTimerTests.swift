@@ -308,4 +308,106 @@ final class LiveTimerTests: XCTestCase {
         app.manageLiveTimer()
         XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 300))
     }
+
+    @MainActor
+    func testLiveBarIdleReplacesFallbackIconWithCoarseOrStoppedCadence() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let app = AppState(defaults: .createMockDefaults(), time: clock)
+        defer { app.liveTimer.stop() }
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"energy":{"current":125,"maximum":150,"fulltime":1559},"nerve":{"current":60,"maximum":60,"fulltime":0},"life":{"current":5000,"maximum":5000,"fulltime":0},"happy":{"current":4500,"maximum":5000,"fulltime":45}}"#.utf8)
+        )
+        app.player.lastFetchTime = clock.now
+
+        // Default Off keeps fallback icon and timer stopped.
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
+        XCTAssertFalse(app.liveTimer.isRunning)
+
+        // Selecting Energy (filling) shows quantized whole-minute fulltime at 60s coarse cadence (never 1 Hz).
+        app.preferences.menuBarLiveBar = .energy
+        XCTAssertEqual(
+            app.player.menuBarDisplay,
+            .liveBar(kind: .energy, current: 125, maximum: 150, fulltimeSeconds: 1500)
+        )
+        XCTAssertTrue(app.liveTimer.isRunning)
+        XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+
+        // Sub-minute remainder collapses into a single `<1m` bucket without promoting to 1 Hz.
+        app.preferences.menuBarLiveBar = .happy
+        XCTAssertEqual(
+            app.player.menuBarDisplay,
+            .liveBar(kind: .happy, current: 4500, maximum: 5000, fulltimeSeconds: 1)
+        )
+        XCTAssertTrue(app.liveTimer.isRunning)
+        XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+
+        // Selecting a full bar (Nerve 60/60) stops the timer completely (zero wakeups).
+        app.preferences.menuBarLiveBar = .nerve
+        XCTAssertEqual(
+            app.player.menuBarDisplay,
+            .liveBar(kind: .nerve, current: 60, maximum: 60, fulltimeSeconds: nil)
+        )
+        XCTAssertFalse(app.liveTimer.isRunning)
+    }
+
+    @MainActor
+    func testLiveBarIdleYieldsToTimersAndAbroadWhilePinnedOverridesTimers() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let app = AppState(defaults: .createMockDefaults(), time: clock)
+        defer { app.liveTimer.stop() }
+        app.preferences.menuBarLiveBar = .nerve
+        app.preferences.menuBarLiveBarPriority = .whenIdle
+        app.player.lastFetchTime = clock.now
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"energy":{"current":100,"maximum":150,"fulltime":3000},"nerve":{"current":45,"maximum":60,"fulltime":900},"life":{"current":5000,"maximum":5000,"fulltime":0},"happy":{"current":5000,"maximum":5000,"fulltime":0},"travel":{"destination":"Japan","timestamp":0,"departed":0,"time_left":0}}"#.utf8)
+        )
+
+        // When idle and abroad, fallbackIcon is preserved so the abroad globe indicator remains visible.
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
+        XCTAssertFalse(app.liveTimer.isRunning)
+
+        // When idle with an active cooldown, the cooldown wins.
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"energy":{"current":100,"maximum":150,"fulltime":3000},"nerve":{"current":45,"maximum":60,"fulltime":900},"life":{"current":5000,"maximum":5000,"fulltime":0},"happy":{"current":5000,"maximum":5000,"fulltime":0}}"#.utf8)
+        )
+        app.player.cooldownEnds = CooldownEnds(drugEndsAt: 1200, boosterEndsAt: 0, medicalEndsAt: 0)
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .cooldown(kind: .drug, seconds: 200))
+        XCTAssertEqual(app.liveTimer.interval, AppState.fastLiveTimerInterval)
+
+        // Switching to Always pinned overrides cooldown and steps timer down to coarse cadence.
+        app.preferences.menuBarLiveBarPriority = .alwaysPinned
+        XCTAssertEqual(
+            app.player.menuBarDisplay,
+            .liveBar(kind: .nerve, current: 45, maximum: 60, fulltimeSeconds: 900)
+        )
+        XCTAssertEqual(app.liveTimer.interval, AppState.coarseLiveTimerInterval)
+
+        // Formatting matches Compact and Verbose styles.
+        XCTAssertEqual(
+            MenuBarLabel.formatLiveBarText(current: 125, maximum: 150, fulltimeSeconds: 1500, style: .compact),
+            "125/150"
+        )
+        XCTAssertEqual(
+            MenuBarLabel.formatLiveBarText(current: 125, maximum: 150, fulltimeSeconds: 1500, style: .verbose),
+            "125/150 · 25m"
+        )
+        XCTAssertEqual(
+            MenuBarLabel.formatLiveBarText(current: 125, maximum: 150, fulltimeSeconds: 4500, style: .verbose),
+            "125/150 · 1h 15m"
+        )
+        XCTAssertEqual(
+            MenuBarLabel.formatLiveBarText(current: 149, maximum: 150, fulltimeSeconds: 1, style: .verbose),
+            "149/150 · <1m"
+        )
+        XCTAssertEqual(
+            MenuBarLabel.formatLiveBarText(current: 150, maximum: 150, fulltimeSeconds: nil, style: .verbose),
+            "150/150"
+        )
+    }
 }

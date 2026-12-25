@@ -512,6 +512,12 @@ class AppState {
         resolvedPreferences.onMenuBarNextEventChanged = { [weak self] _ in
             self?.manageLiveTimer()
         }
+        resolvedPreferences.onMenuBarLiveBarChanged = { [weak self] _ in
+            self?.manageLiveTimer()
+        }
+        resolvedPreferences.onMenuBarLiveBarPriorityChanged = { [weak self] _ in
+            self?.manageLiveTimer()
+        }
 
         // When the network comes back after an outage, refresh once immediately instead of waiting up to a
         // full refresh interval. `refreshNow` routes through the same throttled, budget-gated path, so this

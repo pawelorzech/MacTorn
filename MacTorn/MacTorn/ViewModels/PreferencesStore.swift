@@ -18,6 +18,14 @@ final class PreferencesStore {
     /// its live countdown timer without mirroring the preference in a second stored property.
     @ObservationIgnored var onMenuBarNextEventChanged: ((Bool) -> Void)?
 
+    /// Invoked whenever `menuBarLiveBar` changes so `AppState` can immediately refresh
+    /// the menu bar display and timer cadence.
+    @ObservationIgnored var onMenuBarLiveBarChanged: ((MenuBarLiveBar) -> Void)?
+
+    /// Invoked whenever `menuBarLiveBarPriority` changes so `AppState` can immediately refresh
+    /// the menu bar display and timer cadence.
+    @ObservationIgnored var onMenuBarLiveBarPriorityChanged: ((MenuBarLiveBarPriority) -> Void)?
+
     var appearanceMode: AppearanceMode {
         didSet {
             guard appearanceMode != oldValue else { return }
@@ -66,6 +74,22 @@ final class PreferencesStore {
         didSet {
             guard menuBarStyle != oldValue else { return }
             defaults.set(menuBarStyle.rawValue, forKey: StoredPreference.menuBarStyle)
+        }
+    }
+
+    var menuBarLiveBar: MenuBarLiveBar {
+        didSet {
+            guard menuBarLiveBar != oldValue else { return }
+            defaults.set(menuBarLiveBar.rawValue, forKey: StoredPreference.menuBarLiveBar)
+            onMenuBarLiveBarChanged?(menuBarLiveBar)
+        }
+    }
+
+    var menuBarLiveBarPriority: MenuBarLiveBarPriority {
+        didSet {
+            guard menuBarLiveBarPriority != oldValue else { return }
+            defaults.set(menuBarLiveBarPriority.rawValue, forKey: StoredPreference.menuBarLiveBarPriority)
+            onMenuBarLiveBarPriorityChanged?(menuBarLiveBarPriority)
         }
     }
 
@@ -146,6 +170,10 @@ final class PreferencesStore {
         self.menuBarNextEvent = defaults.bool(forKey: StoredPreference.menuBarNextEvent)
         self.menuBarStyle = defaults.string(forKey: StoredPreference.menuBarStyle)
             .flatMap(MenuBarStyle.init(rawValue:)) ?? .compact
+        self.menuBarLiveBar = defaults.string(forKey: StoredPreference.menuBarLiveBar)
+            .flatMap(MenuBarLiveBar.init(rawValue:)) ?? .off
+        self.menuBarLiveBarPriority = defaults.string(forKey: StoredPreference.menuBarLiveBarPriority)
+            .flatMap(MenuBarLiveBarPriority.init(rawValue:)) ?? .whenIdle
         self.travelFlightMethod = defaults.string(forKey: StoredPreference.travelFlightMethod)
             .flatMap(TornDestination.FlightMethod.init(rawValue:)) ?? .standard
         self.sentryEnabled = defaults.bool(forKey: SentryManager.enabledKey)
@@ -176,6 +204,8 @@ final class PreferencesStore {
         let menuBarActiveChain: Bool
         let menuBarNextEvent: Bool
         let menuBarStyle: MenuBarStyle
+        let menuBarLiveBar: MenuBarLiveBar
+        let menuBarLiveBarPriority: MenuBarLiveBarPriority
         let travelFlightMethod: TornDestination.FlightMethod
         let sentryEnabled: Bool
         let liveForeignStocksEnabled: Bool
@@ -193,6 +223,8 @@ final class PreferencesStore {
             StoredPreference.menuBarActiveChain,
             StoredPreference.menuBarNextEvent,
             StoredPreference.menuBarStyle,
+            StoredPreference.menuBarLiveBar,
+            StoredPreference.menuBarLiveBarPriority,
             StoredPreference.travelFlightMethod,
             SentryManager.enabledKey,
             StoredPreference.liveForeignStocksEnabled,
@@ -207,6 +239,8 @@ final class PreferencesStore {
             menuBarActiveChain: menuBarActiveChain,
             menuBarNextEvent: menuBarNextEvent,
             menuBarStyle: menuBarStyle,
+            menuBarLiveBar: menuBarLiveBar,
+            menuBarLiveBarPriority: menuBarLiveBarPriority,
             travelFlightMethod: travelFlightMethod,
             sentryEnabled: sentryEnabled,
             liveForeignStocksEnabled: liveForeignStocksEnabled,
@@ -225,6 +259,8 @@ final class PreferencesStore {
         menuBarActiveChain = state.menuBarActiveChain
         menuBarNextEvent = state.menuBarNextEvent
         menuBarStyle = state.menuBarStyle
+        menuBarLiveBar = state.menuBarLiveBar
+        menuBarLiveBarPriority = state.menuBarLiveBarPriority
         travelFlightMethod = state.travelFlightMethod
         sentryEnabled = state.sentryEnabled
         liveForeignStocksEnabled = state.liveForeignStocksEnabled

@@ -107,6 +107,8 @@ enum SettingsBackupService {
             menuBarActiveChain: prefs.menuBarActiveChain,
             menuBarNextEvent: prefs.menuBarNextEvent,
             menuBarStyle: prefs.menuBarStyle.rawValue,
+            menuBarLiveBar: prefs.menuBarLiveBar.rawValue,
+            menuBarLiveBarPriority: prefs.menuBarLiveBarPriority.rawValue,
             travelFlightMethod: prefs.travelFlightMethod.rawValue,
             sentryEnabled: prefs.sentryEnabled,
             liveForeignStocksEnabled: prefs.liveForeignStocksEnabled,
@@ -309,6 +311,8 @@ enum SettingsBackupService {
         let menuBarActiveChain: Bool
         let menuBarNextEvent: Bool
         let menuBarStyle: MenuBarStyle
+        let menuBarLiveBar: MenuBarLiveBar
+        let menuBarLiveBarPriority: MenuBarLiveBarPriority
         let travelFlightMethod: TornDestination.FlightMethod
         let sentryEnabled: Bool
         let liveForeignStocksEnabled: Bool
@@ -423,6 +427,8 @@ enum SettingsBackupService {
             menuBarActiveChain: p.menuBarActiveChain,
             menuBarNextEvent: p.menuBarNextEvent,
             menuBarStyle: MenuBarStyle(rawValue: p.menuBarStyle) ?? .compact,
+            menuBarLiveBar: MenuBarLiveBar(rawValue: p.menuBarLiveBar) ?? .off,
+            menuBarLiveBarPriority: MenuBarLiveBarPriority(rawValue: p.menuBarLiveBarPriority) ?? .whenIdle,
             travelFlightMethod: TornDestination.FlightMethod(rawValue: p.travelFlightMethod) ?? .standard,
             sentryEnabled: p.sentryEnabled,
             liveForeignStocksEnabled: p.liveForeignStocksEnabled,
@@ -494,6 +500,8 @@ enum SettingsBackupService {
                 appState.preferences.menuBarActiveChain = prepared.menuBarActiveChain
                 appState.preferences.menuBarNextEvent = prepared.menuBarNextEvent
                 appState.preferences.menuBarStyle = prepared.menuBarStyle
+                appState.preferences.menuBarLiveBar = prepared.menuBarLiveBar
+                appState.preferences.menuBarLiveBarPriority = prepared.menuBarLiveBarPriority
                 appState.preferences.travelFlightMethod = prepared.travelFlightMethod
                 appState.preferences.sentryEnabled = prepared.sentryEnabled
                 appState.foreignStocks.setEnabled(prepared.liveForeignStocksEnabled)
