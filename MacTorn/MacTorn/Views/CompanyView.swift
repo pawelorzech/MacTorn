@@ -6,6 +6,7 @@ import SwiftUI
 struct CompanyView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openMacTornSettings) private var openSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isModuleEnabled: Bool {
         appState.companion.enabled.contains(.company)
@@ -100,11 +101,18 @@ struct CompanyView: View {
                 BoardNotice(
                     tone: .idle,
                     message: "Company & job module is off",
-                    detail: "Enable it in Settings › Polling & Modules to fetch job points, work stats, and director alerts."
+                    detail: "Uses Torn API budget to load job points, work stats, and director alerts."
                 ) {
-                    Button("Modules") { openSettings(.modules) }
-                        .buttonStyle(.boardInline)
-                        .uiTestID("uitest.company.openModules")
+                    Button("Enable") {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            appState.companion.setEnabled(.company, true)
+                            appState.companion.start()
+                        }
+                    }
+                    .buttonStyle(.boardInline)
+                    .accessibilityLabel("Enable Company & job")
+                    .accessibilityHint("Enables Company & job using your Torn API budget and starts polling")
+                    .uiTestID("uitest.company.enableModule")
                 }
             } else {
                 ModuleIssues(feature: .company)
@@ -333,40 +341,38 @@ struct CompanyView: View {
                 )
             } else {
                 ForEach(flagged) { entry in
-                    Button {
-                        openTorn(TornLink.company)
-                    } label: {
-                        BoardRow {
-                            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.employee.name)
-                                        .font(.boardStrong)
-                                        .foregroundStyle(Board.ink)
-                                        .lineLimit(1)
-                                    Text(entry.employee.position)
+                    InteractiveBoardRow(
+                        destinationCue: .externalLink,
+                        accessibilityLabel: employeeAccessibilityLabel(for: entry),
+                        accessibilityHint: "Opens company in Torn",
+                        action: { openTorn(TornLink.company) }
+                    ) {
+                        HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.employee.name)
+                                    .font(.boardStrong)
+                                    .foregroundStyle(Board.ink)
+                                    .lineLimit(1)
+                                Text(entry.employee.position)
+                                    .font(.boardDetail)
+                                    .foregroundStyle(Board.inkSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: Board.Space.s)
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(entry.badgeText)
+                                    .font(.boardCaption.weight(.semibold))
+                                    .foregroundStyle(entry.tone.ink)
+                                    .lineLimit(1)
+                                if let relative = entry.employee.lastActionRelative {
+                                    Text(relative)
                                         .font(.boardDetail)
                                         .foregroundStyle(Board.inkSecondary)
                                         .lineLimit(1)
                                 }
-                                Spacer(minLength: Board.Space.s)
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text(entry.badgeText)
-                                        .font(.boardCaption.weight(.semibold))
-                                        .foregroundStyle(entry.tone.ink)
-                                        .lineLimit(1)
-                                    if let relative = entry.employee.lastActionRelative {
-                                        Text(relative)
-                                            .font(.boardDetail)
-                                            .foregroundStyle(Board.inkSecondary)
-                                            .lineLimit(1)
-                                    }
-                                }
                             }
-                            .contentShape(Rectangle())
                         }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(entry.employee.name), \(entry.badgeText). Open company in Torn.")
                     .uiTestID("uitest.company.alert.\(entry.employee.id)")
                 }
             }
@@ -459,45 +465,68 @@ struct CompanyView: View {
                         ? "\(TornFormatter.formatNumber(item.inStock)) in stock · \(TornFormatter.formatNumber(item.onOrder)) on order"
                         : "\(TornFormatter.formatNumber(item.inStock)) in stock"
 
-                    Button {
-                        openTorn(TornLink.company)
-                    } label: {
-                        BoardRow {
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(item.name)
-                                            .font(.boardStrong)
-                                            .foregroundStyle(Board.ink)
-                                            .lineLimit(1)
-                                        Text(detailText)
-                                            .font(.boardDetail)
-                                            .foregroundStyle(Board.inkSecondary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer(minLength: Board.Space.s)
-                                    VStack(alignment: .trailing, spacing: 1) {
-                                        Text("\(item.healthPercentage)%")
-                                            .font(.figureValue)
-                                            .foregroundStyle(isLow ? tone.ink : Board.ink)
-                                            .lineLimit(1)
-                                        Text(coverageText)
-                                            .font(.boardDetail)
-                                            .foregroundStyle(isLow ? tone.ink : Board.inkSecondary)
-                                            .lineLimit(1)
-                                    }
+                    InteractiveBoardRow(
+                        destinationCue: .externalLink,
+                        accessibilityLabel: stockAccessibilityLabel(for: item, coverageText: coverageText),
+                        accessibilityHint: "Opens company in Torn",
+                        action: { openTorn(TornLink.company) }
+                    ) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.name)
+                                        .font(.boardStrong)
+                                        .foregroundStyle(Board.ink)
+                                        .lineLimit(1)
+                                    Text(detailText)
+                                        .font(.boardDetail)
+                                        .foregroundStyle(Board.inkSecondary)
+                                        .lineLimit(1)
                                 }
-                                ProgressLine(progress: Double(item.healthPercentage) / 100.0, color: tone.fill, height: 4)
+                                Spacer(minLength: Board.Space.s)
+                                VStack(alignment: .trailing, spacing: 1) {
+                                    Text("\(item.healthPercentage)%")
+                                        .font(.figureValue)
+                                        .foregroundStyle(isLow ? tone.ink : Board.ink)
+                                        .lineLimit(1)
+                                    Text(coverageText)
+                                        .font(.boardDetail)
+                                        .foregroundStyle(isLow ? tone.ink : Board.inkSecondary)
+                                        .lineLimit(1)
+                                }
                             }
-                            .contentShape(Rectangle())
+                            ProgressLine(progress: Double(item.healthPercentage) / 100.0, color: tone.fill, height: 4)
                         }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(item.name), \(item.healthPercentage) percent, \(coverageText). Open company in Torn.")
                     .uiTestID("uitest.company.stock.\(item.name)")
                 }
             }
         }
+    }
+
+    private func employeeAccessibilityLabel(for entry: FlaggedEmployee) -> String {
+        var parts = [entry.employee.name]
+        if !entry.employee.position.isEmpty {
+            parts.append(entry.employee.position)
+        }
+        parts.append(entry.badgeText)
+        if let relative = entry.employee.lastActionRelative, !relative.isEmpty {
+            parts.append("last active \(relative)")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private func stockAccessibilityLabel(for item: CompanyStockItem, coverageText: String) -> String {
+        var parts = [
+            item.name,
+            "\(item.healthPercentage) percent",
+            coverageText,
+            "\(TornFormatter.formatNumber(item.inStock)) in stock",
+        ]
+        if item.onOrder > 0 {
+            parts.append("\(TornFormatter.formatNumber(item.onOrder)) on order")
+        }
+        return parts.joined(separator: ", ")
     }
 
     private func stockCoverageLabel(for item: CompanyStockItem) -> String {
