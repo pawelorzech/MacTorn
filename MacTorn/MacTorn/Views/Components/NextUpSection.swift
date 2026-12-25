@@ -128,110 +128,12 @@ enum NextUpSchedule {
     }
 }
 
-/// Concrete action triggered when a user clicks an upcoming row in `NextUpSection`.
-enum NextUpAction: Equatable {
-    case selectTab(AppTab)
-    case openURL(URL)
-}
-
-/// Pure route resolver for every `NextActionCategory` in `NextUpSection`.
-///
-/// Module-backed categories switch to their in-app `AppTab` when `AppNavigationState` is
-/// available and fall back to a verified `TornLink` URL otherwise. Torn-only categories open
-/// their corresponding Torn page in the browser.
-enum NextUpDestination: Equatable {
-    case tab(AppTab, fallbackURL: URL, pageName: String)
-    case web(URL, pageName: String)
-
-    static func resolve(
-        for category: NextActionCategory,
-        boosterTarget: BoosterCooldownTarget = .boosters,
-        npcID: Int? = nil
-    ) -> NextUpDestination? {
-        switch category {
-        case .travel:
-            return .tab(.travel, fallbackURL: TornLink.travelAgency, pageName: "Torn Travel Agency")
-        case .npcLoot:
-            // Same page as the loot notification; without an NPC there is nothing to open.
-            guard let npcID else { return nil }
-            return .web(TornLink.attack(npcID), pageName: "Torn Attack")
-        case .organizedCrime:
-            return .tab(.faction, fallbackURL: TornLink.factionCrimes, pageName: "Torn Faction Crimes")
-        case .cityBank:
-            return .tab(.money, fallbackURL: TornLink.bank, pageName: "Torn City Bank")
-        case .stockBonus:
-            return .tab(.stocks, fallbackURL: TornLink.stocks, pageName: "Torn Stocks")
-        case .propertyRent:
-            return .tab(.properties, fallbackURL: TornLink.properties, pageName: "Torn Properties")
-        case .chain:
-            return .tab(.faction, fallbackURL: TornLink.factionWars, pageName: "Torn Faction")
-        case .energy, .happy:
-            return .web(TornLink.gym, pageName: "Torn Gym")
-        case .nerve, .virus:
-            return .web(TornLink.crimes, pageName: "Torn Crimes")
-        case .life, .hospital:
-            return .web(TornLink.hospital, pageName: "Torn Hospital")
-        case .jail:
-            return .web(TornLink.jail, pageName: "Torn Jail")
-        case .drug:
-            return .web(TornLink.drugItems, pageName: "Torn Drugs")
-        case .medical:
-            return .web(TornLink.medicalItems, pageName: "Torn Medical Items")
-        case .booster:
-            let pageName = boosterTarget == .alcohol ? "Torn Alcohol" : "Torn Boosters"
-            return .web(boosterTarget.itemsURL, pageName: pageName)
-        case .education:
-            return .web(TornLink.education, pageName: "Torn Education")
-        case .racing:
-            return .web(TornLink.racing, pageName: "Torn Racing")
-        case .refills:
-            return .web(TornLink.points, pageName: "Torn Points")
-        }
-    }
-
-    /// Torn web URL used directly for `.web` destinations or as a fallback when navigation is absent.
-    var fallbackURL: URL {
-        switch self {
-        case .tab(_, let fallbackURL, _): return fallbackURL
-        case .web(let url, _): return url
-        }
-    }
-
-    /// In-app tab for module-backed categories, or `nil` for Torn-only categories.
-    var tab: AppTab? {
-        switch self {
-        case .tab(let tab, _, _): return tab
-        case .web: return nil
-        }
-    }
-
-    /// Concrete click action given whether `AppNavigationState` is present in the environment.
-    func action(hasNavigation: Bool) -> NextUpAction {
-        switch self {
-        case .tab(let tab, _, _) where hasNavigation:
-            return .selectTab(tab)
-        case .tab(_, let fallbackURL, _):
-            return .openURL(fallbackURL)
-        case .web(let url, _):
-            return .openURL(url)
-        }
-    }
-
+extension NextUpDestination {
     /// Trailing destination cue matching the effective click action.
     func cue(hasNavigation: Bool) -> CountdownRow.DestinationCue {
         switch action(hasNavigation: hasNavigation) {
         case .selectTab: return .inAppTab
         case .openURL: return .externalLink
-        }
-    }
-
-    /// VoiceOver hint matching the effective click action.
-    func accessibilityHint(hasNavigation: Bool) -> String {
-        switch self {
-        case .tab(let tab, _, _) where hasNavigation:
-            return "Opens \(tab.rawValue) tab in MacTorn"
-        case .tab(_, _, let pageName), .web(_, let pageName):
-            return "Opens \(pageName) in your browser"
         }
     }
 }

@@ -79,6 +79,7 @@ private struct SettingsShellView: View {
     @State private var isQuickLinksInterceptingEscape = false
     @State private var quickLinksEscapeRequestToken = 0
     @State private var visitedSections: Set<SettingsSection> = []
+    @State private var backupPreviewScrollRequest: BoardScrollRequest?
     @FocusState private var settingsFocus: SettingsFocus?
 
     private let onDismiss: () -> Void
@@ -149,6 +150,14 @@ private struct SettingsShellView: View {
             .onChange(of: isFirstRun) { _, nowFirstRun in
                 if nowFirstRun {
                     visitedSections = [.account]
+                }
+            }
+            .onChange(of: coordinator.pendingBackupImport) { _, newPreview in
+                if newPreview != nil {
+                    backupPreviewScrollRequest = BoardScrollRequest(
+                        id: BackupRestoreSettingsSection.importPreviewAnchorID,
+                        anchor: .bottom
+                    )
                 }
             }
 
@@ -263,7 +272,10 @@ private struct SettingsShellView: View {
     }
 
     private func sectionPage(for section: SettingsSection) -> some View {
-        BoardPage(showsBanner: section == .quickLinks && quickLinksUndo.pending != nil) {
+        BoardPage(
+            showsBanner: section == .quickLinks && quickLinksUndo.pending != nil,
+            scrollRequest: section == .account ? backupPreviewScrollRequest : nil
+        ) {
             VStack(alignment: .leading, spacing: 18) {
                 sectionBody(for: section)
             }
@@ -287,10 +299,10 @@ private struct SettingsShellView: View {
             BoardSection("Account") {
                 AccountSettingsSection(coordinator: coordinator, settingsFocus: $settingsFocus)
             }
+            BoardSection("Backup & Restore") {
+                BackupRestoreSettingsSection(coordinator: coordinator, isFirstRun: isFirstRun)
+            }
             if !isFirstRun {
-                BoardSection("Backup & Restore") {
-                    BackupRestoreSettingsSection(coordinator: coordinator)
-                }
                 BoardSection("Privacy") {
                     PrivacySettingsSection(coordinator: coordinator)
                 }
@@ -343,6 +355,8 @@ private struct SettingsShellView: View {
             showDiagnostics = false
         } else if showCredits {
             showCredits = false
+        } else if visibleSection == .account && coordinator.pendingBackupImport != nil {
+            coordinator.cancelPendingBackupImport()
         } else if !appState.apiKey.isEmpty {
             onDismiss()
         }
