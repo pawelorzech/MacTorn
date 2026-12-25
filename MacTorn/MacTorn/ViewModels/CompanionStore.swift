@@ -132,6 +132,7 @@ final class CompanionStore: AccountResettable {
     /// Torn's answer when a competition or elimination round is not running (code 33).
     private static let noCompetitionCode = 33
     private static let stockPriceAlertsKeyPrefix = "companion.stockPriceAlerts.v1."
+    static let pendingBackupStockPriceAlertsKey = "companion.pendingBackupStockPriceAlerts.v1"
 
     private struct LossyStockPriceAlertRule: Decodable {
         let value: StockPriceAlertRule?
@@ -156,6 +157,9 @@ final class CompanionStore: AccountResettable {
     /// Persisted per-stock price alert rules and unowned watchlist entries, scoped to the active account.
     private(set) var stockPriceAlerts: [Int: StockPriceAlertRule] = [:]
     @ObservationIgnored private(set) var stockPriceAlertsUnreadable = false
+    /// Stock-price alert rules imported during first-run setup before an API key exists.
+    /// Applied once when the user explicitly saves their first API key, then cleared.
+    private(set) var pendingBackupStockPriceAlerts: [Int: StockPriceAlertRule] = [:]
     var competition: CompetitionV2?
     var teams: [EliminationTeam] = []
     var calendarActivities: [(activity: CalendarActivity, isCompetition: Bool)] = [] {
@@ -218,6 +222,7 @@ final class CompanionStore: AccountResettable {
         enabled = Set((defaults.stringArray(forKey: "companion.enabled") ?? []).compactMap(Feature.init))
         alerts = Set((defaults.stringArray(forKey: "companion.alerts") ?? []).compactMap(Feature.init))
         minimumCPR = min(100, max(0, defaults.integer(forKey: "companion.minimumCPR")))
+        pendingBackupStockPriceAlerts = Self.loadPendingBackupStockPriceAlerts(from: defaults)
         reloadStockPriceAlerts()
     }
 
@@ -241,10 +246,12 @@ final class CompanionStore: AccountResettable {
         let minimumCPR: Int
         let stockPriceAlerts: [Int: StockPriceAlertRule]
         let stockPriceAlertsUnreadable: Bool
+        let pendingBackupStockPriceAlerts: [Int: StockPriceAlertRule]
         let enabledEntry: UserDefaultsBackupEntry
         let alertsEntry: UserDefaultsBackupEntry
         let minimumCPREntry: UserDefaultsBackupEntry
         let stockPriceAlertsEntry: UserDefaultsBackupEntry
+        let pendingBackupStockPriceAlertsEntry: UserDefaultsBackupEntry
     }
 
     func captureBackupState() -> BackupState {
@@ -255,10 +262,12 @@ final class CompanionStore: AccountResettable {
             minimumCPR: minimumCPR,
             stockPriceAlerts: stockPriceAlerts,
             stockPriceAlertsUnreadable: stockPriceAlertsUnreadable,
+            pendingBackupStockPriceAlerts: pendingBackupStockPriceAlerts,
             enabledEntry: defaults.captureBackupEntry(forKey: "companion.enabled"),
             alertsEntry: defaults.captureBackupEntry(forKey: "companion.alerts"),
             minimumCPREntry: defaults.captureBackupEntry(forKey: "companion.minimumCPR"),
-            stockPriceAlertsEntry: defaults.captureBackupEntry(forKey: activeKey)
+            stockPriceAlertsEntry: defaults.captureBackupEntry(forKey: activeKey),
+            pendingBackupStockPriceAlertsEntry: defaults.captureBackupEntry(forKey: Self.pendingBackupStockPriceAlertsKey)
         )
     }
 
@@ -285,21 +294,45 @@ final class CompanionStore: AccountResettable {
 
         minimumCPR = clampedCPR
 
-        // Remap stock price alerts strictly to the active player account's scoped key.
-        stockPriceAlertsUnreadable = false
-        stockPriceAlerts = mappedAlerts
-        let activeKey = Self.stockPriceAlertsDefaultsKey(for: environment.accountSession.apiKey)
-        if let encodedStockAlertsData {
-            defaults.set(encodedStockAlertsData, forKey: activeKey)
+        let activeAPIKey = environment.accountSession.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let verifiedStockAlerts: Bool
+        let verifiedPendingStockAlerts: Bool
+        if activeAPIKey.isEmpty {
+            // First-run restore before an API key exists: defer account-scoped stock price alerts
+            // until the user explicitly confirms an API key instead of writing into the empty-key
+            // "default" namespace.
+            pendingBackupStockPriceAlerts = mappedAlerts
+            if let encodedStockAlertsData {
+                defaults.set(encodedStockAlertsData, forKey: Self.pendingBackupStockPriceAlertsKey)
+            } else {
+                defaults.removeObject(forKey: Self.pendingBackupStockPriceAlertsKey)
+            }
+            verifiedStockAlerts = true
+            verifiedPendingStockAlerts = UserDefaults.backupValuesEqual(
+                defaults.object(forKey: Self.pendingBackupStockPriceAlertsKey),
+                encodedStockAlertsData
+            )
         } else {
-            defaults.removeObject(forKey: activeKey)
+            // Remap stock price alerts strictly to the active player account's scoped key, and
+            // clear any stale deferred first-run alerts.
+            pendingBackupStockPriceAlerts = [:]
+            defaults.removeObject(forKey: Self.pendingBackupStockPriceAlertsKey)
+            stockPriceAlertsUnreadable = false
+            stockPriceAlerts = mappedAlerts
+            let activeKey = Self.stockPriceAlertsDefaultsKey(for: activeAPIKey)
+            if let encodedStockAlertsData {
+                defaults.set(encodedStockAlertsData, forKey: activeKey)
+            } else {
+                defaults.removeObject(forKey: activeKey)
+            }
+            verifiedStockAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: activeKey), encodedStockAlertsData)
+            verifiedPendingStockAlerts = defaults.object(forKey: Self.pendingBackupStockPriceAlertsKey) == nil
         }
 
         let verifiedEnabled = UserDefaults.backupValuesEqual(defaults.object(forKey: "companion.enabled"), enabledValues)
         let verifiedAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: "companion.alerts"), alertValues)
         let verifiedCPR = defaults.integer(forKey: "companion.minimumCPR") == clampedCPR
-        let verifiedStockAlerts = UserDefaults.backupValuesEqual(defaults.object(forKey: activeKey), encodedStockAlertsData)
-        let verified = verifiedEnabled && verifiedAlerts && verifiedCPR && verifiedStockAlerts
+        let verified = verifiedEnabled && verifiedAlerts && verifiedCPR && verifiedStockAlerts && verifiedPendingStockAlerts
 
         if verified && !deferInvalidation {
             commitBackupInvalidation(previousEnabled: previousEnabled, previousAlerts: previousAlerts)
@@ -333,12 +366,14 @@ final class CompanionStore: AccountResettable {
         minimumCPR = state.minimumCPR
         stockPriceAlertsUnreadable = state.stockPriceAlertsUnreadable
         stockPriceAlerts = state.stockPriceAlerts
+        pendingBackupStockPriceAlerts = state.pendingBackupStockPriceAlerts
 
         let restoredEnabled = defaults.restoreBackupEntry(state.enabledEntry)
         let restoredAlerts = defaults.restoreBackupEntry(state.alertsEntry)
         let restoredCPR = defaults.restoreBackupEntry(state.minimumCPREntry)
         let restoredStockAlerts = defaults.restoreBackupEntry(state.stockPriceAlertsEntry)
-        return restoredEnabled && restoredAlerts && restoredCPR && restoredStockAlerts
+        let restoredPendingStockAlerts = defaults.restoreBackupEntry(state.pendingBackupStockPriceAlertsEntry)
+        return restoredEnabled && restoredAlerts && restoredCPR && restoredStockAlerts && restoredPendingStockAlerts
     }
 
     @discardableResult
@@ -675,6 +710,47 @@ final class CompanionStore: AccountResettable {
         let saved = Self.loadStockPriceAlerts(from: defaults, accountKey: environment.accountSession.apiKey)
         stockPriceAlertsUnreadable = saved == nil
         stockPriceAlerts = saved ?? [:]
+    }
+
+    /// Consumes stock-price alert rules deferred during a first-run backup restore and persists
+    /// them under the newly confirmed account's scoped namespace.
+    @discardableResult
+    func applyPendingBackupStockPriceAlertsIfNeeded() -> Bool {
+        let activeAPIKey = environment.accountSession.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !activeAPIKey.isEmpty else { return false }
+        guard !pendingBackupStockPriceAlerts.isEmpty else {
+            defaults.removeObject(forKey: Self.pendingBackupStockPriceAlertsKey)
+            return false
+        }
+
+        let rulesToApply = pendingBackupStockPriceAlerts
+        let sorted = rulesToApply.values.sorted { $0.stockId < $1.stockId }
+        guard let encoded = try? JSONEncoder().encode(sorted) else { return false }
+
+        let activeKey = Self.stockPriceAlertsDefaultsKey(for: activeAPIKey)
+        defaults.set(encoded, forKey: activeKey)
+        guard UserDefaults.backupValuesEqual(defaults.object(forKey: activeKey), encoded) else {
+            return false
+        }
+
+        stockPriceAlertsUnreadable = false
+        stockPriceAlerts = rulesToApply
+        pendingBackupStockPriceAlerts = [:]
+        defaults.removeObject(forKey: Self.pendingBackupStockPriceAlertsKey)
+        return true
+    }
+
+    private static func loadPendingBackupStockPriceAlerts(from defaults: UserDefaults) -> [Int: StockPriceAlertRule] {
+        guard let data = defaults.data(forKey: pendingBackupStockPriceAlertsKey),
+              let decoded = try? JSONDecoder().decode([LossyStockPriceAlertRule].self, from: data) else {
+            return [:]
+        }
+        var rules: [Int: StockPriceAlertRule] = [:]
+        for entry in decoded {
+            guard let rule = entry.value, rule.stockId > 0, rule.hasAnyTarget || rule.isWatched else { continue }
+            rules[rule.stockId] = rule
+        }
+        return rules
     }
 
     /// `nil` when a saved blob exists but cannot be decoded.

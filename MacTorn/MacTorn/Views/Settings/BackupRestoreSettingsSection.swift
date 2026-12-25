@@ -140,6 +140,17 @@ struct BackupRestoreSettingsSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if isFirstRun && preview.summary.stockPriceAlertCount > 0 {
+                HStack(spacing: 6) {
+                    StateDot(tone: .idle)
+                    Text("Stock price alerts (\(preview.summary.stockPriceAlertCount)) will apply after you save your API key.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .uiTestID("uitest.backup.deferredStockAlerts")
+            }
+
             HStack(spacing: 8) {
                 Button("Cancel") {
                     coordinator.cancelPendingBackupImport()

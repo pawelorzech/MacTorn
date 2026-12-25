@@ -905,10 +905,20 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertNil(coordinator.activeBackupOperation)
         XCTAssertFalse(coordinator.isBackupOperationInFlight)
         XCTAssertEqual(coordinator.backupNotice?.kind, .success)
+        XCTAssertEqual(
+            coordinator.backupNotice?.detail,
+            "Your Torn API key in Keychain was preserved. 1 stock price alert rule will apply after you save your API key."
+        )
 
         // API key remains empty and untouched in Keychain.
         XCTAssertTrue(firstRunState.apiKey.isEmpty)
         XCTAssertNil(firstRunKeyStore.get())
+
+        // Account-scoped stock price alerts are deferred instead of written to the empty-key default namespace.
+        XCTAssertTrue(firstRunState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertNil(firstRunDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: "")))
+        XCTAssertEqual(firstRunState.companion.pendingBackupStockPriceAlerts[2]?.acronym, "TSB")
+        XCTAssertNotNil(firstRunDefaults.data(forKey: CompanionStore.pendingBackupStockPriceAlertsKey))
 
         // Restored local preference domains are applied and persisted.
         XCTAssertEqual(firstRunState.preferences.appearanceMode, .dark)
@@ -924,6 +934,104 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(reloadedState.polling.refreshInterval, 60)
         XCTAssertEqual(reloadedState.watchlist.items.map(\.id), [206, 330])
         XCTAssertEqual(reloadedState.quickLinks.map(\.id), ["custom_gym", "custom_hub"])
+        XCTAssertTrue(reloadedState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertEqual(reloadedState.companion.pendingBackupStockPriceAlerts[2]?.acronym, "TSB")
+    }
+
+    func testFirstRunImportThenSetKeyPersistsStockPriceAlertsWithoutCrossAccountLeak() async throws {
+        let (sourceState, _, _) = makeAppState(apiKey: "TEST_SOURCE_KEY")
+        populateAllStores(on: sourceState)
+
+        let snapshot = await SettingsBackupService.captureSnapshot(from: sourceState, appVersion: "2.4.0")
+        let data = try SettingsBackupService.encode(snapshot, excluding: sourceState.apiKey)
+
+        // 1. First-run import before any API key is saved.
+        let (firstRunState, sharedDefaults, _) = makeAppState(apiKey: "")
+        let coordinator = SettingsCoordinator(
+            appState: firstRunState,
+            preferences: firstRunState.preferences,
+            availableBrowsersLoader: { [.system] },
+            backupFilePanel: MockBackupFilePanel()
+        )
+        coordinator.prepareImport(from: data, fileName: "first-run-backup.json")
+        await coordinator.confirmPendingBackupImport()
+
+        XCTAssertEqual(coordinator.backupNotice?.kind, .success)
+        XCTAssertTrue(firstRunState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: "")))
+        XCTAssertEqual(firstRunState.companion.pendingBackupStockPriceAlerts[2]?.priceFalls, 650.5)
+
+        // 2. Simulate app relaunch before entering a key: deferred rules survive and default namespace stays empty.
+        let (relaunchedState, _, _) = makeAppState(apiKey: "", defaults: sharedDefaults)
+        XCTAssertTrue(relaunchedState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertEqual(relaunchedState.companion.pendingBackupStockPriceAlerts[2]?.acronym, "TSB")
+
+        // 3. Explicitly save Key A: deferred rules are applied to Key A's namespace and staging is cleared.
+        let keyA = "TEST_FIRST_RUN_KEY_A"
+        let savedA = await relaunchedState.updateAPIKey(keyA)
+        XCTAssertTrue(savedA)
+        XCTAssertEqual(relaunchedState.companion.stockPriceAlertRule(for: 2)?.acronym, "TSB")
+        XCTAssertEqual(relaunchedState.companion.stockPriceAlertRule(for: 2)?.priceFalls, 650.5)
+        XCTAssertEqual(relaunchedState.companion.stockPriceAlertRule(for: 2)?.priceReaches, 725.0)
+        XCTAssertTrue(relaunchedState.companion.pendingBackupStockPriceAlerts.isEmpty)
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.pendingBackupStockPriceAlertsKey))
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: "")))
+
+        // 4. Reloading with Key A preserves the imported rules.
+        let (reloadedKeyA, _, _) = makeAppState(apiKey: keyA, defaults: sharedDefaults)
+        XCTAssertEqual(reloadedKeyA.companion.stockPriceAlertRule(for: 2)?.acronym, "TSB")
+        XCTAssertEqual(reloadedKeyA.companion.stockPriceAlertRule(for: 2)?.priceFalls, 650.5)
+
+        // 5. Switching to Key B must NOT leak Key A's imported rules.
+        let keyB = "TEST_SECOND_ACCOUNT_KEY_B"
+        let savedB = await relaunchedState.updateAPIKey(keyB)
+        XCTAssertTrue(savedB)
+        XCTAssertTrue(relaunchedState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: keyB)))
+
+        // 6. Clearing Key B and setting Key C must also NOT leak Key A's imported rules.
+        let clearedB = await relaunchedState.updateAPIKey("")
+        XCTAssertTrue(clearedB)
+        XCTAssertTrue(relaunchedState.companion.stockPriceAlerts.isEmpty)
+
+        let keyC = "TEST_THIRD_ACCOUNT_KEY_C"
+        let savedC = await relaunchedState.updateAPIKey(keyC)
+        XCTAssertTrue(savedC)
+        XCTAssertTrue(relaunchedState.companion.stockPriceAlerts.isEmpty)
+        XCTAssertNil(sharedDefaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: keyC)))
+
+        // 7. Switching back to Key A restores Key A's persisted rules.
+        let restoredA = await relaunchedState.updateAPIKey(keyA)
+        XCTAssertTrue(restoredA)
+        XCTAssertEqual(relaunchedState.companion.stockPriceAlertRule(for: 2)?.acronym, "TSB")
+        XCTAssertEqual(relaunchedState.companion.stockPriceAlertRule(for: 2)?.priceReaches, 725.0)
+    }
+
+    func testFirstRunLateRollbackClearsStagedPendingStockPriceAlerts() async throws {
+        let (sourceState, _, _) = makeAppState(apiKey: "TEST_SOURCE_ROLLBACK_KEY")
+        populateAllStores(on: sourceState)
+        let snapshot = await SettingsBackupService.captureSnapshot(from: sourceState, appVersion: "2.4.0")
+
+        let (firstRunState, defaults, _) = makeAppState(apiKey: "")
+        var didThrow = false
+        do {
+            try await SettingsBackupService.apply(snapshot, to: firstRunState, writeStepHook: { step in
+                if step == .quickLinks {
+                    throw SettingsBackupError.persistenceFailed("late failure after companion")
+                }
+            })
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+        XCTAssertTrue(firstRunState.companion.pendingBackupStockPriceAlerts.isEmpty)
+        XCTAssertNil(defaults.data(forKey: CompanionStore.pendingBackupStockPriceAlertsKey))
+        XCTAssertNil(defaults.data(forKey: CompanionStore.stockPriceAlertsDefaultsKey(for: "")))
+
+        // Saving a key after a rolled-back first-run import must not apply any rules from the failed import.
+        let saved = await firstRunState.updateAPIKey("TEST_POST_ROLLBACK_KEY")
+        XCTAssertTrue(saved)
+        XCTAssertTrue(firstRunState.companion.stockPriceAlerts.isEmpty)
     }
 
     func testActiveBackupOperationTransitionsAndCancelGuardWhileRestoring() async throws {

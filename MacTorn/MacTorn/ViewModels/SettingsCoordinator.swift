@@ -401,10 +401,20 @@ final class SettingsCoordinator {
                 rollbackStepHook: rollbackStepHook
             )
             pendingBackupImport = nil
+            let deferredStockAlertCount = appState.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? appState.companion.pendingBackupStockPriceAlerts.count
+                : 0
+            let detail: String
+            if deferredStockAlertCount > 0 {
+                let ruleWord = deferredStockAlertCount == 1 ? "rule" : "rules"
+                detail = "Your Torn API key in Keychain was preserved. \(deferredStockAlertCount) stock price alert \(ruleWord) will apply after you save your API key."
+            } else {
+                detail = "Your Torn API key in Keychain was preserved."
+            }
             backupNotice = BackupNotice(
                 kind: .success,
                 message: "Restored \(preview.summary.categoriesCount) settings categories from \(preview.fileName).",
-                detail: "Your Torn API key in Keychain was preserved."
+                detail: detail
             )
         } catch let error as SettingsBackupError {
             pendingBackupImport = nil

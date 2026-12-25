@@ -28,19 +28,21 @@ class AppState {
     var apiKey: String {
         get { accountSession.apiKey }
         set {
+            let previousKey = accountSession.apiKey
             guard accountSession.updateAPIKeySynchronously(newValue) else { return }
-            applyAPIKeyChange(newValue)
+            applyAPIKeyChange(newValue, previousKey: previousKey)
         }
     }
 
     @discardableResult
     func updateAPIKey(_ newValue: String) async -> Bool {
+        let previousKey = accountSession.apiKey
         guard await accountSession.updateAPIKey(newValue) else { return false }
-        applyAPIKeyChange(newValue)
+        applyAPIKeyChange(newValue, previousKey: previousKey)
         return true
     }
 
-    private func applyAPIKeyChange(_ newValue: String) {
+    private func applyAPIKeyChange(_ newValue: String, previousKey: String) {
         resetAccountScopedState()
         // Dedup latches are per-account facts (this chain already alerted, this OC was announced, this
         // bounty was reported), so switching accounts must forget them. Done here rather than in
@@ -53,6 +55,9 @@ class AppState {
             stopStakeoutPolling()
             stopEnemyRosterPolling()
         } else {
+            if previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                companion.applyPendingBackupStockPriceAlertsIfNeeded()
+            }
             requester.restoreCachedKeyInfo()
         }
         keyValidation = .idle
