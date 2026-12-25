@@ -85,8 +85,9 @@ struct ModuleRail: View {
     /// Command Palette, Refresh, quick-mute alerts, the keyboard map and Quit. Also where ⌘K, ⌘R, ⌘,
     /// and ⌘1–⌘9 are registered while the panel is open.
     private var moreMenu: some View {
+        let suppressionState = appState.alertSuppressionState
         let isMuted: Bool = {
-            if case .temporaryMute = appState.alertSuppressionState { return true }
+            if case .temporaryMute = suppressionState { return true }
             return false
         }()
         let quickMuteDisabled = appState.apiKey.isEmpty || !appState.alertPreferences.masterEnabled
@@ -96,17 +97,39 @@ struct ModuleRail: View {
             commandButton(.refresh)
             Divider()
             Menu("Alerts") {
-                ForEach(QuickMutePreset.allCases) { preset in
-                    Button(preset.menuTitle) {
-                        appState.muteAlerts(for: preset)
+                if !appState.alertPreferences.masterEnabled {
+                    Text("Alerts disabled in Settings")
+                    Divider()
+                    Button("Enable alerts") {
+                        appState.alertPreferences.masterEnabled = true
                     }
-                    .disabled(quickMuteDisabled)
+                    .disabled(appState.apiKey.isEmpty)
+                    Divider()
+                    Button("Alert Settings…") {
+                        navigation.showSettings(.notifications)
+                    }
+                } else {
+                    if let statusLine = suppressionState.menuStatusText() {
+                        Text(statusLine)
+                        Divider()
+                    }
+                    ForEach(QuickMutePreset.allCases) { preset in
+                        Button(preset.menuTitle) {
+                            appState.muteAlerts(for: preset)
+                        }
+                        .disabled(quickMuteDisabled)
+                    }
+                    Divider()
+                    if isMuted {
+                        Button("Resume alerts") {
+                            appState.resumeAlerts()
+                        }
+                        .disabled(quickMuteDisabled)
+                    }
+                    Button("Alert Settings…") {
+                        navigation.showSettings(.notifications)
+                    }
                 }
-                Divider()
-                Button("Resume alerts") {
-                    appState.resumeAlerts()
-                }
-                .disabled(quickMuteDisabled || !isMuted)
             }
             Divider()
             ForEach(MacTornCommand.navigation) { command in

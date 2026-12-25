@@ -104,6 +104,102 @@ final class AlertSuppressionTests: XCTestCase {
         )
     }
 
+    private func normalizeSpaces(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\u{202F}", with: " ")
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+    }
+
+    func testAlertSuppressionTimeFormatterRespectsLocaleClockStyle() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let morning = makeDate(year: 2026, month: 6, day: 10, hour: 8, minute: 0, calendar: utc)
+        let evening = makeDate(year: 2026, month: 6, day: 10, hour: 22, minute: 30, calendar: utc)
+
+        let usLocale = Locale(identifier: "en_US")
+        let twentyFourHourLocale = Locale(identifier: "en_GB")
+
+        XCTAssertEqual(
+            normalizeSpaces(AlertSuppressionEvaluator.formattedTime(morning, locale: usLocale, timeZone: utc.timeZone)),
+            "8:00 AM"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(AlertSuppressionEvaluator.formattedTime(evening, locale: usLocale, timeZone: utc.timeZone)),
+            "10:30 PM"
+        )
+
+        XCTAssertEqual(
+            normalizeSpaces(AlertSuppressionEvaluator.formattedTime(morning, locale: twentyFourHourLocale, timeZone: utc.timeZone)),
+            "08:00"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(AlertSuppressionEvaluator.formattedTime(evening, locale: twentyFourHourLocale, timeZone: utc.timeZone)),
+            "22:30"
+        )
+    }
+
+    func testQuickMutePresetUntilEightAMAndSuppressionStateFormattingRespectLocale() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let usLocale = Locale(identifier: "en_US")
+        let twentyFourHourLocale = Locale(identifier: "de_DE")
+
+        XCTAssertEqual(
+            normalizeSpaces(QuickMutePreset.untilEightAM.menuTitle(locale: usLocale, calendar: utc)),
+            "Mute until 8:00 AM"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(QuickMutePreset.untilEightAM.chipTitle(locale: usLocale, calendar: utc)),
+            "Until 8:00 AM"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(QuickMutePreset.untilEightAM.accessibilityLabel(locale: usLocale, calendar: utc)),
+            "Mute alerts until 8:00 AM"
+        )
+
+        XCTAssertEqual(
+            normalizeSpaces(QuickMutePreset.untilEightAM.menuTitle(locale: twentyFourHourLocale, calendar: utc)),
+            "Mute until 08:00"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(QuickMutePreset.untilEightAM.chipTitle(locale: twentyFourHourLocale, calendar: utc)),
+            "Until 08:00"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(QuickMutePreset.untilEightAM.accessibilityLabel(locale: twentyFourHourLocale, calendar: utc)),
+            "Mute alerts until 08:00"
+        )
+
+        let resumeAt = makeDate(year: 2026, month: 6, day: 10, hour: 19, minute: 15, calendar: utc)
+        let muteState = AlertSuppressionState.temporaryMute(until: resumeAt)
+        let quietState = AlertSuppressionState.quietHours(until: resumeAt)
+
+        XCTAssertEqual(
+            normalizeSpaces(muteState.statusText(locale: usLocale, timeZone: utc.timeZone) ?? ""),
+            "Muted until 7:15 PM"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(muteState.menuStatusText(locale: twentyFourHourLocale, timeZone: utc.timeZone) ?? ""),
+            "Muted until 19:15"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(quietState.statusText(locale: usLocale, timeZone: utc.timeZone) ?? ""),
+            "Quiet until 7:15 PM"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(quietState.menuStatusText(locale: usLocale, timeZone: utc.timeZone) ?? ""),
+            "Quiet hours until 7:15 PM"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(quietState.statusText(locale: twentyFourHourLocale, timeZone: utc.timeZone) ?? ""),
+            "Quiet until 19:15"
+        )
+        XCTAssertEqual(
+            normalizeSpaces(quietState.accessibilityStatusLabel(locale: usLocale, timeZone: utc.timeZone)),
+            "Quiet hours active until 7:15 PM"
+        )
+        XCTAssertNil(AlertSuppressionState.active.statusText(locale: usLocale, timeZone: utc.timeZone))
+        XCTAssertNil(AlertSuppressionState.masterDisabled.menuStatusText(locale: usLocale, timeZone: utc.timeZone))
+    }
+
     // MARK: - AlertSuppressionEvaluator (Quiet Hours & DST)
 
     func testMidnightWrappingQuietHoursWindow() {
