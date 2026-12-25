@@ -1246,4 +1246,109 @@ final class SettingsBackupTests: XCTestCase {
         )
         XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
     }
+
+    func testLegacyCustomTravelAlertWithAbsentRegistryIsCancelledOnImmediateReplaceAndPreservedAcrossRollback() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let start = Date(timeIntervalSince1970: 1_797_955_200)
+        let clock = MutableTimeSource(start)
+
+        // Simulate first upgraded launch: persisted custom travel setting exists,
+        // but the new "travelScheduledAlerts" registry key is absent.
+        let legacyCustom = TravelNotificationSetting(
+            id: "legacy_custom_45s",
+            secondsBefore: 45,
+            enabled: true
+        )
+        let legacyID = legacyCustom.notificationIdentifier
+        let encodedLegacy = try JSONEncoder().encode([legacyCustom])
+        defaults.set(encodedLegacy, forKey: "travelNotificationSettings")
+        XCTAssertNil(defaults.object(forKey: "travelScheduledAlerts"))
+
+        let notifier = RecordingNotifier()
+        let (appState, _, _) = makeAppState(
+            apiKey: "TEST_LEGACY_TRAVEL",
+            defaults: defaults,
+            notifier: notifier,
+            time: clock
+        )
+        XCTAssertEqual(appState.notifications.travelNotificationSettings, [legacyCustom])
+        XCTAssertNil(defaults.object(forKey: "travelScheduledAlerts"))
+
+        var alertPrefs = AlertPreferences()
+        alertPrefs.masterEnabled = true
+        let replacementBackup = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: start,
+            appVersion: "2.4.0",
+            notifications: NotificationsBackup(
+                notificationRules: NotificationRule.defaults,
+                travelNotificationSettings: TravelNotificationSetting.defaults,
+                alertPreferences: alertPrefs
+            )
+        )
+
+        // 1. Failed backup replace rolls back travel settings while preserving the seeded legacy ID
+        //    and without cancelling the still-active legacy alert.
+        var didThrow = false
+        do {
+            try await SettingsBackupService.apply(
+                replacementBackup,
+                to: appState,
+                writeStepHook: { step in
+                    if step == .quickLinks {
+                        throw SettingsBackupError.persistenceFailed("simulated failure after notifications")
+                    }
+                }
+            )
+        } catch {
+            didThrow = true
+        }
+        XCTAssertTrue(didThrow)
+        XCTAssertEqual(appState.notifications.travelNotificationSettings, [legacyCustom])
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), [legacyID])
+        XCTAssertFalse(
+            notifier.cancelled.flatMap { $0 }.contains(legacyID),
+            "Rollback must not cancel a still-active legacy custom travel alert"
+        )
+
+        // 2. Remove registry again to test first upgraded launch -> immediate successful replace
+        //    with absent registry (even before any travel poll populates appState.data).
+        defaults.removeObject(forKey: "travelScheduledAlerts")
+        XCTAssertNil(defaults.object(forKey: "travelScheduledAlerts"))
+
+        let cancelledBeforeReplace = notifier.cancelled.count
+        try await SettingsBackupService.apply(replacementBackup, to: appState)
+        let replaceCancelled = notifier.cancelled.dropFirst(cancelledBeforeReplace).flatMap { $0 }
+        XCTAssertEqual(appState.notifications.travelNotificationSettings, TravelNotificationSetting.defaults)
+        XCTAssertTrue(
+            replaceCancelled.contains(legacyID),
+            "Immediate backup replace with an absent registry must cancel legacy custom pending alerts"
+        )
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+
+        // 3. Direct replaceSettings with absent registry seeds legacy ID so subsequent mute/sign-out cancels it.
+        let directDefaults = UserDefaults.createMockDefaults()
+        directDefaults.set(encodedLegacy, forKey: "travelNotificationSettings")
+        XCTAssertNil(directDefaults.object(forKey: "travelScheduledAlerts"))
+        let directNotifier = RecordingNotifier()
+        let directStore = NotificationSettingsStore(
+            defaults: directDefaults,
+            notifier: directNotifier,
+            time: clock
+        )
+        XCTAssertTrue(
+            directStore.replaceSettings(
+                rules: NotificationRule.defaults,
+                travelSettings: TravelNotificationSetting.defaults,
+                alertPreferences: alertPrefs
+            )
+        )
+        XCTAssertEqual(directDefaults.stringArray(forKey: "travelScheduledAlerts"), [legacyID])
+        directStore.resetForAccountChange()
+        XCTAssertTrue(
+            directNotifier.cancelled.flatMap { $0 }.contains(legacyID),
+            "Sign-out after replacing legacy custom travel settings must cancel the seeded legacy alert"
+        )
+        XCTAssertNil(directDefaults.stringArray(forKey: "travelScheduledAlerts"))
+    }
 }

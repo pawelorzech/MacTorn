@@ -76,6 +76,10 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         didSet {
             if !isApplyingHydration {
                 travelSettingsHydrationGeneration &+= 1
+                preserveRemovedTravelAlertIdentifiers(
+                    from: oldValue,
+                    replacingWith: travelNotificationSettings
+                )
             }
         }
     }
@@ -1156,6 +1160,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             scheduleTravelNotifications(for: travel, serverClock: serverClock)
         } else if travel != nil || !alertPreferences.masterEnabled {
             cancelLandingAlerts()
+        } else {
+            cancelOrphanedLandingAlerts()
         }
     }
 
@@ -1216,6 +1222,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         alertPreferences newAlertPreferences: AlertPreferences,
         alertPreferencesData: Data
     ) -> Bool {
+        let previousTravelSettings = travelNotificationSettings
         isApplyingHydration = true
         notificationRules = rules
         travelNotificationSettings = travelSettings
@@ -1228,6 +1235,10 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         defaults.set(rulesData, forKey: Self.notificationRulesKey)
         defaults.set(travelData, forKey: Self.travelSettingsKey)
         defaults.set(alertPreferencesData, forKey: Self.alertPreferencesKey)
+        preserveRemovedTravelAlertIdentifiers(
+            from: previousTravelSettings,
+            replacingWith: travelSettings
+        )
         notifier.updateBannerSnoozeDuration(newAlertPreferences.bannerSnoozeDuration)
         return UserDefaults.backupValuesEqual(defaults.object(forKey: Self.notificationRulesKey), rulesData)
             && UserDefaults.backupValuesEqual(defaults.object(forKey: Self.travelSettingsKey), travelData)
@@ -1304,6 +1315,32 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         identifiers.formUnion(TravelNotificationSetting.defaults.map(\.notificationIdentifier))
         notifier.cancelPending(identifiers: identifiers.sorted())
         scheduledTravelAlertIdentifiers = []
+    }
+
+    private func preserveRemovedTravelAlertIdentifiers(
+        from previousSettings: [TravelNotificationSetting],
+        replacingWith newSettings: [TravelNotificationSetting]
+    ) {
+        let defaultIdentifiers = Set(TravelNotificationSetting.defaults.map(\.notificationIdentifier))
+        let replacementIdentifiers = Set(newSettings.map(\.notificationIdentifier))
+        let removedCustomIdentifiers = previousSettings
+            .map(\.notificationIdentifier)
+            .filter { !replacementIdentifiers.contains($0) && !defaultIdentifiers.contains($0) }
+        guard !removedCustomIdentifiers.isEmpty else { return }
+        scheduledTravelAlertIdentifiers = scheduledTravelAlertIdentifiers + removedCustomIdentifiers
+    }
+
+    private func cancelOrphanedLandingAlerts() {
+        let activeIdentifiers = Set(
+            travelNotificationSettings
+                .filter(\.enabled)
+                .map(\.notificationIdentifier)
+        )
+        let tracked = scheduledTravelAlertIdentifiers
+        let orphaned = tracked.filter { !activeIdentifiers.contains($0) }
+        guard !orphaned.isEmpty else { return }
+        notifier.cancelPending(identifiers: orphaned.sorted())
+        scheduledTravelAlertIdentifiers = tracked.filter { activeIdentifiers.contains($0) }
     }
 
     // MARK: - NPC Loot Advance Scheduling
