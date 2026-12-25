@@ -2584,6 +2584,69 @@ final class ForeignStockTests: XCTestCase {
         )
     }
 
+    func testClearingFiltersResetsTimerFilterInTornAndPreservesItAbroad() {
+        let activeFilters = ForeignStockFilterPreferences(
+            itemType: .plushie,
+            inStockOnly: true,
+            watchedOnly: true,
+            fitsTimerWindow: true,
+            sort: .profitPerTrip
+        )
+
+        let clearedInTorn = ForeignStockPanel.clearingFilters(
+            activeFilters,
+            isTimerFilterAvailable: true
+        )
+        XCTAssertEqual(
+            clearedInTorn,
+            ForeignStockFilterPreferences(
+                itemType: .all,
+                inStockOnly: false,
+                watchedOnly: false,
+                fitsTimerWindow: false,
+                sort: .profitPerTrip
+            )
+        )
+
+        let clearedAbroad = ForeignStockPanel.clearingFilters(
+            activeFilters,
+            isTimerFilterAvailable: false
+        )
+        XCTAssertEqual(
+            clearedAbroad,
+            ForeignStockFilterPreferences(
+                itemType: .all,
+                inStockOnly: false,
+                watchedOnly: false,
+                fitsTimerWindow: true,
+                sort: .profitPerTrip
+            )
+        )
+
+        XCTAssertEqual(
+            ForeignStockPanel.secondaryFilterCount(
+                selectedCountry: nil,
+                selectedItemType: clearedAbroad.itemType,
+                inStockOnly: clearedAbroad.inStockOnly,
+                watchedOnly: clearedAbroad.watchedOnly,
+                fitsTimerWindow: clearedAbroad.fitsTimerWindow,
+                isTimerFilterAvailable: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.secondaryFilterCount(
+                selectedCountry: nil,
+                selectedItemType: clearedAbroad.itemType,
+                inStockOnly: clearedAbroad.inStockOnly,
+                watchedOnly: clearedAbroad.watchedOnly,
+                fitsTimerWindow: clearedAbroad.fitsTimerWindow,
+                isTimerFilterAvailable: true
+            ),
+            1
+        )
+    }
+
     // MARK: - Watch Rule Undo & VoiceOver Announcements
 
     func testRemovedForeignStockWatchRuleFormatsMessageAndAnnouncements() {

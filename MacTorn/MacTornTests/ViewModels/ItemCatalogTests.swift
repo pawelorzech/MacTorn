@@ -1,5 +1,4 @@
 import XCTest
-import os.log
 @testable import MacTorn
 
 /// The item catalog turns "Item #206" into "Xanax" and lets the watchlist be searched by
@@ -7,8 +6,6 @@ import os.log
 /// backfill safe: it may only overwrite the app's own placeholders.
 @MainActor
 final class ItemCatalogTests: XCTestCase {
-
-    private let logger = Logger(subsystem: "com.mactorn.tests", category: "ItemCatalog")
 
     private func makeTempCacheURL() -> URL {
         let dir = FileManager.default.temporaryDirectory
@@ -35,8 +32,7 @@ final class ItemCatalogTests: XCTestCase {
     }
 
     private func parseCatalog(_ data: Data) -> [Int: String] {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
-        return AppState.parseItemCatalog(json: json, logger: logger).mapValues(\.name)
+        ReferenceCatalogStore.decodeItemCatalogResponse(from: data).mapValues(\.name)
     }
 
     // MARK: - Parsing

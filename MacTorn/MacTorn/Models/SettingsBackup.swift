@@ -266,9 +266,9 @@ struct SettingsBackupSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// All 12 non-secret display, menu bar, travel, privacy, and module toggles from `PreferencesStore`.
+/// All 14 non-secret display, menu bar, travel, privacy, UI filter, and module toggles from `PreferencesStore`.
 struct PreferencesBackup: Codable, Equatable, Sendable {
-    static let preferenceCount = 12
+    static let preferenceCount = 14
 
     var appearanceMode: String
     var reduceTransparency: Bool
@@ -282,6 +282,8 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
     var liveForeignStocksEnabled: Bool
     var npcLootTimersEnabled: Bool
     var travelItemCapacity: Int
+    var hiddenStatusIconCategories: [String]?
+    var foreignStockFilters: ForeignStockFilterPreferences?
 
     init(
         appearanceMode: String = AppearanceMode.system.rawValue,
@@ -295,7 +297,9 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         sentryEnabled: Bool = false,
         liveForeignStocksEnabled: Bool = false,
         npcLootTimersEnabled: Bool = false,
-        travelItemCapacity: Int = ForeignStockLimits.defaultCapacity
+        travelItemCapacity: Int = ForeignStockLimits.defaultCapacity,
+        hiddenStatusIconCategories: [String]? = [],
+        foreignStockFilters: ForeignStockFilterPreferences? = ForeignStockFilterPreferences()
     ) {
         self.appearanceMode = appearanceMode
         self.reduceTransparency = reduceTransparency
@@ -309,6 +313,8 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         self.liveForeignStocksEnabled = liveForeignStocksEnabled
         self.npcLootTimersEnabled = npcLootTimersEnabled
         self.travelItemCapacity = travelItemCapacity
+        self.hiddenStatusIconCategories = hiddenStatusIconCategories
+        self.foreignStockFilters = foreignStockFilters
     }
 
     init(from decoder: Decoder) throws {
@@ -331,6 +337,15 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         npcLootTimersEnabled = try container.decodeIfPresent(Bool.self, forKey: .npcLootTimersEnabled) ?? false
         travelItemCapacity = try container.decodeIfPresent(Int.self, forKey: .travelItemCapacity)
             ?? ForeignStockLimits.defaultCapacity
+        // Omitted in older v1 backups: leave nil so restore preserves existing local values.
+        hiddenStatusIconCategories = try container.decodeIfPresent(
+            [String].self,
+            forKey: .hiddenStatusIconCategories
+        )
+        foreignStockFilters = try container.decodeIfPresent(
+            ForeignStockFilterPreferences.self,
+            forKey: .foreignStockFilters
+        )
     }
 
     func sanitized() -> PreferencesBackup {
@@ -339,6 +354,9 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         let validBooster = BoosterCooldownTarget(rawValue: boosterCooldownTarget) ?? .boosters
         let validMenuBarStyle = MenuBarStyle(rawValue: menuBarStyle) ?? .compact
         let validFlightMethod = TornDestination.FlightMethod(rawValue: travelFlightMethod) ?? .standard
+        let validHiddenStatusIcons = hiddenStatusIconCategories.map { rawCategories in
+            Array(Set(rawCategories.compactMap { StatusIconCategory(rawValue: $0)?.rawValue })).sorted()
+        }
         return PreferencesBackup(
             appearanceMode: validAppearance.rawValue,
             reduceTransparency: reduceTransparency,
@@ -351,7 +369,9 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
             sentryEnabled: sentryEnabled,
             liveForeignStocksEnabled: liveForeignStocksEnabled,
             npcLootTimersEnabled: npcLootTimersEnabled,
-            travelItemCapacity: ForeignStockLimits.clampedCapacity(travelItemCapacity)
+            travelItemCapacity: ForeignStockLimits.clampedCapacity(travelItemCapacity),
+            hiddenStatusIconCategories: validHiddenStatusIcons,
+            foreignStockFilters: foreignStockFilters
         )
     }
 }
