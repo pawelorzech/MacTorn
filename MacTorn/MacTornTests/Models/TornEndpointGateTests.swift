@@ -227,6 +227,46 @@ final class TornEndpointGateTests: XCTestCase {
                       "a later successful response re-arms recovery")
     }
 
+    func testClearPermissionPausesRemovesOnlyInsufficientPermissionsAndClearsRetryLatch() {
+        gate.pause("user.v2", for: 3_600, reason: .insufficientPermissions)
+        gate.pause("faction.news", for: 3_600, reason: .insufficientPermissions)
+        gate.pause("user.fast", for: 60, reason: .rateLimit)
+        gate.pause("faction.basic", for: 3_600, reason: .ipBlocked)
+        gate.pause("user.activity", for: 3_600, reason: .dailyRowLimit)
+        gate.pause("user.races", for: 600, reason: .temporaryKey)
+
+        XCTAssertTrue(gate.beginPermissionRetry(for: "user.v2"))
+        XCTAssertFalse(gate.beginPermissionRetry(for: "user.v2"))
+
+        let cleared = gate.clearPermissionPauses()
+        XCTAssertEqual(cleared, ["user.v2", "faction.news"])
+        XCTAssertFalse(isPaused("user.v2"))
+        XCTAssertFalse(isPaused("faction.news"))
+        XCTAssertTrue(gate.beginPermissionRetry(for: "user.v2"),
+                      "clearing permission pauses must re-arm the permission retry latch")
+
+        if case .paused(_, let reason) = denial("user.fast") {
+            XCTAssertEqual(reason, .rateLimit)
+        } else {
+            XCTFail("rate-limit pause must survive clearPermissionPauses")
+        }
+        if case .paused(_, let reason) = denial("faction.basic") {
+            XCTAssertEqual(reason, .ipBlocked)
+        } else {
+            XCTFail("IP-block pause must survive clearPermissionPauses")
+        }
+        if case .paused(_, let reason) = denial("user.activity") {
+            XCTAssertEqual(reason, .dailyRowLimit)
+        } else {
+            XCTFail("daily-row-limit pause must survive clearPermissionPauses")
+        }
+        if case .paused(_, let reason) = denial("user.races") {
+            XCTAssertEqual(reason, .temporaryKey)
+        } else {
+            XCTFail("temporary-key pause must survive clearPermissionPauses")
+        }
+    }
+
     // MARK: - Budgets
 
     func testRowBudgetIsEnforcedAndNotMerelyMeasured() {

@@ -111,7 +111,9 @@ enum SettingsBackupService {
             sentryEnabled: prefs.sentryEnabled,
             liveForeignStocksEnabled: prefs.liveForeignStocksEnabled,
             npcLootTimersEnabled: prefs.npcLootTimersEnabled,
-            travelItemCapacity: prefs.travelItemCapacity
+            travelItemCapacity: prefs.travelItemCapacity,
+            hiddenStatusIconCategories: prefs.hiddenStatusIconCategories.map(\.rawValue).sorted(),
+            foreignStockFilters: prefs.foreignStockFilters
         )
 
         let notificationsBackup = NotificationsBackup(
@@ -310,6 +312,8 @@ enum SettingsBackupService {
         let liveForeignStocksEnabled: Bool
         let npcLootTimersEnabled: Bool
         let travelItemCapacity: Int
+        let hiddenStatusIconCategories: Set<StatusIconCategory>?
+        let foreignStockFilters: ForeignStockFilterPreferences?
 
         let notificationRules: [NotificationRule]
         let notificationRulesData: Data
@@ -424,6 +428,10 @@ enum SettingsBackupService {
             liveForeignStocksEnabled: p.liveForeignStocksEnabled,
             npcLootTimersEnabled: p.npcLootTimersEnabled,
             travelItemCapacity: ForeignStockLimits.clampedCapacity(p.travelItemCapacity),
+            hiddenStatusIconCategories: p.hiddenStatusIconCategories.map { rawCategories in
+                Set(rawCategories.compactMap(StatusIconCategory.init(rawValue:)))
+            },
+            foreignStockFilters: p.foreignStockFilters,
             notificationRules: snapshot.notifications.notificationRules,
             notificationRulesData: notificationRulesData,
             travelNotificationSettings: snapshot.notifications.travelNotificationSettings,
@@ -467,6 +475,9 @@ enum SettingsBackupService {
     ) async throws {
         await appState.waitForHydration()
         try Task.checkCancellation()
+        guard !appState.isAPIKeySaveInFlight else {
+            throw SettingsBackupError.persistenceFailed("API key save is in progress")
+        }
 
         let (sanitized, prepared) = try await Task.detached(priority: .userInitiated) {
             prepareWritesHook?()
@@ -475,6 +486,9 @@ enum SettingsBackupService {
             return (sanitized, prepared)
         }.value
         try Task.checkCancellation()
+        guard !appState.isAPIKeySaveInFlight else {
+            throw SettingsBackupError.persistenceFailed("API key save is in progress")
+        }
 
         var rollbackEntries: [(step: SettingsBackupWriteStep, restore: @MainActor () -> Bool)] = []
         var failedStep: SettingsBackupWriteStep = .preferences
@@ -503,6 +517,12 @@ enum SettingsBackupService {
                 appState.foreignStocks.setEnabled(prepared.liveForeignStocksEnabled)
                 appState.npcLoot.setEnabled(prepared.npcLootTimersEnabled)
                 appState.preferences.travelItemCapacity = prepared.travelItemCapacity
+                if let hiddenStatusIconCategories = prepared.hiddenStatusIconCategories {
+                    appState.preferences.hiddenStatusIconCategories = hiddenStatusIconCategories
+                }
+                if let foreignStockFilters = prepared.foreignStockFilters {
+                    appState.preferences.foreignStockFilters = foreignStockFilters
+                }
             }
 
             // 2. NotificationSettingsStore
@@ -693,6 +713,7 @@ enum SettingsBackupService {
         if appState.forumTimer.isRunning {
             appState.installForumTimer()
         }
+        appState.companion.start()
         appState.syncScheduledTravelNotifications()
         appState.syncScheduledNPCLootNotifications()
         appState.notifications.resyncAfterSettingsReplaced()

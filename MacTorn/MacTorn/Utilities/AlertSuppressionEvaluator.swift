@@ -19,11 +19,72 @@ enum AlertSuppressionState: Equatable, Sendable {
             return nil
         }
     }
+
+    /// Compact status text for the header suppression strip and Settings pause row.
+    func statusText(
+        locale: Locale = .autoupdatingCurrent,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String? {
+        switch self {
+        case .temporaryMute(let until):
+            return "Muted until \(AlertSuppressionEvaluator.formattedTime(until, locale: locale, timeZone: timeZone))"
+        case .quietHours(let until):
+            return "Quiet until \(AlertSuppressionEvaluator.formattedTime(until, locale: locale, timeZone: timeZone))"
+        case .active, .masterDisabled:
+            return nil
+        }
+    }
+
+    /// Descriptive status line for menus, tooltips, and accessibility values.
+    func menuStatusText(
+        locale: Locale = .autoupdatingCurrent,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String? {
+        switch self {
+        case .temporaryMute(let until):
+            return "Muted until \(AlertSuppressionEvaluator.formattedTime(until, locale: locale, timeZone: timeZone))"
+        case .quietHours(let until):
+            return "Quiet hours until \(AlertSuppressionEvaluator.formattedTime(until, locale: locale, timeZone: timeZone))"
+        case .active, .masterDisabled:
+            return nil
+        }
+    }
+
+    /// Spoken VoiceOver description of the current alert suppression state.
+    func accessibilityStatusLabel(
+        locale: Locale = .autoupdatingCurrent,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        switch self {
+        case .temporaryMute(let until):
+            return "Alerts muted until \(AlertSuppressionEvaluator.formattedTime(until, locale: locale, timeZone: timeZone))"
+        case .quietHours(let until):
+            return "Quiet hours active until \(AlertSuppressionEvaluator.formattedTime(until, locale: locale, timeZone: timeZone))"
+        case .active:
+            return "Alerts active"
+        case .masterDisabled:
+            return "Alerts disabled"
+        }
+    }
 }
 
 /// Pure, calendar-aware evaluator for temporary alert mutes, daily local-time quiet hours,
 /// and critical-alert bypass rules.
 enum AlertSuppressionEvaluator {
+    /// Formats a local alert suppression timestamp (such as a mute expiry, quiet-hours end,
+    /// or 8:00 AM preset) using the user's locale short clock style (12-hour or 24-hour).
+    static func formattedTime(
+        _ date: Date,
+        locale: Locale = .autoupdatingCurrent,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
     /// Urgent faction, travel, and bounty alerts that can bypass quiet hours and temporary
     /// mutes when `AlertPreferences.allowCriticalAlertsDuringQuietHours` is enabled.
     static let criticalNotificationTypes: Set<NotificationType> = [

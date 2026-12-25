@@ -32,7 +32,10 @@ struct MacTornApp: App {
             defaults: defaults,
             preferences: preferences,
             accountSession: AccountSessionStore(defaults: defaults, credentialStore: KeychainAPIKeyStore()),
-            notifier: NotificationManager.shared
+            notifier: NotificationManager.shared,
+            pendingBackupStockAlertsStore: FilePendingBackupStockAlertsStore.defaultURL().map(
+                FilePendingBackupStockAlertsStore.init(fileURL:)
+            )
         )
         if WidgetSnapshotStore.groupID != nil { state.widgetStore = .shared }
         if !state.accountSession.isHydratingCredentials && state.apiKey.isEmpty { state.clearWidgets() }

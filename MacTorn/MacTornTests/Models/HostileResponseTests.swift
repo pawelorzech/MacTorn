@@ -1,5 +1,4 @@
 import XCTest
-import os.log
 @testable import MacTorn
 
 /// What a compromised or MITM'd Torn response can and cannot do to MacTorn's UI and to the
@@ -73,20 +72,18 @@ final class HostileResponseTests: XCTestCase {
     // MARK: - Persisted data
 
     func testCatalogNamesAreCappedAtTheSameLengthAsTypedOnes() {
-        let logger = Logger(subsystem: "com.mactorn.tests", category: "HostileResponse")
         let hostile = String(repeating: "A", count: 10_000)
         let data = try! JSONSerialization.data(withJSONObject: ["items": [["id": 1, "name": hostile]]])
 
-        let parsed = AppState.parseItemCatalog(json: jsonObject(data), logger: logger).mapValues(\.name)
+        let parsed = ReferenceCatalogStore.decodeItemCatalogResponse(from: data).mapValues(\.name)
         XCTAssertEqual(parsed[1]?.count, WatchlistItem.maximumNameLength)
     }
 
     func testCatalogIsBoundedSoOneResponseCannotBloatUserDefaults() {
-        let logger = Logger(subsystem: "com.mactorn.tests", category: "HostileResponse")
         let flood = (1...(AppState.itemCatalogMaxEntries + 500)).map { ["id": $0, "name": "Item \($0)"] }
         let data = try! JSONSerialization.data(withJSONObject: ["items": flood])
 
-        XCTAssertEqual(AppState.parseItemCatalog(json: jsonObject(data), logger: logger).mapValues(\.name).count,
+        XCTAssertEqual(ReferenceCatalogStore.decodeItemCatalogResponse(from: data).mapValues(\.name).count,
                        AppState.itemCatalogMaxEntries)
     }
 

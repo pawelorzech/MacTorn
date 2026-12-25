@@ -208,12 +208,6 @@ struct NotificationsSettingsSection: View {
         }
     }
 
-    private static let quietHoursTimeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter
-    }()
-
     private func quietHoursAndPauseGroup(
         quietHoursEnabled: Binding<Bool>,
         quietHoursStartMinutes: Binding<Int>,
@@ -264,12 +258,15 @@ struct NotificationsSettingsSection: View {
 
                             Spacer(minLength: Board.Space.s)
 
-                            if case .temporaryMute(let until) = state {
-                                Text("Muted until \(Self.quietHoursTimeFormatter.string(from: until))")
-                                    .font(.boardDetail.weight(.medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Board.Tone.counting.ink)
-                                    .accessibilityLabel("Alerts muted until \(Self.quietHoursTimeFormatter.string(from: until))")
+                            switch state {
+                            case .temporaryMute:
+                                if let statusText = state.statusText() {
+                                    Text(statusText)
+                                        .font(.boardDetail.weight(.medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Board.Tone.counting.ink)
+                                        .accessibilityLabel(state.accessibilityStatusLabel())
+                                }
 
                                 Button("Resume") {
                                     appState.resumeAlerts()
@@ -278,6 +275,16 @@ struct NotificationsSettingsSection: View {
                                 .accessibilityLabel("Resume alerts")
                                 .accessibilityHint("End temporary mute immediately")
                                 .uiTestID("uitest.alerts.resumeMute")
+                            case .quietHours:
+                                if let statusText = state.statusText() {
+                                    Text(statusText)
+                                        .font(.boardDetail.weight(.medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Board.Tone.counting.ink)
+                                        .accessibilityLabel(state.accessibilityStatusLabel())
+                                }
+                            case .active, .masterDisabled:
+                                EmptyView()
                             }
                         }
 
@@ -314,7 +321,7 @@ struct NotificationsSettingsSection: View {
 
             SwitchRow(
                 title: "Quiet hours",
-                detail: "Overnight schedule in local time",
+                detail: "Daily schedule in local time (same-day or overnight)",
                 isOn: quietHoursEnabled
             )
             .uiTestID("uitest.alerts.quietHours")
@@ -368,7 +375,7 @@ struct NotificationsSettingsSection: View {
 
             SwitchRow(
                 title: "Allow critical alerts",
-                detail: "Chain expiring, Landing, Travel approaching, Bounty on you",
+                detail: "Bypass quiet hours and temporary mutes for Chain expiring, Landing, Travel approaching, and Bounty on you.",
                 isOn: allowCriticalAlerts
             )
             .uiTestID("uitest.alerts.allowCriticalAlerts")
@@ -888,11 +895,27 @@ struct NotificationsSettingsSection: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             if !isModuleEnabled {
-                Text("Enable Company & job in Modules to monitor employees, stock, and pre-reset alerts.")
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
+                BoardRow {
+                    HStack(alignment: .center, spacing: Board.Space.s) {
+                        Text("Company & job is off. Uses Torn API budget for employees, stock, and pre-reset alerts.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Button("Enable") {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                                appState.companion.setEnabled(.company, true)
+                                appState.companion.start()
+                            }
+                        }
+                        .buttonStyle(.board)
+                        .fixedSize()
+                        .accessibilityLabel("Enable Company & job")
+                        .accessibilityHint("Enables Company & job using your Torn API budget and unlocks Company alerts")
+                        .uiTestID("uitest.alerts.enableCompany")
+                    }
+                }
             }
 
             VStack(alignment: .leading, spacing: 0) {
@@ -904,67 +927,55 @@ struct NotificationsSettingsSection: View {
                 .uiTestID("uitest.alerts.companyAddiction")
 
                 if addictionEnabled.wrappedValue {
-                    BoardRow {
-                        Stepper(
-                            value: addictionThreshold,
-                            in: AlertPreferences.companyAddictionThresholdRange
-                        ) {
-                            Text("Warn at -\(appState.alertPreferences.clampedCompanyAddictionThreshold)+ addiction")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .controlSize(.small)
-                    }
-                    .padding(.leading, Board.Space.l)
+                    let addiction = appState.alertPreferences.clampedCompanyAddictionThreshold
+                    ThresholdStepperRow(
+                        title: "Warn at -\(addiction)+ addiction",
+                        value: addictionThreshold,
+                        range: AlertPreferences.companyAddictionThresholdRange,
+                        accessibilityLabel: "Employee addiction warning threshold",
+                        accessibilityValue: "Minus \(addiction) or worse addiction",
+                        testID: "uitest.alerts.companyAddiction.stepper"
+                    )
                 }
 
                 SwitchRow(
                     title: "Inactive employees",
-                    detail: "Alert before 18:00 TCT when staff have been inactive too long.",
+                    detail: "Directors only. Alert before 18:00 TCT when staff have been inactive too long.",
                     isOn: inactiveEnabled
                 )
                 .uiTestID("uitest.alerts.companyInactive")
 
                 if inactiveEnabled.wrappedValue {
-                    BoardRow {
-                        Stepper(
-                            value: inactiveDaysThreshold,
-                            in: AlertPreferences.companyInactiveDaysThresholdRange
-                        ) {
-                            let days = appState.alertPreferences.clampedCompanyInactiveDaysThreshold
-                            Text("Warn at \(days)+ \(days == 1 ? "day" : "days") inactive")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .controlSize(.small)
-                    }
-                    .padding(.leading, Board.Space.l)
+                    let days = appState.alertPreferences.clampedCompanyInactiveDaysThreshold
+                    let unit = days == 1 ? "day" : "days"
+                    ThresholdStepperRow(
+                        title: "Warn at \(days)+ \(unit) inactive",
+                        value: inactiveDaysThreshold,
+                        range: AlertPreferences.companyInactiveDaysThresholdRange,
+                        accessibilityLabel: "Inactive employees threshold",
+                        accessibilityValue: "\(days) or more \(unit) inactive",
+                        testID: "uitest.alerts.companyInactive.stepper"
+                    )
                 }
 
                 SwitchRow(
                     title: "Low company stock",
-                    detail: "Alert before 18:00 TCT when inventory drops below target coverage.",
+                    detail: "Directors only. Alert before 18:00 TCT when inventory drops below target coverage.",
                     isOn: lowStockEnabled
                 )
                 .uiTestID("uitest.alerts.companyLowStock")
 
                 if lowStockEnabled.wrappedValue {
-                    BoardRow {
-                        Stepper(
-                            value: lowStockDaysThreshold,
-                            in: AlertPreferences.companyLowStockDaysThresholdRange
-                        ) {
-                            let days = appState.alertPreferences.clampedCompanyLowStockDaysThreshold
-                            Text("Warn below \(days) \(days == 1 ? "day" : "days") of stock")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .controlSize(.small)
-                    }
-                    .padding(.leading, Board.Space.l)
+                    let days = appState.alertPreferences.clampedCompanyLowStockDaysThreshold
+                    let unit = days == 1 ? "day" : "days"
+                    ThresholdStepperRow(
+                        title: "Warn below \(days) \(unit) of stock",
+                        value: lowStockDaysThreshold,
+                        range: AlertPreferences.companyLowStockDaysThresholdRange,
+                        accessibilityLabel: "Low company stock threshold",
+                        accessibilityValue: "Below \(days) \(unit) of stock",
+                        testID: "uitest.alerts.companyLowStock.stepper"
+                    )
                 }
 
                 VStack(alignment: .leading, spacing: 6) {

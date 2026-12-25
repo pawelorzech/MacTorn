@@ -114,6 +114,74 @@ struct TornKeyInfo: Codable, Equatable, Sendable {
     func grantedNames(for endpoint: TornEndpoint) -> Set<String> {
         Set(selections.names(for: endpoint.keyCategory))
     }
+
+    /// True when `self` expands access level, key scope, faction/company API permissions,
+    /// faction/company membership, or granted selections compared to `previous`.
+    func expandsCapabilities(over previous: TornKeyInfo) -> Bool {
+        if access.level > previous.access.level { return true }
+        if previous.isCustom && !isCustom { return true }
+        if access.faction && !previous.access.faction { return true }
+        if access.company && !previous.access.company { return true }
+        if let factionId = user.factionId, factionId != previous.user.factionId { return true }
+        if let companyId = user.companyId, companyId != previous.user.companyId { return true }
+        for category in Category.allCases {
+            let previousGranted = Set(previous.selections.names(for: category))
+            if selections.names(for: category).contains(where: { !previousGranted.contains($0) }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Endpoint IDs whose access, membership, or granted selections expanded compared to `previous`.
+    func newlyUnlockedEndpointIDs(
+        over previous: TornKeyInfo,
+        endpoints: [TornEndpoint] = TornEndpointRegistry.all
+    ) -> [String] {
+        endpoints.compactMap { endpoint in
+            if endpoint.requiresFaction,
+               let factionId = user.factionId,
+               factionId != previous.user.factionId {
+                return endpoint.id
+            }
+            if endpoint.requiresFactionAPIAccess, access.faction, !previous.access.faction {
+                return endpoint.id
+            }
+            if endpoint.requiresCompany,
+               let companyId = user.companyId,
+               companyId != previous.user.companyId {
+                return endpoint.id
+            }
+            if endpoint.requiresCompanyAPIAccess, access.company, !previous.access.company {
+                return endpoint.id
+            }
+            if endpoint.selections.isEmpty {
+                let minLevel = endpoint.minimumAccessLevel.rawValue
+                if previous.access.level < minLevel, access.level >= minLevel {
+                    return endpoint.id
+                }
+                if !endpoint.requiredCapabilities.isEmpty {
+                    if previous.isCustom && !isCustom {
+                        return endpoint.id
+                    }
+                    let previousGranted = previous.grantedNames(for: endpoint)
+                    let incomingGranted = grantedNames(for: endpoint)
+                    if endpoint.requiredCapabilities.contains(where: {
+                        incomingGranted.contains($0) && !previousGranted.contains($0)
+                    }) {
+                        return endpoint.id
+                    }
+                }
+            } else {
+                let previousResolved = Set(endpoint.resolvedSelections(granted: previous.grantedNames(for: endpoint)))
+                let incomingResolved = endpoint.resolvedSelections(granted: grantedNames(for: endpoint))
+                if incomingResolved.contains(where: { !previousResolved.contains($0) }) {
+                    return endpoint.id
+                }
+            }
+            return nil
+        }
+    }
 }
 
 /// Whether one registered endpoint is reachable with the validated key, and if not, why.
