@@ -365,6 +365,13 @@ class AppState {
     // MARK: - Derived Account Properties
     var factionData: FactionData? { faction.basic }
 
+    var isInFaction: Bool {
+        if let keyInfo = requester.keyInfo {
+            return keyInfo.user.factionId != nil
+        }
+        return factionData != nil
+    }
+
     var liveChain: Chain? { faction.liveChain }
 
     var serverNow: Date { player.serverClock.serverNow(time.now) }

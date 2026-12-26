@@ -468,7 +468,7 @@ extension AppState {
                         url: TornLink.itemMarket(itemID: missing.itemID)
                     )
                 }
-                if factionData != nil {
+                if isInFaction {
                     let becameIdle = notificationCoordinator.shouldFireOnEdge(
                         AlertKey.ocIdle,
                         active: value == nil,
