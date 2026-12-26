@@ -36,6 +36,31 @@ enum Board {
         static let small: CGFloat = 3
     }
 
+    // MARK: Motion
+
+    /// Shared timing tokens for layout-shifting banners, disclosures, and coordinated scrolls.
+    enum Motion {
+        /// Standard duration for banners, disclosures, and coordinated scroll alignment.
+        static let duration: Double = 0.2
+        /// Reduced-motion opacity fade duration.
+        static let reducedDuration: Double = 0.14
+
+        /// Curve used for banners and disclosures when Reduce Motion is off.
+        static var disclosure: Animation {
+            .easeInOut(duration: duration)
+        }
+
+        /// Curve used for banners and disclosures, honoring Reduce Motion.
+        static func disclosure(reduceMotion: Bool) -> Animation {
+            reduceMotion ? .easeInOut(duration: reducedDuration) : disclosure
+        }
+
+        /// Curve used for coordinated `BoardPage` scrolling (disabled under Reduce Motion).
+        static func scroll(reduceMotion: Bool) -> Animation? {
+            reduceMotion ? nil : disclosure
+        }
+    }
+
     // MARK: Surfaces
 
     static let surface = Color(light: 0xFFFFFF, dark: 0x232325)

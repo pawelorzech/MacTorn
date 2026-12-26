@@ -331,56 +331,64 @@ private struct AlertSuppressionHeaderStrip: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let state = appState.notifications.suppressionState(at: context.date)
-            if let statusText = state.statusText() {
-                HStack(alignment: .center, spacing: Board.Space.s) {
-                    Image(systemName: "bell.slash")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Board.Tone.counting.ink)
-                        .accessibilityHidden(true)
+            let statusText = state.statusText()
 
-                    Text(statusText)
-                        .font(.boardDetail.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(Board.Tone.counting.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .accessibilityLabel(state.accessibilityStatusLabel())
-                        .uiTestID("uitest.header.alertPausedBadge")
-
-                    Spacer(minLength: Board.Space.xs)
-
-                    switch state {
-                    case .temporaryMute:
-                        Button("Resume") {
-                            appState.resumeAlerts()
-                        }
-                        .buttonStyle(.boardInline)
-                        .accessibilityLabel("Resume alerts")
-                        .accessibilityHint("End temporary mute immediately")
-                    case .quietHours:
-                        Button("Settings") {
-                            navigation.showSettings(.notifications)
-                        }
-                        .buttonStyle(.boardInline)
-                        .accessibilityLabel("Alert settings")
-                        .accessibilityHint("Open Alerts settings to adjust quiet hours")
-                    case .active, .masterDisabled:
-                        EmptyView()
-                    }
+            BoardDisclosure(isPresented: statusText != nil) {
+                if let statusText {
+                    stripContent(state: state, statusText: statusText)
                 }
-                .padding(.horizontal, Board.gutter)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Board.Tone.counting.wash)
-                .overlay(alignment: .top) {
-                    Board.Tone.counting.outline.frame(height: 1)
-                }
-                .overlay(alignment: .bottom) {
-                    Board.Tone.counting.outline.frame(height: 1)
-                }
-                .padding(.bottom, Board.Space.s)
             }
         }
+    }
+
+    private func stripContent(state: AlertSuppressionState, statusText: String) -> some View {
+        HStack(alignment: .center, spacing: Board.Space.s) {
+            Image(systemName: "bell.slash")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Board.Tone.counting.ink)
+                .accessibilityHidden(true)
+
+            Text(statusText)
+                .font(.boardDetail.weight(.medium))
+                .monospacedDigit()
+                .foregroundStyle(Board.Tone.counting.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .accessibilityLabel(state.accessibilityStatusLabel())
+                .uiTestID("uitest.header.alertPausedBadge")
+
+            Spacer(minLength: Board.Space.xs)
+
+            switch state {
+            case .temporaryMute:
+                Button("Resume") {
+                    appState.resumeAlerts()
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel("Resume alerts")
+                .accessibilityHint("End temporary mute immediately")
+            case .quietHours:
+                Button("Settings") {
+                    navigation.showSettings(.notifications)
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel("Alert settings")
+                .accessibilityHint("Open Alerts settings to adjust quiet hours")
+            case .active, .masterDisabled:
+                EmptyView()
+            }
+        }
+        .padding(.horizontal, Board.gutter)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Board.Tone.counting.wash)
+        .overlay(alignment: .top) {
+            Board.Tone.counting.outline.frame(height: 1)
+        }
+        .overlay(alignment: .bottom) {
+            Board.Tone.counting.outline.frame(height: 1)
+        }
+        .padding(.bottom, Board.Space.s)
     }
 }
 
