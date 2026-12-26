@@ -184,7 +184,8 @@ extension AppState {
             async let activity: Void = self.fetchActivityData()
             async let virusRead: Void = self.fetchVirusIfNeeded()
             async let racingRead: Void = self.fetchRacingIfNeeded()
-            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead)
+            async let missionsRead: Void = self.fetchMissionsIfNeeded()
+            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead, missionsRead)
         }
         return true
     }
@@ -358,6 +359,34 @@ extension AppState {
                 type: .racingIdle
             )
         }
+    }
+
+    /// Reads `/v2/user/missions` at most every 300s, and forces a single immediate re-read
+    /// once a known accepted contract or Mission Reward expiry timestamp has passed.
+    func fetchMissionsIfNeeded() async {
+        var forceAfterExpiry = false
+        if let missions = player.missions,
+           let expiredEpoch = missions.expiredEpoch(at: Int(serverNow.timeIntervalSince1970)),
+           player.lastMissionExpiryPolledEpoch != expiredEpoch {
+            player.lastMissionExpiryPolledEpoch = expiredEpoch
+            requester.makeDue(["user.missions"])
+            forceAfterExpiry = true
+        }
+        guard forceAfterExpiry || requester.isDue("user.missions"),
+              case .loaded(let value) = await requester.fetch("user.missions", decode: UserSnapshotService.decodeMissions)
+        else { return }
+        applyMissions(value)
+    }
+
+    func applyMissions(_ value: UserMissions) {
+        if player.missions != value {
+            player.missions = value
+            if menuBarNextEventEnabled {
+                scheduleLiveTimerUpdate()
+            }
+        }
+        publishWidgets()
+        checkMissionNotifications(value)
     }
 
     private func fetchUserV2Data() async {

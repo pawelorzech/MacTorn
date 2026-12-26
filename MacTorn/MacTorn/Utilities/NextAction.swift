@@ -8,7 +8,7 @@ import Foundation
 enum NextActionCategory: String, CaseIterable, Codable, Sendable {
     case energy, nerve, happy, life
     case drug, medical, booster
-    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing, npcLoot, propertyRent
+    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing, npcLoot, propertyRent, mission
 
     var label: String {
         switch self {
@@ -32,6 +32,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .racing: return "Race finishes"
         case .npcLoot: return "NPC loot"
         case .propertyRent: return "Property rent"
+        case .mission: return "Mission expires"
         }
     }
 
@@ -57,6 +58,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .racing: return "flag.checkered"
         case .npcLoot: return "target"
         case .propertyRent: return "house.fill"
+        case .mission: return "list.bullet.clipboard.fill"
         }
     }
 
@@ -86,6 +88,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .racing: return TornLink.racing
         case .npcLoot: return npcID.map(TornLink.attack)
         case .propertyRent: return TornLink.properties
+        case .mission: return TornLink.missions
         }
     }
 
@@ -108,6 +111,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .cityBank: return "Open City Bank"
         case .racing: return "Open Racing"
         case .propertyRent: return "Open Properties"
+        case .mission: return "Open Missions"
         }
     }
 
@@ -135,6 +139,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .cityBank: return "Opens Torn City Bank in your browser"
         case .racing: return "Opens Torn Racing in your browser"
         case .propertyRent: return "Opens Torn Properties in your browser"
+        case .mission: return "Opens Torn Missions in your browser"
         }
     }
 
@@ -155,6 +160,8 @@ struct NextEvent: Identifiable, Equatable, Sendable {
     let eta: Int
     /// The NPC an `.npcLoot` event is about, when the feed names one.
     var targetNPCID: Int? = nil
+    /// Optional short context shown ahead of the wall-clock time (e.g. mission giver name).
+    var detailPrefix: String? = nil
 
     var id: String { category.rawValue }
     var systemImage: String { category.systemImage }
@@ -233,6 +240,8 @@ enum NextUpDestination: Equatable, Sendable {
             return .web(TornLink.racing, pageName: "Torn Racing")
         case .refills:
             return .web(TornLink.points, pageName: "Torn Points")
+        case .mission:
+            return .web(TornLink.missions, pageName: "Torn Missions")
         }
     }
 
@@ -302,6 +311,10 @@ struct NextActionSnapshot: Equatable {
     var npcLootTargetID: Int?
     var propertyRentEndsAt: Int?
     var propertyRentTitle: String?
+    var missionExpiresAt: Int?
+    var missionTitle: String?
+    var missionGiverName: String?
+    var missionReady = false
     var stockBonusReady = false
     var refillsAvailable: Bool
 
@@ -355,6 +368,15 @@ struct NextActionEngine {
                 eta: at - s.now
             ))
         }
+        if let at = s.missionExpiresAt, at > s.now, !hidden.contains(.mission) {
+            out.append(NextEvent(
+                category: .mission,
+                title: s.missionTitle ?? NextActionCategory.mission.label,
+                fireAt: at,
+                eta: at - s.now,
+                detailPrefix: s.missionGiverName
+            ))
+        }
 
         if s.refillsAvailable && !hidden.contains(.refills) {
             out.append(NextEvent(category: .refills, title: NextActionCategory.refills.label, fireAt: s.now, eta: 0))
@@ -370,6 +392,10 @@ struct NextActionEngine {
 
         if s.racingReady && !hidden.contains(.racing) && !out.contains(where: { $0.category == .racing }) {
             out.append(NextEvent(category: .racing, title: NextActionCategory.racing.label, fireAt: s.now, eta: 0))
+        }
+
+        if s.missionReady && !hidden.contains(.mission) && !out.contains(where: { $0.category == .mission }) {
+            out.append(NextEvent(category: .mission, title: NextActionCategory.mission.label, fireAt: s.now, eta: 0))
         }
 
         return out.sorted {

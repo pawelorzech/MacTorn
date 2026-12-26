@@ -180,6 +180,73 @@ final class UserSnapshotService: UserSnapshotServicing, @unchecked Sendable {
         return RacingStatus(activeRace: bestInProgress ?? firstOpen)
     }
 
+    /// Decodes `/v2/user/missions` (`UserMissionsResponse`). Returns `nil` on a missing or
+    /// malformed contract so the previous value is preserved rather than wiping active timers.
+    static func decodeMissions(_ data: Data, _ json: [String: Any]) -> UserMissions? {
+        guard let missionsDict = json["missions"] as? [String: Any] else { return nil }
+        let credits = missionsDict["credits"] as? Int ?? 0
+
+        var givers: [MissionGiver] = []
+        if let rawGivers = missionsDict["givers"] {
+            if !(rawGivers is NSNull) {
+                guard let giverList = rawGivers as? [[String: Any]] else { return nil }
+                for giverDict in giverList {
+                    guard let id = giverDict["id"] as? Int,
+                          let name = giverDict["name"] as? String else {
+                        return nil
+                    }
+                    var contracts: [MissionContract] = []
+                    if let rawContracts = giverDict["contracts"], !(rawContracts is NSNull) {
+                        guard let contractList = rawContracts as? [[String: Any]] else { return nil }
+                        for contractDict in contractList {
+                            guard let title = contractDict["title"] as? String,
+                                  let status = contractDict["status"] as? String else {
+                                return nil
+                            }
+                            let expiresRaw = contractDict["expires_at"] as? Int
+                            contracts.append(MissionContract(
+                                title: title,
+                                difficulty: contractDict["difficulty"] as? String,
+                                status: status,
+                                createdAt: contractDict["created_at"] as? Int,
+                                startedAt: contractDict["started_at"] as? Int,
+                                expiresAt: (expiresRaw ?? 0) > 0 ? expiresRaw : nil,
+                                completedAt: contractDict["completed_at"] as? Int
+                            ))
+                        }
+                    }
+                    givers.append(MissionGiver(id: id, name: name, contracts: contracts))
+                }
+            }
+        }
+
+        var rewards: [MissionReward] = []
+        if let rawRewards = missionsDict["rewards"], !(rawRewards is NSNull) {
+            guard let rewardList = rawRewards as? [[String: Any]] else { return nil }
+            for rewardDict in rewardList {
+                let details: MissionRewardDetails?
+                if let detailsDict = rewardDict["details"] as? [String: Any] {
+                    details = MissionRewardDetails(
+                        id: detailsDict["id"] as? Int,
+                        name: detailsDict["name"] as? String,
+                        amount: detailsDict["amount"] as? Int
+                    )
+                } else {
+                    details = nil
+                }
+                let expiresRaw = rewardDict["expires_at"] as? Int
+                rewards.append(MissionReward(
+                    type: rewardDict["type"] as? String,
+                    details: details,
+                    cost: rewardDict["cost"] as? Int,
+                    expiresAt: (expiresRaw ?? 0) > 0 ? expiresRaw : nil
+                ))
+            }
+        }
+
+        return UserMissions(credits: credits, givers: givers, rewards: rewards)
+    }
+
     static func parseAttacks(_ json: [String: Any]) -> [AttackResult]? {
         guard let attacks = json["attacks"] as? [String: [String: Any]] else { return nil }
         return attacks.values.compactMap { attack in

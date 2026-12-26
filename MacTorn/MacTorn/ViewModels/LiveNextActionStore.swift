@@ -379,6 +379,18 @@ final class LiveNextActionStore: AccountResettable {
             let prefix = soonestLease.leaseRole == .rentedToTenant ? "Tenant lease" : "Property rent"
             snapshot.propertyRentTitle = "\(prefix) · \(soonestLease.displayPropertyType)"
         }
+        if let missions = player.missions {
+            if let soonest = missions.soonestAcceptedContract(at: nowUnix) {
+                snapshot.missionExpiresAt = soonest.expiresAt
+                let trimmedTitle = soonest.contract.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                snapshot.missionTitle = trimmedTitle.isEmpty ? nil : "Mission: \(trimmedTitle)"
+                let trimmedGiver = soonest.giver.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                snapshot.missionGiverName = trimmedGiver.isEmpty ? nil : trimmedGiver
+            }
+            if missions.isReadyForAction(at: nowUnix) {
+                snapshot.missionReady = true
+            }
+        }
         return snapshot
     }
 

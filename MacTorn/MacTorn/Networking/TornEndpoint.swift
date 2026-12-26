@@ -231,6 +231,19 @@ enum TornEndpointRegistry {
             minimumInterval: 120
         ),
         TornEndpoint(
+            id: "user.missions",
+            name: "Missions",
+            version: .v2,
+            path: "https://api.torn.com/v2/user/missions",
+            minimumAccessLevel: .minimal,
+            purpose: "Active mission contract deadlines, giver contract limits, and expiring Mission Rewards, for Next Up and native alerts.",
+            cadence: "≥5 min (throttled; re-read once a known expiry passes)",
+            budget: .core,
+            critical: false,
+            requiredCapabilities: ["missions"],
+            minimumInterval: 300
+        ),
+        TornEndpoint(
             id: "user.activity",
             name: "User activity",
             version: .v1,

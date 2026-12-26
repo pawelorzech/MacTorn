@@ -3690,3 +3690,191 @@ final class PropertyRentAlertTests: XCTestCase {
         XCTAssertEqual(notifier.sent[1].identifier, "propertyRent.703")
     }
 }
+
+@MainActor
+final class MissionPollingAndAlertsTests: XCTestCase {
+    private func makeApp(
+        session: NetworkSession = MockNetworkSession(),
+        defaults: UserDefaults = UserDefaults.createMockDefaults(),
+        clock: MutableTimeSource = MutableTimeSource(Date(timeIntervalSince1970: 1_780_000_000)),
+        notifier: RecordingNotifier = RecordingNotifier()
+    ) -> (AppState, RecordingNotifier, UserDefaults) {
+        let app = AppState(
+            apiKey: "test-missions-key",
+            session: session,
+            defaults: defaults,
+            time: clock,
+            notifier: notifier,
+            hydratePersistedStateSynchronously: true
+        )
+        return (app, notifier, defaults)
+    }
+
+    func testAlertPreferencesTolerantDecodingForMissionSettings() throws {
+        let legacyJSON = Data(#"{"masterEnabled":true}"#.utf8)
+        let legacy = try JSONDecoder().decode(AlertPreferences.self, from: legacyJSON)
+        XCTAssertTrue(legacy.missionExpiringEnabled)
+        XCTAssertEqual(legacy.missionExpiringLeadHours, [24, 6, 1])
+        XCTAssertTrue(legacy.missionContractLimitEnabled)
+        XCTAssertTrue(legacy.missionRewardExpiringEnabled)
+
+        let emptyChipsJSON = Data(#"{"missionExpiringLeadHours":[]}"#.utf8)
+        let emptyChips = try JSONDecoder().decode(AlertPreferences.self, from: emptyChipsJSON)
+        XCTAssertEqual(emptyChips.missionExpiringLeadHours, [])
+        XCTAssertEqual(emptyChips.effectiveMissionExpiringLeadHours, [])
+
+        let noisyJSON = Data(#"{"missionExpiringLeadHours":[1,99,24,1,6]}"#.utf8)
+        let normalized = try JSONDecoder().decode(AlertPreferences.self, from: noisyJSON)
+        XCTAssertEqual(normalized.missionExpiringLeadHours, [24, 6, 1])
+    }
+
+    func testFetchMissionsRespects300sThrottleAndRereadsOnceAfterExpiry() async throws {
+        let now = 1_780_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(now)))
+        let mock = MockNetworkSession()
+        let (app, _, _) = makeApp(session: mock, clock: clock)
+
+        // Poll 1 at t=0: accepted contract expiring at t+120.
+        try mock.setSuccessResponse(json: [
+            "missions": [
+                "credits": 25,
+                "givers": [
+                    [
+                        "id": 1,
+                        "name": "Duke",
+                        "contracts": [
+                            ["title": "Undercover", "status": "Accepted", "expires_at": now + 120],
+                        ],
+                    ],
+                ],
+                "rewards": [],
+            ],
+        ])
+        await app.fetchMissionsIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/missions"), 1)
+        XCTAssertEqual(app.player.missions?.credits, 25)
+
+        // Poll 2 at t+60 (< 300s, contract still active) -> throttled.
+        clock.advance(60)
+        await app.fetchMissionsIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/missions"), 1)
+
+        // Poll 3 at t+125 (< 300s, but expiry passed) -> forces immediate re-read once.
+        clock.advance(65)
+        try mock.setSuccessResponse(json: [
+            "missions": [
+                "credits": 25,
+                "givers": [
+                    [
+                        "id": 1,
+                        "name": "Duke",
+                        "contracts": [
+                            ["title": "Undercover", "status": "Failed", "expires_at": now + 120],
+                        ],
+                    ],
+                ],
+                "rewards": [],
+            ],
+        ])
+        await app.fetchMissionsIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/missions"), 2)
+
+        // Poll 4 at t+200 (75s after poll 3, < 300s) -> throttled again.
+        clock.advance(75)
+        await app.fetchMissionsIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/missions"), 2)
+
+        // Poll 5 at t+430 (305s after poll 3, >= 300s) -> due again.
+        clock.advance(230)
+        await app.fetchMissionsIfNeeded()
+        XCTAssertEqual(mock.requests(to: "/v2/user/missions"), 3)
+    }
+
+    func testMissionAlertsDeduplicateAcrossPollsAndStepThroughExpiryCheckpoints() {
+        let now = 1_780_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(now)))
+        let defaults = UserDefaults.createMockDefaults()
+        let (app, notifier, _) = makeApp(defaults: defaults, clock: clock)
+
+        let expiresAt = now + 20 * 3_600 // 20h left -> crosses 24h checkpoint
+        let rewardExpiresAt = now + 10 * 3_600 // 10h left -> within 24h window
+        let missions = UserMissions(
+            credits: 50,
+            givers: [
+                MissionGiver(id: 1, name: "Duke", contracts: [
+                    MissionContract(title: "Undercover", status: "Accepted", expiresAt: expiresAt),
+                    MissionContract(title: "Shakedown", status: "Available"),
+                    MissionContract(title: "Hired Muscle", status: "Available"),
+                ]),
+            ],
+            rewards: [
+                MissionReward(
+                    type: "Item",
+                    details: MissionRewardDetails(id: 367, name: "Book : Ugly Energy", amount: 1),
+                    cost: 1_200,
+                    expiresAt: rewardExpiresAt
+                ),
+            ]
+        )
+
+        // Poll 1: fires 24h contract expiry, daily contract limit, and expiring reward.
+        app.applyMissions(missions)
+        XCTAssertEqual(notifier.sent.map(\.type), [.missionExpiring, .missionContractLimit, .missionRewardExpiring])
+
+        // Poll 2 (5 minutes later): all 3 deduplicated -> 0 new alerts.
+        clock.advance(300)
+        app.applyMissions(missions)
+        XCTAssertEqual(notifier.sent.count, 3)
+
+        // Advance to 5h left (crosses 6h checkpoint) -> fires only the 6h missionExpiring alert.
+        clock.advance(15 * 3_600 - 300)
+        app.applyMissions(missions)
+        XCTAssertEqual(notifier.sent.count, 4)
+        XCTAssertEqual(notifier.sent.last?.type, .missionExpiring)
+
+        // Advance to 45m left (crosses 1h checkpoint) -> fires only the 1h missionExpiring alert.
+        clock.advance(4 * 3_600 + 900)
+        app.applyMissions(missions)
+        XCTAssertEqual(notifier.sent.count, 5)
+        XCTAssertEqual(notifier.sent.last?.type, .missionExpiring)
+    }
+
+    func testMissionAlertsRespectFeatureAndMasterTogglesWithoutConsumingEpochs() {
+        let now = 1_780_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(now)))
+        let (app, notifier, _) = makeApp(clock: clock)
+
+        let missions = UserMissions(
+            credits: 10,
+            givers: [
+                MissionGiver(id: 1, name: "Duke", contracts: [
+                    MissionContract(title: "Undercover", status: "Accepted", expiresAt: now + 3_000),
+                    MissionContract(title: "Shakedown", status: "Available"),
+                    MissionContract(title: "Hired Muscle", status: "Available"),
+                ]),
+            ],
+            rewards: [
+                MissionReward(
+                    type: "Item",
+                    details: MissionRewardDetails(id: 99, name: "Mod", amount: 1),
+                    cost: 100,
+                    expiresAt: now + 3_600
+                ),
+            ]
+        )
+
+        // All mission toggles off -> nothing fires.
+        app.alertPreferences.missionExpiringEnabled = false
+        app.alertPreferences.missionContractLimitEnabled = false
+        app.alertPreferences.missionRewardExpiringEnabled = false
+        app.applyMissions(missions)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Re-enable all -> fires cleanly since epochs were not consumed.
+        app.alertPreferences.missionExpiringEnabled = true
+        app.alertPreferences.missionContractLimitEnabled = true
+        app.alertPreferences.missionRewardExpiringEnabled = true
+        app.applyMissions(missions)
+        XCTAssertEqual(notifier.sent.map(\.type), [.missionExpiring, .missionContractLimit, .missionRewardExpiring])
+    }
+}

@@ -78,7 +78,8 @@ extension NotificationType {
         case .newMessage, .newEvent, .forumNewPosts, .factionNewThread:
             return .inbox
         case .ocReady, .ocMissingItem, .ocIdle, .ocOpportunity, .propertyRentExpiring,
-             .companyAddiction, .companyInactiveEmployees, .companyLowStock:
+             .companyAddiction, .companyInactiveEmployees, .companyLowStock,
+             .missionExpiring, .missionContractLimit, .missionRewardExpiring:
             return .general
         }
     }
@@ -108,7 +109,8 @@ extension NotificationType {
              .released, .energy, .nerve, .happy, .life,
              .virusReady, .educationComplete,
              .newMessage, .newEvent,
-             .raceFinished, .racingIdle, .refillReminder:
+             .raceFinished, .racingIdle, .refillReminder,
+             .missionExpiring, .missionContractLimit, .missionRewardExpiring:
             return .status
         }
     }

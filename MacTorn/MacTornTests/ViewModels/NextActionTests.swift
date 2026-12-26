@@ -575,10 +575,10 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         XCTAssertEqual(activeTicksInMinute.count, 0, "Outer board must not tick at 1Hz during active countdowns or faction chains")
     }
 
-    // MARK: - Destination URL & VoiceOver Hint Mapping (All 20 Categories)
+    // MARK: - Destination URL & VoiceOver Hint Mapping (All 21 Categories)
 
     func testAllTwentyNextActionCategoriesMapToCanonicalTornURLs() throws {
-        XCTAssertEqual(NextActionCategory.allCases.count, 20)
+        XCTAssertEqual(NextActionCategory.allCases.count, 21)
 
         let expected: [NextActionCategory: URL] = [
             .energy: TornLink.gym,
@@ -600,6 +600,7 @@ final class NextUpTimelineScheduleTests: XCTestCase {
             .cityBank: TornLink.bank,
             .racing: TornLink.racing,
             .propertyRent: TornLink.properties,
+            .mission: TornLink.missions,
         ]
 
         // NPC loot needs an NPC ID, so it has no category-wide destination.
@@ -827,6 +828,7 @@ final class NextUpDestinationTests: XCTestCase {
             (.racing, TornLink.racing, "Torn Racing"),
             (.refills, TornLink.points, "Torn Points"),
             (.npcLoot, TornLink.attack(4), "Torn Attack"),
+            (.mission, TornLink.missions, "Torn Missions"),
         ]
 
         for (category, expectedURL, expectedPage) in expected {
@@ -858,7 +860,7 @@ final class NextUpDestinationTests: XCTestCase {
     }
 
     func testAllNextActionCategories_haveValidDestinationsAndNonEmptyHints() throws {
-        XCTAssertEqual(NextActionCategory.allCases.count, 20)
+        XCTAssertEqual(NextActionCategory.allCases.count, 21)
         XCTAssertNil(NextUpDestination.resolve(for: .npcLoot))
         for category in NextActionCategory.allCases {
             let destination = try XCTUnwrap(NextUpDestination.resolve(for: category, npcID: 4))
@@ -866,5 +868,60 @@ final class NextUpDestinationTests: XCTestCase {
             XCTAssertFalse(destination.accessibilityHint(hasNavigation: true).isEmpty)
             XCTAssertFalse(destination.accessibilityHint(hasNavigation: false).isEmpty)
         }
+    }
+
+    @MainActor
+    func testMissionNextActionSnapshotAndReadyActions() throws {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        let clock = MutableTimeSource(now)
+        let appState = AppState(
+            apiKey: "test-key",
+            defaults: UserDefaults.createMockDefaults(),
+            time: clock,
+            hydratePersistedStateSynchronously: true
+        )
+
+        appState.player.missions = UserMissions(
+            credits: 80,
+            givers: [
+                MissionGiver(id: 1, name: "Duke", contracts: [
+                    MissionContract(title: "Undercover", status: "Accepted", expiresAt: nowUnix + 14_400),
+                    MissionContract(title: "Shakedown", status: "Available"),
+                    MissionContract(title: "Hired Muscle", status: "Available"),
+                ]),
+            ],
+            rewards: []
+        )
+
+        let events = appState.nextEvents(now: now)
+        let missionEvent = try XCTUnwrap(events.first { $0.category == .mission })
+        XCTAssertEqual(missionEvent.title, "Mission: Undercover")
+        XCTAssertEqual(missionEvent.detailPrefix, "Duke")
+        XCTAssertEqual(missionEvent.fireAt, nowUnix + 14_400)
+        XCTAssertEqual(missionEvent.destinationURL(), TornLink.missions)
+
+        let detail = try XCTUnwrap(NextUpSection.detailText(for: missionEvent, serverClock: .synchronized, now: now))
+        XCTAssertTrue(detail.hasPrefix("Duke · "), "Expected giver prefix in detail text, got: \(detail)")
+
+        // Ready now surfaces Missions when giver is at contract limit even while a contract counts down.
+        let ready = NextUpSection.readyActions(
+            events: events,
+            player: appState.player,
+            hiddenCategories: [],
+            now: now
+        )
+        XCTAssertTrue(ready.contains { $0.id == "mission" && $0.title == "Missions" && $0.url == TornLink.missions })
+
+        // Hiding .mission removes both the timeline row and the Ready now button.
+        let hiddenReady = NextUpSection.readyActions(
+            events: appState.nextEvents(now: now),
+            player: appState.player,
+            hiddenCategories: [.mission],
+            now: now
+        )
+        XCTAssertFalse(hiddenReady.contains { $0.id == "mission" })
+        appState.hiddenNextActionCategories.insert(.mission)
+        XCTAssertFalse(appState.nextEvents(now: now).contains { $0.category == .mission })
     }
 }

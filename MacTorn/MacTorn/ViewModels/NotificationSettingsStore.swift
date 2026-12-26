@@ -618,6 +618,11 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .companyInactiveEmployees: return alertPreferences.companyInactiveEmployeesAlertEnabled
         case .companyLowStock: return alertPreferences.companyLowStockAlertEnabled
         case .propertyRentExpiring: return alertPreferences.propertyRentExpiringEnabled
+        case .missionExpiring:
+            return alertPreferences.missionExpiringEnabled
+                && !alertPreferences.effectiveMissionExpiringLeadHours.isEmpty
+        case .missionContractLimit: return alertPreferences.missionContractLimitEnabled
+        case .missionRewardExpiring: return alertPreferences.missionRewardExpiringEnabled
         }
     }
 
@@ -770,6 +775,138 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         return (
             title: "Property rent expiring",
             body: "\(property.displayPropertyType) rent ends in \(dayText). Click to open Properties."
+        )
+    }
+
+    // MARK: - Missions (v2 /user/missions)
+
+    /// Evaluates accepted mission expiry checkpoints (24h / 6h / 1h), per-giver contract limits
+    /// (3 open contracts), and Mission Rewards expiring within 24 hours. Deduplicates via
+    /// `NotificationCoordinator` so repeated polls never re-fire the same contract checkpoint,
+    /// daily contract-limit notice, or expiring reward offer.
+    func checkMissionNotifications(_ missions: UserMissions, at serverNow: Date) {
+        guard alertPreferences.masterEnabled else { return }
+        let nowUnix = Int(serverNow.timeIntervalSince1970)
+        let utcDateKey = Self.utcDateKey(for: serverNow)
+
+        coordinator.batched {
+            if alertPreferences.missionExpiringEnabled {
+                let checkpoints = alertPreferences.effectiveMissionExpiringLeadHours
+                if !checkpoints.isEmpty {
+                    for entry in missions.acceptedContracts(at: nowUnix) {
+                        let remaining = entry.expiresAt - nowUnix
+                        // Emit only the tightest crossed checkpoint so a poll that skips past
+                        // multiple thresholds posts a single banner.
+                        guard let crossedHours = checkpoints
+                            .filter({ remaining <= $0 * 3_600 })
+                            .min() else {
+                            continue
+                        }
+                        let alertKey = AlertKey.missionExpiring(giverID: entry.giver.id, title: entry.contract.title)
+                        let epoch = "\(entry.expiresAt):\(crossedHours)h"
+                        guard coordinator.shouldFireOnce(alertKey, epoch: epoch) else { continue }
+                        let banner = Self.missionExpiringBanner(
+                            giverName: entry.giver.name,
+                            contractTitle: entry.contract.title,
+                            remainingSeconds: remaining
+                        )
+                        sendAlert(
+                            title: banner.title,
+                            body: banner.body,
+                            type: .missionExpiring,
+                            identifier: "mission.expiring.\(entry.giver.id).\(entry.expiresAt)"
+                        )
+                    }
+                }
+            }
+
+            if alertPreferences.missionContractLimitEnabled {
+                for giver in missions.givers {
+                    let alertKey = AlertKey.missionContractLimit(giverID: giver.id)
+                    guard giver.isAtContractLimit else {
+                        coordinator.forgetEpoch(forKey: alertKey)
+                        continue
+                    }
+                    guard let utcDateKey,
+                          coordinator.shouldFireOnce(alertKey, epoch: utcDateKey) else {
+                        continue
+                    }
+                    let banner = Self.missionContractLimitBanner(giver: giver)
+                    sendAlert(
+                        title: banner.title,
+                        body: banner.body,
+                        type: .missionContractLimit,
+                        identifier: "mission.contractLimit.\(giver.id)"
+                    )
+                }
+            }
+
+            if alertPreferences.missionRewardExpiringEnabled {
+                for entry in missions.expiringRewards(at: nowUnix) {
+                    let alertKey = AlertKey.missionRewardExpiring(entry.reward.dedupID)
+                    guard coordinator.shouldFireOnce(alertKey, epoch: "\(entry.expiresAt)") else { continue }
+                    let remaining = max(0, entry.expiresAt - nowUnix)
+                    let banner = Self.missionRewardExpiringBanner(
+                        reward: entry.reward,
+                        remainingSeconds: remaining
+                    )
+                    sendAlert(
+                        title: banner.title,
+                        body: banner.body,
+                        type: .missionRewardExpiring,
+                        identifier: "mission.rewardExpiring.\(entry.reward.dedupID)"
+                    )
+                }
+            }
+        }
+    }
+
+    private static func utcDateKey(for date: Date) -> String? {
+        let components = utcCalendar.dateComponents([.year, .month, .day], from: date)
+        guard let year = components.year,
+              let month = components.month,
+              let day = components.day else {
+            return nil
+        }
+        let monthPart = month < 10 ? "0\(month)" : "\(month)"
+        let dayPart = day < 10 ? "0\(day)" : "\(day)"
+        return "\(year)-\(monthPart)-\(dayPart)"
+    }
+
+    static func missionExpiringBanner(
+        giverName: String,
+        contractTitle: String,
+        remainingSeconds: Int
+    ) -> (title: String, body: String) {
+        let title = contractTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Mission expiring"
+            : "Mission expiring: \(contractTitle)"
+        let giverPrefix = giverName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Contract"
+            : "\(giverName) contract"
+        return (
+            title: title,
+            body: "\(giverPrefix) expires in \(TornFormatter.spokenDuration(remainingSeconds)). Click to open Missions."
+        )
+    }
+
+    static func missionContractLimitBanner(giver: MissionGiver) -> (title: String, body: String) {
+        let name = giver.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Mission giver"
+            : giver.name
+        return (
+            title: "\(name) contract limit reached",
+            body: "You have \(giver.openContracts.count) open contracts with \(name). Complete or decline one to receive new daily contracts."
+        )
+    }
+
+    static func missionRewardExpiringBanner(
+        reward: MissionReward,
+        remainingSeconds: Int
+    ) -> (title: String, body: String) {
+        (
+            title: "Mission Reward expiring",
+            body: "\(reward.displayName) expires in \(TornFormatter.spokenDuration(remainingSeconds)). Click to open Missions."
         )
     }
 

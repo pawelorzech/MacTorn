@@ -452,6 +452,7 @@ final class PollerConcurrencyTests: XCTestCase {
                 && paths.contains("/user#activity")
                 && paths.contains("/v2/user/virus")
                 && paths.contains("/v2/user/races")
+                && paths.contains("/v2/user/missions")
                 && paths.contains("/torn")
                 && paths.contains("/v2/torn/items")
         }
@@ -782,6 +783,9 @@ private final class ControlledPollWaveSession: NetworkSession, @unchecked Sendab
         case "/v2/user/races":
             statusCode = 200
             body = Data(#"{"races":[]}"#.utf8)
+        case "/v2/user/missions":
+            statusCode = 200
+            body = Data(#"{"missions":{"credits":0,"givers":[],"rewards":[]}}"#.utf8)
         case "/torn":
             statusCode = 200
             body = Data(#"{"stocks":{"1":{"name":"Torn Stock","acronym":"TSB","current_price":123.45}}}"#.utf8)
