@@ -83,14 +83,15 @@ struct MoneyView: View {
     private func officialNetworthHero(_ networth: NetworthData) -> some View {
         let amount = TornFormatter.formatMoney(networth.total)
         let delta = appState.player.dailyNetworthBaseline?.delta(currentTotal: networth.total)
-        let deltaLine = delta.map { formatDeltaLine($0) }
+        let deltaLine = delta.map { Self.formatDeltaLine($0) }
+        let deltaDetail = delta.map { Self.formatDeltaDetail($0) }
         let deltaColor: Color = {
             guard let delta else { return Board.inkSecondary }
             if delta.amount > 0 { return Board.Tone.ready.ink }
             if delta.amount < 0 { return Board.Tone.alert.ink }
             return Board.inkSecondary
         }()
-        let spoken = deltaLine.map { "Net worth: \(amount), \($0)" } ?? "Net worth: \(amount)"
+        let spoken = deltaDetail.map { "Net worth: \(amount), \($0)" } ?? "Net worth: \(amount)"
 
         return VStack(alignment: .leading, spacing: 2) {
             Text("Net worth")
@@ -101,11 +102,13 @@ struct MoneyView: View {
                 .foregroundStyle(Board.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-            if let deltaLine {
+            if let deltaLine, let deltaDetail {
                 Text(deltaLine)
                     .font(.boardDetail.monospacedDigit())
                     .foregroundStyle(deltaColor)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .help(deltaDetail)
                     .uiTestID("uitest.money.dailyDelta")
             }
         }
@@ -115,12 +118,24 @@ struct MoneyView: View {
         .uiTestID("uitest.money.totalTracked")
     }
 
-    private func formatDeltaLine(_ delta: NetworthDelta) -> String {
+    static func formatDeltaLine(_ delta: NetworthDelta) -> String {
+        let signedAmount = TornFormatter.formatSignedMoney(delta.amount)
+        if let percent = delta.percent.flatMap(TornFormatter.formatSignedPercent) {
+            return "\(signedAmount) (\(percent)) today (TCT)"
+        }
+        return "\(signedAmount) today (TCT)"
+    }
+
+    static func formatDeltaDetail(_ delta: NetworthDelta) -> String {
         let signedAmount = TornFormatter.formatSignedMoney(delta.amount)
         if let percent = delta.percent.flatMap(TornFormatter.formatSignedPercent) {
             return "\(signedAmount) (\(percent)) since the first reading today (TCT)"
         }
         return "\(signedAmount) since the first reading today (TCT)"
+    }
+
+    static func breakdownSummary(count: Int) -> String {
+        "\(count) \(count == 1 ? "category" : "categories")"
     }
 
     private func trackedFallbackHero(_ money: MoneyData) -> some View {
@@ -161,34 +176,22 @@ struct MoneyView: View {
 
     private func networthBreakdownSection(_ networth: NetworthData) -> some View {
         let buckets = networth.breakdownBuckets
-        return BoardSection(title: "Net worth breakdown", trailing: {
-            Button {
-                isBreakdownExpanded.toggle()
-            } label: {
-                HStack(spacing: 4) {
-                    Text(isBreakdownExpanded ? "Hide" : "\(buckets.count) \(buckets.count == 1 ? "bucket" : "buckets")")
-                    Image(systemName: isBreakdownExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Net worth breakdown, \(buckets.count) \(buckets.count == 1 ? "bucket" : "buckets")")
-            .accessibilityValue(isBreakdownExpanded ? "Expanded" : "Collapsed")
-            .uiTestID("uitest.money.networthBreakdown.toggle")
-        }) {
-            if isBreakdownExpanded {
-                ForEach(buckets) { bucket in
-                    let formatted = TornFormatter.formatMoney(bucket.amount)
-                    MoneyLine(
-                        label: bucket.label,
-                        value: formatted,
-                        spoken: "\(bucket.label): \(formatted)",
-                        labelTone: bucket.isLiability ? .alert : nil,
-                        valueTone: bucket.isLiability ? .alert : nil
-                    )
-                    .uiTestID("uitest.money.networth.\(bucket.id)")
-                }
+        return CollapsibleBoardSection(
+            title: "Net worth breakdown",
+            summary: Self.breakdownSummary(count: buckets.count),
+            isExpanded: $isBreakdownExpanded,
+            toggleTestID: "uitest.money.networthBreakdown.toggle"
+        ) {
+            ForEach(buckets) { bucket in
+                let formatted = TornFormatter.formatMoney(bucket.amount)
+                MoneyLine(
+                    label: bucket.label,
+                    value: formatted,
+                    spoken: "\(bucket.label): \(formatted)",
+                    labelTone: bucket.isLiability ? .alert : nil,
+                    valueTone: bucket.isLiability ? .alert : nil
+                )
+                .uiTestID("uitest.money.networth.\(bucket.id)")
             }
         }
     }
