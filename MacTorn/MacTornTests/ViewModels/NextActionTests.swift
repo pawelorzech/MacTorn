@@ -416,6 +416,29 @@ final class NextActionTests: XCTestCase {
         XCTAssertEqual(tenantEvent?.title, "Tenant lease · Mansion")
         XCTAssertEqual(tenantEvent?.fireAt, nowUnix + 2 * 86_400)
     }
+
+    @MainActor
+    func testNextUpSection_overridesOCReadyTitleAndToneWhenItemMissingWithoutChangingEngine() {
+        let s = snapshot { $0.ocReadyAt = now + 3_600 }
+        let events = engine.events(from: s)
+        let ocEvent = events.first { $0.category == .organizedCrime }
+        XCTAssertEqual(ocEvent?.title, "OC ready", "NextActionEngine remains purely time-based")
+
+        guard let ocEvent else {
+            XCTFail("Expected .organizedCrime event")
+            return
+        }
+        XCTAssertEqual(NextUpSection.displayTitle(for: ocEvent, hasMissingOCItem: false), "OC ready")
+        XCTAssertEqual(NextUpSection.displayTitle(for: ocEvent, hasMissingOCItem: true), "OC (missing item)")
+        XCTAssertFalse(NextUpSection.displayTitle(for: ocEvent, hasMissingOCItem: true).contains("ready"))
+        XCTAssertEqual(NextUpSection.rowTone(for: .organizedCrime, remaining: 3_600, hasMissingOCItem: false), .counting)
+        XCTAssertEqual(NextUpSection.rowTone(for: .organizedCrime, remaining: 3_600, hasMissingOCItem: true), .alert)
+
+        // Unrelated categories are unaffected when an OC item is missing.
+        let energyEvent = NextEvent(category: .energy, title: "Energy full", fireAt: now + 600, eta: 600)
+        XCTAssertEqual(NextUpSection.displayTitle(for: energyEvent, hasMissingOCItem: true), "Energy full")
+        XCTAssertEqual(NextUpSection.rowTone(for: .energy, remaining: 600, hasMissingOCItem: true), .counting)
+    }
 }
 
 final class NextUpTimelineScheduleTests: XCTestCase {
@@ -922,28 +945,5 @@ final class NextUpDestinationTests: XCTestCase {
         XCTAssertFalse(hiddenReady.contains { $0.id == "mission" })
         appState.hiddenNextActionCategories.insert(.mission)
         XCTAssertFalse(appState.nextEvents(now: now).contains { $0.category == .mission })
-    }
-
-    @MainActor
-    func testNextUpSection_overridesOCReadyTitleAndToneWhenItemMissingWithoutChangingEngine() {
-        let s = snapshot { $0.ocReadyAt = now + 3_600 }
-        let events = engine.events(from: s)
-        let ocEvent = events.first { $0.category == .organizedCrime }
-        XCTAssertEqual(ocEvent?.title, "OC ready", "NextActionEngine remains purely time-based")
-
-        guard let ocEvent else {
-            XCTFail("Expected .organizedCrime event")
-            return
-        }
-        XCTAssertEqual(NextUpSection.displayTitle(for: ocEvent, hasMissingOCItem: false), "OC ready")
-        XCTAssertEqual(NextUpSection.displayTitle(for: ocEvent, hasMissingOCItem: true), "OC (missing item)")
-        XCTAssertFalse(NextUpSection.displayTitle(for: ocEvent, hasMissingOCItem: true).contains("ready"))
-        XCTAssertEqual(NextUpSection.rowTone(for: .organizedCrime, remaining: 3_600, hasMissingOCItem: false), .counting)
-        XCTAssertEqual(NextUpSection.rowTone(for: .organizedCrime, remaining: 3_600, hasMissingOCItem: true), .alert)
-
-        // Unrelated categories are unaffected when an OC item is missing.
-        let energyEvent = NextEvent(category: .energy, title: "Energy full", fireAt: now + 600, eta: 600)
-        XCTAssertEqual(NextUpSection.displayTitle(for: energyEvent, hasMissingOCItem: true), "Energy full")
-        XCTAssertEqual(NextUpSection.rowTone(for: .energy, remaining: 600, hasMissingOCItem: true), .counting)
     }
 }

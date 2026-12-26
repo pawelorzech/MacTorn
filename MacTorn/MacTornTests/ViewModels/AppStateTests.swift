@@ -2430,6 +2430,62 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertEqual(countingRow.value, TornFormatter.clock(120))
     }
 
+    func testOCReadyNotification_suppressedWhileItemMissingAndFiresOnceWhenAvailable() {
+        let now = 1_780_000_000
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(now)))
+        let (app, notifier, _) = makeApp(clock: clock)
+        // Use keyInfo fallback (player.data == nil) to verify effectivePlayerId is used.
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 3, type: "Limited Access", faction: true),
+            user: .init(id: 777, factionId: 10),
+            selections: .init(user: ["organizedcrime"], faction: [], market: [], property: [], torn: [],
+                              racing: [], forum: [], key: ["info"], company: [])
+        )
+        app.player.data = nil
+        app.referenceCatalog.itemCatalog = [206: "Lockpick"]
+
+        func ocPayload(isAvailable: Bool) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: .replace(OrganizedCrime2(
+                    id: 601,
+                    name: "Blast from the Past",
+                    status: "Planning",
+                    readyAt: now - 60,
+                    slots: [
+                        OCSlot(
+                            position: "Picklock",
+                            user: OCSlotUser(id: 777, progress: 100),
+                            itemRequirement: OCItemRequirement(id: 206, isReusable: false, isAvailable: isAvailable)
+                        )
+                    ]
+                )),
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        // Poll past-ready crime with missing item -> no .ocReady (and ready epoch is not consumed).
+        app.applyUserV2Payload(ocPayload(isAvailable: false))
+        XCTAssertFalse(notifier.sent.contains { $0.type == .ocReady })
+
+        // Repeated poll while still missing -> still no .ocReady.
+        app.applyUserV2Payload(ocPayload(isAvailable: false))
+        XCTAssertFalse(notifier.sent.contains { $0.type == .ocReady })
+
+        // Poll same crime ID after item requirement becomes available -> exactly one .ocReady.
+        app.applyUserV2Payload(ocPayload(isAvailable: true))
+        XCTAssertEqual(notifier.sent.filter { $0.type == .ocReady }.count, 1)
+
+        // Repeated poll after item is available -> no duplicate .ocReady.
+        app.applyUserV2Payload(ocPayload(isAvailable: true))
+        XCTAssertEqual(notifier.sent.filter { $0.type == .ocReady }.count, 1)
+    }
+
     func testOrganizedCrimeIsAnsweredOnlyAfterTornReturnsTheSection() {
         let (app, _, _) = makeApp()
 

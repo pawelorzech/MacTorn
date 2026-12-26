@@ -552,6 +552,9 @@ extension AppState {
 
     func shouldNotifyOCReady(_ oc: OrganizedCrime2?) -> Bool {
         guard let oc, oc.isReady(at: serverNow) else { return false }
+        if let playerId = effectivePlayerId, oc.missingItemRequirement(playerId: playerId) != nil {
+            return false
+        }
         return notificationCoordinator.shouldFireOnce(AlertKey.ocReady, epoch: "\(oc.id)")
     }
 
