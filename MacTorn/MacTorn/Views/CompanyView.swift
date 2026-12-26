@@ -231,23 +231,10 @@ struct CompanyView: View {
                 Text("18:00 TCT")
             }
         }) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let serverNow = serverClock.serverNow(context.date)
-                let seconds = CompanyResetSchedule.secondsUntilReset(at: serverNow)
-                let countdown = CompanyResetSchedule.formattedCountdown(at: serverNow)
-                let inWindow = CompanyResetSchedule.isWithinPreResetWindow(at: serverNow, leadMinutes: leadMinutes)
-                let progress = min(max(1.0 - Double(seconds) / 86_400.0, 0), 1)
-
-                CountdownRow(
-                    tone: inWindow ? .alert : .counting,
-                    title: "Company tick",
-                    detail: "18:00 TCT daily reset",
-                    value: countdown,
-                    progress: progress
-                )
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Daily company reset at 18:00 TCT, \(TornFormatter.spokenDuration(seconds)) remaining")
-            }
+            DailyResetRow(
+                serverClock: serverClock,
+                leadMinutes: leadMinutes
+            )
         }
     }
 
@@ -537,5 +524,84 @@ struct CompanyView: View {
             return String(format: "%.1fd left", days)
         }
         return "No sales data"
+    }
+}
+
+/// Leaf view for the 18:00 TCT daily company reset row so the next reset timestamp is cached
+/// once per 24-hour cycle and `TimelineView` ticks on per-minute `CountdownSchedule` boundaries
+/// instead of waking every second.
+private struct DailyResetRow: View {
+    let serverClock: ServerClock
+    let leadMinutes: Int
+
+    @State private var targetTimestamp: Int
+
+    init(serverClock: ServerClock, leadMinutes: Int) {
+        self.serverClock = serverClock
+        self.leadMinutes = leadMinutes
+        _targetTimestamp = State(
+            initialValue: Self.nextResetTimestamp(after: Date(), serverClock: serverClock)
+        )
+    }
+
+    var body: some View {
+        TimelineView(
+            CountdownSchedule(
+                targetTimestamp: targetTimestamp,
+                serverClock: serverClock,
+                precision: .perMinute
+            )
+        ) { context in
+            let serverNowUnix = serverClock.serverUnix(context.date)
+            let rawRemaining = targetTimestamp - serverNowUnix
+            let isExpired = rawRemaining <= 0
+            let effectiveTarget = isExpired
+                ? Self.nextResetTimestamp(after: context.date, serverClock: serverClock)
+                : targetTimestamp
+            let remaining = max(0, effectiveTarget - serverNowUnix)
+            let countdown = Self.formattedCountdown(remainingSeconds: remaining)
+            let inWindow = CompanyResetSchedule.isWithinPreResetWindow(
+                remainingSeconds: remaining,
+                leadMinutes: leadMinutes
+            )
+            let progress = min(max(1.0 - Double(remaining) / 86_400.0, 0), 1)
+
+            CountdownRow(
+                tone: inWindow ? .alert : .counting,
+                title: "Company tick",
+                detail: "18:00 TCT daily reset",
+                value: countdown,
+                progress: progress
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Daily company reset at 18:00 TCT, \(TornFormatter.spokenDuration(remaining)) remaining")
+            .task(id: isExpired) {
+                guard isExpired else { return }
+                if effectiveTarget != targetTimestamp {
+                    targetTimestamp = effectiveTarget
+                }
+            }
+        }
+        .onChange(of: serverClock) { _, newClock in
+            let refreshed = Self.nextResetTimestamp(after: Date(), serverClock: newClock)
+            if refreshed != targetTimestamp {
+                targetTimestamp = refreshed
+            }
+        }
+    }
+
+    private static func nextResetTimestamp(after localDate: Date, serverClock: ServerClock) -> Int {
+        let serverNow = serverClock.serverNow(localDate)
+        return Int(CompanyResetSchedule.nextResetDate(after: serverNow).timeIntervalSince1970)
+    }
+
+    private static func formattedCountdown(remainingSeconds: Int) -> String {
+        if remainingSeconds >= 60 {
+            return TornFormatter.coarseDuration(remainingSeconds)
+        }
+        if remainingSeconds > 0 {
+            return "< 1m"
+        }
+        return "0m"
     }
 }
