@@ -503,7 +503,7 @@ extension AppState {
               let itemID = requirement.id,
               itemID > 0 else {
             // Remember that nothing was missing, so a later missing item counts as news.
-            notificationCoordinator.seedEpoch(AlertKey.ocMissingItem, epoch: "none")
+            notificationCoordinator.shouldFireOnce(AlertKey.ocMissingItem, epoch: "none")
             return nil
         }
         guard notificationCoordinator.shouldFireOnce(
