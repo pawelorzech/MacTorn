@@ -142,16 +142,7 @@ struct TravelView: View {
         )
 
         return BoardSection(title: "Flight times", trailing: {
-            Picker("Estimate method", selection: $preferences.travelFlightMethod) {
-                ForEach(TornDestination.FlightMethod.allCases, id: \.self) { method in
-                    Text(method.rawValue).tag(method)
-                }
-            }
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
-            .accessibilityLabel("Flight time estimate method")
-            .help("Airstrip requires the Private Island Airstrip upgrade and a hired pilot; WLT Private Jet requires the Wind Lines Travel stock benefit block; Business Class requires a Business Class Ticket.")
+            FlightMethodPicker(selection: $preferences.travelFlightMethod)
         }) {
             ForEach(TornDestination.allCases) { destination in
                 let conflict = conflictsByDestination[destination]

@@ -2647,6 +2647,121 @@ final class ForeignStockTests: XCTestCase {
         )
     }
 
+    func testFlightMethodPickerMetadataMatchesTravelViewContract() {
+        XCTAssertEqual(FlightMethodPicker.accessibilityLabelText, "Flight time estimate method")
+        XCTAssertEqual(
+            FlightMethodPicker.helpText,
+            "Airstrip requires the Private Island Airstrip upgrade and a hired pilot; WLT Private Jet requires the Wind Lines Travel stock benefit block; Business Class requires a Business Class Ticket."
+        )
+        XCTAssertEqual(
+            TornDestination.FlightMethod.allCases.map(\.rawValue),
+            ["Standard", "Airstrip + pilot", "WLT Private Jet", "Business Class"]
+        )
+    }
+
+    func testFilterToggleAccessibilityHintMentionsFlightMethodWhenCollapsed() {
+        XCTAssertEqual(
+            ForeignStockPanel.filterToggleAccessibilityHint(isExpanded: false),
+            "Shows capacity, flight method, country, type, stock, timer window, and sort filters"
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.filterToggleAccessibilityHint(isExpanded: true),
+            "Hides secondary foreign stock filters"
+        )
+    }
+
+    func testFootnoteUpdatesForAllFlightMethods() {
+        for method in TornDestination.FlightMethod.allCases {
+            let note = ForeignStockPanel.footnote(
+                provider: .yata,
+                capacity: 20,
+                flightMethod: method
+            )
+            XCTAssertEqual(
+                note,
+                "Source: YATA. Profit assumes 20 items and \(method.rawValue.lowercased()) round-trip times using watchlist or catalog market prices."
+            )
+        }
+
+        let singularNote = ForeignStockPanel.footnote(
+            provider: .prometheus,
+            capacity: 1,
+            flightMethod: .wlt
+        )
+        XCTAssertEqual(
+            singularNote,
+            "Source: Prometheus. Profit assumes 1 item and wlt private jet round-trip times using watchlist or catalog market prices."
+        )
+    }
+
+    func testCoordinatorRecomputesProfitPerHourWhenFlightMethodChanges() async throws {
+        let snapshot = try XCTUnwrap(
+            ForeignStockFeedParser.parse(data: Self.sampleYATAPayload, provider: .yata, fetchedAt: Date())
+        )
+        let lookups = ItemCatalogLookups(
+            prices: [258: 20_000],
+            types: [258: "Plushie"]
+        )
+        let coordinator = ForeignStockRowCoordinator(searchDebounceDuration: .zero)
+        let tokens = ForeignStockRowCoordinator.VersionTokens(
+            snapshotVersion: 1,
+            catalogLookupsVersion: 1,
+            watchlistPricesVersion: 1
+        )
+
+        let expectedByMethod: [(TornDestination.FlightMethod, Int, Int)] = [
+            (.standard, 48, 250_000),
+            (.airstrip, 34, 352_941),
+            (.wlt, 24, 500_000),
+            (.businessClass, 14, 857_143),
+        ]
+
+        for (method, expectedRoundTrip, expectedHourly) in expectedByMethod {
+            coordinator.schedule(
+                snapshot: snapshot,
+                catalogLookups: lookups,
+                watchlistPrices: [:],
+                query: ForeignStockFilterQuery(
+                    capacity: 20,
+                    flightMethod: method,
+                    country: .mexico,
+                    inStockOnly: true
+                ),
+                versionTokens: tokens,
+                debounced: false
+            )
+            await coordinator.computeTask?.value
+
+            let jaguar = try XCTUnwrap(coordinator.rows.first { $0.entry.itemId == 258 })
+            XCTAssertEqual(jaguar.roundTripMinutes, expectedRoundTrip, "round trip mismatch for \(method)")
+            XCTAssertEqual(jaguar.profitPerHour, expectedHourly, "hourly profit mismatch for \(method)")
+        }
+    }
+
+    func testClearingFiltersLeavesTravelFlightMethodUnchanged() {
+        let defaults = UserDefaults.createMockDefaults()
+        let preferences = PreferencesStore(defaults: defaults)
+        preferences.travelFlightMethod = .wlt
+        preferences.foreignStockFilters = ForeignStockFilterPreferences(
+            itemType: .plushie,
+            inStockOnly: true,
+            watchedOnly: true,
+            fitsTimerWindow: true,
+            sort: .profitPerTrip
+        )
+
+        preferences.foreignStockFilters = ForeignStockPanel.clearingFilters(
+            preferences.foreignStockFilters,
+            isTimerFilterAvailable: false
+        )
+
+        XCTAssertEqual(preferences.travelFlightMethod, .wlt)
+        XCTAssertEqual(
+            defaults.string(forKey: StoredPreference.travelFlightMethod),
+            TornDestination.FlightMethod.wlt.rawValue
+        )
+    }
+
     // MARK: - Watch Rule Undo & VoiceOver Announcements
 
     func testRemovedForeignStockWatchRuleFormatsMessageAndAnnouncements() {

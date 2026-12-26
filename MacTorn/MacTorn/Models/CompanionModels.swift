@@ -11,10 +11,35 @@ struct RecruitingCrime: Decodable, Identifiable, Equatable {
         let positionInfo: Position
         let checkpointPassRate: Int
         let user: Participant?
+        let itemRequirement: OCItemRequirement?
         struct Position: Decodable, Equatable { let id: String; let label: String }
         enum CodingKeys: String, CodingKey {
             case position, user
             case positionInfo = "position_info", checkpointPassRate = "checkpoint_pass_rate"
+            case itemRequirement = "item_requirement"
+        }
+
+        init(
+            position: String,
+            positionInfo: Position,
+            checkpointPassRate: Int,
+            user: Participant? = nil,
+            itemRequirement: OCItemRequirement? = nil
+        ) {
+            self.position = position
+            self.positionInfo = positionInfo
+            self.checkpointPassRate = checkpointPassRate
+            self.user = user
+            self.itemRequirement = itemRequirement
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            position = try container.decode(String.self, forKey: .position)
+            positionInfo = try container.decode(Position.self, forKey: .positionInfo)
+            checkpointPassRate = try container.decode(Int.self, forKey: .checkpointPassRate)
+            user = try container.decodeIfPresent(Participant.self, forKey: .user)
+            itemRequirement = try? container.decodeIfPresent(OCItemRequirement.self, forKey: .itemRequirement)
         }
     }
 }

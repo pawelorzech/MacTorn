@@ -20,6 +20,22 @@ class AppState {
     let diagnostics: DiagnosticsStore
     /// Torn data for the signed-in account. Replaced wholesale on an account change.
     var player = PlayerState()
+
+    /// Signed-in player's ID, preferring hydrated profile data and falling back to cached key info.
+    var effectivePlayerId: Int? {
+        player.data?.playerId ?? requester.keyInfo?.user.id
+    }
+
+    /// The player's missing OC item requirement, if their active OC slot requires an unavailable item.
+    var missingOCItemRequirement: OCItemRequirement? {
+        guard let oc = player.organizedCrime, let playerId = effectivePlayerId else { return nil }
+        return oc.missingItemRequirement(playerId: playerId)
+    }
+
+    /// True when the player's active OC slot is currently blocked by a missing required item.
+    var hasMissingOCItem: Bool {
+        missingOCItemRequirement != nil
+    }
     /// Suppresses the Sentry opt-in modal during first-run onboarding until the player has
     /// viewed live dashboard data and closed the panel.
     var isDeferringSentryPromptForOnboarding = false
@@ -348,6 +364,13 @@ class AppState {
 
     // MARK: - Derived Account Properties
     var factionData: FactionData? { faction.basic }
+
+    var isInFaction: Bool {
+        if let keyInfo = requester.keyInfo {
+            return keyInfo.user.factionId != nil
+        }
+        return factionData != nil
+    }
 
     var liveChain: Chain? { faction.liveChain }
 

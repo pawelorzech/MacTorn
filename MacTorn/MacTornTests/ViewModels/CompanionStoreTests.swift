@@ -64,6 +64,100 @@ final class CompanionStoreTests: XCTestCase {
         store.recruiting = response.organizedcrimes
         XCTAssertEqual(store.eligibleSlots.count, 1)
         XCTAssertEqual(store.eligibleSlots[0].slot.positionInfo.label, "Muscle #1")
+        XCTAssertNil(store.eligibleSlots[0].slot.itemRequirement)
+    }
+
+    func testRecruitingSlot_decodesOptionalItemRequirementAndDegradesCleanly() throws {
+        let payload = Data(#"""
+        {
+          "organizedcrimes": [
+            {
+              "id": 10,
+              "name": "Break the Bank",
+              "status": "Recruiting",
+              "slots": [
+                {
+                  "position": "Picklock",
+                  "position_info": {"id": "P1", "label": "Picklock #1"},
+                  "checkpoint_pass_rate": 85,
+                  "user": null,
+                  "item_requirement": {"id": 206, "is_reusable": false, "is_available": true}
+                },
+                {
+                  "position": "Driver",
+                  "position_info": {"id": "P2", "label": "Driver"},
+                  "checkpoint_pass_rate": 80,
+                  "user": null,
+                  "item_requirement": null
+                },
+                {
+                  "position": "Lookout",
+                  "position_info": {"id": "P3", "label": "Lookout"},
+                  "checkpoint_pass_rate": 75,
+                  "user": null
+                },
+                {
+                  "position": "Hacker",
+                  "position_info": {"id": "P4", "label": "Hacker"},
+                  "checkpoint_pass_rate": 72,
+                  "user": null,
+                  "item_requirement": "unexpected-shape"
+                }
+              ]
+            }
+          ]
+        }
+        """#.utf8)
+        let response = try JSONDecoder().decode(RecruitingResponse.self, from: payload)
+        let crime = try XCTUnwrap(response.organizedcrimes.first)
+        XCTAssertEqual(crime.slots.count, 4)
+
+        let picklock = crime.slots[0]
+        XCTAssertEqual(picklock.itemRequirement?.id, 206)
+        XCTAssertEqual(picklock.itemRequirement?.isReusable, false)
+        XCTAssertEqual(picklock.itemRequirement?.isAvailable, true)
+        XCTAssertEqual(picklock.itemRequirement?.usageLabel, "Consumed")
+
+        XCTAssertNil(crime.slots[1].itemRequirement)
+        XCTAssertNil(crime.slots[2].itemRequirement)
+        XCTAssertNil(crime.slots[3].itemRequirement)
+    }
+
+    func testRecruitingPanel_formatsSlotDetailAndAccessibilityWithItemRequirement() {
+        let lookup: (Int) -> String = { id in
+            id == 206 ? "Lockpick" : "Item #\(id)"
+        }
+        let slotWithItem = RecruitingCrime.Slot(
+            position: "Picklock",
+            positionInfo: .init(id: "P1", label: "Picklock #1"),
+            checkpointPassRate: 85,
+            user: nil,
+            itemRequirement: OCItemRequirement(id: 206, isReusable: false, isAvailable: true)
+        )
+        let slotWithoutItem = RecruitingCrime.Slot(
+            position: "Driver",
+            positionInfo: .init(id: "P2", label: "Driver"),
+            checkpointPassRate: 90,
+            user: nil,
+            itemRequirement: nil
+        )
+
+        XCTAssertEqual(
+            RecruitingPanel.slotDetail(crimeName: "Break the Bank", slot: slotWithItem, itemName: lookup),
+            "Break the Bank · Requires Lockpick (Consumed)"
+        )
+        XCTAssertEqual(
+            RecruitingPanel.slotAccessibilityLabel(crimeName: "Break the Bank", slot: slotWithItem, itemName: lookup),
+            "Break the Bank, Picklock #1, 85 percent pass rate, requires Lockpick (Consumed)"
+        )
+        XCTAssertEqual(
+            RecruitingPanel.slotDetail(crimeName: "Break the Bank", slot: slotWithoutItem, itemName: lookup),
+            "Break the Bank"
+        )
+        XCTAssertEqual(
+            RecruitingPanel.slotAccessibilityLabel(crimeName: "Break the Bank", slot: slotWithoutItem, itemName: lookup),
+            "Break the Bank, Driver, 90 percent pass rate"
+        )
     }
     func testEliminationNewFieldsDecodeAndOtherEventDoesNotActivateIt() throws {
         let data = Data(#"{"elimination":[{"id":2,"name":"Team","participants_left":23,"position":1,"score":8,"lives":10,"eliminated":false,"attacking_summary":[{"team_id":3,"attacks":12}]}]}"#.utf8)

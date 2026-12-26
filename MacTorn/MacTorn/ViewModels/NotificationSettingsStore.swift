@@ -1544,16 +1544,17 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 .filter(\.enabled)
                 .map(\.notificationIdentifier)
         )
-        let changed = invalidatedTravelAlertIdentifiers
         let tracked = scheduledTravelAlertIdentifiers
         let orphaned = Set(tracked)
             .subtracting(activeIdentifiers)
             .union(invalidatedTravelAlertIdentifiers)
-        guard !orphaned.isEmpty else { return }
-        notifier.cancelPending(identifiers: orphaned.sorted())
-        scheduledTravelAlertIdentifiers = tracked.filter { !orphaned.contains($0) }
+        if !orphaned.isEmpty {
+            notifier.cancelPending(identifiers: orphaned.sorted())
+            scheduledTravelAlertIdentifiers = tracked.filter { !orphaned.contains($0) }
+        }
         invalidatedTravelAlertIdentifiers.removeAll()
-        rescheduleLandingAlerts(changed)
+        let missingIdentifiers = activeIdentifiers.subtracting(scheduledTravelAlertIdentifiers)
+        rescheduleLandingAlerts(missingIdentifiers)
     }
 
     private func rescheduleLandingAlerts(_ identifiers: Set<String>) {

@@ -300,7 +300,7 @@ struct TradesPanel: View {
                         return TradeValuation(
                             trade: trade,
                             items: items,
-                            playerId: app.player.data?.playerId ?? app.requester.keyInfo?.user.id,
+                            playerId: app.effectivePlayerId,
                             watchlistPrices: app.watchlist.lowestPricesByItemID,
                             catalogPrices: app.referenceCatalog.itemCatalogLookups.prices,
                             itemNames: app.referenceCatalog.itemCatalog
@@ -823,8 +823,22 @@ struct RecruitingPanel: View {
                     ForEach(app.companion.recruiting.filter { $0.status == "Recruiting" }) { crime in
                         let slots = crime.slots.filter { $0.user == nil && $0.checkpointPassRate >= app.companion.minimumCPR }
                         ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
-                            ValueRow(label: slot.positionInfo.label, value: "\(slot.checkpointPassRate)%", detail: crime.name)
-                                .accessibilityLabel("\(crime.name), \(slot.positionInfo.label), \(slot.checkpointPassRate) percent pass rate")
+                            ValueRow(
+                                label: slot.positionInfo.label,
+                                value: "\(slot.checkpointPassRate)%",
+                                detail: Self.slotDetail(
+                                    crimeName: crime.name,
+                                    slot: slot,
+                                    itemName: { app.itemName(for: $0) }
+                                )
+                            )
+                            .accessibilityLabel(
+                                Self.slotAccessibilityLabel(
+                                    crimeName: crime.name,
+                                    slot: slot,
+                                    itemName: { app.itemName(for: $0) }
+                                )
+                            )
                         }
                     }
                     Button("Open organized crimes") { BrowserManager.shared.open(TornLink.factionCrimes) }
@@ -833,6 +847,29 @@ struct RecruitingPanel: View {
                 }
             }
         }
+    }
+
+    static func slotDetail(
+        crimeName: String,
+        slot: RecruitingCrime.Slot,
+        itemName: (Int) -> String
+    ) -> String {
+        guard let requirement = slot.itemRequirement else {
+            return crimeName
+        }
+        return "\(crimeName) · Requires \(requirement.displayLabel(itemName: itemName))"
+    }
+
+    static func slotAccessibilityLabel(
+        crimeName: String,
+        slot: RecruitingCrime.Slot,
+        itemName: (Int) -> String
+    ) -> String {
+        let base = "\(crimeName), \(slot.positionInfo.label), \(slot.checkpointPassRate) percent pass rate"
+        guard let requirement = slot.itemRequirement else {
+            return base
+        }
+        return "\(base), requires \(requirement.displayLabel(itemName: itemName))"
     }
 }
 

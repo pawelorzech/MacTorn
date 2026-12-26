@@ -468,7 +468,7 @@ extension AppState {
                         url: TornLink.itemMarket(itemID: missing.itemID)
                     )
                 }
-                if factionData != nil {
+                if isInFaction {
                     let becameIdle = notificationCoordinator.shouldFireOnEdge(
                         AlertKey.ocIdle,
                         active: value == nil,
@@ -552,11 +552,14 @@ extension AppState {
 
     func shouldNotifyOCReady(_ oc: OrganizedCrime2?) -> Bool {
         guard let oc, oc.isReady(at: serverNow) else { return false }
+        if let playerId = effectivePlayerId, oc.missingItemRequirement(playerId: playerId) != nil {
+            return false
+        }
         return notificationCoordinator.shouldFireOnce(AlertKey.ocReady, epoch: "\(oc.id)")
     }
 
     func shouldNotifyOCMissingItem(_ oc: OrganizedCrime2?) -> (itemID: Int, usageLabel: String?)? {
-        guard let playerId = player.data?.playerId ?? requester.keyInfo?.user.id else {
+        guard let playerId = effectivePlayerId else {
             return nil
         }
         guard let oc,

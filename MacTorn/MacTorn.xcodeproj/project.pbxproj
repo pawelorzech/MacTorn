@@ -116,6 +116,7 @@
 		AAA000C8 /* ModuleStateObservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100C8 /* ModuleStateObservationTests.swift */; };
 		AAA0008D /* AlertSuppressionEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008D /* AlertSuppressionEvaluator.swift */; };
 		AAA0008E /* AlertSuppressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1008E /* AlertSuppressionTests.swift */; };
+		AAA000D5 /* FlightMethodPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D5 /* FlightMethodPicker.swift */; };
 		AAA00030 /* TornEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10030 /* TornEndpoint.swift */; };
 		AAA00031 /* TornAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10031 /* TornAPIError.swift */; };
 		AAA00032 /* NotificationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10032 /* NotificationCoordinator.swift */; };
@@ -381,6 +382,7 @@
 		AAA100C8 /* ModuleStateObservationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ModuleStateObservationTests.swift"; sourceTree = "<group>"; };
 		AAA1008D /* AlertSuppressionEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AlertSuppressionEvaluator.swift"; sourceTree = "<group>"; };
 		AAA1008E /* AlertSuppressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AlertSuppressionTests.swift"; sourceTree = "<group>"; };
+		AAA100D5 /* FlightMethodPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FlightMethodPicker.swift"; sourceTree = "<group>"; };
 		AAA10030 /* TornEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornEndpoint.swift; sourceTree = "<group>"; };
 		AAA10031 /* TornAPIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornAPIError.swift; sourceTree = "<group>"; };
 		AAA10032 /* NotificationCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationCoordinator.swift; sourceTree = "<group>"; };
@@ -722,6 +724,7 @@
 		AAA30006 /* Components */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100D5 /* FlightMethodPicker.swift */,
 				AAA100D3 /* StatusIconStripView.swift */,
 				AAA10085 /* PlayerStatusBadge.swift */,
 				AAA10008 /* ModuleSwitches.swift */,
@@ -1116,6 +1119,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAA000D5 /* FlightMethodPicker.swift in Sources */,
 				AAA000C6 /* CommunityFeedRefreshController.swift in Sources */,
 				AAA000C5 /* CommunityFeedSupport.swift in Sources */,
 				AAA000D0 /* StockBenefitBlockPlan.swift in Sources */,

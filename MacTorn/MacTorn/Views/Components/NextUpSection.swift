@@ -196,9 +196,12 @@ struct NextUpSection: View {
                         let onSelectTab: ((AppTab) -> Void)? = navigation.map { nav in
                             { nav.select($0) }
                         }
+                        let hasMissingOCItem = appState.hasMissingOCItem
                         ForEach(Array(upcoming.enumerated()), id: \.element.id) { index, event in
                             NextUpRow(
                                 event: event,
+                                displayTitle: Self.displayTitle(for: event, hasMissingOCItem: hasMissingOCItem),
+                                hasMissingOCItem: hasMissingOCItem,
                                 serverClock: appState.player.serverClock,
                                 detail: Self.detailText(
                                     for: event,
@@ -440,6 +443,25 @@ struct NextUpSection: View {
         return "\(weekdayFormatter.string(from: date)) at \(time)"
     }
 
+    static func displayTitle(for event: NextEvent, hasMissingOCItem: Bool) -> String {
+        if event.category == .organizedCrime && hasMissingOCItem {
+            return "OC (missing item)"
+        }
+        return event.title
+    }
+
+    static func rowTone(for category: NextActionCategory, remaining: Int, hasMissingOCItem: Bool) -> Board.Tone {
+        switch category {
+        case .hospital, .jail: return .alert
+        case .organizedCrime where hasMissingOCItem: return .alert
+        case .propertyRent: return remaining <= 86_400 ? .alert : .counting
+        case .mission:
+            if remaining <= UserMissions.urgentExpiryThresholdSeconds { return .alert }
+            return remaining >= NextUpSchedule.coarseThresholdSeconds ? .idle : .counting
+        default: return remaining >= NextUpSchedule.coarseThresholdSeconds ? .idle : .counting
+        }
+    }
+
     @MainActor
     static func detailText(for event: NextEvent, serverClock: ServerClock, now: Date) -> String? {
         if event.category == .propertyRent { return nil }
@@ -456,6 +478,8 @@ struct NextUpSection: View {
 /// wall-clock `detail` string from `NextUpSection`.
 private struct NextUpRow: View {
     let event: NextEvent
+    let displayTitle: String
+    let hasMissingOCItem: Bool
     let serverClock: ServerClock
     let detail: String?
     let staticProgress: Double?
@@ -492,7 +516,7 @@ private struct NextUpRow: View {
         let value = formattedValue(for: remaining)
         let row = CountdownRow(
             tone: tone(for: remaining),
-            title: event.title,
+            title: displayTitle,
             detail: detail,
             value: value,
             progress: progress(for: remaining),
@@ -566,9 +590,9 @@ private struct NextUpRow: View {
     private func accessibilityLabel(for remaining: Int) -> String {
         if event.category == .propertyRent {
             let days = propertyRentDaysLeft(for: remaining)
-            return "\(event.title), \(days == 1 ? "1 day" : "\(days) days") left"
+            return "\(displayTitle), \(days == 1 ? "1 day" : "\(days) days") left"
         }
-        return "\(event.title), in \(TornFormatter.spokenDuration(remaining))"
+        return "\(displayTitle), in \(TornFormatter.spokenDuration(remaining))"
     }
 
     private func propertyRentDaysLeft(for remaining: Int) -> Int {
@@ -576,14 +600,7 @@ private struct NextUpRow: View {
     }
 
     private func tone(for remaining: Int) -> Board.Tone {
-        switch event.category {
-        case .hospital, .jail: return .alert
-        case .propertyRent: return remaining <= 86_400 ? .alert : .counting
-        case .mission:
-            if remaining <= UserMissions.urgentExpiryThresholdSeconds { return .alert }
-            return remaining >= NextUpSchedule.coarseThresholdSeconds ? .idle : .counting
-        default: return remaining >= NextUpSchedule.coarseThresholdSeconds ? .idle : .counting
-        }
+        NextUpSection.rowTone(for: event.category, remaining: remaining, hasMissingOCItem: hasMissingOCItem)
     }
 
     private func progress(for remaining: Int) -> Double? {
