@@ -14,6 +14,21 @@ final class TornFormatterTests: XCTestCase {
         XCTAssertEqual(TornFormatter.formatMoney(-500), "-$500")
     }
 
+    func testFormatSignedMoney() {
+        XCTAssertEqual(TornFormatter.formatSignedMoney(42_180_000), "+$42,180,000")
+        XCTAssertEqual(TornFormatter.formatSignedMoney(-50_000_000), "-$50,000,000")
+        XCTAssertEqual(TornFormatter.formatSignedMoney(0), "$0")
+    }
+
+    func testFormatSignedPercent() {
+        XCTAssertEqual(TornFormatter.formatSignedPercent(0.88), "+0.88%")
+        XCTAssertEqual(TornFormatter.formatSignedPercent(-1.25), "-1.25%")
+        XCTAssertEqual(TornFormatter.formatSignedPercent(0), "0.00%")
+        XCTAssertEqual(TornFormatter.formatSignedPercent(-0.001), "0.00%")
+        XCTAssertNil(TornFormatter.formatSignedPercent(.nan))
+        XCTAssertNil(TornFormatter.formatSignedPercent(.infinity))
+    }
+
     func testFormatNumber_standardNumbers() {
         XCTAssertEqual(TornFormatter.formatNumber(0), "0")
         XCTAssertEqual(TornFormatter.formatNumber(42), "42")

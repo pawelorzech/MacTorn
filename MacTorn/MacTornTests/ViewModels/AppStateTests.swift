@@ -1873,6 +1873,23 @@ final class TravelNotificationAccountScopeTests: XCTestCase {
         XCTAssertGreaterThan(cancels(), before)
     }
 
+    func testRemovingOrReplacingTheKeyForgetsNetworthBaselines() {
+        let defaults = UserDefaults.createMockDefaults()
+        let app = AppState(session: MockNetworkSession(),
+                           connectivity: ControllableConnectivity(),
+                           defaults: defaults,
+                           notifier: RecordingNotifier())
+        for nextKey in ["account_b", ""] {
+            app.apiKey = "account_a"
+            NetworthBaselineStore.resolveBaseline(playerID: 1, currentTotal: 100, at: Date(), defaults: defaults)
+            XCTAssertNotNil(NetworthBaselineStore.loadBaseline(playerID: 1, defaults: defaults))
+
+            app.apiKey = nextKey
+
+            XCTAssertNil(NetworthBaselineStore.loadBaseline(playerID: 1, defaults: defaults))
+        }
+    }
+
     func testClearingTheKeyCancelsScheduledTravelNotifications() {
         let (app, cancels) = makeApp()
         app.apiKey = "account_a"

@@ -16,10 +16,29 @@ struct UserHTTPResponse {
 struct UserSnapshotPayload {
     let snapshot: TornResponse
     let money: MoneyData
+    let networth: NetworthData?
     let battleStats: BattleStats
     let recentAttacks: [AttackResult]?
     let properties: [PropertyInfo]?
     let stocks: [StockHolding]
+
+    init(
+        snapshot: TornResponse,
+        money: MoneyData,
+        networth: NetworthData? = nil,
+        battleStats: BattleStats,
+        recentAttacks: [AttackResult]?,
+        properties: [PropertyInfo]?,
+        stocks: [StockHolding]
+    ) {
+        self.snapshot = snapshot
+        self.money = money
+        self.networth = networth
+        self.battleStats = battleStats
+        self.recentAttacks = recentAttacks
+        self.properties = properties
+        self.stocks = stocks
+    }
 }
 
 struct UserActivityPayload {
@@ -289,6 +308,11 @@ private struct RawUserSnapshotEnvelope: Decodable {
 
     private enum MoneyNestedKeys: String, CodingKey { case vault }
     private enum CityBankKeys: String, CodingKey { case amount, timeLeft = "time_left" }
+    private enum NetworthKeys: String, CodingKey {
+        case total, pending, wallet, bank, points, cayman, vault, piggybank, items
+        case displaycase, bazaar, itemmarket, properties, stockmarket, auctionhouse
+        case company, bookie, enlistedcars, loan, unpaidfees, trade
+    }
     private enum PropertyKeys: String, CodingKey {
         case propertyId = "property_id", property, status, cost, marketprice, happy, rented
     }
@@ -318,6 +342,7 @@ private struct RawUserSnapshotEnvelope: Decodable {
 
         // 4. Decode companion sections from the same container with identical lenient rules.
         let money = Self.decodeMoney(from: container)
+        let networth = Self.decodeNetworth(from: container)
         let battleStats = Self.decodeBattleStats(from: container)
         let attacks = decodeAttacks(from: container, forKey: .attacks)
         let properties = Self.decodeProperties(from: container)
@@ -327,6 +352,7 @@ private struct RawUserSnapshotEnvelope: Decodable {
             UserSnapshotPayload(
                 snapshot: snapshot,
                 money: money,
+                networth: networth,
                 battleStats: battleStats,
                 recentAttacks: attacks,
                 properties: properties,
@@ -366,6 +392,8 @@ private struct RawUserSnapshotEnvelope: Decodable {
             return c.contains(.moneyOnhand) || c.contains(.points) || c.contains(.caymanBank)
                 || c.contains(.cityBank) || c.contains(.vaultAmount) || c.contains(.propertyVault)
                 || c.contains(.networth)
+        case "networth":
+            return isJSONObject(c, key: .networth)
         case "battlestats":
             return isJSONNumberOrBool(c, key: .strength) || isJSONNumberOrBool(c, key: .defense)
                 || isJSONNumberOrBool(c, key: .speed) || isJSONNumberOrBool(c, key: .dexterity)
@@ -403,6 +431,36 @@ private struct RawUserSnapshotEnvelope: Decodable {
             cayman: (try? c.decode(Int.self, forKey: .caymanBank)) ?? 0,
             cityBankAmount: cityBankAmount,
             cityBankTimeLeft: cityBankTimeLeft
+        )
+    }
+
+    private static func decodeNetworth(from c: KeyedDecodingContainer<Keys>) -> NetworthData? {
+        guard let nw = try? c.nestedContainer(keyedBy: NetworthKeys.self, forKey: .networth),
+              let total = try? nw.decode(Int.self, forKey: .total) else {
+            return nil
+        }
+        return NetworthData(
+            total: total,
+            pending: (try? nw.decode(Int.self, forKey: .pending)) ?? 0,
+            wallet: (try? nw.decode(Int.self, forKey: .wallet)) ?? 0,
+            bank: (try? nw.decode(Int.self, forKey: .bank)) ?? 0,
+            points: (try? nw.decode(Int.self, forKey: .points)) ?? 0,
+            cayman: (try? nw.decode(Int.self, forKey: .cayman)) ?? 0,
+            vault: (try? nw.decode(Int.self, forKey: .vault)) ?? 0,
+            piggybank: (try? nw.decode(Int.self, forKey: .piggybank)) ?? 0,
+            items: (try? nw.decode(Int.self, forKey: .items)) ?? 0,
+            displaycase: (try? nw.decode(Int.self, forKey: .displaycase)) ?? 0,
+            bazaar: (try? nw.decode(Int.self, forKey: .bazaar)) ?? 0,
+            itemmarket: (try? nw.decode(Int.self, forKey: .itemmarket)) ?? 0,
+            properties: (try? nw.decode(Int.self, forKey: .properties)) ?? 0,
+            stockmarket: (try? nw.decode(Int.self, forKey: .stockmarket)) ?? 0,
+            auctionhouse: (try? nw.decode(Int.self, forKey: .auctionhouse)) ?? 0,
+            company: (try? nw.decode(Int.self, forKey: .company)) ?? 0,
+            bookie: (try? nw.decode(Int.self, forKey: .bookie)) ?? 0,
+            enlistedcars: (try? nw.decode(Int.self, forKey: .enlistedcars)) ?? 0,
+            loan: (try? nw.decode(Int.self, forKey: .loan)) ?? 0,
+            unpaidfees: (try? nw.decode(Int.self, forKey: .unpaidfees)) ?? 0,
+            trade: (try? nw.decode(Int.self, forKey: .trade)) ?? 0
         )
     }
 

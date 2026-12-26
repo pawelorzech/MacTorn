@@ -102,6 +102,15 @@ final class KeyValidationTests: XCTestCase {
         XCTAssertEqual(fast.missingSelections, [])
     }
 
+    func testCustomKeyWithoutNetworthStillHasTheFastPoll() throws {
+        let selections = fullUserSelections.filter { $0 != "networth" }
+        let info = try decode(keyInfoJSON(level: 3, type: "Custom", userSelections: selections))
+        let fast = try XCTUnwrap(KeyValidator.validate(info).availability.first { $0.endpointID == "user.fast" })
+
+        XCTAssertTrue(fast.available)
+        XCTAssertEqual(fast.missingSelections, [])
+    }
+
     func testEmptyFactionSelectionsBlocksFaction() throws {
         let info = try decode(keyInfoJSON(level: 3, type: "Limited Access",
                                           userSelections: fullUserSelections, factionSelections: []))
