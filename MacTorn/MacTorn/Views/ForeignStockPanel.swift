@@ -304,6 +304,21 @@ struct ForeignStockPanel: View {
         return count
     }
 
+    static func filterToggleAccessibilityHint(isExpanded: Bool) -> String {
+        isExpanded
+            ? "Hides secondary foreign stock filters"
+            : "Shows capacity, flight method, country, type, stock, timer window, and sort filters"
+    }
+
+    static func footnote(
+        provider: ForeignStockProvider,
+        capacity: Int,
+        flightMethod: TornDestination.FlightMethod
+    ) -> String {
+        let method = flightMethod.rawValue.lowercased()
+        return "Source: \(provider.displayName). Profit assumes \(capacity) \(capacity == 1 ? "item" : "items") and \(method) round-trip times using watchlist or catalog market prices."
+    }
+
     static func clearingFilters(
         _ filters: ForeignStockFilterPreferences,
         isTimerFilterAvailable: Bool
@@ -458,11 +473,7 @@ struct ForeignStockPanel: View {
                         : "Filters"
                 )
                 .accessibilityValue(showFilters ? "Expanded" : "Collapsed")
-                .accessibilityHint(
-                    showFilters
-                        ? "Hides secondary foreign stock filters"
-                        : "Shows capacity, country, type, stock, timer window, and sort filters"
-                )
+                .accessibilityHint(Self.filterToggleAccessibilityHint(isExpanded: showFilters))
             }
 
             if !chips.isEmpty {
@@ -497,6 +508,18 @@ struct ForeignStockPanel: View {
                         .controlSize(.small)
                         .fixedSize()
                         .accessibilityLabel("Sort foreign stocks")
+                    }
+
+                    HStack(spacing: Board.Space.s) {
+                        Text("Flight")
+                            .font(.boardCaption.weight(.medium))
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
+                            .accessibilityHidden(true)
+
+                        Spacer(minLength: 4)
+
+                        FlightMethodPicker(selection: $flightMethod)
                     }
 
                     HStack(spacing: 6) {
@@ -1076,9 +1099,11 @@ struct ForeignStockPanel: View {
     }
 
     private func footnote(for snapshot: ForeignStockSnapshot) -> String {
-        let capacity = app.foreignStocks.travelCapacity
-        let method = flightMethod.rawValue.lowercased()
-        return "Source: \(snapshot.provider.displayName). Profit assumes \(capacity) \(capacity == 1 ? "item" : "items") and \(method) round-trip times using watchlist or catalog market prices."
+        Self.footnote(
+            provider: snapshot.provider,
+            capacity: app.foreignStocks.travelCapacity,
+            flightMethod: flightMethod
+        )
     }
 
     private func accessibilitySummary(
