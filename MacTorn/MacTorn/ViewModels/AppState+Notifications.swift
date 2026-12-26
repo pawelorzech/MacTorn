@@ -69,6 +69,10 @@ extension AppState {
         notifications.checkRefillReminder(refills, at: serverNow)
     }
 
+    func checkMissionNotifications(_ missions: UserMissions) {
+        notifications.checkMissionNotifications(missions, at: serverNow)
+    }
+
     /// Maximum age (in seconds) of cached `company.employees` / `company.stock` responses
     /// eligible to trigger pre-reset alerts (2x their 300-second refresh interval).
     static let companyPreResetDataMaxAge: TimeInterval = 600

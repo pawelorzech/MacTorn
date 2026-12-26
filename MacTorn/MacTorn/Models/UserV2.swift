@@ -289,6 +289,216 @@ struct RacingStatus: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Missions (v2 /user/missions)
+
+/// A single Torn mission contract offered by a mission giver (e.g. Duke).
+struct MissionContract: Codable, Equatable, Sendable {
+    let title: String
+    let difficulty: String?
+    let status: String
+    let createdAt: Int?
+    let startedAt: Int?
+    let expiresAt: Int?
+    let completedAt: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case title, difficulty, status
+        case createdAt = "created_at"
+        case startedAt = "started_at"
+        case expiresAt = "expires_at"
+        case completedAt = "completed_at"
+    }
+
+    init(
+        title: String,
+        difficulty: String? = nil,
+        status: String,
+        createdAt: Int? = nil,
+        startedAt: Int? = nil,
+        expiresAt: Int? = nil,
+        completedAt: Int? = nil
+    ) {
+        self.title = title
+        self.difficulty = difficulty
+        self.status = status
+        self.createdAt = createdAt
+        self.startedAt = startedAt
+        self.expiresAt = expiresAt
+        self.completedAt = completedAt
+    }
+
+    var normalizedStatus: String { status.lowercased() }
+    var isAccepted: Bool { normalizedStatus == "accepted" }
+    var isAvailable: Bool { normalizedStatus == "available" }
+    var isOpen: Bool { isAccepted || isAvailable }
+}
+
+/// A Torn mission giver and their contracts from `/v2/user/missions`.
+struct MissionGiver: Codable, Equatable, Identifiable, Sendable {
+    let id: Int
+    let name: String
+    let contracts: [MissionContract]
+
+    init(id: Int, name: String, contracts: [MissionContract] = []) {
+        self.id = id
+        self.name = name
+        self.contracts = contracts
+    }
+
+    /// Open contracts (`Available` or `Accepted`) that count toward Torn's per-giver cap.
+    var openContracts: [MissionContract] {
+        contracts.filter(\.isOpen)
+    }
+
+    var isAtContractLimit: Bool {
+        openContracts.count >= UserMissions.maxContractsPerGiver
+    }
+}
+
+/// Optional item/ammo metadata nested inside a Mission Reward offer.
+struct MissionRewardDetails: Codable, Equatable, Sendable {
+    let id: Int?
+    let name: String?
+    let amount: Int?
+
+    init(id: Int? = nil, name: String? = nil, amount: Int? = nil) {
+        self.id = id
+        self.name = name
+        self.amount = amount
+    }
+}
+
+/// A Mission Reward item currently available in the mission reward shop.
+struct MissionReward: Codable, Equatable, Sendable {
+    let type: String?
+    let details: MissionRewardDetails?
+    let cost: Int?
+    let expiresAt: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case type, details, cost
+        case expiresAt = "expires_at"
+    }
+
+    init(
+        type: String? = nil,
+        details: MissionRewardDetails? = nil,
+        cost: Int? = nil,
+        expiresAt: Int? = nil
+    ) {
+        self.type = type
+        self.details = details
+        self.cost = cost
+        self.expiresAt = expiresAt
+    }
+
+    var displayName: String {
+        if let name = details?.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        if let type = type?.trimmingCharacters(in: .whitespacesAndNewlines), !type.isEmpty {
+            return type
+        }
+        return "Mission Reward"
+    }
+
+    /// Stable identifier for alert deduplication across refreshes.
+    var dedupID: String {
+        if let itemID = details?.id {
+            return "item.\(itemID)"
+        }
+        return "\(type ?? "reward").\(displayName)"
+    }
+}
+
+/// Snapshot of the player's missions from `/v2/user/missions`.
+struct UserMissions: Codable, Equatable, Sendable {
+    /// Maximum open (`Available` + `Accepted`) contracts a mission giver holds before
+    /// stopping new daily contract offers.
+    static let maxContractsPerGiver = 3
+    /// Window (24 hours) in which an expiring Mission Reward surfaces in Ready now and alerts.
+    static let rewardExpiryWindowSeconds = 86_400
+    /// Threshold (6 hours) below which a mission countdown row uses `.alert` tone.
+    static let urgentExpiryThresholdSeconds = 21_600
+
+    let credits: Int
+    let givers: [MissionGiver]
+    let rewards: [MissionReward]
+
+    init(credits: Int = 0, givers: [MissionGiver] = [], rewards: [MissionReward] = []) {
+        self.credits = credits
+        self.givers = givers
+        self.rewards = rewards
+    }
+
+    /// Active accepted contracts with a future `expiresAt`, sorted soonest first.
+    func acceptedContracts(at nowUnix: Int) -> [(giver: MissionGiver, contract: MissionContract, expiresAt: Int)] {
+        givers.flatMap { giver in
+            giver.contracts.compactMap { contract -> (giver: MissionGiver, contract: MissionContract, expiresAt: Int)? in
+                guard contract.isAccepted, let expiresAt = contract.expiresAt, expiresAt > nowUnix else {
+                    return nil
+                }
+                return (giver: giver, contract: contract, expiresAt: expiresAt)
+            }
+        }.sorted { lhs, rhs in
+            if lhs.expiresAt != rhs.expiresAt { return lhs.expiresAt < rhs.expiresAt }
+            if lhs.giver.id != rhs.giver.id { return lhs.giver.id < rhs.giver.id }
+            return lhs.contract.title < rhs.contract.title
+        }
+    }
+
+    /// Soonest accepted contract still counting down at `nowUnix`.
+    func soonestAcceptedContract(at nowUnix: Int) -> (giver: MissionGiver, contract: MissionContract, expiresAt: Int)? {
+        acceptedContracts(at: nowUnix).first
+    }
+
+    /// Givers that have reached the open contract limit (`>= 3`).
+    var giversAtContractLimit: [MissionGiver] {
+        givers.filter(\.isAtContractLimit)
+    }
+
+    /// Mission Rewards expiring within `within` seconds of `nowUnix`, sorted soonest first.
+    func expiringRewards(at nowUnix: Int, within seconds: Int = UserMissions.rewardExpiryWindowSeconds) -> [(reward: MissionReward, expiresAt: Int)] {
+        rewards.compactMap { reward -> (reward: MissionReward, expiresAt: Int)? in
+            guard let expiresAt = reward.expiresAt,
+                  expiresAt > nowUnix,
+                  expiresAt - nowUnix <= seconds else {
+                return nil
+            }
+            return (reward: reward, expiresAt: expiresAt)
+        }.sorted { lhs, rhs in
+            if lhs.expiresAt != rhs.expiresAt { return lhs.expiresAt < rhs.expiresAt }
+            return lhs.reward.dedupID < rhs.reward.dedupID
+        }
+    }
+
+    /// True when the `Missions` ready button should appear in Ready now (giver at contract
+    /// limit or a Mission Reward expiring within 24 hours).
+    func isReadyForAction(at nowUnix: Int) -> Bool {
+        !giversAtContractLimit.isEmpty || !expiringRewards(at: nowUnix).isEmpty
+    }
+
+    /// Stable epoch key representing any accepted contract or reward whose known expiry
+    /// timestamp has passed (`<= nowUnix`), used to trigger a single immediate re-poll.
+    func expiredEpoch(at nowUnix: Int) -> String? {
+        var passedTimestamps: [Int] = []
+        for giver in givers {
+            for contract in giver.contracts where contract.isAccepted {
+                if let expiresAt = contract.expiresAt, expiresAt > 0, expiresAt <= nowUnix {
+                    passedTimestamps.append(expiresAt)
+                }
+            }
+        }
+        for reward in rewards {
+            if let expiresAt = reward.expiresAt, expiresAt > 0, expiresAt <= nowUnix {
+                passedTimestamps.append(expiresAt)
+            }
+        }
+        guard !passedTimestamps.isEmpty else { return nil }
+        return passedTimestamps.sorted().map(String.init).joined(separator: ",")
+    }
+}
+
 // MARK: - Education (v2 /user?selections=education)
 struct EducationStatus: Codable, Equatable {
     let complete: [Int]

@@ -185,13 +185,13 @@ enum TornEndpointRegistry {
             name: "User (fast poll)",
             version: .v1,
             path: "https://api.torn.com/user/",
-            selections: ["basic", "bars", "cooldowns", "travel", "profile", "money", "battlestats", "properties", "stocks", "icons"],
+            selections: ["basic", "bars", "cooldowns", "travel", "profile", "money", "networth", "battlestats", "properties", "stocks", "icons"],
             minimumAccessLevel: .limited,
             purpose: "Live Energy/Nerve/Happy/Life bars, drug/medical/booster cooldowns, travel status, money & net worth, battle stats, properties, stock holdings and status icons.",
             cadence: "Every refresh interval (default 30s; 15s aggressive)",
             budget: .core,
             critical: true,
-            optionalSelections: ["icons"]
+            optionalSelections: ["icons", "networth"]
         ),
         TornEndpoint(
             id: "user.v2",
@@ -229,6 +229,19 @@ enum TornEndpointRegistry {
             critical: false,
             requiredCapabilities: ["races"],
             minimumInterval: 120
+        ),
+        TornEndpoint(
+            id: "user.missions",
+            name: "Missions",
+            version: .v2,
+            path: "https://api.torn.com/v2/user/missions",
+            minimumAccessLevel: .minimal,
+            purpose: "Active mission contract deadlines, giver contract limits, and expiring Mission Rewards, for Next Up and native alerts.",
+            cadence: "≥5 min (throttled; re-read once a known expiry passes)",
+            budget: .core,
+            critical: false,
+            requiredCapabilities: ["missions"],
+            minimumInterval: 300
         ),
         TornEndpoint(
             id: "user.activity",

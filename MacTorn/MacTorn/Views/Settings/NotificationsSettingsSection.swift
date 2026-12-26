@@ -103,6 +103,14 @@ struct NotificationsSettingsSection: View {
                     propertyRentIncludeTenants: $appState.alertPreferences.propertyRentIncludeTenants
                 )
 
+                alertGroupHeading("Missions")
+                missionsGroup(
+                    missionExpiringEnabled: $appState.alertPreferences.missionExpiringEnabled,
+                    missionExpiringLeadHours: $appState.alertPreferences.missionExpiringLeadHours,
+                    missionContractLimitEnabled: $appState.alertPreferences.missionContractLimitEnabled,
+                    missionRewardExpiringEnabled: $appState.alertPreferences.missionRewardExpiringEnabled
+                )
+
                 alertGroupHeading("Daily refills")
                 dailyRefillsGroup(
                     refillReminderEnabled: $appState.alertPreferences.refillReminderEnabled,
@@ -595,6 +603,87 @@ struct NotificationsSettingsSection: View {
                 isOn: propertyRentIncludeTenants
             )
             .uiTestID("uitest.alerts.propertyRentIncludeTenants")
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
+    }
+
+    private func missionsGroup(
+        missionExpiringEnabled: Binding<Bool>,
+        missionExpiringLeadHours: Binding<[Int]>,
+        missionContractLimitEnabled: Binding<Bool>,
+        missionRewardExpiringEnabled: Binding<Bool>
+    ) -> some View {
+        let selectedHours = appState.alertPreferences.effectiveMissionExpiringLeadHours
+
+        return VStack(alignment: .leading, spacing: 0) {
+            SwitchRow(
+                title: "Mission contract expiring",
+                detail: "Send a macOS banner before an accepted mission contract expires.",
+                isOn: missionExpiringEnabled
+            )
+            .uiTestID("uitest.alerts.missionExpiring")
+
+            VStack(alignment: .leading, spacing: Board.Space.xs) {
+                SettingChoiceRow(
+                    title: "Warn before expiry",
+                    detail: "Select one or more countdown checkpoints."
+                ) {
+                    HStack(spacing: Board.Space.xs) {
+                        ForEach(AlertPreferences.missionExpiringLeadHourOptions, id: \.self) { hours in
+                            ToggleChip(
+                                title: "\(hours)h",
+                                isOn: Binding(
+                                    get: { selectedHours.contains(hours) },
+                                    set: { isSelected in
+                                        var updated = Set(selectedHours)
+                                        if isSelected {
+                                            updated.insert(hours)
+                                        } else {
+                                            updated.remove(hours)
+                                        }
+                                        missionExpiringLeadHours.wrappedValue =
+                                            AlertPreferences.validatedMissionExpiringLeadHours(Array(updated))
+                                    }
+                                )
+                            )
+                            .accessibilityLabel("Warn \(hours) \(hours == 1 ? "hour" : "hours") before mission expiry")
+                            .uiTestID("uitest.alerts.missionExpiringLeadHours.\(hours)")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Mission expiry warning checkpoints")
+                }
+
+                if missionExpiringEnabled.wrappedValue && selectedHours.isEmpty {
+                    BoardNotice(
+                        tone: .counting,
+                        message: "Select at least one checkpoint, mission expiry alerts are inactive."
+                    )
+                    .padding(.bottom, Board.Space.xs)
+                }
+            }
+            .disabled(!missionExpiringEnabled.wrappedValue)
+            .opacity(missionExpiringEnabled.wrappedValue ? 1 : 0.55)
+
+            SwitchRow(
+                title: "Contract limit reached",
+                detail: "Warn once per day when a mission giver reaches 3 open contracts.",
+                isOn: missionContractLimitEnabled
+            )
+            .uiTestID("uitest.alerts.missionContractLimit")
+
+            SwitchRow(
+                title: "Mission Reward expiring",
+                detail: "Warn when a Mission Reward offer expires within 24 hours.",
+                isOn: missionRewardExpiringEnabled
+            )
+            .uiTestID("uitest.alerts.missionRewardExpiring")
         }
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))

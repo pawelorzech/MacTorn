@@ -200,9 +200,10 @@ struct NextUpSection: View {
                             NextUpRow(
                                 event: event,
                                 serverClock: appState.player.serverClock,
-                                detail: event.category == .propertyRent ? nil : Self.when(
-                                    appState.player.serverClock.localDate(forServerTimestamp: event.fireAt),
-                                    from: now
+                                detail: Self.detailText(
+                                    for: event,
+                                    serverClock: appState.player.serverClock,
+                                    now: now
                                 ),
                                 staticProgress: staticProgress(for: event),
                                 travelBounds: travelBounds(for: event),
@@ -307,7 +308,19 @@ struct NextUpSection: View {
             actions.append(ReadyAction(id: "racing", title: "Racing", spoken: "Open Torn Racing",
                                        url: TornLink.racing))
         }
+        if !hiddenCategories.contains(.mission),
+           events.contains(where: { $0.category == .mission && $0.isReady })
+           || isMissionReady(player: player, now: now) {
+            actions.append(ReadyAction(id: "mission", title: "Missions", spoken: "Open Torn Missions",
+                                       url: TornLink.missions))
+        }
         return actions
+    }
+
+    @MainActor
+    private static func isMissionReady(player: PlayerState, now: Date) -> Bool {
+        guard let missions = player.missions else { return false }
+        return missions.isReadyForAction(at: player.serverClock.serverUnix(now))
     }
 
     @MainActor
@@ -425,6 +438,16 @@ struct NextUpSection: View {
         if date >= window.todayStart && date < window.tomorrowStart { return "at \(time)" }
         if date >= window.tomorrowStart && date < window.dayAfterStart { return "tomorrow at \(time)" }
         return "\(weekdayFormatter.string(from: date)) at \(time)"
+    }
+
+    @MainActor
+    static func detailText(for event: NextEvent, serverClock: ServerClock, now: Date) -> String? {
+        if event.category == .propertyRent { return nil }
+        let whenText = when(serverClock.localDate(forServerTimestamp: event.fireAt), from: now)
+        if let prefix = event.detailPrefix, !prefix.isEmpty {
+            return "\(prefix) · \(whenText)"
+        }
+        return whenText
     }
 }
 
@@ -556,6 +579,9 @@ private struct NextUpRow: View {
         switch event.category {
         case .hospital, .jail: return .alert
         case .propertyRent: return remaining <= 86_400 ? .alert : .counting
+        case .mission:
+            if remaining <= UserMissions.urgentExpiryThresholdSeconds { return .alert }
+            return remaining >= NextUpSchedule.coarseThresholdSeconds ? .idle : .counting
         default: return remaining >= NextUpSchedule.coarseThresholdSeconds ? .idle : .counting
         }
     }

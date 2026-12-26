@@ -184,7 +184,8 @@ extension AppState {
             async let activity: Void = self.fetchActivityData()
             async let virusRead: Void = self.fetchVirusIfNeeded()
             async let racingRead: Void = self.fetchRacingIfNeeded()
-            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead)
+            async let missionsRead: Void = self.fetchMissionsIfNeeded()
+            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead, missionsRead)
         }
         return true
     }
@@ -231,6 +232,38 @@ extension AppState {
 
         if player.moneyData != payload.money {
             player.moneyData = payload.money
+        }
+        if player.networthData != payload.networth {
+            player.networthData = payload.networth
+        }
+        if let networth = payload.networth {
+            let serverDate = Date(timeIntervalSince1970: TimeInterval(player.serverClock.serverUnix(receivedAt)))
+            let nextBaseline: DailyNetworthBaseline
+            if let playerID = decoded.playerId ?? requester.keyInfo?.user.id {
+                nextBaseline = NetworthBaselineStore.resolveBaseline(
+                    playerID: playerID,
+                    currentTotal: networth.total,
+                    at: serverDate,
+                    defaults: defaults
+                )
+            } else {
+                let today = NetworthBaselineStore.tctDayKey(for: serverDate)
+                if let existing = player.dailyNetworthBaseline, existing.tctDay == today {
+                    nextBaseline = existing
+                } else {
+                    nextBaseline = DailyNetworthBaseline(
+                        playerID: 0,
+                        tctDay: today,
+                        baselineTotal: networth.total,
+                        recordedAt: serverDate
+                    )
+                }
+            }
+            if player.dailyNetworthBaseline != nextBaseline {
+                player.dailyNetworthBaseline = nextBaseline
+            }
+        } else if player.dailyNetworthBaseline != nil {
+            player.dailyNetworthBaseline = nil
         }
         if player.battleStats != payload.battleStats {
             player.battleStats = payload.battleStats
@@ -358,6 +391,34 @@ extension AppState {
                 type: .racingIdle
             )
         }
+    }
+
+    /// Reads `/v2/user/missions` at most every 300s, and forces a single immediate re-read
+    /// once a known accepted contract or Mission Reward expiry timestamp has passed.
+    func fetchMissionsIfNeeded() async {
+        var forceAfterExpiry = false
+        if let missions = player.missions,
+           let expiredEpoch = missions.expiredEpoch(at: Int(serverNow.timeIntervalSince1970)),
+           player.lastMissionExpiryPolledEpoch != expiredEpoch {
+            player.lastMissionExpiryPolledEpoch = expiredEpoch
+            requester.makeDue(["user.missions"])
+            forceAfterExpiry = true
+        }
+        guard forceAfterExpiry || requester.isDue("user.missions"),
+              case .loaded(let value) = await requester.fetch("user.missions", decode: UserSnapshotService.decodeMissions)
+        else { return }
+        applyMissions(value)
+    }
+
+    func applyMissions(_ value: UserMissions) {
+        if player.missions != value {
+            player.missions = value
+            if menuBarNextEventEnabled {
+                scheduleLiveTimerUpdate()
+            }
+        }
+        publishWidgets()
+        checkMissionNotifications(value)
     }
 
     private func fetchUserV2Data() async {
@@ -503,7 +564,7 @@ extension AppState {
               let itemID = requirement.id,
               itemID > 0 else {
             // Remember that nothing was missing, so a later missing item counts as news.
-            notificationCoordinator.seedEpoch(AlertKey.ocMissingItem, epoch: "none")
+            notificationCoordinator.shouldFireOnce(AlertKey.ocMissingItem, epoch: "none")
             return nil
         }
         guard notificationCoordinator.shouldFireOnce(

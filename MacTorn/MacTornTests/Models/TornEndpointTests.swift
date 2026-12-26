@@ -25,7 +25,25 @@ final class TornEndpointTests: XCTestCase {
         let selections = Set(URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first { $0.name == "selections" }?.value?.split(separator: ",").map(String.init) ?? [])
         XCTAssertTrue(selections.contains("bars"))
+        XCTAssertTrue(selections.contains("networth"))
         XCTAssertTrue(selections.isDisjoint(with: ["events", "messages", "attacks", "chain"]), "\(selections)")
+    }
+
+    func testFastUserPollIncludesNetworthWhenGrantedAndOmitsWhenRestricted() throws {
+        let fast = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.fast"))
+        XCTAssertTrue(fast.optionalSelections.contains("networth"))
+
+        let withNetworth = fast.resolvedSelections(granted: ["basic", "bars", "money", "networth"])
+        XCTAssertTrue(withNetworth.contains("networth"))
+
+        let withoutNetworth = fast.resolvedSelections(granted: ["basic", "bars", "money"])
+        XCTAssertFalse(withoutNetworth.contains("networth"))
+        XCTAssertEqual(withoutNetworth, ["basic", "bars", "money"])
+
+        let restrictedURL = try XCTUnwrap(fast.url(key: key, granted: ["basic", "bars", "money"]))
+        let restrictedSelections = URLComponents(url: restrictedURL, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "selections" }?.value
+        XCTAssertEqual(restrictedSelections, "basic,bars,money")
     }
 
     func testParameterizedEndpointRequiresParameter() {
@@ -121,6 +139,20 @@ final class TornEndpointTests: XCTestCase {
         XCTAssertFalse(endpoint.critical)
         let url = try XCTUnwrap(endpoint.url(key: key))
         XCTAssertEqual(url.path, "/v2/user/races")
+    }
+
+    func testMissionsEndpointIsMinimalPointInTimeAndThrottledTo300Seconds() throws {
+        let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.missions"))
+        XCTAssertEqual(endpoint.version, .v2)
+        XCTAssertEqual(endpoint.minimumAccessLevel, .minimal)
+        XCTAssertEqual(endpoint.dataShape, .pointInTime)
+        XCTAssertEqual(endpoint.recordsPerCall, 0)
+        XCTAssertNil(endpoint.recordLimit)
+        XCTAssertEqual(endpoint.minimumInterval, 300)
+        XCTAssertEqual(endpoint.requiredCapabilities, ["missions"])
+        XCTAssertFalse(endpoint.critical)
+        let url = try XCTUnwrap(endpoint.url(key: key))
+        XCTAssertEqual(url.path, "/v2/user/missions")
     }
 
     func testMarketUsesTheCanonicalItemMarketPath() throws {
