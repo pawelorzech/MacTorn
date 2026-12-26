@@ -3917,7 +3917,7 @@ final class MissionPollingAndAlertsTests: XCTestCase {
     }
 
     func testMissionAlertsDeduplicateAcrossPollsAndStepThroughExpiryCheckpoints() {
-        let now = 1_780_000_000
+        let now = 1_779_926_400 // 00:00 TCT: the contract-limit alert repeats daily, keep every step in one day
         let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(now)))
         let defaults = UserDefaults.createMockDefaults()
         let (app, notifier, _) = makeApp(defaults: defaults, clock: clock)

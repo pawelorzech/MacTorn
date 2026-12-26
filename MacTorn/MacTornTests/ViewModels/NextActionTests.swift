@@ -876,7 +876,6 @@ final class NextUpDestinationTests: XCTestCase {
         let nowUnix = Int(now.timeIntervalSince1970)
         let clock = MutableTimeSource(now)
         let appState = AppState(
-            apiKey: "test-key",
             defaults: UserDefaults.createMockDefaults(),
             time: clock,
             hydratePersistedStateSynchronously: true

@@ -54,6 +54,12 @@ struct CommandPaletteItem: Identifiable, Equatable, Sendable {
     let isReadyTone: Bool
     let action: CommandPaletteAction
 
+    /// Precomputed lowercased tokens derived once at initialization so search passes
+    /// avoid repeated string lowercasing and word splitting.
+    let lowercasedTitle: String
+    let lowercasedTitleWords: [String]
+    let lowercasedSecondaryTokens: [String]
+
     init(
         id: String,
         section: CommandPaletteSection,
@@ -78,15 +84,54 @@ struct CommandPaletteItem: Identifiable, Equatable, Sendable {
         self.isExternalLink = isExternalLink
         self.isReadyTone = isReadyTone
         self.action = action
+
+        let titleLower = title.lowercased()
+        self.lowercasedTitle = titleLower
+        self.lowercasedTitleWords = titleLower
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+
+        var secondary: [String] = []
+        secondary.reserveCapacity((subtitle == nil ? 0 : 1) + keywords.count)
+        if let subtitle {
+            secondary.append(subtitle.lowercased())
+        }
+        for keyword in keywords {
+            secondary.append(keyword.lowercased())
+        }
+        self.lowercasedSecondaryTokens = secondary
+    }
+
+    static func == (lhs: CommandPaletteItem, rhs: CommandPaletteItem) -> Bool {
+        lhs.id == rhs.id &&
+            lhs.section == rhs.section &&
+            lhs.title == rhs.title &&
+            lhs.subtitle == rhs.subtitle &&
+            lhs.keywords == rhs.keywords &&
+            lhs.systemImage == rhs.systemImage &&
+            lhs.shortcutHint == rhs.shortcutHint &&
+            lhs.trailingText == rhs.trailingText &&
+            lhs.isExternalLink == rhs.isExternalLink &&
+            lhs.isReadyTone == rhs.isReadyTone &&
+            lhs.action == rhs.action
     }
 }
 
 /// A contiguous visual group of Command Palette rows under one section header.
 struct CommandPaletteGroup: Identifiable, Equatable, Sendable {
     let section: CommandPaletteSection
-    let items: [CommandPaletteItem]
+    private(set) var items: [CommandPaletteItem]
+
+    init(section: CommandPaletteSection, items: [CommandPaletteItem]) {
+        self.section = section
+        self.items = items
+    }
 
     var id: CommandPaletteSection { section }
+
+    fileprivate mutating func append(_ item: CommandPaletteItem) {
+        items.append(item)
+    }
 }
 
 /// Tracks the displayed Command Palette snapshot and highlighted command by stable ID
@@ -244,36 +289,121 @@ struct CommandPaletteInput: Equatable, Sendable {
 /// Pure, deterministic indexing and ranking engine for the Cmd+K Command Palette.
 /// Performs no I/O, no network calls, and no SwiftUI view work.
 struct CommandPaletteEngine: Sendable {
+    private static let moduleItems: [CommandPaletteItem] = AppTab.inNavigationOrder.map { tab in
+        let shortcut = MacTornCommand.go(tab).keyEquivalent.map { "Cmd+\($0)" }
+        return CommandPaletteItem(
+            id: "module.\(tab.rawValue.lowercased())",
+            section: .modules,
+            title: tab.rawValue,
+            subtitle: tab.group.rawValue,
+            keywords: [tab.group.rawValue, "tab", "module"] + (shortcut.map { [$0.lowercased()] } ?? []),
+            systemImage: tab.icon,
+            shortcutHint: shortcut,
+            action: .selectTab(tab)
+        )
+    }
+
+    private static let settingsItems: [CommandPaletteItem] = SettingsSection.allCases.map(makeSettingsItem(for:))
+
+    private static let accountSettingsItem: CommandPaletteItem = settingsItems.first { $0.id == "settings.\(SettingsSection.account.rawValue)" }
+        ?? makeSettingsItem(for: .account)
+
+    private static let resumeAlertsItem = CommandPaletteItem(
+        id: "command.alerts.resume",
+        section: .commands,
+        title: "Resume alerts",
+        subtitle: "Unmute notifications",
+        keywords: ["unmute", "alerts", "notifications", "sound", "resume", "pause"],
+        systemImage: "bell",
+        action: .resumeAlerts
+    )
+
+    private static let quickMuteItems: [CommandPaletteItem] = QuickMutePreset.allCases.map { preset in
+        CommandPaletteItem(
+            id: "command.alerts.mute.\(preset.id)",
+            section: .commands,
+            title: preset.menuTitle,
+            subtitle: "Pause notifications",
+            keywords: [
+                preset.chipTitle.lowercased(),
+                preset.accessibilityLabel.lowercased(),
+                "mute",
+                "pause",
+                "snooze",
+                "quiet",
+                "alerts",
+                "notifications",
+            ],
+            systemImage: "bell.slash",
+            action: .muteAlerts(preset)
+        )
+    }
+
+    private static let quitItem = CommandPaletteItem(
+        id: "command.quit",
+        section: .commands,
+        title: "Quit MacTorn",
+        subtitle: "Exit app",
+        keywords: ["exit", "close", "terminate", "cmd+q"],
+        systemImage: "power",
+        shortcutHint: "Cmd+Q",
+        action: .quit
+    )
+
+    private static let baseCommandItems: [CommandPaletteItem] = [
+        CommandPaletteItem(
+            id: "command.refresh",
+            section: .commands,
+            title: "Refresh",
+            subtitle: "Reload Torn data",
+            keywords: ["reload", "sync", "update", "fetch", "cmd+r"],
+            systemImage: "arrow.clockwise",
+            shortcutHint: "Cmd+R",
+            action: .refresh
+        ),
+        CommandPaletteItem(
+            id: "command.settings",
+            section: .commands,
+            title: "Settings",
+            subtitle: "Preferences",
+            keywords: ["preferences", "config", "options", "cmd+,"],
+            systemImage: "slider.horizontal.3",
+            shortcutHint: "Cmd+,",
+            action: .openSettings(nil)
+        ),
+        quitItem,
+    ]
+
+    private static let firstRunItems: [CommandPaletteItem] = [
+        accountSettingsItem,
+        quitItem,
+    ]
+
     init() {}
 
     /// Builds the full index of available commands for the current app state.
     /// Before API key setup (`hasAPIKey == false`), only Account settings and Quit appear.
     func items(from input: CommandPaletteInput) -> [CommandPaletteItem] {
         guard input.hasAPIKey else {
-            return [
-                settingsItem(for: .account),
-                quitItem(),
-            ]
+            return Self.firstRunItems
         }
 
+        let alertCommandCount = input.alertsEnabled
+            ? Self.quickMuteItems.count + (input.isAlertsTemporarilyMuted ? 1 : 0)
+            : 0
         var catalog: [CommandPaletteItem] = []
+        catalog.reserveCapacity(
+            Self.moduleItems.count +
+                input.readyItems.count +
+                input.upcomingEvents.count +
+                Self.settingsItems.count +
+                input.quickLinks.count +
+                alertCommandCount +
+                Self.baseCommandItems.count
+        )
 
         // 1. Every AppTab module with its AppGroup subtitle and the shortcut the menu registers.
-        for tab in AppTab.inNavigationOrder {
-            let shortcut = MacTornCommand.go(tab).keyEquivalent.map { "Cmd+\($0)" }
-            catalog.append(
-                CommandPaletteItem(
-                    id: "module.\(tab.rawValue.lowercased())",
-                    section: .modules,
-                    title: tab.rawValue,
-                    subtitle: tab.group.rawValue,
-                    keywords: [tab.group.rawValue, "tab", "module"] + (shortcut.map { [$0.lowercased()] } ?? []),
-                    systemImage: tab.icon,
-                    shortcutHint: shortcut,
-                    action: .selectTab(tab)
-                )
-            )
-        }
+        catalog.append(contentsOf: Self.moduleItems)
 
         // 2. Active "Ready now" items.
         for ready in input.readyItems {
@@ -343,9 +473,7 @@ struct CommandPaletteEngine: Sendable {
         }
 
         // 4. All 5 Settings sections.
-        for section in SettingsSection.allCases {
-            catalog.append(settingsItem(for: section))
-        }
+        catalog.append(contentsOf: Self.settingsItems)
 
         // 5. User-saved Quick Links with valid web URLs.
         for shortcut in input.quickLinks {
@@ -370,66 +498,11 @@ struct CommandPaletteEngine: Sendable {
         // 6. Core commands (Quick Mute / Resume alerts when enabled, Refresh, Settings, Quit).
         if input.alertsEnabled {
             if input.isAlertsTemporarilyMuted {
-                catalog.append(
-                    CommandPaletteItem(
-                        id: "command.alerts.resume",
-                        section: .commands,
-                        title: "Resume alerts",
-                        subtitle: "Unmute notifications",
-                        keywords: ["unmute", "alerts", "notifications", "sound", "resume", "pause"],
-                        systemImage: "bell",
-                        action: .resumeAlerts
-                    )
-                )
+                catalog.append(Self.resumeAlertsItem)
             }
-            for preset in QuickMutePreset.allCases {
-                catalog.append(
-                    CommandPaletteItem(
-                        id: "command.alerts.mute.\(preset.id)",
-                        section: .commands,
-                        title: preset.menuTitle,
-                        subtitle: "Pause notifications",
-                        keywords: [
-                            preset.chipTitle.lowercased(),
-                            preset.accessibilityLabel.lowercased(),
-                            "mute",
-                            "pause",
-                            "snooze",
-                            "quiet",
-                            "alerts",
-                            "notifications",
-                        ],
-                        systemImage: "bell.slash",
-                        action: .muteAlerts(preset)
-                    )
-                )
-            }
+            catalog.append(contentsOf: Self.quickMuteItems)
         }
-        catalog.append(
-            CommandPaletteItem(
-                id: "command.refresh",
-                section: .commands,
-                title: "Refresh",
-                subtitle: "Reload Torn data",
-                keywords: ["reload", "sync", "update", "fetch", "cmd+r"],
-                systemImage: "arrow.clockwise",
-                shortcutHint: "Cmd+R",
-                action: .refresh
-            )
-        )
-        catalog.append(
-            CommandPaletteItem(
-                id: "command.settings",
-                section: .commands,
-                title: "Settings",
-                subtitle: "Preferences",
-                keywords: ["preferences", "config", "options", "cmd+,"],
-                systemImage: "slider.horizontal.3",
-                shortcutHint: "Cmd+,",
-                action: .openSettings(nil)
-            )
-        )
-        catalog.append(quitItem())
+        catalog.append(contentsOf: Self.baseCommandItems)
 
         return catalog
     }
@@ -459,26 +532,35 @@ struct CommandPaletteEngine: Sendable {
             let originalIndex: Int
         }
 
-        var scored: [ScoredItem] = []
-        scored.reserveCapacity(items.count)
+        struct SectionBucket {
+            var bestScore: Int = Int.max
+            var items: [ScoredItem] = []
 
-        for (index, item) in items.enumerated() {
-            if let score = matchScore(for: item, normalizedQuery: normalizedQuery) {
-                scored.append(ScoredItem(item: item, score: score, originalIndex: index))
+            mutating func append(_ entry: ScoredItem) {
+                if entry.score < bestScore {
+                    bestScore = entry.score
+                }
+                items.append(entry)
             }
         }
 
-        guard !scored.isEmpty else { return [] }
+        // Bucket matches by section while tracking each section's minimum score in one pass.
+        var bySection: [CommandPaletteSection: SectionBucket] = [:]
+        var totalMatched = 0
 
-        // Group by section while tracking each section's best match score.
-        var bySection: [CommandPaletteSection: [ScoredItem]] = [:]
-        for entry in scored {
-            bySection[entry.item.section, default: []].append(entry)
+        for (index, item) in items.enumerated() {
+            if let score = matchScore(for: item, normalizedQuery: normalizedQuery) {
+                let entry = ScoredItem(item: item, score: score, originalIndex: index)
+                bySection[item.section, default: SectionBucket()].append(entry)
+                totalMatched += 1
+            }
         }
 
+        guard totalMatched > 0 else { return [] }
+
         let orderedSections = bySection.keys.sorted { lhs, rhs in
-            let lhsBest = bySection[lhs]?.map(\.score).min() ?? Int.max
-            let rhsBest = bySection[rhs]?.map(\.score).min() ?? Int.max
+            let lhsBest = bySection[lhs]?.bestScore ?? Int.max
+            let rhsBest = bySection[rhs]?.bestScore ?? Int.max
             if lhsBest != rhsBest {
                 return lhsBest < rhsBest
             }
@@ -486,15 +568,18 @@ struct CommandPaletteEngine: Sendable {
         }
 
         var flatResults: [CommandPaletteItem] = []
-        flatResults.reserveCapacity(scored.count)
+        flatResults.reserveCapacity(totalMatched)
         for section in orderedSections {
-            let sectionItems = (bySection[section] ?? []).sorted { lhs, rhs in
+            guard var sectionItems = bySection[section]?.items else { continue }
+            sectionItems.sort { lhs, rhs in
                 if lhs.score != rhs.score {
                     return lhs.score < rhs.score
                 }
                 return lhs.originalIndex < rhs.originalIndex
             }
-            flatResults.append(contentsOf: sectionItems.map(\.item))
+            for entry in sectionItems {
+                flatResults.append(entry.item)
+            }
         }
         return flatResults
     }
@@ -502,13 +587,12 @@ struct CommandPaletteEngine: Sendable {
     /// Groups an already-ordered flat result array into contiguous section blocks without
     /// changing item order.
     func grouped(_ items: [CommandPaletteItem]) -> [CommandPaletteGroup] {
+        guard !items.isEmpty else { return [] }
         var groups: [CommandPaletteGroup] = []
+        groups.reserveCapacity(CommandPaletteSection.allCases.count)
         for item in items {
-            if let last = groups.last, last.section == item.section {
-                groups[groups.count - 1] = CommandPaletteGroup(
-                    section: last.section,
-                    items: last.items + [item]
-                )
+            if !groups.isEmpty, groups[groups.count - 1].section == item.section {
+                groups[groups.count - 1].append(item)
             } else {
                 groups.append(CommandPaletteGroup(section: item.section, items: [item]))
             }
@@ -577,7 +661,7 @@ struct CommandPaletteEngine: Sendable {
 
     // MARK: - Helpers
 
-    private func settingsItem(for section: SettingsSection) -> CommandPaletteItem {
+    private static func makeSettingsItem(for section: SettingsSection) -> CommandPaletteItem {
         var keywords = ["settings", section.rawValue.lowercased(), section.compactTitle.lowercased()]
         switch section {
         case .account:
@@ -602,40 +686,23 @@ struct CommandPaletteEngine: Sendable {
         )
     }
 
-    private func quitItem() -> CommandPaletteItem {
-        CommandPaletteItem(
-            id: "command.quit",
-            section: .commands,
-            title: "Quit MacTorn",
-            subtitle: "Exit app",
-            keywords: ["exit", "close", "terminate", "cmd+q"],
-            systemImage: "power",
-            shortcutHint: "Cmd+Q",
-            action: .quit
-        )
-    }
-
     private func matchScore(for item: CommandPaletteItem, normalizedQuery: String) -> Int? {
-        let titleLower = item.title.lowercased()
-        if titleLower == normalizedQuery {
+        if item.lowercasedTitle == normalizedQuery {
             return 0
         }
-        if titleLower.hasPrefix(normalizedQuery) {
+        if item.lowercasedTitle.hasPrefix(normalizedQuery) {
             return 1
         }
-        let titleWords = titleLower.split { !$0.isLetter && !$0.isNumber }
-        if titleWords.contains(where: { $0.hasPrefix(normalizedQuery) }) {
+        if item.lowercasedTitleWords.contains(where: { $0.hasPrefix(normalizedQuery) }) {
             return 2
         }
-        if titleLower.contains(normalizedQuery) {
+        if item.lowercasedTitle.contains(normalizedQuery) {
             return 3
         }
-
-        let secondaryFields = [item.subtitle?.lowercased()].compactMap { $0 } + item.keywords.map { $0.lowercased() }
-        if secondaryFields.contains(where: { $0.hasPrefix(normalizedQuery) }) {
+        if item.lowercasedSecondaryTokens.contains(where: { $0.hasPrefix(normalizedQuery) }) {
             return 4
         }
-        if secondaryFields.contains(where: { $0.contains(normalizedQuery) }) {
+        if item.lowercasedSecondaryTokens.contains(where: { $0.contains(normalizedQuery) }) {
             return 5
         }
         return nil

@@ -9,73 +9,37 @@ struct CommandPaletteView: View {
     @Environment(AppNavigationState.self) private var navigation
     @Environment(PreferencesStore.self) private var preferences
 
-    @State private var query = ""
-    @State private var selection = CommandPaletteSelectionState()
-    @State private var hoveredID: String?
-    @State private var statusNotice: String?
+    @State private var viewModel = CommandPaletteViewModel()
     @State private var lastExpiredAnnouncementAt: Date?
     @FocusState private var isSearchFocused: Bool
 
-    private let engine = CommandPaletteEngine()
-
-    private var allItems: [CommandPaletteItem] {
-        let hasAPIKey = !appState.apiKey.isEmpty
-        guard hasAPIKey else {
-            return engine.items(from: CommandPaletteInput(hasAPIKey: false))
-        }
-
-        let now = appState.time.now
-        let events = appState.nextEvents(now: now)
-        let readyActions = NextUpSection.readyActions(
-            events: events,
-            player: appState.player,
-            hiddenCategories: appState.hiddenNextActionCategories,
-            boosterTarget: preferences.boosterCooldownTarget,
-            now: now
-        )
-        let readyItems = readyActions.map {
-            CommandPaletteReadyItem(id: $0.id, title: $0.title, spoken: $0.spoken, url: $0.url)
-        }
-        let upcomingEvents = events.filter { !$0.isReady }
-        let isTemporarilyMuted: Bool = {
-            if case .temporaryMute = appState.alertSuppressionState { return true }
-            return false
-        }()
-
-        return engine.items(
-            from: CommandPaletteInput(
-                hasAPIKey: true,
-                upcomingEvents: upcomingEvents,
-                readyItems: readyItems,
-                quickLinks: appState.quickLinks,
-                boosterTarget: preferences.boosterCooldownTarget,
-                alertsEnabled: appState.alertPreferences.masterEnabled,
-                isAlertsTemporarilyMuted: isTemporarilyMuted
-            )
+    private var queryBinding: Binding<String> {
+        Binding(
+            get: { viewModel.query },
+            set: { newValue in
+                if let count = viewModel.updateQuery(newValue) {
+                    announceResultCount(count)
+                }
+            }
         )
     }
 
-    private func computeResults() -> [CommandPaletteItem] {
-        engine.search(query: query, in: allItems)
+    private func currentInput() -> CommandPaletteInput {
+        CommandPaletteInput.make(appState: appState, preferences: preferences)
     }
 
     var body: some View {
-        let liveResults = computeResults()
-        let displayedResults = selection.hasSynced ? selection.displayedItems : liveResults
-        let currentGroups = engine.grouped(displayedResults)
-        let activeID = selection.hasSynced ? selection.selectedID : liveResults.first?.id
-
         VStack(spacing: 0) {
             searchHeader
 
-            if let notice = statusNotice {
+            if let notice = viewModel.statusNotice {
                 statusNoticeBanner(notice)
             }
 
-            if displayedResults.isEmpty {
+            if viewModel.displayedResults.isEmpty {
                 emptyState
             } else {
-                resultsList(groups: currentGroups, activeID: activeID)
+                resultsList(groups: viewModel.groupedResults, activeID: viewModel.activeID)
             }
 
             footerBar
@@ -88,27 +52,22 @@ struct CommandPaletteView: View {
                 .strokeBorder(Board.outline, lineWidth: 1)
         }
         .clipShape(RoundedRectangle(cornerRadius: Board.Radius.control))
+        .background {
+            CommandPaletteInputObserver(
+                viewModel: viewModel,
+                onExpiredSelection: presentExpiredSelectionFeedback
+            )
+            .equatable()
+        }
         .onAppear {
-            statusNotice = nil
             lastExpiredAnnouncementAt = nil
-            selection.reset(with: computeResults())
+            viewModel.syncOnAppear(input: currentInput())
             isSearchFocused = true
         }
         .task {
             // Secondary focus pass for macOS MenuBarExtra popovers where first-responder
             // assignment can settle on the next run-loop turn.
             isSearchFocused = true
-        }
-        .onChange(of: query) { _, _ in
-            statusNotice = nil
-            let updated = computeResults()
-            selection.reset(with: updated)
-            announceResultCount(updated.count)
-        }
-        .onChange(of: liveResults) { _, updated in
-            if selection.reconcile(with: updated) {
-                presentExpiredSelectionFeedback(remainingCount: updated.count)
-            }
         }
         .onKeyPress(.upArrow) {
             moveSelectionAndAnnounce(by: -1)
@@ -139,7 +98,7 @@ struct CommandPaletteView: View {
                 .foregroundStyle(Board.inkSecondary)
                 .accessibilityHidden(true)
 
-            TextField("Jump to module, timer, setting…", text: $query)
+            TextField("Jump to module, timer, setting…", text: queryBinding)
                 .textFieldStyle(.plain)
                 .font(.boardBody)
                 .foregroundStyle(Board.ink)
@@ -152,7 +111,7 @@ struct CommandPaletteView: View {
             Button {
                 dismiss()
             } label: {
-                keycap("Esc")
+                CommandPaletteKeycap(text: "Esc")
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Close command palette")
@@ -175,13 +134,12 @@ struct CommandPaletteView: View {
                         sectionHeader(group.section.rawValue)
 
                         ForEach(group.items) { item in
-                            let isSelected = item.id == activeID
-                            let isHovered = hoveredID == item.id
-                            resultRow(item: item, isSelected: isSelected, isHovered: isHovered)
-                                .id(item.id)
-                                .onHover { hovering in
-                                    hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
-                                }
+                            CommandPaletteRowView(
+                                item: item,
+                                isSelected: item.id == activeID,
+                                onActivate: { executeItem(withID: item.id) }
+                            )
+                            .id(item.id)
                         }
                     }
                 }
@@ -208,56 +166,6 @@ struct CommandPaletteView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func resultRow(item: CommandPaletteItem, isSelected: Bool, isHovered: Bool) -> some View {
-        Button {
-            executeItem(withID: item.id)
-        } label: {
-            HStack(spacing: Board.Space.s) {
-                Image(systemName: item.systemImage)
-                    .font(.boardBody.weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? Board.accent : Board.inkSecondary)
-                    .frame(width: 18, alignment: .center)
-                    .accessibilityHidden(true)
-
-                HStack(spacing: 0) {
-                    Text(item.title)
-                        .font(isSelected ? .boardStrong : .boardBody)
-                        .foregroundStyle(Board.ink)
-                        .lineLimit(1)
-                    if let subtitle = item.subtitle {
-                        Text(" — \(subtitle)")
-                            .font(.boardBody)
-                            .foregroundStyle(Board.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-
-                Spacer(minLength: Board.Space.s)
-
-                trailingBadge(for: item, isSelected: isSelected)
-            }
-            .padding(.horizontal, Board.Space.m)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(rowBackground(isSelected: isSelected, isHovered: isHovered))
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Board.accent.frame(width: 2)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                Board.hairline.frame(height: 1)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel(for: item))
-        .accessibilityHint(CommandPaletteEngine.accessibilityHint(for: item))
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .uiTestID("uitest.commandPalette.row.\(item.id)")
-    }
-
     private func statusNoticeBanner(_ notice: String) -> some View {
         HStack(spacing: Board.Space.xs) {
             Image(systemName: "clock.badge.exclamationmark")
@@ -280,59 +188,6 @@ struct CommandPaletteView: View {
         .uiTestID("uitest.commandPalette.statusNotice")
     }
 
-    @ViewBuilder
-    private func trailingBadge(for item: CommandPaletteItem, isSelected: Bool) -> some View {
-        if isSelected && item.trailingText == nil {
-            keycap("Return", highlighted: true)
-        } else if let trailing = item.trailingText {
-            HStack(spacing: 4) {
-                Text(trailing)
-                    .font(.boardCaption.weight(.medium).monospacedDigit())
-                    .foregroundStyle(item.isReadyTone ? Board.Tone.ready.ink : Board.Tone.counting.ink)
-                    .lineLimit(1)
-                    .fixedSize()
-                if item.isExternalLink {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.boardDetail)
-                        .foregroundStyle(isSelected ? Board.accent : Board.inkSecondary)
-                        .accessibilityHidden(true)
-                } else if case .selectTab = item.action {
-                    Image(systemName: "chevron.right")
-                        .font(.boardDetail)
-                        .foregroundStyle(isSelected ? Board.accent : Board.inkSecondary)
-                        .accessibilityHidden(true)
-                }
-            }
-        } else if let shortcut = item.shortcutHint {
-            keycap(shortcut)
-        } else if item.isExternalLink {
-            Image(systemName: "arrow.up.right.square")
-                .font(.boardDetail)
-                .foregroundStyle(Board.inkSecondary)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func rowBackground(isSelected: Bool, isHovered: Bool) -> Color {
-        if isSelected { return Board.well }
-        if isHovered { return Board.rail }
-        return Board.surface
-    }
-
-    private func keycap(_ text: String, highlighted: Bool = false) -> some View {
-        Text(text)
-            .font(.boardDetail.weight(.medium).monospaced())
-            .foregroundStyle(highlighted ? Board.accent : Board.inkSecondary)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.small))
-            .overlay {
-                RoundedRectangle(cornerRadius: Board.Radius.small)
-                    .strokeBorder(Board.outline, lineWidth: 1)
-            }
-            .fixedSize()
-    }
-
     // MARK: - Empty State
 
     private var emptyState: some View {
@@ -348,9 +203,9 @@ struct CommandPaletteView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             Button("Clear Search") {
-                query = ""
-                statusNotice = nil
-                selection.reset(with: computeResults())
+                if let count = viewModel.clearSearch() {
+                    announceResultCount(count)
+                }
                 isSearchFocused = true
             }
             .buttonStyle(.board)
@@ -398,22 +253,14 @@ struct CommandPaletteView: View {
         // can race with dismissal or cross-window state changes. Every action closes the
         // palette, so a second arrival finds it closed and does nothing.
         guard navigation.isShowingCommandPalette else { return }
-        let liveResults = computeResults()
-        let hadTarget = targetID != nil || selection.selectedID != nil
-        let resolved: CommandPaletteItem?
-        if let targetID {
-            resolved = selection.resolveForActivation(id: targetID, in: liveResults)
-        } else {
-            resolved = selection.resolveSelectedForActivation(in: liveResults)
+        switch viewModel.resolveForActivation(targetID: targetID, freshInput: currentInput()) {
+        case .execute(let item):
+            execute(item)
+        case .expired(let feedback):
+            presentExpiredSelectionFeedback(feedback)
+        case .noop:
+            break
         }
-        guard let item = resolved else {
-            if hadTarget || selection.expiredItemTitle != nil {
-                presentExpiredSelectionFeedback(remainingCount: liveResults.count)
-            }
-            return
-        }
-        statusNotice = nil
-        execute(item)
     }
 
     private func execute(_ item: CommandPaletteItem) {
@@ -441,29 +288,23 @@ struct CommandPaletteView: View {
     }
 
     private func moveSelectionAndAnnounce(by delta: Int) {
-        let previousID = selection.selectedID
-        selection.moveSelection(by: delta)
-        statusNotice = nil
-        guard let newID = selection.selectedID,
-              newID != previousID,
-              let index = selection.displayedItems.firstIndex(where: { $0.id == newID }) else {
-            return
-        }
-        let item = selection.displayedItems[index]
+        guard let payload = viewModel.moveSelection(by: delta) else { return }
         let message = CommandPaletteEngine.selectionAnnouncement(
-            for: item,
-            index: index,
-            total: selection.displayedItems.count
+            for: payload.item,
+            index: payload.index,
+            total: payload.total
         )
         AccessibilityNotification.Announcement(message).post()
     }
 
-    private func presentExpiredSelectionFeedback(remainingCount: Int) {
+    private func presentExpiredSelectionFeedback(
+        _ feedback: CommandPaletteViewModel.ExpiredSelectionFeedback
+    ) {
         let message = CommandPaletteEngine.expiredSelectionAnnouncement(
-            expiredTitle: selection.expiredItemTitle,
-            remainingCount: remainingCount
+            expiredTitle: feedback.expiredTitle,
+            remainingCount: feedback.remainingCount
         )
-        statusNotice = message
+        viewModel.statusNotice = message
         let now = Date()
         if let last = lastExpiredAnnouncementAt, now.timeIntervalSince(last) < 0.25 {
             return
@@ -476,7 +317,142 @@ struct CommandPaletteView: View {
         navigation.dismissCommandPalette()
     }
 
-    private func accessibilityLabel(for item: CommandPaletteItem) -> String {
+    private func announceResultCount(_ count: Int) {
+        let message = CommandPaletteEngine.resultCountAnnouncement(for: count)
+        AccessibilityNotification.Announcement(message).post()
+    }
+}
+
+// MARK: - Live App-State Input Observer
+
+/// Observes `AppState` and `PreferencesStore` changes in isolation so arrow-key navigation
+/// and row hover never trigger input snapshot computation on `CommandPaletteView.body`.
+private struct CommandPaletteInputObserver: View, Equatable {
+    @Environment(AppState.self) private var appState
+    @Environment(PreferencesStore.self) private var preferences
+
+    let viewModel: CommandPaletteViewModel
+    let onExpiredSelection: @MainActor (CommandPaletteViewModel.ExpiredSelectionFeedback) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.viewModel === rhs.viewModel
+    }
+
+    var body: some View {
+        let input = CommandPaletteInput.make(appState: appState, preferences: preferences)
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: input) { _, newInput in
+                if let feedback = viewModel.updateInput(newInput) {
+                    onExpiredSelection(feedback)
+                }
+            }
+    }
+}
+
+// MARK: - Isolated Row Subview
+
+/// Dedicated row subview owning local hover state so pointer movement only invalidates
+/// the affected row instead of `CommandPaletteView.body`.
+private struct CommandPaletteRowView: View {
+    let item: CommandPaletteItem
+    let isSelected: Bool
+    let onActivate: @MainActor () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onActivate) {
+            HStack(spacing: Board.Space.s) {
+                Image(systemName: item.systemImage)
+                    .font(.boardBody.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? Board.accent : Board.inkSecondary)
+                    .frame(width: 18, alignment: .center)
+                    .accessibilityHidden(true)
+
+                HStack(spacing: 0) {
+                    Text(item.title)
+                        .font(isSelected ? .boardStrong : .boardBody)
+                        .foregroundStyle(Board.ink)
+                        .lineLimit(1)
+                    if let subtitle = item.subtitle {
+                        Text(" — \(subtitle)")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: Board.Space.s)
+
+                trailingBadge
+            }
+            .padding(.horizontal, Board.Space.m)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(rowBackground)
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Board.accent.frame(width: 2)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                Board.hairline.frame(height: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(CommandPaletteEngine.accessibilityHint(for: item))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .uiTestID("uitest.commandPalette.row.\(item.id)")
+    }
+
+    private var rowBackground: Color {
+        if isSelected { return Board.well }
+        if isHovered { return Board.rail }
+        return Board.surface
+    }
+
+    @ViewBuilder
+    private var trailingBadge: some View {
+        if isSelected && item.trailingText == nil {
+            CommandPaletteKeycap(text: "Return", highlighted: true)
+        } else if let trailing = item.trailingText {
+            HStack(spacing: 4) {
+                Text(trailing)
+                    .font(.boardCaption.weight(.medium).monospacedDigit())
+                    .foregroundStyle(item.isReadyTone ? Board.Tone.ready.ink : Board.Tone.counting.ink)
+                    .lineLimit(1)
+                    .fixedSize()
+                if item.isExternalLink {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.boardDetail)
+                        .foregroundStyle(isSelected ? Board.accent : Board.inkSecondary)
+                        .accessibilityHidden(true)
+                } else if case .selectTab = item.action {
+                    Image(systemName: "chevron.right")
+                        .font(.boardDetail)
+                        .foregroundStyle(isSelected ? Board.accent : Board.inkSecondary)
+                        .accessibilityHidden(true)
+                }
+            }
+        } else if let shortcut = item.shortcutHint {
+            CommandPaletteKeycap(text: shortcut)
+        } else if item.isExternalLink {
+            Image(systemName: "arrow.up.right.square")
+                .font(.boardDetail)
+                .foregroundStyle(Board.inkSecondary)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var accessibilityLabel: String {
         var parts = [item.title]
         if let subtitle = item.subtitle {
             parts.append(subtitle)
@@ -489,9 +465,63 @@ struct CommandPaletteView: View {
         }
         return parts.joined(separator: ", ")
     }
+}
 
-    private func announceResultCount(_ count: Int) {
-        let message = CommandPaletteEngine.resultCountAnnouncement(for: count)
-        AccessibilityNotification.Announcement(message).post()
+private struct CommandPaletteKeycap: View {
+    let text: String
+    var highlighted: Bool = false
+
+    var body: some View {
+        Text(text)
+            .font(.boardDetail.weight(.medium).monospaced())
+            .foregroundStyle(highlighted ? Board.accent : Board.inkSecondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.small))
+            .overlay {
+                RoundedRectangle(cornerRadius: Board.Radius.small)
+                    .strokeBorder(Board.outline, lineWidth: 1)
+            }
+            .fixedSize()
+    }
+}
+
+// MARK: - Live App-State Input Builder
+
+private extension CommandPaletteInput {
+    @MainActor
+    static func make(appState: AppState, preferences: PreferencesStore) -> CommandPaletteInput {
+        let hasAPIKey = !appState.apiKey.isEmpty
+        guard hasAPIKey else {
+            return CommandPaletteInput(hasAPIKey: false)
+        }
+
+        let now = appState.time.now
+        let events = appState.nextEvents(now: now)
+        let readyActions = NextUpSection.readyActions(
+            events: events,
+            player: appState.player,
+            hiddenCategories: appState.hiddenNextActionCategories,
+            boosterTarget: preferences.boosterCooldownTarget,
+            now: now
+        )
+        let readyItems = readyActions.map {
+            CommandPaletteReadyItem(id: $0.id, title: $0.title, spoken: $0.spoken, url: $0.url)
+        }
+        let upcomingEvents = events.filter { !$0.isReady }
+        let isTemporarilyMuted: Bool = {
+            if case .temporaryMute = appState.alertSuppressionState { return true }
+            return false
+        }()
+
+        return CommandPaletteInput(
+            hasAPIKey: true,
+            upcomingEvents: upcomingEvents,
+            readyItems: readyItems,
+            quickLinks: appState.quickLinks,
+            boosterTarget: preferences.boosterCooldownTarget,
+            alertsEnabled: appState.alertPreferences.masterEnabled,
+            isAlertsTemporarilyMuted: isTemporarilyMuted
+        )
     }
 }

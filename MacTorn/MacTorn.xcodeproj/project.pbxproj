@@ -127,6 +127,7 @@
 		C0A10001C0A10001C0A10001 /* CommandPaletteEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A10002C0A10002C0A10002 /* CommandPaletteEngine.swift */; };
 		AAA00038 /* NextUpSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10038 /* NextUpSection.swift */; };
 		C0A10003C0A10003C0A10003 /* CommandPaletteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A10004C0A10004C0A10004 /* CommandPaletteView.swift */; };
+		C0A10007C0A10007C0A10007 /* CommandPaletteViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A10008C0A10008C0A10008 /* CommandPaletteViewModel.swift */; };
 		AAA00039 /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10039 /* UITestSupport.swift */; };
 		AAA00040 /* TornKeyInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10040 /* TornKeyInfo.swift */; };
 		AAA00041 /* AccountSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10041 /* AccountSessionStore.swift */; };
@@ -391,6 +392,7 @@
 		C0A10002C0A10002C0A10002 /* CommandPaletteEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteEngine.swift; sourceTree = "<group>"; };
 		AAA10038 /* NextUpSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NextUpSection.swift; sourceTree = "<group>"; };
 		C0A10004C0A10004C0A10004 /* CommandPaletteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteView.swift; sourceTree = "<group>"; };
+		C0A10008C0A10008C0A10008 /* CommandPaletteViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandPaletteViewModel.swift; sourceTree = "<group>"; };
 		AAA10039 /* UITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSupport.swift; sourceTree = "<group>"; };
 		AAA10040 /* TornKeyInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TornKeyInfo.swift; sourceTree = "<group>"; };
 		AAA10041 /* AccountSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSessionStore.swift; sourceTree = "<group>"; };
@@ -656,6 +658,7 @@
 				9A8B7C6D5E4F302112031001 /* PreferencesStore.swift */,
 				9A8B7C6D5E4F302112031002 /* SettingsCoordinator.swift */,
 				B4C0DE015E77000000001002 /* SettingsBackupService.swift */,
+				C0A10008C0A10008C0A10008 /* CommandPaletteViewModel.swift */,
 			);
 			path = ViewModels;
 			sourceTree = "<group>";
@@ -1190,6 +1193,7 @@
 				AAA0008D /* AlertSuppressionEvaluator.swift in Sources */,
 				AAA00038 /* NextUpSection.swift in Sources */,
 				C0A10003C0A10003C0A10003 /* CommandPaletteView.swift in Sources */,
+				C0A10007C0A10007C0A10007 /* CommandPaletteViewModel.swift in Sources */,
 				AAA0006B /* Controls.swift in Sources */,
 				AAA0006A /* Primitives.swift in Sources */,
 				AAA00069 /* Theme.swift in Sources */,
