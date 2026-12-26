@@ -265,6 +265,164 @@ final class SettingsBackupTests: XCTestCase {
         )
     }
 
+    func testEnablingLandingAlertWhileTravelIsUnknownSchedulesAgainstPersistedFlight() {
+        let defaults = UserDefaults.createMockDefaults()
+        let start = Date(timeIntervalSince1970: 1_797_955_200)
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: MutableTimeSource(start)
+        )
+        let arrival = start.addingTimeInterval(15 * 60)
+        store.syncScheduledTravelNotifications(
+            travel: makeTravel(
+                destination: "Japan",
+                timestamp: Int(arrival.timeIntervalSince1970),
+                departed: Int(start.timeIntervalSince1970),
+                timeLeft: 15 * 60
+            ),
+            serverClock: .synchronized
+        )
+
+        let cancelledBeforeEnable = notifier.cancelled.count
+        let scheduledBeforeEnable = notifier.scheduled.count
+        let newlyEnabled = TravelNotificationSetting(id: "travel_2min", secondsBefore: 120, enabled: true)
+
+        store.updateTravelNotificationSetting(newlyEnabled, travel: nil, serverClock: .synchronized)
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeEnable).flatMap { $0 }.isEmpty,
+            "Enabling an alert offline must not cancel already-scheduled alerts"
+        )
+        XCTAssertEqual(
+            Array(notifier.scheduled.dropFirst(scheduledBeforeEnable)),
+            [newlyEnabled.notificationIdentifier]
+        )
+        XCTAssertEqual(notifier.scheduledEntries.last?.identifier, newlyEnabled.notificationIdentifier)
+        XCTAssertEqual(notifier.scheduledEntries.last?.date, arrival.addingTimeInterval(-120))
+        XCTAssertEqual(
+            Set(defaults.stringArray(forKey: "travelScheduledAlerts") ?? []),
+            Set(["travel_1min_alert", newlyEnabled.notificationIdentifier])
+        )
+    }
+
+    func testRestoringBackupWithNewlyEnabledLandingAlertsWhileTravelIsUnknownSchedulesAgainstPersistedFlight() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let start = Date(timeIntervalSince1970: 1_797_955_200)
+        let clock = MutableTimeSource(start)
+        let notifier = RecordingNotifier()
+        let (appState, _, _) = makeAppState(
+            defaults: defaults,
+            notifier: notifier,
+            time: clock
+        )
+        defer { appState.stopPolling() }
+        XCTAssertNil(appState.player.data)
+
+        let arrival = start.addingTimeInterval(15 * 60)
+        appState.notifications.syncScheduledTravelNotifications(
+            travel: makeTravel(
+                destination: "Japan",
+                timestamp: Int(arrival.timeIntervalSince1970),
+                departed: Int(start.timeIntervalSince1970),
+                timeLeft: 15 * 60
+            ),
+            serverClock: .synchronized
+        )
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), ["travel_1min_alert"])
+
+        var alertPrefs = AlertPreferences()
+        alertPrefs.masterEnabled = true
+        let restoredSettings = [
+            TravelNotificationSetting(id: "travel_1min", secondsBefore: 60, enabled: true),
+            TravelNotificationSetting(id: "travel_2min", secondsBefore: 120, enabled: true),
+            TravelNotificationSetting(id: "custom_3min", secondsBefore: 180, enabled: true),
+        ]
+        let backup = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: start,
+            appVersion: "2.4.0",
+            notifications: NotificationsBackup(
+                notificationRules: NotificationRule.defaults,
+                travelNotificationSettings: restoredSettings,
+                alertPreferences: alertPrefs
+            )
+        )
+
+        let cancelledBeforeRestore = notifier.cancelled.count
+        let scheduledBeforeRestore = notifier.scheduledEntries.count
+
+        try await SettingsBackupService.apply(backup, to: appState)
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeRestore).flatMap { $0 }.isEmpty,
+            "Restoring a backup that only enables/adds alerts must not cancel existing alerts"
+        )
+        let newlyScheduled = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeRestore))
+        XCTAssertEqual(newlyScheduled.count, 2)
+        XCTAssertEqual(
+            Set(newlyScheduled.map(\.identifier)),
+            Set(["travel_2min_alert", "custom_3min_alert"])
+        )
+        XCTAssertEqual(
+            newlyScheduled.first(where: { $0.identifier == "travel_2min_alert" })?.date,
+            arrival.addingTimeInterval(-120)
+        )
+        XCTAssertEqual(
+            newlyScheduled.first(where: { $0.identifier == "custom_3min_alert" })?.date,
+            arrival.addingTimeInterval(-180)
+        )
+        XCTAssertEqual(
+            Set(defaults.stringArray(forKey: "travelScheduledAlerts") ?? []),
+            Set(["travel_1min_alert", "travel_2min_alert", "custom_3min_alert"])
+        )
+    }
+
+    func testEnablingLandingAlertWhileTravelIsUnknownSkipsWhenFlightAbsentOrExpired() {
+        let start = Date(timeIntervalSince1970: 1_797_955_200)
+        let newlyEnabled = TravelNotificationSetting(id: "travel_2min", secondsBefore: 120, enabled: true)
+
+        // 1. Absent persisted flight: enabling an alert offline must not schedule anything.
+        let absentDefaults = UserDefaults.createMockDefaults()
+        let absentNotifier = RecordingNotifier()
+        let absentStore = NotificationSettingsStore(
+            defaults: absentDefaults,
+            notifier: absentNotifier,
+            time: MutableTimeSource(start)
+        )
+        absentStore.updateTravelNotificationSetting(newlyEnabled, travel: nil, serverClock: .synchronized)
+        XCTAssertTrue(absentNotifier.scheduled.isEmpty)
+        XCTAssertNil(absentDefaults.stringArray(forKey: "travelScheduledAlerts"))
+
+        // 2. Expired persisted flight: enabling an alert offline must not schedule anything.
+        let expiredDefaults = UserDefaults.createMockDefaults()
+        let expiredClock = MutableTimeSource(start)
+        let expiredNotifier = RecordingNotifier()
+        let expiredStore = NotificationSettingsStore(
+            defaults: expiredDefaults,
+            notifier: expiredNotifier,
+            time: expiredClock
+        )
+        let arrival = start.addingTimeInterval(15 * 60)
+        expiredStore.syncScheduledTravelNotifications(
+            travel: makeTravel(
+                destination: "Japan",
+                timestamp: Int(arrival.timeIntervalSince1970),
+                departed: Int(start.timeIntervalSince1970),
+                timeLeft: 15 * 60
+            ),
+            serverClock: .synchronized
+        )
+        expiredClock.advance(16 * 60)
+        let scheduledBeforeEnable = expiredNotifier.scheduled.count
+
+        expiredStore.updateTravelNotificationSetting(newlyEnabled, travel: nil, serverClock: .synchronized)
+
+        XCTAssertEqual(expiredNotifier.scheduled.count, scheduledBeforeEnable)
+        XCTAssertEqual(expiredDefaults.stringArray(forKey: "travelScheduledAlerts"), ["travel_1min_alert"])
+    }
+
     /// Lets queued main-actor work run until `condition` holds, failing after a fixed number of turns.
     private func waitUntil(
         _ condition: () -> Bool,
