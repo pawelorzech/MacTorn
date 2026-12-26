@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import MacTorn
 
@@ -433,6 +434,82 @@ final class CompanyFeatureTests: XCTestCase {
         let afterReset = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 18, minute: 5, second: 0))!
         XCTAssertEqual(CompanyResetSchedule.cycleKey(for: afterReset), "2026-06-11T18:00Z")
         XCTAssertFalse(CompanyResetSchedule.isWithinPreResetWindow(at: afterReset, leadMinutes: 180))
+    }
+
+    func testCompanyResetScheduleRemainingSecondsHelpers() {
+        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(remainingSeconds: -10), "00:00:00")
+        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(remainingSeconds: 0), "00:00:00")
+        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(remainingSeconds: 59), "00:00:59")
+        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(remainingSeconds: 5_400), "01:30:00")
+        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(remainingSeconds: 86_400), "24:00:00")
+
+        XCTAssertFalse(CompanyResetSchedule.isWithinPreResetWindow(remainingSeconds: -5, leadMinutes: 60))
+        XCTAssertFalse(CompanyResetSchedule.isWithinPreResetWindow(remainingSeconds: 0, leadMinutes: 60))
+        XCTAssertTrue(CompanyResetSchedule.isWithinPreResetWindow(remainingSeconds: 1, leadMinutes: 60))
+        XCTAssertTrue(CompanyResetSchedule.isWithinPreResetWindow(remainingSeconds: 3_600, leadMinutes: 60))
+        XCTAssertFalse(CompanyResetSchedule.isWithinPreResetWindow(remainingSeconds: 3_601, leadMinutes: 60))
+
+        // Non-positive leadMinutes clamps to 1 minute (60s).
+        XCTAssertTrue(CompanyResetSchedule.isWithinPreResetWindow(remainingSeconds: 60, leadMinutes: 0))
+        XCTAssertFalse(CompanyResetSchedule.isWithinPreResetWindow(remainingSeconds: 61, leadMinutes: 0))
+    }
+
+    func testCompanyResetScheduleRolloverAt1800TCT() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        let sameDayReset = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 18, minute: 0, second: 0))!
+        let nextDayReset = calendar.date(from: DateComponents(year: 2026, month: 6, day: 11, hour: 18, minute: 0, second: 0))!
+        let oneSecondBefore = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 17, minute: 59, second: 59))!
+        let oneSecondAfter = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 18, minute: 0, second: 1))!
+
+        XCTAssertEqual(CompanyResetSchedule.nextResetDate(after: oneSecondBefore), sameDayReset)
+        XCTAssertEqual(CompanyResetSchedule.secondsUntilReset(at: oneSecondBefore), 1)
+        XCTAssertTrue(CompanyResetSchedule.isWithinPreResetWindow(at: oneSecondBefore, leadMinutes: 15))
+        XCTAssertEqual(CompanyResetSchedule.cycleKey(for: oneSecondBefore), "2026-06-10T18:00Z")
+
+        // At exact 18:00:00 TCT, nextResetDate advances strictly to the following day.
+        XCTAssertEqual(CompanyResetSchedule.nextResetDate(after: sameDayReset), nextDayReset)
+        XCTAssertEqual(CompanyResetSchedule.secondsUntilReset(at: sameDayReset), 86_400)
+        XCTAssertFalse(CompanyResetSchedule.isWithinPreResetWindow(at: sameDayReset, leadMinutes: 180))
+        XCTAssertEqual(CompanyResetSchedule.cycleKey(for: sameDayReset), "2026-06-11T18:00Z")
+
+        XCTAssertEqual(CompanyResetSchedule.nextResetDate(after: oneSecondAfter), nextDayReset)
+        XCTAssertEqual(CompanyResetSchedule.secondsUntilReset(at: oneSecondAfter), 86_399)
+        XCTAssertEqual(CompanyResetSchedule.cycleKey(for: oneSecondAfter), "2026-06-11T18:00Z")
+    }
+
+    func testCompanyResetPerMinuteCountdownScheduleEmits1440TicksPerCycle() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        let clock = ServerClock.synchronized
+        let exactReset = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 18, minute: 0, second: 0))!
+        let oneSecondAfterReset = exactReset.addingTimeInterval(1)
+        let nextReset = CompanyResetSchedule.nextResetDate(after: exactReset)
+        let targetTimestamp = Int(nextReset.timeIntervalSince1970)
+
+        // Starting 1s into the cycle (86,399s remaining): 1,440 future ticks (1,441 entries including anchor)
+        // vs 86,399 future ticks for a 1 Hz schedule.
+        let cycleSchedule = CountdownSchedule(
+            targetTimestamp: targetTimestamp,
+            serverClock: clock,
+            precision: .perMinute
+        )
+        let entries = Array(cycleSchedule.entries(from: oneSecondAfterReset, mode: .normal))
+        XCTAssertEqual(entries.count - 1, 1_440)
+        XCTAssertEqual(entries.first, oneSecondAfterReset)
+        XCTAssertEqual(entries.last, nextReset)
+        XCTAssertEqual(targetTimestamp - clock.serverUnix(entries[entries.count - 2]), 59)
+        XCTAssertEqual(targetTimestamp - clock.serverUnix(entries.last!), 0)
+
+        // Starting at exact 18:00:00 TCT rollover (86,400s remaining): 1 tick at +1s (1d 0h -> 23h 59m)
+        // plus 1,440 minute/expiry ticks = 1,441 future ticks (1,442 entries including anchor).
+        let rolloverEntries = Array(cycleSchedule.entries(from: exactReset, mode: .normal))
+        XCTAssertEqual(rolloverEntries.count - 1, 1_441)
+        XCTAssertEqual(rolloverEntries.first, exactReset)
+        XCTAssertEqual(rolloverEntries[1], exactReset.addingTimeInterval(1))
+        XCTAssertEqual(rolloverEntries.last, nextReset)
     }
 
     // MARK: - CompanionStore Company Gating & Refresh
