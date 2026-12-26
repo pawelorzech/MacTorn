@@ -261,6 +261,11 @@ enum NetworthBaselineStore {
         loadAll(from: defaults)[String(playerID)]
     }
 
+    /// Forgets every stored baseline. Called when the API key is removed or replaced.
+    static func clear(defaults: UserDefaults) {
+        defaults.removeObject(forKey: storageKey)
+    }
+
     private static func loadAll(from defaults: UserDefaults) -> [String: DailyNetworthBaseline] {
         guard let data = defaults.data(forKey: storageKey),
               let decoded = try? JSONDecoder().decode([String: DailyNetworthBaseline].self, from: data) else {

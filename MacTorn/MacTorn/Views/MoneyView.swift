@@ -118,9 +118,9 @@ struct MoneyView: View {
     private func formatDeltaLine(_ delta: NetworthDelta) -> String {
         let signedAmount = TornFormatter.formatSignedMoney(delta.amount)
         if let percent = delta.percent.flatMap(TornFormatter.formatSignedPercent) {
-            return "\(signedAmount) (\(percent)) today since 00:00 TCT"
+            return "\(signedAmount) (\(percent)) since the first reading today (TCT)"
         }
-        return "\(signedAmount) today since 00:00 TCT"
+        return "\(signedAmount) since the first reading today (TCT)"
     }
 
     private func trackedFallbackHero(_ money: MoneyData) -> some View {
