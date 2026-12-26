@@ -255,7 +255,7 @@ in an `Authorization` header instead of the URL.
 
 | Endpoint | API | Selections | Data | Cadence | Rows/call | Budget | Critical | Purpose |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| User (fast poll) | v1 | basic, bars, cooldowns, travel, profile, money, battlestats, properties, stocks, icons | point-in-time | Every refresh interval (default 30s; 15s aggressive) | — | core | yes | Live Energy/Nerve/Happy/Life bars, drug/medical/booster cooldowns, travel status, money & net worth, battle stats, properties, stock holdings and status icons. |
+| User (fast poll) | v1 | basic, bars, cooldowns, travel, profile, money, networth, battlestats, properties, stocks, icons | point-in-time | Every refresh interval (default 30s; 15s aggressive) | — | core | yes | Live Energy/Nerve/Happy/Life bars, drug/medical/booster cooldowns, travel status, money & net worth, battle stats, properties, stock holdings and status icons. |
 | User v2 (combined) | v2 | organizedcrime, refills, education, bounties, notifications | point-in-time | Every refresh interval (rides the fast poll) | — | core | no | Own Organized Crime 2.0 status, daily refills remaining, in-progress education timer, bounties placed on you, and the unread message/event/award/competition counters. |
 | Virus programming | v2 | — | point-in-time | On demand; re-read once the known finish time has passed, at least 30 min apart | — | core | no | The virus currently being written and the moment it finishes, for the countdown and the ready alert. |
 | Racing status | v2 | — | point-in-time | ≥2 min (throttled; re-read once the known finish time has passed) | — | core | no | Your active race finish time and idle racing state, for the Next Up countdown and completion alerts. |

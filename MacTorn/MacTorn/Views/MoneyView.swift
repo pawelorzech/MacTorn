@@ -5,6 +5,7 @@ import SwiftUI
 struct MoneyView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openMacTornSettings) private var openSettings
+    @State private var isBreakdownExpanded = false
 
     #if DEBUG
     private let onBodyEvaluation: (@MainActor () -> Void)?
@@ -33,6 +34,9 @@ struct MoneyView: View {
             if let money = appState.player.moneyData {
                 totalHero(money)
                 moneySection(money)
+                if let networth = appState.player.networthData, !networth.breakdownBuckets.isEmpty {
+                    networthBreakdownSection(networth)
+                }
             } else if appState.isLoading {
                 Text("Loading money")
                     .font(.boardCaption)
@@ -67,7 +71,59 @@ struct MoneyView: View {
 
     // MARK: - Total
 
+    @ViewBuilder
     private func totalHero(_ money: MoneyData) -> some View {
+        if let networth = appState.player.networthData {
+            officialNetworthHero(networth)
+        } else {
+            trackedFallbackHero(money)
+        }
+    }
+
+    private func officialNetworthHero(_ networth: NetworthData) -> some View {
+        let amount = TornFormatter.formatMoney(networth.total)
+        let delta = appState.player.dailyNetworthBaseline?.delta(currentTotal: networth.total)
+        let deltaLine = delta.map { formatDeltaLine($0) }
+        let deltaColor: Color = {
+            guard let delta else { return Board.inkSecondary }
+            if delta.amount > 0 { return Board.Tone.ready.ink }
+            if delta.amount < 0 { return Board.Tone.alert.ink }
+            return Board.inkSecondary
+        }()
+        let spoken = deltaLine.map { "Net worth: \(amount), \($0)" } ?? "Net worth: \(amount)"
+
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("Net worth")
+                .font(.boardCaption)
+                .foregroundStyle(Board.inkSecondary)
+            Text(amount)
+                .font(.figure(34))
+                .foregroundStyle(Board.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            if let deltaLine {
+                Text(deltaLine)
+                    .font(.boardDetail.monospacedDigit())
+                    .foregroundStyle(deltaColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .uiTestID("uitest.money.dailyDelta")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .uiTestID("uitest.money.totalTracked")
+    }
+
+    private func formatDeltaLine(_ delta: NetworthDelta) -> String {
+        let signedAmount = TornFormatter.formatSignedMoney(delta.amount)
+        if let percent = delta.percent.flatMap(TornFormatter.formatSignedPercent) {
+            return "\(signedAmount) (\(percent)) since the first reading today (TCT)"
+        }
+        return "\(signedAmount) since the first reading today (TCT)"
+    }
+
+    private func trackedFallbackHero(_ money: MoneyData) -> some View {
         let propertyMarketTotal = NumericSafety.total((appState.player.propertiesData ?? []).map(\.marketprice))
         let stocksMarketTotal = NumericSafety.optionalTotal(appState.player.stocksData.map {
             $0.marketValue(using: appState.stocksMetadata)
@@ -99,6 +155,42 @@ struct MoneyView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Total Tracked: \(amount)")
         .uiTestID("uitest.money.totalTracked")
+    }
+
+    // MARK: - Net worth breakdown
+
+    private func networthBreakdownSection(_ networth: NetworthData) -> some View {
+        let buckets = networth.breakdownBuckets
+        return BoardSection(title: "Net worth breakdown", trailing: {
+            Button {
+                isBreakdownExpanded.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Text(isBreakdownExpanded ? "Hide" : "\(buckets.count) \(buckets.count == 1 ? "bucket" : "buckets")")
+                    Image(systemName: isBreakdownExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Net worth breakdown, \(buckets.count) \(buckets.count == 1 ? "bucket" : "buckets")")
+            .accessibilityValue(isBreakdownExpanded ? "Expanded" : "Collapsed")
+            .uiTestID("uitest.money.networthBreakdown.toggle")
+        }) {
+            if isBreakdownExpanded {
+                ForEach(buckets) { bucket in
+                    let formatted = TornFormatter.formatMoney(bucket.amount)
+                    MoneyLine(
+                        label: bucket.label,
+                        value: formatted,
+                        spoken: "\(bucket.label): \(formatted)",
+                        labelTone: bucket.isLiability ? .alert : nil,
+                        valueTone: bucket.isLiability ? .alert : nil
+                    )
+                    .uiTestID("uitest.money.networth.\(bucket.id)")
+                }
+            }
+        }
     }
 
     // MARK: - Rows
@@ -248,6 +340,8 @@ private struct MoneyLine: View {
     let spoken: String
     var detail: String? = nil
     var detailTone: Board.Tone? = nil
+    var labelTone: Board.Tone? = nil
+    var valueTone: Board.Tone? = nil
 
     var body: some View {
         BoardRow {
@@ -255,7 +349,7 @@ private struct MoneyLine: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(label)
                         .font(.boardBody)
-                        .foregroundStyle(Board.ink)
+                        .foregroundStyle(labelTone?.ink ?? Board.ink)
                     if let detail {
                         Text(detail)
                             .font(.boardDetail)
@@ -266,7 +360,7 @@ private struct MoneyLine: View {
                 Spacer(minLength: Board.Space.s)
                 Text(value)
                     .font(.figureValue)
-                    .foregroundStyle(Board.ink)
+                    .foregroundStyle(valueTone?.ink ?? Board.ink)
                     .lineLimit(1)
             }
         }

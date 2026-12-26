@@ -259,11 +259,11 @@ struct TradeDetailResponse: Decodable {
     let trade: Detail
     struct Detail: Decodable { let id: Int; let items: [TradeDetailItem] }
 }
-struct TradeDetailItem: Decodable {
+struct TradeDetailItem: Decodable, Equatable {
     let userId: Int
     let type: String
     let details: Details
-    struct Details: Decodable {
+    struct Details: Decodable, Equatable {
         let id: Int?
         let name: String?
         let amount: Int?
@@ -274,5 +274,323 @@ struct TradeDetailItem: Decodable {
         let label = details.name ?? details.id.map { "#\($0)" } ?? ""
         let quantity = details.amount.map { " × \($0.formatted())" } ?? details.days.map { " \($0) days" } ?? ""
         return "\(type) \(label)\(quantity) · Player #\(userId)"
+    }
+}
+
+/// Inline valuation and plain-text receipt model for an open Torn trade.
+/// Groups offered items into `you` and `partner`, prices `Item` rows from cached
+/// watchlist/catalog prices, sums totals with `NumericSafety`, and flags unpriced
+/// non-cash/non-item assets or missing prices instead of inventing `$0`.
+struct TradeValuation: Equatable {
+    enum LineValuation: Equatable {
+        case cash(Int)
+        case priced(unitPrice: Int, total: Int)
+        case unpriced
+        case overflow(unitPrice: Int?)
+    }
+
+    struct Line: Equatable {
+        let primaryLabel: String
+        let detailLabel: String?
+        let valuation: LineValuation
+
+        var isPriced: Bool {
+            switch valuation {
+            case .cash, .priced: return true
+            case .unpriced, .overflow: return false
+            }
+        }
+
+        var isUnpriced: Bool {
+            if case .unpriced = valuation { return true }
+            return false
+        }
+
+        var isOverflow: Bool {
+            if case .overflow = valuation { return true }
+            return false
+        }
+
+        var formattedTotal: String {
+            switch valuation {
+            case .cash(let amount):
+                return TornFormatter.formatMoney(amount)
+            case .priced(_, let total):
+                return TornFormatter.formatMoney(total)
+            case .unpriced:
+                return "Unpriced"
+            case .overflow:
+                return TornFormatter.formatMoney(nil)
+            }
+        }
+
+        var receiptLine: String {
+            switch valuation {
+            case .cash(let amount):
+                return "- \(primaryLabel): \(TornFormatter.formatMoney(amount))"
+            case .priced(let unitPrice, let total):
+                return "- \(primaryLabel) @ \(TornFormatter.formatMoney(unitPrice)) = \(TornFormatter.formatMoney(total))"
+            case .unpriced:
+                if let detailLabel, !detailLabel.isEmpty {
+                    return "- \(primaryLabel) (\(detailLabel)) (Unpriced)"
+                }
+                return "- \(primaryLabel) (Unpriced)"
+            case .overflow(let unitPrice):
+                if let unitPrice {
+                    return "- \(primaryLabel) @ \(TornFormatter.formatMoney(unitPrice)) = \(TornFormatter.formatMoney(nil))"
+                }
+                return "- \(primaryLabel): \(TornFormatter.formatMoney(nil))"
+            }
+        }
+    }
+
+    struct Side: Equatable {
+        let title: String
+        let lines: [Line]
+        let cashTotal: Int?
+        let itemTotal: Int?
+        let total: Int?
+        let hasUnpricedItems: Bool
+        let hasPricedItems: Bool
+
+        var hasOverflow: Bool { total == nil }
+        var isPartial: Bool { hasUnpricedItems && !hasOverflow }
+
+        var formattedTotal: String {
+            guard let total else { return TornFormatter.formatMoney(nil) }
+            if hasUnpricedItems {
+                return hasPricedItems ? "\(TornFormatter.formatMoney(total)) (partial)" : "Unpriced"
+            }
+            return TornFormatter.formatMoney(total)
+        }
+    }
+
+    let tradeID: Int
+    let partnerName: String
+    let you: Side
+    let partner: Side
+    /// Signed difference from your perspective (`partner.total - you.total`).
+    /// Positive means you receive more value than you offer; `nil` means overflow/unavailable.
+    let netDifference: Int?
+
+    var hasOverflow: Bool {
+        you.hasOverflow || partner.hasOverflow || netDifference == nil
+    }
+
+    var isPartial: Bool {
+        !hasOverflow && (you.hasUnpricedItems || partner.hasUnpricedItems)
+    }
+
+    var formattedNetDifference: String {
+        guard let netDifference else { return TornFormatter.formatMoney(nil) }
+        if isPartial && !you.hasPricedItems && !partner.hasPricedItems {
+            return "Unpriced"
+        }
+        let signed = Self.formatSignedMoney(netDifference)
+        return isPartial ? "\(signed) (partial)" : signed
+    }
+
+    var receiptText: String {
+        var rows: [String] = ["Trade #\(tradeID) with \(partnerName)"]
+        appendReceipt(for: you, to: &rows)
+        appendReceipt(for: partner, to: &rows)
+        rows.append("Net difference: \(formattedNetDifference)")
+        return rows.joined(separator: "\n")
+    }
+
+    init(
+        trade: TradeV2,
+        items: [TradeDetailItem],
+        playerId: Int?,
+        watchlistPrices: [Int: Int],
+        catalogPrices: [Int: Int],
+        itemNames: [Int: String] = [:]
+    ) {
+        let ownerId = playerId ?? trade.user.id
+        let partnerParticipant = ownerId == trade.trader.id ? trade.user : trade.trader
+        let resolvedPartnerName = partnerParticipant.name.flatMap { $0.isEmpty ? nil : $0 }
+            ?? "Player \(partnerParticipant.id)"
+
+        var yourItems: [TradeDetailItem] = []
+        var partnerItems: [TradeDetailItem] = []
+        for item in items {
+            if item.userId == ownerId {
+                yourItems.append(item)
+            } else {
+                partnerItems.append(item)
+            }
+        }
+
+        let yourSide = Self.buildSide(
+            title: "You offer",
+            items: yourItems,
+            watchlistPrices: watchlistPrices,
+            catalogPrices: catalogPrices,
+            itemNames: itemNames
+        )
+        let partnerSide = Self.buildSide(
+            title: "\(resolvedPartnerName) offers",
+            items: partnerItems,
+            watchlistPrices: watchlistPrices,
+            catalogPrices: catalogPrices,
+            itemNames: itemNames
+        )
+
+        self.tradeID = trade.id
+        self.partnerName = resolvedPartnerName
+        self.you = yourSide
+        self.partner = partnerSide
+        if let partnerTotal = partnerSide.total, let yourTotal = yourSide.total {
+            self.netDifference = NumericSafety.scoreLead(mine: partnerTotal, opponent: yourTotal)
+        } else {
+            self.netDifference = nil
+        }
+    }
+
+    private static func buildSide(
+        title: String,
+        items: [TradeDetailItem],
+        watchlistPrices: [Int: Int],
+        catalogPrices: [Int: Int],
+        itemNames: [Int: String]
+    ) -> Side {
+        var lines: [Line] = []
+        var cashAmounts: [Int] = []
+        var itemSubtotals: [Int] = []
+        var cashOverflowed = false
+        var itemOverflowed = false
+        var hasUnpriced = false
+        var hasPriced = false
+
+        for item in items {
+            let normalizedType = item.type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch normalizedType {
+            case "money", "cash":
+                if let amount = item.details.amount {
+                    if amount >= 0 {
+                        cashAmounts.append(amount)
+                        hasPriced = true
+                        lines.append(Line(primaryLabel: "Cash", detailLabel: nil, valuation: .cash(amount)))
+                    } else {
+                        cashOverflowed = true
+                        lines.append(Line(primaryLabel: "Cash", detailLabel: nil, valuation: .overflow(unitPrice: nil)))
+                    }
+                } else {
+                    hasUnpriced = true
+                    lines.append(Line(primaryLabel: "Cash", detailLabel: nil, valuation: .unpriced))
+                }
+
+            case "item":
+                let quantity = item.details.amount ?? 1
+                let trimmedName = item.details.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let baseName: String
+                if let trimmedName, !trimmedName.isEmpty {
+                    baseName = trimmedName
+                } else if let id = item.details.id, let catalogName = itemNames[id], !catalogName.isEmpty {
+                    baseName = catalogName
+                } else if let id = item.details.id {
+                    baseName = "Item #\(id)"
+                } else {
+                    baseName = "Item"
+                }
+                let primaryLabel = "\(baseName) × \(TornFormatter.formatNumber(quantity))"
+
+                let watchedPrice = item.details.id.flatMap { watchlistPrices[$0] }.flatMap { $0 > 0 ? $0 : nil }
+                let catalogPrice = item.details.id.flatMap { catalogPrices[$0] }.flatMap { $0 > 0 ? $0 : nil }
+                let unitPrice = watchedPrice ?? catalogPrice
+
+                if let unitPrice {
+                    let detailLabel = "\(TornFormatter.formatMoney(unitPrice)) ea"
+                    if let subtotal = NumericSafety.product(unitPrice, quantity) {
+                        itemSubtotals.append(subtotal)
+                        hasPriced = true
+                        lines.append(Line(
+                            primaryLabel: primaryLabel,
+                            detailLabel: detailLabel,
+                            valuation: .priced(unitPrice: unitPrice, total: subtotal)
+                        ))
+                    } else {
+                        itemOverflowed = true
+                        lines.append(Line(
+                            primaryLabel: primaryLabel,
+                            detailLabel: detailLabel,
+                            valuation: .overflow(unitPrice: unitPrice)
+                        ))
+                    }
+                } else {
+                    hasUnpriced = true
+                    lines.append(Line(
+                        primaryLabel: primaryLabel,
+                        detailLabel: nil,
+                        valuation: .unpriced
+                    ))
+                }
+
+            default:
+                hasUnpriced = true
+                let rawType = item.type.trimmingCharacters(in: .whitespacesAndNewlines)
+                let typeLabel = rawType.isEmpty ? "Asset" : rawType
+                let trimmedName = item.details.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let primaryLabel: String
+                if let trimmedName, !trimmedName.isEmpty {
+                    primaryLabel = "\(typeLabel): \(trimmedName)"
+                } else if let id = item.details.id {
+                    primaryLabel = "\(typeLabel) #\(id)"
+                } else {
+                    primaryLabel = typeLabel
+                }
+                let detailLabel: String?
+                if let days = item.details.days {
+                    detailLabel = "\(TornFormatter.formatNumber(days)) \(days == 1 ? "day" : "days")"
+                } else if let amount = item.details.amount {
+                    detailLabel = "× \(TornFormatter.formatNumber(amount))"
+                } else {
+                    detailLabel = nil
+                }
+                lines.append(Line(
+                    primaryLabel: primaryLabel,
+                    detailLabel: detailLabel,
+                    valuation: .unpriced
+                ))
+            }
+        }
+
+        let cashTotal: Int? = cashOverflowed ? nil : NumericSafety.total(cashAmounts)
+        let itemTotal: Int? = itemOverflowed ? nil : NumericSafety.total(itemSubtotals)
+        let combinedTotal = NumericSafety.optionalTotal([cashTotal, itemTotal])
+
+        return Side(
+            title: title,
+            lines: lines,
+            cashTotal: cashTotal,
+            itemTotal: itemTotal,
+            total: combinedTotal,
+            hasUnpricedItems: hasUnpriced,
+            hasPricedItems: hasPriced
+        )
+    }
+
+    private func appendReceipt(for side: Side, to rows: inout [String]) {
+        rows.append("\(side.title) (\(side.formattedTotal)):")
+        if side.lines.isEmpty {
+            rows.append("- None")
+        } else {
+            for line in side.lines {
+                rows.append(line.receiptLine)
+            }
+        }
+    }
+
+    private static func formatSignedMoney(_ amount: Int) -> String {
+        if amount > 0 {
+            return "+\(TornFormatter.formatMoney(amount))"
+        }
+        if amount < 0 {
+            if amount == Int.min {
+                return TornFormatter.formatMoney(nil)
+            }
+            return "-\(TornFormatter.formatMoney(-amount))"
+        }
+        return TornFormatter.formatMoney(0)
     }
 }

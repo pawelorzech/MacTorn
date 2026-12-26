@@ -1873,6 +1873,23 @@ final class TravelNotificationAccountScopeTests: XCTestCase {
         XCTAssertGreaterThan(cancels(), before)
     }
 
+    func testRemovingOrReplacingTheKeyForgetsNetworthBaselines() {
+        let defaults = UserDefaults.createMockDefaults()
+        let app = AppState(session: MockNetworkSession(),
+                           connectivity: ControllableConnectivity(),
+                           defaults: defaults,
+                           notifier: RecordingNotifier())
+        for nextKey in ["account_b", ""] {
+            app.apiKey = "account_a"
+            NetworthBaselineStore.resolveBaseline(playerID: 1, currentTotal: 100, at: Date(), defaults: defaults)
+            XCTAssertNotNil(NetworthBaselineStore.loadBaseline(playerID: 1, defaults: defaults))
+
+            app.apiKey = nextKey
+
+            XCTAssertNil(NetworthBaselineStore.loadBaseline(playerID: 1, defaults: defaults))
+        }
+    }
+
     func testClearingTheKeyCancelsScheduledTravelNotifications() {
         let (app, cancels) = makeApp()
         app.apiKey = "account_a"
@@ -2210,6 +2227,115 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
 
         app.applyUserV2Payload(crime(502))
         XCTAssertEqual(notifier.sent.map(\.type), [.ocMissingItem])
+    }
+
+    func testOCMissingItemReAlertsAfterItemRecoveryForSameCrimeAndItem() {
+        let (app, notifier, _) = makeApp()
+        app.player.data = makeSnapshot()
+        app.referenceCatalog.itemCatalog = [206: "Lockpick"]
+
+        func ocPayload(isAvailable: Bool) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: .replace(OrganizedCrime2(
+                    id: 501,
+                    name: "Blast from the Past",
+                    status: "Planning",
+                    slots: [
+                        OCSlot(
+                            position: "Picklock",
+                            user: OCSlotUser(id: 1, progress: 68),
+                            itemRequirement: OCItemRequirement(id: 206, isReusable: false, isAvailable: isAvailable)
+                        )
+                    ]
+                )),
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        // Seed initial state with item available, then lose it -> first alert fires.
+        app.applyUserV2Payload(ocPayload(isAvailable: true))
+        app.applyUserV2Payload(ocPayload(isAvailable: false))
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocMissingItem])
+
+        // Repeated poll while still missing does not duplicate.
+        app.applyUserV2Payload(ocPayload(isAvailable: false))
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Acquiring the item records the "none" recovery epoch without alerting.
+        app.applyUserV2Payload(ocPayload(isAvailable: true))
+        XCTAssertEqual(notifier.sent.count, 1)
+
+        // Losing the same item again for the same crime re-alerts once.
+        app.applyUserV2Payload(ocPayload(isAvailable: false))
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocMissingItem, .ocMissingItem])
+        XCTAssertEqual(notifier.sent.last?.url, TornLink.itemMarket(itemID: 206))
+
+        // Staying missing after re-alert stays suppressed.
+        app.applyUserV2Payload(ocPayload(isAvailable: false))
+        XCTAssertEqual(notifier.sent.count, 2)
+    }
+
+    func testOCMissingItemRecoveryEpochPersistsAcrossRestart() {
+        let store = UserDefaults.createMockDefaults()
+
+        func ocPayload(isAvailable: Bool) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: .replace(OrganizedCrime2(
+                    id: 501,
+                    name: "Blast from the Past",
+                    status: "Planning",
+                    slots: [
+                        OCSlot(
+                            position: "Picklock",
+                            user: OCSlotUser(id: 1, progress: 68),
+                            itemRequirement: OCItemRequirement(id: 206, isReusable: false, isAvailable: isAvailable)
+                        )
+                    ]
+                )),
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        let (firstLaunch, firstNotifier, _) = makeApp(defaults: store)
+        firstLaunch.player.data = makeSnapshot()
+        firstLaunch.referenceCatalog.itemCatalog = [206: "Lockpick"]
+
+        firstLaunch.applyUserV2Payload(ocPayload(isAvailable: true))
+        firstLaunch.applyUserV2Payload(ocPayload(isAvailable: false))
+        XCTAssertEqual(firstNotifier.sent.map(\.type), [.ocMissingItem])
+
+        // Recovering the item persists "none" to shared UserDefaults.
+        firstLaunch.applyUserV2Payload(ocPayload(isAvailable: true))
+        XCTAssertEqual(firstNotifier.sent.count, 1)
+
+        // After restart, losing the same item in the same crime must re-alert.
+        let (secondLaunch, secondNotifier, _) = makeApp(defaults: store)
+        secondLaunch.player.data = makeSnapshot()
+        secondLaunch.referenceCatalog.itemCatalog = [206: "Lockpick"]
+
+        secondLaunch.applyUserV2Payload(ocPayload(isAvailable: false))
+        XCTAssertEqual(secondNotifier.sent.map(\.type), [.ocMissingItem])
+        XCTAssertEqual(
+            secondNotifier.sent.first?.body,
+            "Lockpick (Consumed) is needed for Blast from the Past. Click to open Item Market."
+        )
+        XCTAssertEqual(secondNotifier.sent.first?.url, TornLink.itemMarket(itemID: 206))
+
+        // Repeated poll after relaunch stays suppressed.
+        secondLaunch.applyUserV2Payload(ocPayload(isAvailable: false))
+        XCTAssertEqual(secondNotifier.sent.count, 1)
     }
 
     func testOrganizedCrimeIsAnsweredOnlyAfterTornReturnsTheSection() {
@@ -3700,13 +3826,13 @@ final class MissionPollingAndAlertsTests: XCTestCase {
         notifier: RecordingNotifier = RecordingNotifier()
     ) -> (AppState, RecordingNotifier, UserDefaults) {
         let app = AppState(
-            apiKey: "test-missions-key",
             session: session,
             defaults: defaults,
             time: clock,
             notifier: notifier,
             hydratePersistedStateSynchronously: true
         )
+        app.apiKey = "test-missions-key"
         return (app, notifier, defaults)
     }
 

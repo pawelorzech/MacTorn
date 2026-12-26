@@ -34,6 +34,8 @@ final class PlayerState {
             }
         }
     }
+    var networthData: NetworthData?
+    var dailyNetworthBaseline: DailyNetworthBaseline?
     var battleStats: BattleStats?
     var recentAttacks: [AttackResult]?
     var activityEvents: [TornEvent] = []

@@ -44,6 +44,28 @@ enum TornFormatter {
         return formatMoney(amount)
     }
 
+    /// Formats a signed currency delta (e.g. "+$42,180,000", "-$5,000,000", "$0").
+    static func formatSignedMoney(_ amount: Int) -> String {
+        if amount > 0 {
+            return "+\(formatMoney(amount))"
+        }
+        return formatMoney(amount)
+    }
+
+    /// Formats a signed percentage with two decimal places (e.g. "+0.88%", "-1.25%", "0.00%").
+    static func formatSignedPercent(_ percent: Double) -> String? {
+        guard percent.isFinite else { return nil }
+        let rounded = (percent * 100).rounded() / 100
+        if rounded == 0 {
+            return "0.00%"
+        }
+        let locale = Locale(identifier: "en_US")
+        if rounded > 0 {
+            return String(format: "+%.2f%%", locale: locale, rounded)
+        }
+        return String(format: "%.2f%%", locale: locale, rounded)
+    }
+
     /// Formats a per-share stock price with two decimal places (e.g. "$684.20").
     static func formatStockPrice(_ price: Double) -> String {
         guard price.isFinite, price >= 0 else { return "Unavailable" }

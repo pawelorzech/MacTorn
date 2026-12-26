@@ -199,6 +199,7 @@
 		BBB00037 /* UpdateManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10037 /* UpdateManagerTests.swift */; };
 		BBB00038 /* ServerClockOffsetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10038 /* ServerClockOffsetTests.swift */; };
 		BBB00039 /* StartupHydrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10039 /* StartupHydrationTests.swift */; };
+		BBB00040 /* TradeValuationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10040 /* TradeValuationTests.swift */; };
 		C24741AD28740D18C6422D4B /* AppState+ForumWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A7B08619C53DB3A6FC67489 /* AppState+ForumWatch.swift */; };
 		CCC00001 /* MacTornUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCC10001 /* MacTornUITests.swift */; };
 		D34E8D196906E62F592C8EA9 /* AppRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92DF634C5EBE4EB3A6927D0B /* AppRoot.swift */; };
@@ -466,6 +467,7 @@
 		BBB10037 /* UpdateManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateManagerTests.swift; sourceTree = "<group>"; };
 		BBB10038 /* ServerClockOffsetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerClockOffsetTests.swift; sourceTree = "<group>"; };
 		BBB10039 /* StartupHydrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartupHydrationTests.swift; sourceTree = "<group>"; };
+		BBB10040 /* TradeValuationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TradeValuationTests.swift; sourceTree = "<group>"; };
 		C33BF3CCD4185AE63EF64320 /* UpdateManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UpdateManager.swift; sourceTree = "<group>"; };
 		C41799E4A7F97D996D739B4E /* AppState+Widgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AppState+Widgets.swift"; sourceTree = "<group>"; };
 		CCC10000 /* MacTornUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MacTornUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -868,6 +870,7 @@
 				C0A100020000000000000003 /* CompanyFeatureTests.swift */,
 				BBB10025 /* TornAPIErrorTests.swift */,
 				BBB10037 /* UpdateManagerTests.swift */,
+				BBB10040 /* TradeValuationTests.swift */,
 				77B0CDF6EC8EAC214AE6EB2C /* RetryBackoffTests.swift */,
 				E2B5D9C3AF4E58F7B62C3D4E /* TornLinkTests.swift */,
 				D4A1F2B3C4E5061728394A5E /* QuickLinksTests.swift */,
@@ -1321,6 +1324,7 @@
 				C0A10005C0A10005C0A10005 /* CommandPaletteEngineTests.swift in Sources */,
 				BBB00038 /* ServerClockOffsetTests.swift in Sources */,
 				BBB00039 /* StartupHydrationTests.swift in Sources */,
+				BBB00040 /* TradeValuationTests.swift in Sources */,
 				BBB00032 /* AccountSessionStoreTests.swift in Sources */,
 				BBB00033 /* UserSnapshotServiceTests.swift in Sources */,
 				BBB00034 /* MarketWatchServiceTests.swift in Sources */,

@@ -25,7 +25,25 @@ final class TornEndpointTests: XCTestCase {
         let selections = Set(URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first { $0.name == "selections" }?.value?.split(separator: ",").map(String.init) ?? [])
         XCTAssertTrue(selections.contains("bars"))
+        XCTAssertTrue(selections.contains("networth"))
         XCTAssertTrue(selections.isDisjoint(with: ["events", "messages", "attacks", "chain"]), "\(selections)")
+    }
+
+    func testFastUserPollIncludesNetworthWhenGrantedAndOmitsWhenRestricted() throws {
+        let fast = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.fast"))
+        XCTAssertTrue(fast.optionalSelections.contains("networth"))
+
+        let withNetworth = fast.resolvedSelections(granted: ["basic", "bars", "money", "networth"])
+        XCTAssertTrue(withNetworth.contains("networth"))
+
+        let withoutNetworth = fast.resolvedSelections(granted: ["basic", "bars", "money"])
+        XCTAssertFalse(withoutNetworth.contains("networth"))
+        XCTAssertEqual(withoutNetworth, ["basic", "bars", "money"])
+
+        let restrictedURL = try XCTUnwrap(fast.url(key: key, granted: ["basic", "bars", "money"]))
+        let restrictedSelections = URLComponents(url: restrictedURL, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "selections" }?.value
+        XCTAssertEqual(restrictedSelections, "basic,bars,money")
     }
 
     func testParameterizedEndpointRequiresParameter() {

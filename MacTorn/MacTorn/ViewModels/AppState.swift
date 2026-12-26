@@ -133,6 +133,9 @@ class AppState {
         // error, where clearing the latches would re-fire alerts the user has already seen.
         notifications.resetDeduplicationForAPIKeyChange()
         requester.removePersistedKeyInfo(keeping: newValue.isEmpty ? nil : newValue)
+        if newValue != previousKey {
+            NetworthBaselineStore.clear(defaults: defaults)
+        }
         if newValue.isEmpty {
             if !previousKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                companion.pendingBackupStockPriceAlertsTargetFingerprint == nil {
