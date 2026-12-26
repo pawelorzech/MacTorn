@@ -2338,6 +2338,98 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertEqual(secondNotifier.sent.count, 1)
     }
 
+    func testEffectivePlayerId_prefersHydratedProfileAndFallsBackToKeyInfo() {
+        let (app, _, _) = makeApp()
+        XCTAssertNil(app.effectivePlayerId)
+
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 3, type: "Limited Access", faction: true),
+            user: .init(id: 777, factionId: 10),
+            selections: .init(user: ["basic"], faction: [], market: [], property: [], torn: [],
+                              racing: [], forum: [], key: ["info"], company: [])
+        )
+        XCTAssertEqual(app.effectivePlayerId, 777, "must fall back to keyInfo user.id before profile hydration")
+
+        app.player.data = makeSnapshot() // playerId == 1
+        XCTAssertEqual(app.effectivePlayerId, 1, "hydrated player.data.playerId must take precedence")
+    }
+
+    func testStatusViewMissingOCItemAlert_resolvesWithKeyInfoFallbackAfterReadyAtAndWhenOCHidden() throws {
+        let (app, _, _) = makeApp()
+        app.referenceCatalog.itemCatalog = [206: "Lockpick"]
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 3, type: "Limited Access", faction: true),
+            user: .init(id: 777, factionId: 10),
+            selections: .init(user: ["organizedcrime"], faction: [], market: [], property: [], torn: [],
+                              racing: [], forum: [], key: ["info"], company: [])
+        )
+        // Profile not hydrated yet (player.data == nil), readyAt already in the past, and .organizedCrime hidden.
+        app.player.data = nil
+        app.hiddenNextActionCategories.insert(.organizedCrime)
+        app.player.organizedCrime = OrganizedCrime2(
+            id: 501,
+            name: "Blast from the Past",
+            status: "Planning",
+            readyAt: 1_000,
+            slots: [
+                OCSlot(
+                    position: "Picklock",
+                    user: OCSlotUser(id: 777, progress: 100),
+                    itemRequirement: OCItemRequirement(id: 206, isReusable: false, isAvailable: false)
+                )
+            ]
+        )
+
+        XCTAssertTrue(app.hasMissingOCItem)
+        let alert = try XCTUnwrap(StatusView.missingOCItemAlert(
+            for: app.player.organizedCrime,
+            playerId: app.effectivePlayerId,
+            itemName: { app.itemName(for: $0) }
+        ))
+        XCTAssertEqual(alert.itemID, 206)
+        XCTAssertEqual(alert.itemName, "Lockpick")
+        XCTAssertEqual(alert.detail, "Lockpick (Consumed) required for Blast from the Past (Picklock)")
+    }
+
+    func testOC2StatusView_overridesReadyWithMissingItemAlertAndSpokenStatus() {
+        let oc = OrganizedCrime2(
+            id: 501,
+            name: "Blast from the Past",
+            status: "Planning",
+            readyAt: 1_000,
+            slots: [
+                OCSlot(
+                    position: "Picklock",
+                    user: OCSlotUser(id: 777, progress: 100),
+                    itemRequirement: OCItemRequirement(id: 206, isReusable: false, isAvailable: false)
+                )
+            ]
+        )
+        let view = OC2StatusView(oc: oc, playerId: 777, itemName: { $0 == 206 ? "Lockpick" : "Item #\($0)" })
+
+        // When remaining == 0 and an item is missing, override .ready/"Ready" with .alert/"Missing item".
+        let blockedRow = view.topRowPresentation(remaining: 0, hasMissingItem: true)
+        XCTAssertEqual(blockedRow.tone, .alert)
+        XCTAssertEqual(blockedRow.value, "Missing item")
+        let blockedSpoken = view.spokenStatus(remaining: 0, detail: "Planning, 1/1 filled", hasMissingItem: true)
+        XCTAssertEqual(blockedSpoken, "Blast from the Past, Planning, 1/1 filled, Missing item")
+        XCTAssertFalse(blockedSpoken.contains("Ready"))
+
+        // When remaining == 0 and no item is missing, preserve .ready/"Ready".
+        let readyRow = view.topRowPresentation(remaining: 0, hasMissingItem: false)
+        XCTAssertEqual(readyRow.tone, .ready)
+        XCTAssertEqual(readyRow.value, "Ready")
+        XCTAssertEqual(
+            view.spokenStatus(remaining: 0, detail: "Planning, 1/1 filled", hasMissingItem: false),
+            "Blast from the Past, Planning, 1/1 filled, Ready"
+        )
+
+        // While still counting down, keep .counting tone and countdown value.
+        let countingRow = view.topRowPresentation(remaining: 120, hasMissingItem: true)
+        XCTAssertEqual(countingRow.tone, .counting)
+        XCTAssertEqual(countingRow.value, TornFormatter.clock(120))
+    }
+
     func testOrganizedCrimeIsAnsweredOnlyAfterTornReturnsTheSection() {
         let (app, _, _) = makeApp()
 

@@ -51,6 +51,14 @@ struct StatusView: View {
                 bountyRow
             }
 
+            if let missingOCItem = Self.missingOCItemAlert(
+                for: appState.player.organizedCrime,
+                playerId: appState.effectivePlayerId,
+                itemName: { appState.itemName(for: $0) }
+            ) {
+                missingOCItemNotice(missingOCItem)
+            }
+
             if appState.player.data != nil {
                 NextUpSection()
             }
@@ -114,6 +122,53 @@ struct StatusView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title), \(amount). Opens Torn.")
+    }
+
+    // MARK: - Missing OC Item
+
+    struct MissingOCItemAlert: Equatable {
+        let itemID: Int?
+        let itemName: String?
+        let detail: String
+    }
+
+    static func missingOCItemAlert(
+        for oc: OrganizedCrime2?,
+        playerId: Int?,
+        itemName: (Int) -> String
+    ) -> MissingOCItemAlert? {
+        guard let oc,
+              let playerId,
+              let requirement = oc.missingItemRequirement(playerId: playerId) else {
+            return nil
+        }
+        let itemLabel = requirement.displayLabel(itemName: itemName)
+        let position = oc.mySlot(playerId: playerId)?.position.flatMap { $0.isEmpty ? nil : $0 }
+        let detail = position.map { "\(itemLabel) required for \(oc.name) (\($0))" }
+            ?? "\(itemLabel) required for \(oc.name)"
+        let validItemID = requirement.id.flatMap { $0 > 0 ? $0 : nil }
+        return MissingOCItemAlert(
+            itemID: validItemID,
+            itemName: validItemID.map(itemName),
+            detail: detail
+        )
+    }
+
+    private func missingOCItemNotice(_ alert: MissingOCItemAlert) -> some View {
+        BoardNotice(
+            tone: .alert,
+            message: "Missing OC item",
+            detail: alert.detail
+        ) {
+            if let itemID = alert.itemID {
+                Button("Buy") {
+                    BrowserManager.shared.open(TornLink.itemMarket(itemID: itemID))
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel("Buy \(alert.itemName ?? "Item #\(itemID)") on the Item Market")
+            }
+        }
+        .uiTestID("uitest.status.ocMissingItem")
     }
 
     // MARK: - Waiting for you

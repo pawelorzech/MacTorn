@@ -186,6 +186,32 @@ final class UserV2ModelsTests: XCTestCase {
         XCTAssertNil(oc.missingItemRequirement(playerId: 3))
     }
 
+    func testOCItemRequirement_displayLabelFormatsNameAndUsage() {
+        let lookup: (Int) -> String = { id in
+            id == 206 ? "Lockpick" : "Item #\(id)"
+        }
+        XCTAssertEqual(
+            OCItemRequirement(id: 206, isReusable: false, isAvailable: false).displayLabel(itemName: lookup),
+            "Lockpick (Consumed)"
+        )
+        XCTAssertEqual(
+            OCItemRequirement(id: 206, isReusable: true, isAvailable: true).displayLabel(itemName: lookup),
+            "Lockpick (Reusable)"
+        )
+        XCTAssertEqual(
+            OCItemRequirement(id: 206, isReusable: nil, isAvailable: false).displayLabel(itemName: lookup),
+            "Lockpick"
+        )
+        XCTAssertEqual(
+            OCItemRequirement(id: nil, isReusable: false, isAvailable: false).displayLabel(itemName: lookup),
+            "Required item (Consumed)"
+        )
+        XCTAssertEqual(
+            OCItemRequirement(id: 0, isReusable: nil, isAvailable: false).displayLabel(itemName: lookup),
+            "Required item"
+        )
+    }
+
     func testUserMissions_decodesV2PayloadAndEvaluatesContractsLimitsAndRewards() throws {
         let now = 1_780_000_000
         let json: [String: Any] = [

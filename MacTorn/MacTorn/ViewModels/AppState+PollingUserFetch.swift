@@ -556,7 +556,7 @@ extension AppState {
     }
 
     func shouldNotifyOCMissingItem(_ oc: OrganizedCrime2?) -> (itemID: Int, usageLabel: String?)? {
-        guard let playerId = player.data?.playerId ?? requester.keyInfo?.user.id else {
+        guard let playerId = effectivePlayerId else {
             return nil
         }
         guard let oc,
