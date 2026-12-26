@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // The optional modules, as they appear inside the tabs. Each renders nothing until it has
@@ -282,6 +283,8 @@ struct ShopPricesPanel: View {
 
 struct TradesPanel: View {
     @Environment(AppState.self) private var app
+    @State private var copiedTradeID: Int?
+    @State private var copyResetTask: Task<Void, Never>?
 
     var body: some View {
         if app.companion.enabled.contains(.trades) {
@@ -291,6 +294,18 @@ struct TradesPanel: View {
                     BoardEmptyState(title: "No open trades")
                 }
                 ForEach(app.companion.trades) { trade in
+                    let details = app.companion.tradeDetails[trade.id]
+                    let valuation: TradeValuation? = details.flatMap { items in
+                        guard !items.isEmpty else { return nil }
+                        return TradeValuation(
+                            trade: trade,
+                            items: items,
+                            playerId: app.player.data?.playerId ?? app.requester.keyInfo?.user.id,
+                            watchlistPrices: app.watchlist.lowestPricesByItemID,
+                            catalogPrices: app.referenceCatalog.itemCatalogLookups.prices,
+                            itemNames: app.referenceCatalog.itemCatalog
+                        )
+                    }
                     BoardRow {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .firstTextBaseline) {
@@ -302,6 +317,7 @@ struct TradesPanel: View {
                                     (Text("expires in ") + Text(Date(timeIntervalSince1970: Double(expires)), style: .relative))
                                         .font(.boardDetail)
                                         .foregroundStyle(Board.inkSecondary)
+                                        .monospacedDigit()
                                 }
                             }
                             let description = trade.description.strippedHTMLAndDecodedEntities
@@ -311,24 +327,29 @@ struct TradesPanel: View {
                                     .foregroundStyle(Board.inkSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            if let details = app.companion.tradeDetails[trade.id] {
-                                if details.isEmpty {
-                                    Text("No items offered.")
-                                        .font(.boardDetail)
-                                        .foregroundStyle(Board.inkSecondary)
-                                }
-                                ForEach(Array(details.enumerated()), id: \.offset) { _, item in
-                                    Text(item.summary)
-                                        .font(.boardDetail)
-                                        .foregroundStyle(Board.ink)
-                                }
+                            if let valuation {
+                                valuationBreakdown(valuation)
+                            } else if details != nil {
+                                Text("No items offered.")
+                                    .font(.boardDetail)
+                                    .foregroundStyle(Board.inkSecondary)
                             }
                             HStack(spacing: 6) {
-                                Button("Show offered items") {
+                                Button(details == nil ? "Show offered items" : "Refresh items") {
+                                    if app.referenceCatalog.itemCatalogLookups.prices.isEmpty {
+                                        app.referenceCatalog.ensureItemCatalogCacheHydratedIfNeeded()
+                                        app.referenceCatalog.triggerItemCatalogFetchIfNeeded()
+                                    }
                                     Task { await app.companion.loadTrade(trade.id) }
                                 }
                                 .buttonStyle(.boardFill)
                                 .disabled(app.requester.isInFlight("user.trade"))
+                                if let valuation {
+                                    Button(copiedTradeID == trade.id ? "Copied" : "Copy receipt") {
+                                        copyReceipt(valuation.receiptText, for: trade.id)
+                                    }
+                                    .buttonStyle(.boardFill)
+                                }
                                 Button("Review in Torn") { BrowserManager.shared.open(TornLink.trade(trade.id)) }
                                     .buttonStyle(.boardFill)
                             }
@@ -336,6 +357,110 @@ struct TradesPanel: View {
                     }
                 }
             }
+            .onDisappear {
+                copyResetTask?.cancel()
+                copyResetTask = nil
+            }
+        }
+    }
+
+    private func valuationBreakdown(_ valuation: TradeValuation) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Board.hairline.frame(height: 1)
+            sideBreakdown(valuation.you)
+            Board.hairline.frame(height: 1)
+            sideBreakdown(valuation.partner)
+            Board.hairline.frame(height: 1)
+            netDifferenceRow(valuation)
+            Board.hairline.frame(height: 1)
+        }
+        .padding(.top, 2)
+    }
+
+    private func sideBreakdown(_ side: TradeValuation.Side) -> some View {
+        let isMutedTotal = side.hasOverflow || (side.hasUnpricedItems && !side.hasPricedItems)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                Text(side.title)
+                    .font(.boardDetail.weight(.semibold))
+                    .foregroundStyle(Board.inkSecondary)
+                Spacer(minLength: Board.Space.s)
+                Text(side.formattedTotal)
+                    .font(.figure(14))
+                    .foregroundStyle(isMutedTotal ? Board.inkSecondary : Board.ink)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+
+            if side.lines.isEmpty {
+                Text("Nothing offered")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+            } else {
+                ForEach(Array(side.lines.enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(line.primaryLabel)
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.ink)
+                                .lineLimit(1)
+                            if let detailLabel = line.detailLabel {
+                                Text(detailLabel)
+                                    .font(.boardDetail)
+                                    .foregroundStyle(Board.inkSecondary)
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                            }
+                        }
+                        .layoutPriority(0)
+                        Spacer(minLength: Board.Space.xs)
+                        Text(line.formattedTotal)
+                            .font(.figure(13, weight: .medium))
+                            .foregroundStyle(line.isPriced ? Board.ink : Board.inkSecondary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func netDifferenceRow(_ valuation: TradeValuation) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+            Text("Net difference")
+                .font(.boardCaption.weight(.medium))
+                .foregroundStyle(Board.ink)
+            Spacer(minLength: Board.Space.s)
+            Text(valuation.formattedNetDifference)
+                .font(.figure(14))
+                .foregroundStyle(netDifferenceColor(for: valuation))
+                .lineLimit(1)
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func netDifferenceColor(for valuation: TradeValuation) -> Color {
+        guard !valuation.isPartial, let net = valuation.netDifference, net != 0 else {
+            return Board.inkSecondary
+        }
+        return net > 0 ? Board.Tone.ready.ink : Board.Tone.alert.ink
+    }
+
+    private func copyReceipt(_ text: String, for tradeID: Int) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copiedTradeID = tradeID
+        copyResetTask?.cancel()
+        copyResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            if copiedTradeID == tradeID {
+                copiedTradeID = nil
+            }
+            copyResetTask = nil
         }
     }
 }
