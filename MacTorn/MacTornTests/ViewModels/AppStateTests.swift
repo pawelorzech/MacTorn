@@ -2453,6 +2453,178 @@ final class UnifiedAlertPreferencesTests: XCTestCase {
         XCTAssertTrue(soloNotifier.sent.isEmpty, "players without factionData must not get .ocIdle alerts")
     }
 
+    func testIsInFactionUsesKeyInfoWithFactionDataFallback() {
+        let (app, _, _) = makeApp()
+        let sampleFaction = FactionData(
+            name: "Nightfall Syndicate",
+            factionId: 41820,
+            respect: 1_482_910,
+            chain: FactionChain(current: 0, max: 100, timeout: 0, cooldown: 0)
+        )
+
+        // Neither keyInfo nor factionData -> false.
+        XCTAssertFalse(app.isInFaction)
+
+        // Fallback to factionData when keyInfo is nil.
+        app.faction.basic = sampleFaction
+        XCTAssertTrue(app.isInFaction)
+
+        // When keyInfo is present with factionId == nil, it takes precedence over stale factionData.
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 2, type: "Minimal Access", faction: false),
+            user: .init(id: 42, factionId: nil),
+            selections: .init(
+                user: ["organizedcrime"], faction: [], market: [], property: [],
+                torn: [], racing: [], forum: [], key: ["info"], company: []
+            )
+        )
+        XCTAssertFalse(app.isInFaction)
+
+        // Minimal Access key with factionId != nil and factionData == nil -> true.
+        app.faction.basic = nil
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 2, type: "Minimal Access", faction: false),
+            user: .init(id: 42, factionId: 41820),
+            selections: .init(
+                user: ["organizedcrime"], faction: [], market: [], property: [],
+                torn: [], racing: [], forum: [], key: ["info"], company: []
+            )
+        )
+        XCTAssertTrue(app.isInFaction)
+    }
+
+    func testApplyUserV2PayloadEmitsOCIdleForMinimalAccessKeyWithoutFactionData() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(clock: clock)
+        app.alertPreferences.ocIdleEnabled = true
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 2, type: "Minimal Access", faction: false),
+            user: .init(id: 42, factionId: 41820),
+            selections: .init(
+                user: ["organizedcrime"], faction: [], market: [], property: [],
+                torn: [], racing: [], forum: [], key: ["info"], company: []
+            )
+        )
+        XCTAssertNil(app.factionData)
+        XCTAssertTrue(app.isInFaction)
+
+        func payload(_ section: OrganizedCrimeSection) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: section,
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        let activeOC = OrganizedCrime2(id: 702, name: "Vault", status: "Planning")
+
+        // First sight active -> seeds cleared state without alerting.
+        app.applyUserV2Payload(payload(.replace(activeOC)))
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Active -> nil emits .ocIdle even though factionData remains nil on Minimal Access key.
+        clock.advance(60)
+        app.applyUserV2Payload(payload(.replace(nil)))
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocIdle])
+        XCTAssertEqual(notifier.sent.first?.url, TornLink.factionCrimes)
+        XCTAssertTrue(app.player.organizedCrimeAnswered)
+    }
+
+    func testApplyUserV2PayloadSuppressesOCIdleForSoloPlayerWithKeyInfo() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(clock: clock)
+        app.alertPreferences.ocIdleEnabled = true
+        // Even if stale factionData is still cached, keyInfo with factionId == nil suppresses .ocIdle.
+        app.faction.basic = FactionData(
+            name: "Former Faction",
+            factionId: 41820,
+            respect: 1_000,
+            chain: FactionChain(current: 0, max: 100, timeout: 0, cooldown: 0)
+        )
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 3, type: "Limited Access", faction: false),
+            user: .init(id: 42, factionId: nil),
+            selections: .init(
+                user: ["organizedcrime"], faction: ["basic"], market: [], property: [],
+                torn: [], racing: [], forum: [], key: ["info"], company: []
+            )
+        )
+        XCTAssertFalse(app.isInFaction)
+
+        func payload(_ section: OrganizedCrimeSection) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: section,
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        app.applyUserV2Payload(payload(.replace(OrganizedCrime2(id: 703, name: "Vault", status: "Planning"))))
+        clock.advance(60)
+        app.applyUserV2Payload(payload(.replace(nil)))
+        XCTAssertTrue(notifier.sent.isEmpty, "solo players with user.factionId == nil must not receive .ocIdle alerts")
+    }
+
+    func testApplyUserV2PayloadSeedsAndAlertsOCIdleBeforeFactionBasicPopulates() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let (app, notifier, _) = makeApp(clock: clock)
+        app.alertPreferences.ocIdleEnabled = true
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 3, type: "Limited Access", faction: true),
+            user: .init(id: 42, factionId: 41820),
+            selections: .init(
+                user: ["organizedcrime"], faction: ["basic"], market: [], property: [],
+                torn: [], racing: [], forum: [], key: ["info"], company: []
+            )
+        )
+
+        func payload(_ section: OrganizedCrimeSection) -> UserV2Payload {
+            UserV2Payload(
+                organizedCrime: section,
+                refills: .unchanged,
+                education: .unchanged,
+                bounties: .unchanged,
+                bountiesTimestamp: nil,
+                bountiesDelay: nil,
+                notifications: .unchanged,
+                malformedSelections: []
+            )
+        }
+
+        // Cold launch: user.v2 finishes before faction.basic populates factionData.
+        XCTAssertNil(app.factionData)
+        app.applyUserV2Payload(payload(.replace(nil)))
+        XCTAssertTrue(notifier.sent.isEmpty, "first sight nil before faction.basic loads must seed silently")
+
+        // When faction.basic arrives later and another nil poll occurs, it must still not burst.
+        app.faction.basic = FactionData(
+            name: "Nightfall Syndicate",
+            factionId: 41820,
+            respect: 1_482_910,
+            chain: FactionChain(current: 0, max: 100, timeout: 0, cooldown: 0)
+        )
+        clock.advance(60)
+        app.applyUserV2Payload(payload(.replace(nil)))
+        XCTAssertTrue(notifier.sent.isEmpty, "already-seeded idle state must not emit after factionData arrives")
+
+        // Active -> nil after cold-launch seeding emits .ocIdle once.
+        clock.advance(60)
+        app.applyUserV2Payload(payload(.replace(OrganizedCrime2(id: 704, name: "Vault", status: "Planning"))))
+        clock.advance(60)
+        app.applyUserV2Payload(payload(.replace(nil)))
+        XCTAssertEqual(notifier.sent.map(\.type), [.ocIdle])
+    }
+
     func testCityBankReadyNotificationFiresOnceAndRespectsToggles() {
         XCTAssertEqual(NotificationType.cityBankReady.url, TornLink.bank)
 
