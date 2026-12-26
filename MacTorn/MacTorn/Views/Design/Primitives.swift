@@ -51,14 +51,14 @@ struct BoardPage<Banner: View, Content: View>: View {
             }
             .onChange(of: scrollRequest) { _, request in
                 guard let request else { return }
-                let shouldReduceMotion = reduceMotion
+                let animation = Board.Motion.scroll(reduceMotion: reduceMotion)
                 DispatchQueue.main.async {
-                    if shouldReduceMotion {
-                        proxy.scrollTo(request.id, anchor: request.anchor)
-                    } else {
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                    if let animation {
+                        withAnimation(animation) {
                             proxy.scrollTo(request.id, anchor: request.anchor)
                         }
+                    } else {
+                        proxy.scrollTo(request.id, anchor: request.anchor)
                     }
                 }
             }
@@ -92,6 +92,70 @@ extension BoardPage where Banner == EmptyView {
             content: content,
             banner: { EmptyView() }
         )
+    }
+}
+
+// MARK: - Motion
+
+/// Collapsing container for layout-shifting banners and disclosures.
+///
+/// Reads `@Environment(\.accessibilityReduceMotion)` internally so every adopter
+/// applies a clipped top-edge move and opacity transition when Reduce Motion is off,
+/// and an opacity transition without vertical sliding when Reduce Motion is on.
+struct BoardDisclosure<Value: Equatable, Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let isPresented: Bool
+    private let animationValue: Value
+    @ViewBuilder private let content: () -> Content
+
+    init(
+        isPresented: Bool,
+        value: Value,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.isPresented = isPresented
+        self.animationValue = value
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if isPresented {
+                content()
+                    .transition(transition)
+            }
+        }
+        .clipped()
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: animationValue)
+    }
+
+    private var transition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .move(edge: .top).combined(with: .opacity)
+    }
+}
+
+extension BoardDisclosure where Value == Bool {
+    init(
+        isPresented: Bool,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(isPresented: isPresented, value: isPresented, content: content)
+    }
+}
+
+extension BoardDisclosure {
+    init<Item: Equatable, ItemContent: View>(
+        item: Item?,
+        @ViewBuilder content: @escaping (Item) -> ItemContent
+    ) where Value == Item?, Content == ItemContent? {
+        self.init(isPresented: item != nil, value: item) {
+            if let item {
+                content(item)
+            }
+        }
     }
 }
 

@@ -12,11 +12,12 @@ struct BackupRestoreSettingsSection: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             Text("Save or restore preferences, watchlists, alerts, stakeouts, and quick links as a JSON file. Your API key stays in the macOS Keychain.")
                 .font(.boardCaption)
                 .foregroundStyle(Board.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 10)
 
             HStack(spacing: 8) {
                 if !isFirstRun {
@@ -46,18 +47,20 @@ struct BackupRestoreSettingsSection: View {
                 .uiTestID("uitest.backup.import")
             }
 
-            if let preview = coordinator.pendingBackupImport {
+            BoardDisclosure(item: coordinator.pendingBackupImport) { preview in
                 importPreviewCard(preview)
+                    .padding(.top, 10)
                     .id(Self.importPreviewAnchorID)
             }
 
-            if let notice = coordinator.backupNotice {
+            BoardDisclosure(item: coordinator.backupNotice) { notice in
                 BoardNotice(
                     tone: notice.kind == .success ? .ready : .alert,
                     message: notice.message,
                     detail: notice.detail
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 10)
                 .uiTestID(notice.kind == .success ? "uitest.backup.successNotice" : "uitest.backup.errorNotice")
             }
         }
