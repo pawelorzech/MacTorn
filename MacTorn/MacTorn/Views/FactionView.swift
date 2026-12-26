@@ -29,6 +29,7 @@ struct FactionView: View {
                 hasContent: appState.factionData != nil
                     || appState.player.organizedCrime != nil
                     || appState.player.organizedCrimeUnavailableReason != nil
+                    || (appState.isInFaction && appState.player.organizedCrimeAnswered)
                     || !appState.faction.wars.isEmpty
                     || !appState.faction.news.isEmpty,
                 onRetry: appState.refreshNow
@@ -46,7 +47,7 @@ struct FactionView: View {
                 )
             } else if let reason = appState.player.organizedCrimeUnavailableReason {
                 BoardNotice(tone: .idle, message: "OC 2.0 unavailable", detail: reason)
-            } else if appState.factionData != nil && appState.player.organizedCrimeAnswered {
+            } else if appState.isInFaction && appState.player.organizedCrimeAnswered {
                 BoardNotice(
                     tone: .idle,
                     message: "No OC joined",
