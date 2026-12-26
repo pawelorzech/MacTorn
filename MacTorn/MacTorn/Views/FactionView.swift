@@ -29,6 +29,7 @@ struct FactionView: View {
                 hasContent: appState.factionData != nil
                     || appState.player.organizedCrime != nil
                     || appState.player.organizedCrimeUnavailableReason != nil
+                    || (appState.isInFaction && appState.player.organizedCrimeAnswered)
                     || !appState.faction.wars.isEmpty
                     || !appState.faction.news.isEmpty,
                 onRetry: appState.refreshNow
@@ -40,13 +41,13 @@ struct FactionView: View {
             if let oc = appState.player.organizedCrime {
                 OC2StatusView(
                     oc: oc,
-                    playerId: appState.player.data?.playerId,
+                    playerId: appState.effectivePlayerId,
                     serverClock: appState.player.serverClock,
                     itemName: { appState.itemName(for: $0) }
                 )
             } else if let reason = appState.player.organizedCrimeUnavailableReason {
                 BoardNotice(tone: .idle, message: "OC 2.0 unavailable", detail: reason)
-            } else if appState.factionData != nil && appState.player.organizedCrimeAnswered {
+            } else if appState.isInFaction && appState.player.organizedCrimeAnswered {
                 BoardNotice(
                     tone: .idle,
                     message: "No OC joined",
@@ -166,15 +167,13 @@ struct OC2StatusView: View {
     var serverClock: ServerClock = .synchronized
     var itemName: (Int) -> String = { "Item #\($0)" }
 
-    private static func missingItemLabel(
-        for requirement: OCItemRequirement,
-        itemName: (Int) -> String
-    ) -> String {
-        let name = requirement.id.flatMap { $0 > 0 ? itemName($0) : nil } ?? "Required item"
-        if let usage = requirement.usageLabel {
-            return "\(name) (\(usage))"
-        }
-        return name
+    struct TopRowPresentation: Equatable {
+        let tone: Board.Tone
+        let value: String
+    }
+
+    private var missingRequirement: OCItemRequirement? {
+        playerId.flatMap { oc.missingItemRequirement(playerId: $0) }
     }
 
     private var detail: String? {
@@ -184,10 +183,23 @@ struct OC2StatusView: View {
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
-    private func spokenStatus(remaining: Int?, detail: String?) -> String {
+    func topRowPresentation(remaining: Int?, hasMissingItem: Bool) -> TopRowPresentation {
+        if remaining == 0 {
+            if hasMissingItem {
+                return TopRowPresentation(tone: .alert, value: "Missing item")
+            }
+            return TopRowPresentation(tone: .ready, value: "Ready")
+        } else if let remaining, remaining > 0 {
+            return TopRowPresentation(tone: .counting, value: TornFormatter.clock(remaining))
+        } else {
+            return TopRowPresentation(tone: .idle, value: "Unavailable")
+        }
+    }
+
+    func spokenStatus(remaining: Int?, detail: String?, hasMissingItem: Bool = false) -> String {
         let prefix = detail.map { "\(oc.name), \($0)" } ?? oc.name
         if remaining == 0 {
-            return "\(prefix), Ready"
+            return hasMissingItem ? "\(prefix), Missing item" : "\(prefix), Ready"
         } else if let remaining, remaining > 0 {
             return "\(prefix), \(TornFormatter.spokenDuration(remaining)) remaining"
         } else {
@@ -197,6 +209,8 @@ struct OC2StatusView: View {
 
     var body: some View {
         let rowDetail = detail
+        let missing = missingRequirement
+        let hasMissingItem = missing != nil
         BoardSection("Organized crime", note: oc.difficulty.map { "Level \($0)" } ?? "") {
             // Name + ready countdown. `readyAt` is an absolute server Unix timestamp, so a
             // bounded 1 Hz `CountdownSchedule` ticks until zero and stays idle for static states.
@@ -209,18 +223,16 @@ struct OC2StatusView: View {
             ) { context in
                 let now = serverClock.serverUnix(context.date)
                 let remaining = NumericSafety.remaining(until: oc.readyAt, now: now)
+                let presentation = topRowPresentation(remaining: remaining, hasMissingItem: hasMissingItem)
 
-                Group {
-                    if remaining == 0 {
-                        CountdownRow(tone: .ready, title: oc.name, detail: rowDetail, value: "Ready")
-                    } else if let remaining, remaining > 0 {
-                        CountdownRow(tone: .counting, title: oc.name, detail: rowDetail, value: TornFormatter.clock(remaining))
-                    } else {
-                        CountdownRow(tone: .idle, title: oc.name, detail: rowDetail, value: "Unavailable")
-                    }
-                }
+                CountdownRow(
+                    tone: presentation.tone,
+                    title: oc.name,
+                    detail: rowDetail,
+                    value: presentation.value
+                )
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(spokenStatus(remaining: remaining, detail: rowDetail))
+                .accessibilityLabel(spokenStatus(remaining: remaining, detail: rowDetail, hasMissingItem: hasMissingItem))
             }
 
             // Your own progress in your slot, if you hold one.
@@ -247,10 +259,9 @@ struct OC2StatusView: View {
             }
 
             if let pid = playerId,
-               let slot = oc.mySlot(playerId: pid),
-               let requirement = oc.missingItemRequirement(playerId: pid) {
-                let itemLabel = Self.missingItemLabel(for: requirement, itemName: itemName)
-                let positionText = slot.position.flatMap { $0.isEmpty ? nil : $0 }
+               let requirement = missing {
+                let itemLabel = requirement.displayLabel(itemName: itemName)
+                let positionText = oc.mySlot(playerId: pid)?.position.flatMap { $0.isEmpty ? nil : $0 }
                 let noticeDetail = positionText.map { "\(itemLabel) required for \($0)" }
                     ?? "\(itemLabel) required for your slot"
                 BoardNotice(

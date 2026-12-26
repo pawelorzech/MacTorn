@@ -94,6 +94,15 @@ struct OCItemRequirement: Codable, Equatable, Sendable {
         guard let isReusable else { return nil }
         return isReusable ? "Reusable" : "Consumed"
     }
+
+    /// Human-readable item name with optional consumption label (e.g. "Lockpick (Consumed)").
+    func displayLabel(itemName: (Int) -> String) -> String {
+        let name = id.flatMap { $0 > 0 ? itemName($0) : nil } ?? "Required item"
+        if let usage = usageLabel {
+            return "\(name) (\(usage))"
+        }
+        return name
+    }
 }
 
 struct OCSlot: Codable, Equatable {
