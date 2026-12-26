@@ -576,4 +576,330 @@ final class CommandPaletteEngineTests: XCTestCase {
         XCTAssertTrue(companyResults.contains { $0.action == .selectTab(.company) })
         XCTAssertTrue(companyResults.contains { $0.action == .openSettings(.notifications) })
     }
+
+    // MARK: - Indexed Search Tokens & Six-Tier Ranking Parity
+
+    func testPrecomputedSearchTokensMatchAllSixRankingTiersAndTieBreaking() {
+        let items: [CommandPaletteItem] = [
+            // Tier 5: secondary substring match ("alpha" inside subtitle/keyword)
+            CommandPaletteItem(
+                id: "tier5",
+                section: .quickLinks,
+                title: "Zeta",
+                subtitle: "Contains prealpha value",
+                keywords: ["myalpha"],
+                systemImage: "link",
+                action: .refresh
+            ),
+            // Tier 4: secondary prefix match ("alpha" prefix in keyword)
+            CommandPaletteItem(
+                id: "tier4",
+                section: .quickLinks,
+                title: "Epsilon",
+                subtitle: "Other",
+                keywords: ["AlphaKey"],
+                systemImage: "link",
+                action: .refresh
+            ),
+            // Tier 3: title substring match ("alpha" inside title)
+            CommandPaletteItem(
+                id: "tier3",
+                section: .quickLinks,
+                title: "Prealpha Item",
+                subtitle: nil,
+                keywords: [],
+                systemImage: "link",
+                action: .refresh
+            ),
+            // Tier 2: word-boundary prefix match within title ("alpha" starts second word)
+            CommandPaletteItem(
+                id: "tier2",
+                section: .quickLinks,
+                title: "Open Alpha-Beta",
+                subtitle: nil,
+                keywords: [],
+                systemImage: "link",
+                action: .refresh
+            ),
+            // Tier 1: title prefix match ("alpha" starts title)
+            CommandPaletteItem(
+                id: "tier1b",
+                section: .quickLinks,
+                title: "Alphabet",
+                subtitle: nil,
+                keywords: [],
+                systemImage: "link",
+                action: .refresh
+            ),
+            // Tier 1 tie: deterministic catalog order preserved after tier1b
+            CommandPaletteItem(
+                id: "tier1a",
+                section: .quickLinks,
+                title: "Alpha Tools",
+                subtitle: nil,
+                keywords: [],
+                systemImage: "link",
+                action: .refresh
+            ),
+            // Tier 0: exact case-insensitive title match
+            CommandPaletteItem(
+                id: "tier0",
+                section: .quickLinks,
+                title: "AlPhA",
+                subtitle: nil,
+                keywords: [],
+                systemImage: "link",
+                action: .refresh
+            ),
+            // Non-matching item
+            CommandPaletteItem(
+                id: "nomatch",
+                section: .quickLinks,
+                title: "Omega",
+                subtitle: "Unrelated",
+                keywords: ["beta"],
+                systemImage: "link",
+                action: .refresh
+            ),
+        ]
+
+        let results = engine.search(query: "  ALPHA ", in: items)
+        XCTAssertEqual(
+            results.map(\.id),
+            ["tier0", "tier1b", "tier1a", "tier2", "tier3", "tier4", "tier5"]
+        )
+
+        // Verify precomputed tokens are populated once on construction.
+        let tier2Item = items.first { $0.id == "tier2" }
+        XCTAssertEqual(tier2Item?.lowercasedTitle, "open alpha-beta")
+        XCTAssertEqual(tier2Item?.lowercasedTitleWords, ["open", "alpha", "beta"])
+
+        let tier4Item = items.first { $0.id == "tier4" }
+        XCTAssertEqual(tier4Item?.lowercasedSecondaryTokens, ["other", "alphakey"])
+    }
+
+    func testSectionOrderingTracksMinimumScoreAndBreaksTiesByDefaultOrder() {
+        let items: [CommandPaletteItem] = [
+            // Modules (defaultOrder 0): tier 3 substring match
+            CommandPaletteItem(
+                id: "mod.sub",
+                section: .modules,
+                title: "MyVault",
+                systemImage: "house",
+                action: .selectTab(.money)
+            ),
+            // Commands (defaultOrder 5): tier 0 exact match -> must rank first
+            CommandPaletteItem(
+                id: "cmd.exact",
+                section: .commands,
+                title: "Vault",
+                systemImage: "power",
+                action: .refresh
+            ),
+            // Settings (defaultOrder 3): tier 1 prefix match -> second
+            CommandPaletteItem(
+                id: "set.prefix",
+                section: .settings,
+                title: "Vaulting",
+                systemImage: "gear",
+                action: .openSettings(.account)
+            ),
+            // Quick Links (defaultOrder 4): tier 1 prefix match -> third (after Settings by defaultOrder)
+            CommandPaletteItem(
+                id: "ql.prefix",
+                section: .quickLinks,
+                title: "Vaulted",
+                systemImage: "link",
+                action: .openURL(TornLink.gym)
+            ),
+        ]
+
+        let results = engine.search(query: "vault", in: items)
+        XCTAssertEqual(
+            results.map(\.id),
+            ["cmd.exact", "set.prefix", "ql.prefix", "mod.sub"]
+        )
+    }
+
+    // MARK: - Linear Section Grouping
+
+    func testGroupedScalesLinearlyAndPreservesOrderOnLargeCatalogs() {
+        func makeLargeItems(count: Int) -> [CommandPaletteItem] {
+            let sections: [CommandPaletteSection] = [.modules, .readyNow, .nextUp, .settings, .quickLinks, .commands]
+            let perSection = max(1, count / sections.count)
+            var result: [CommandPaletteItem] = []
+            result.reserveCapacity(count)
+            for idx in 0..<count {
+                let section = sections[min(idx / perSection, sections.count - 1)]
+                result.append(
+                    CommandPaletteItem(
+                        id: "item.\(idx)",
+                        section: section,
+                        title: "Command \(idx)",
+                        subtitle: section.rawValue,
+                        keywords: ["kw\(idx)"],
+                        systemImage: "link",
+                        action: .refresh
+                    )
+                )
+            }
+            return result
+        }
+
+        let smallItems = makeLargeItems(count: 200)
+        let smallGroups = engine.grouped(smallItems)
+        XCTAssertEqual(smallGroups.flatMap(\.items), smallItems)
+        XCTAssertEqual(smallGroups.count, CommandPaletteSection.allCases.count)
+
+        let largeItems = makeLargeItems(count: 2_000)
+        let largeStart = ContinuousClock.now
+        let largeGroups = engine.grouped(largeItems)
+        let largeElapsed = largeStart.duration(to: .now)
+
+        XCTAssertEqual(largeGroups.flatMap(\.items), largeItems)
+        XCTAssertEqual(largeGroups.count, CommandPaletteSection.allCases.count)
+        // Linear O(n) grouping of 2,000 items should complete in well under 0.5 seconds even on loaded CI runners.
+        XCTAssertLessThan(largeElapsed, .milliseconds(500))
+    }
+
+    // MARK: - CommandPaletteViewModel Caching & Reconciliation
+
+    @MainActor
+    func testViewModelCachingSkipsRebuildsOnSelectionChangesAndUnchangedInputs() throws {
+        let input = sampleInput()
+        let viewModel = CommandPaletteViewModel(engine: engine)
+
+        // Appear builds catalog once, searches once, groups once.
+        viewModel.syncOnAppear(input: input)
+        XCTAssertEqual(viewModel.catalogBuildCount, 1)
+        XCTAssertEqual(viewModel.searchCount, 1)
+        XCTAssertEqual(viewModel.groupCount, 1)
+        XCTAssertEqual(viewModel.displayedResults, viewModel.cachedCatalog)
+        XCTAssertEqual(viewModel.activeID, viewModel.displayedResults.first?.id)
+
+        // Repeated arrow-key navigation performs zero catalog rebuilds, searches, or groupings.
+        let downPayload = try XCTUnwrap(viewModel.moveSelection(by: 1))
+        XCTAssertEqual(downPayload.index, 1)
+        XCTAssertEqual(downPayload.total, viewModel.displayedResults.count)
+        XCTAssertEqual(viewModel.activeID, viewModel.displayedResults[1].id)
+
+        let upPayload = try XCTUnwrap(viewModel.moveSelection(by: -1))
+        XCTAssertEqual(upPayload.index, 0)
+        XCTAssertEqual(viewModel.activeID, viewModel.displayedResults[0].id)
+
+        XCTAssertEqual(viewModel.catalogBuildCount, 1)
+        XCTAssertEqual(viewModel.searchCount, 1)
+        XCTAssertEqual(viewModel.groupCount, 1)
+
+        // Identical live input update performs zero work.
+        XCTAssertNil(viewModel.updateInput(input))
+        XCTAssertEqual(viewModel.catalogBuildCount, 1)
+        XCTAssertEqual(viewModel.searchCount, 1)
+        XCTAssertEqual(viewModel.groupCount, 1)
+
+        // Typing a query runs exactly one search and one grouping with zero catalog rebuilds.
+        let matchCount = try XCTUnwrap(viewModel.updateQuery("st"))
+        XCTAssertGreaterThan(matchCount, 0)
+        XCTAssertEqual(viewModel.catalogBuildCount, 1)
+        XCTAssertEqual(viewModel.searchCount, 2)
+        XCTAssertEqual(viewModel.groupCount, 2)
+        XCTAssertEqual(viewModel.groupedResults.flatMap(\.items), viewModel.displayedResults)
+
+        // Setting the same query again performs zero work.
+        XCTAssertNil(viewModel.updateQuery("st"))
+        XCTAssertEqual(viewModel.searchCount, 2)
+        XCTAssertEqual(viewModel.groupCount, 2)
+
+        // Clearing search runs one search and one grouping with zero catalog rebuilds.
+        let clearedCount = try XCTUnwrap(viewModel.clearSearch())
+        XCTAssertEqual(clearedCount, viewModel.cachedCatalog.count)
+        XCTAssertEqual(viewModel.catalogBuildCount, 1)
+        XCTAssertEqual(viewModel.searchCount, 3)
+        XCTAssertEqual(viewModel.groupCount, 3)
+    }
+
+    @MainActor
+    func testViewModelLiveInputUpdateReconcilesExpiredTimerAndValidatesActivation() throws {
+        let now = 1_700_000_000
+        let withEnergy = CommandPaletteInput(
+            hasAPIKey: true,
+            upcomingEvents: [
+                NextEvent(category: .energy, title: "Energy full", fireAt: now + 5, eta: 5),
+                NextEvent(category: .booster, title: "Booster ready", fireAt: now + 600, eta: 600),
+            ]
+        )
+        let withoutEnergy = CommandPaletteInput(
+            hasAPIKey: true,
+            upcomingEvents: [
+                NextEvent(category: .booster, title: "Booster ready", fireAt: now + 600, eta: 600),
+            ]
+        )
+
+        let viewModel = CommandPaletteViewModel(engine: engine)
+        viewModel.syncOnAppear(input: withEnergy)
+        viewModel.updateQuery("energy")
+        XCTAssertEqual(viewModel.activeID, "nextUp.energy")
+
+        // Timer expires via live input update -> rebuilds once, clears selection, returns expired feedback.
+        let feedback = try XCTUnwrap(viewModel.updateInput(withoutEnergy))
+        XCTAssertEqual(feedback.expiredTitle, "Energy full")
+        XCTAssertEqual(feedback.remainingCount, 0)
+        XCTAssertNil(viewModel.activeID)
+        XCTAssertTrue(viewModel.groupedResults.isEmpty)
+        XCTAssertEqual(viewModel.catalogBuildCount, 2)
+
+        // Reset to withEnergy, select energy, and verify synchronous activation check rejects stale item
+        // when freshInput drops the timer right before Return.
+        viewModel.syncOnAppear(input: withEnergy)
+        XCTAssertEqual(viewModel.activeID, "nextUp.energy")
+        let activation = viewModel.resolveForActivation(targetID: nil, freshInput: withoutEnergy)
+        XCTAssertEqual(
+            activation,
+            .expired(CommandPaletteViewModel.ExpiredSelectionFeedback(expiredTitle: "Energy full", remainingCount: 0))
+        )
+        XCTAssertNil(viewModel.activeID)
+        XCTAssertTrue(viewModel.groupedResults.isEmpty)
+    }
+
+    // MARK: - 200-Item Catalog Benchmark
+
+    func testCatalogBuildSearchAndGroupingBenchmark200Items() {
+        let now = 1_700_000_000
+        // 10 modules + 5 settings + 3 base commands + 2 ready + 3 timers + 177 quick links = 200 items.
+        let quickLinks: [KeyboardShortcut] = (0..<177).map { idx in
+            KeyboardShortcut(
+                id: "ql_\(idx)",
+                name: "Quick Action \(idx)",
+                url: "https://www.torn.com/item.php?id=\(idx)",
+                keyEquivalent: "",
+                modifiers: []
+            )
+        }
+        let input = CommandPaletteInput(
+            hasAPIKey: true,
+            upcomingEvents: [
+                NextEvent(category: .energy, title: "Energy full", fireAt: now + 900, eta: 900),
+                NextEvent(category: .booster, title: "Booster ready", fireAt: now + 1085, eta: 1085),
+                NextEvent(category: .racing, title: "Race finishes", fireAt: now + 90_000, eta: 90_000),
+            ],
+            readyItems: [
+                CommandPaletteReadyItem(id: "drug", title: "Drug", spoken: "Use Drug", url: TornLink.drugItems),
+                CommandPaletteReadyItem(id: "refills", title: "Refills", spoken: "Claim refills", url: TornLink.points),
+            ],
+            quickLinks: quickLinks,
+            boosterTarget: .boosters
+        )
+
+        let catalog = engine.items(from: input)
+        XCTAssertEqual(catalog.count, 200)
+
+        measure {
+            let built = engine.items(from: input)
+            for query in ["st", "action", "12", "energy", "torn"] {
+                let results = engine.search(query: query, in: built)
+                let groups = engine.grouped(results)
+                XCTAssertEqual(groups.flatMap(\.items).count, results.count)
+            }
+        }
+    }
 }
