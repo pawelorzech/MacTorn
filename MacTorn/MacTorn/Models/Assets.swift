@@ -30,6 +30,251 @@ struct MoneyData: Equatable {
     }
 }
 
+/// One non-zero category in Torn's official `networth` breakdown.
+struct NetworthBucket: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    /// Signed dollar value; liabilities (`loan`, `unpaidfees`) are negative.
+    let amount: Int
+    let isLiability: Bool
+}
+
+/// Official Torn `user/?selections=networth` snapshot covering all asset and liability buckets.
+struct NetworthData: Equatable, Sendable {
+    let total: Int
+    let pending: Int
+    let wallet: Int
+    let bank: Int
+    let points: Int
+    let cayman: Int
+    let vault: Int
+    let piggybank: Int
+    let items: Int
+    let displaycase: Int
+    let bazaar: Int
+    let itemmarket: Int
+    let properties: Int
+    let stockmarket: Int
+    let auctionhouse: Int
+    let company: Int
+    let bookie: Int
+    let enlistedcars: Int
+    let loan: Int
+    let unpaidfees: Int
+    let trade: Int
+
+    init(
+        total: Int = 0,
+        pending: Int = 0,
+        wallet: Int = 0,
+        bank: Int = 0,
+        points: Int = 0,
+        cayman: Int = 0,
+        vault: Int = 0,
+        piggybank: Int = 0,
+        items: Int = 0,
+        displaycase: Int = 0,
+        bazaar: Int = 0,
+        itemmarket: Int = 0,
+        properties: Int = 0,
+        stockmarket: Int = 0,
+        auctionhouse: Int = 0,
+        company: Int = 0,
+        bookie: Int = 0,
+        enlistedcars: Int = 0,
+        loan: Int = 0,
+        unpaidfees: Int = 0,
+        trade: Int = 0
+    ) {
+        self.total = total
+        self.pending = pending
+        self.wallet = wallet
+        self.bank = bank
+        self.points = points
+        self.cayman = cayman
+        self.vault = vault
+        self.piggybank = piggybank
+        self.items = items
+        self.displaycase = displaycase
+        self.bazaar = bazaar
+        self.itemmarket = itemmarket
+        self.properties = properties
+        self.stockmarket = stockmarket
+        self.auctionhouse = auctionhouse
+        self.company = company
+        self.bookie = bookie
+        self.enlistedcars = enlistedcars
+        self.loan = loan
+        self.unpaidfees = unpaidfees
+        self.trade = trade
+    }
+
+    /// All non-zero asset buckets (sorted largest first) followed by non-zero liability
+    /// deductions (`loan`, `unpaidfees`, and any negative bucket).
+    var breakdownBuckets: [NetworthBucket] {
+        let rawAssets: [(id: String, label: String, value: Int)] = [
+            ("stockmarket", "Stocks", stockmarket),
+            ("properties", "Properties", properties),
+            ("bank", "City Bank", bank),
+            ("vault", "Vault", vault),
+            ("cayman", "Cayman", cayman),
+            ("items", "Inventory", items),
+            ("bazaar", "Bazaar", bazaar),
+            ("itemmarket", "Item market", itemmarket),
+            ("displaycase", "Display case", displaycase),
+            ("points", "Points", points),
+            ("wallet", "Wallet", wallet),
+            ("company", "Company", company),
+            ("auctionhouse", "Auction house", auctionhouse),
+            ("trade", "Trade", trade),
+            ("bookie", "Bookie", bookie),
+            ("enlistedcars", "Enlisted cars", enlistedcars),
+            ("piggybank", "Piggy bank", piggybank),
+            ("pending", "Pending", pending),
+        ]
+
+        let rawLiabilities: [(id: String, label: String, value: Int)] = [
+            ("loan", "Loan", loan > 0 ? -loan : loan),
+            ("unpaidfees", "Unpaid fees", unpaidfees > 0 ? -unpaidfees : unpaidfees),
+        ]
+
+        var assets: [(order: Int, bucket: NetworthBucket)] = []
+        var liabilities: [(order: Int, bucket: NetworthBucket)] = []
+
+        for (index, item) in rawAssets.enumerated() where item.value != 0 {
+            if item.value < 0 {
+                liabilities.append((
+                    index,
+                    NetworthBucket(id: item.id, label: item.label, amount: item.value, isLiability: true)
+                ))
+            } else {
+                assets.append((
+                    index,
+                    NetworthBucket(id: item.id, label: item.label, amount: item.value, isLiability: false)
+                ))
+            }
+        }
+
+        let liabilityOffset = rawAssets.count
+        for (index, item) in rawLiabilities.enumerated() where item.value != 0 {
+            liabilities.append((
+                liabilityOffset + index,
+                NetworthBucket(id: item.id, label: item.label, amount: item.value, isLiability: true)
+            ))
+        }
+
+        let sortedAssets = assets.sorted { lhs, rhs in
+            if lhs.bucket.amount != rhs.bucket.amount {
+                return lhs.bucket.amount > rhs.bucket.amount
+            }
+            return lhs.order < rhs.order
+        }.map(\.bucket)
+
+        let sortedLiabilities = liabilities.sorted { lhs, rhs in
+            if lhs.bucket.amount != rhs.bucket.amount {
+                return lhs.bucket.amount < rhs.bucket.amount
+            }
+            return lhs.order < rhs.order
+        }.map(\.bucket)
+
+        return sortedAssets + sortedLiabilities
+    }
+}
+
+/// Signed networth change relative to the day's baseline snapshot.
+struct NetworthDelta: Equatable, Sendable {
+    let amount: Int
+    /// Percentage change relative to the baseline, or `nil` when the baseline is zero
+    /// or the calculation is non-finite.
+    let percent: Double?
+}
+
+/// Persisted per-account baseline for daily networth delta tracking (keyed by TCT calendar day).
+struct DailyNetworthBaseline: Codable, Equatable, Sendable {
+    let playerID: Int
+    /// UTC/TCT calendar day in `YYYY-MM-DD` format (`00:00 TCT` boundary).
+    let tctDay: String
+    let baselineTotal: Int
+    let recordedAt: Date
+
+    /// Computes the signed delta from this baseline to `currentTotal`, returning `nil` on overflow.
+    func delta(currentTotal: Int) -> NetworthDelta? {
+        let (diff, overflow) = currentTotal.subtractingReportingOverflow(baselineTotal)
+        guard !overflow else { return nil }
+        let percent: Double?
+        if baselineTotal != 0 {
+            let ratio = (Double(diff) / abs(Double(baselineTotal))) * 100.0
+            percent = ratio.isFinite ? ratio : nil
+        } else {
+            percent = nil
+        }
+        return NetworthDelta(amount: diff, percent: percent)
+    }
+}
+
+/// Stores one `DailyNetworthBaseline` per player ID in `UserDefaults`, rolling over at `00:00 TCT`.
+enum NetworthBaselineStore {
+    static let storageKey = "dailyNetworthBaselines"
+
+    private static let tctCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    /// Formats `date` into its UTC/TCT calendar day key (`YYYY-MM-DD`).
+    static func tctDayKey(for date: Date) -> String {
+        let components = tctCalendar.dateComponents([.year, .month, .day], from: date)
+        let year = components.year ?? 1970
+        let month = components.month ?? 1
+        let day = components.day ?? 1
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    /// Loads the stored baseline for `playerID` if it matches `date`'s TCT day; otherwise
+    /// records `currentTotal` as the new baseline for that player and TCT day.
+    @discardableResult
+    static func resolveBaseline(
+        playerID: Int,
+        currentTotal: Int,
+        at date: Date,
+        defaults: UserDefaults
+    ) -> DailyNetworthBaseline {
+        let today = tctDayKey(for: date)
+        var all = loadAll(from: defaults)
+        let key = String(playerID)
+        if let existing = all[key], existing.playerID == playerID, existing.tctDay == today {
+            return existing
+        }
+        let fresh = DailyNetworthBaseline(
+            playerID: playerID,
+            tctDay: today,
+            baselineTotal: currentTotal,
+            recordedAt: date
+        )
+        all[key] = fresh
+        saveAll(all, to: defaults)
+        return fresh
+    }
+
+    static func loadBaseline(playerID: Int, defaults: UserDefaults) -> DailyNetworthBaseline? {
+        loadAll(from: defaults)[String(playerID)]
+    }
+
+    private static func loadAll(from defaults: UserDefaults) -> [String: DailyNetworthBaseline] {
+        guard let data = defaults.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode([String: DailyNetworthBaseline].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private static func saveAll(_ baselines: [String: DailyNetworthBaseline], to defaults: UserDefaults) {
+        guard let data = try? JSONEncoder().encode(baselines) else { return }
+        defaults.set(data, forKey: storageKey)
+    }
+}
+
 // Field semantics (verified against real Torn API on 2026-04-18):
 // - `cost`: purchase price you paid
 // - `marketprice`: current resale value (use for net worth)
