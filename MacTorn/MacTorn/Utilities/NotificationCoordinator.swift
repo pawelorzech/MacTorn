@@ -497,6 +497,9 @@ enum AlertKey {
     static func npcLoot(npcID: Int, level: Int) -> String { "npcLoot.\(npcID).level\(level)" }
     static let lootRangers = "npcLoot.lootRangers"
     static func propertyRentExpiring(_ propertyID: Int) -> String { "propertyRent.expiring.\(propertyID)" }
+    static func missionExpiring(giverID: Int, title: String) -> String { "mission.expiring.\(giverID).\(title)" }
+    static func missionContractLimit(giverID: Int) -> String { "mission.contractLimit.\(giverID)" }
+    static func missionRewardExpiring(_ rewardID: String) -> String { "mission.rewardExpiring.\(rewardID)" }
 
     /// Cooldowns run for many hours, so a ready edge stays news far longer than a bar's.
     static func isCooldown(_ key: String) -> Bool { key.hasPrefix(cooldownPrefix) }

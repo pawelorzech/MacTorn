@@ -185,4 +185,112 @@ final class UserV2ModelsTests: XCTestCase {
         XCTAssertNil(oc.missingItemRequirement(playerId: 2))
         XCTAssertNil(oc.missingItemRequirement(playerId: 3))
     }
+
+    func testUserMissions_decodesV2PayloadAndEvaluatesContractsLimitsAndRewards() throws {
+        let now = 1_780_000_000
+        let json: [String: Any] = [
+            "missions": [
+                "credits": 145,
+                "givers": [
+                    [
+                        "id": 1,
+                        "name": "Duke",
+                        "contracts": [
+                            [
+                                "title": "Undercover",
+                                "difficulty": "Moderate",
+                                "status": "Accepted",
+                                "created_at": now - 7_200,
+                                "started_at": now - 3_600,
+                                "expires_at": now + 18_000,
+                                "completed_at": NSNull(),
+                            ],
+                            [
+                                "title": "Shakedown",
+                                "difficulty": "Easy",
+                                "status": "Available",
+                                "created_at": now - 3_600,
+                                "expires_at": NSNull(),
+                            ],
+                            [
+                                "title": "Hired Muscle",
+                                "difficulty": "Hard",
+                                "status": "Available",
+                                "created_at": now - 1_800,
+                                "expires_at": NSNull(),
+                            ],
+                            [
+                                "title": "Old Job",
+                                "difficulty": "Easy",
+                                "status": "Complete",
+                                "completed_at": now - 86_400,
+                            ],
+                        ],
+                    ],
+                    [
+                        "id": 2,
+                        "name": "George",
+                        "contracts": [
+                            [
+                                "title": "Later Contract",
+                                "status": "Accepted",
+                                "expires_at": now + 90_000,
+                            ],
+                        ],
+                    ],
+                ],
+                "rewards": [
+                    [
+                        "type": "Item",
+                        "details": [
+                            "id": 367,
+                            "name": "Book : Ugly Energy",
+                            "amount": 1,
+                        ],
+                        "cost": 1_200,
+                        "expires_at": now + 14_400,
+                    ],
+                    [
+                        "type": "Ammo",
+                        "details": [
+                            "id": 999,
+                            "name": "Far Future Reward",
+                            "amount": 50,
+                        ],
+                        "cost": 250,
+                        "expires_at": now + 172_800,
+                    ],
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: json)
+        let missions = try XCTUnwrap(UserSnapshotService.decodeMissions(data, json))
+
+        XCTAssertEqual(missions.credits, 145)
+        XCTAssertEqual(missions.givers.count, 2)
+        XCTAssertEqual(missions.giversAtContractLimit.map(\.name), ["Duke"])
+        XCTAssertEqual(missions.givers[0].openContracts.count, 3)
+        XCTAssertFalse(missions.givers[1].isAtContractLimit)
+
+        let soonest = try XCTUnwrap(missions.soonestAcceptedContract(at: now))
+        XCTAssertEqual(soonest.giver.name, "Duke")
+        XCTAssertEqual(soonest.contract.title, "Undercover")
+        XCTAssertEqual(soonest.expiresAt, now + 18_000)
+
+        let expiring = missions.expiringRewards(at: now)
+        XCTAssertEqual(expiring.count, 1)
+        XCTAssertEqual(expiring[0].reward.displayName, "Book : Ugly Energy")
+        XCTAssertEqual(expiring[0].reward.dedupID, "item.367")
+        XCTAssertTrue(missions.isReadyForAction(at: now))
+        XCTAssertNil(missions.expiredEpoch(at: now))
+
+        // Once the reward expiry passes, expiredEpoch becomes non-nil.
+        XCTAssertEqual(missions.expiredEpoch(at: now + 14_400), "\(now + 14_400)")
+    }
+
+    func testUserMissions_decodeReturnsNilWhenEnvelopeMissing() throws {
+        let json: [String: Any] = ["credits": 10]
+        let data = try JSONSerialization.data(withJSONObject: json)
+        XCTAssertNil(UserSnapshotService.decodeMissions(data, json))
+    }
 }

@@ -374,6 +374,8 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     static let defaultCompanyLowStockDaysThreshold: Int = 2
     static let propertyRentLeadDayOptions: [Int] = [1, 3, 7]
     static let defaultPropertyRentLeadDays: Int = 3
+    static let missionExpiringLeadHourOptions: [Int] = [24, 6, 1]
+    static let defaultMissionExpiringLeadHours: [Int] = [24, 6, 1]
     static let cooldownLeadSecondOptions: [Int] = [0, 60, 120, 300, 600]
     static let releaseLeadSecondOptions: [Int] = [0, 30, 60, 120, 300]
     static let defaultCooldownReleaseLeadSeconds: Int = 0
@@ -458,6 +460,21 @@ struct AlertPreferences: Codable, Equatable, Sendable {
 
     static func validatedPropertyRentLeadDays(_ days: Int) -> Int {
         propertyRentLeadDayOptions.contains(days) ? days : defaultPropertyRentLeadDays
+    }
+
+    var missionExpiringEnabled: Bool = true
+    var missionExpiringLeadHours: [Int] = AlertPreferences.defaultMissionExpiringLeadHours
+    var missionContractLimitEnabled: Bool = true
+    var missionRewardExpiringEnabled: Bool = true
+
+    /// Validated mission expiry warning checkpoints in hours, deduplicated and sorted descending.
+    var effectiveMissionExpiringLeadHours: [Int] {
+        Self.validatedMissionExpiringLeadHours(missionExpiringLeadHours)
+    }
+
+    static func validatedMissionExpiringLeadHours(_ hours: [Int]) -> [Int] {
+        let allowed = Set(missionExpiringLeadHourOptions)
+        return Set(hours.filter { allowed.contains($0) }).sorted(by: >)
     }
 
     var newMessagesEnabled: Bool = true
@@ -649,6 +666,12 @@ extension AlertPreferences {
             ?? Self.defaultPropertyRentLeadDays
         propertyRentLeadDays = Self.validatedPropertyRentLeadDays(rawPropertyRentLeadDays)
         propertyRentIncludeTenants = try container.decodeIfPresent(Bool.self, forKey: .propertyRentIncludeTenants) ?? false
+        missionExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .missionExpiringEnabled) ?? true
+        let rawMissionExpiringLeadHours = try container.decodeIfPresent([Int].self, forKey: .missionExpiringLeadHours)
+            ?? Self.defaultMissionExpiringLeadHours
+        missionExpiringLeadHours = Self.validatedMissionExpiringLeadHours(rawMissionExpiringLeadHours)
+        missionContractLimitEnabled = try container.decodeIfPresent(Bool.self, forKey: .missionContractLimitEnabled) ?? true
+        missionRewardExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .missionRewardExpiringEnabled) ?? true
     }
 }
 

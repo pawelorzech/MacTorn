@@ -91,6 +91,15 @@ final class PlayerState {
         }
     }
     @ObservationIgnored var lastRacingFinishPolledEpoch: String?
+    /// Active mission contracts, giver limits, and rewards from `/v2/user/missions`. `nil` until fetched.
+    var missions: UserMissions? {
+        didSet {
+            if missions != oldValue {
+                nextActionInputsVersion &+= 1
+            }
+        }
+    }
+    @ObservationIgnored var lastMissionExpiryPolledEpoch: String?
     var lastFetchTime: Date = Date() {
         didSet {
             if lastFetchTime != oldValue, hasRelativeScheduleDeadlines {
