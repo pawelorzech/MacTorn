@@ -652,6 +652,158 @@ final class NPCLootTests: XCTestCase {
         XCTAssertTrue(afterSecondRelaunch.cancelled.flatMap { $0 }.contains("npcLoot.15.4"))
     }
 
+    func testPrePollSuppressionToggleAndSoundChangesCancelPersistedNPCLootAlerts() {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: clock.now,
+            feedTimestamp: Self.baseNow,
+            npcs: [
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true),
+            ],
+            lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 1_080, order: [15], reason: nil)
+        )
+        let allIdentifiers: Set<String> = [
+            NotificationSettingsStore.npcLootNotificationIdentifier(npcID: 15, level: .level4),
+            NotificationSettingsStore.npcLootNotificationIdentifier(npcID: 15, level: .level5),
+            NotificationSettingsStore.lootRangersNotificationIdentifier,
+        ]
+
+        func seedAndRelaunch() -> (appState: AppState, notifier: RecordingNotifier) {
+            let defaults = UserDefaults.createMockDefaults()
+            let seedNotifier = RecordingNotifier()
+            let first = AppState(
+                session: NPCLootMockSession(),
+                connectivity: ControllableConnectivity(connected: false),
+                defaults: defaults,
+                time: clock,
+                notifier: seedNotifier,
+                hydratePersistedStateSynchronously: true
+            )
+            first.npcLoot.setEnabled(true)
+            first.alertPreferences.masterEnabled = true
+            first.alertPreferences.npcLootLevel4Enabled = true
+            first.alertPreferences.npcLootLevel5Enabled = true
+            first.alertPreferences.lootRangersEnabled = true
+            first.alertPreferences.npcLootLeadMinutes = 6
+            first.npcLoot.adoptSnapshotForTesting(snapshot)
+            XCTAssertEqual(Set(seedNotifier.scheduled), allIdentifiers)
+
+            let relaunchedNotifier = RecordingNotifier()
+            let relaunched = AppState(
+                session: NPCLootMockSession(),
+                connectivity: ControllableConnectivity(connected: false),
+                defaults: defaults,
+                time: clock,
+                notifier: relaunchedNotifier,
+                hydratePersistedStateSynchronously: true
+            )
+            XCTAssertNil(relaunched.npcLoot.snapshot)
+            return (relaunched, relaunchedNotifier)
+        }
+
+        // 1. Quick Mute before first feed fetch cancels persisted alerts; resuming + fetching reschedules them.
+        do {
+            let (appState, notifier) = seedAndRelaunch()
+            appState.muteAlerts(for: .thirtyMinutes)
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+
+            appState.resumeAlerts()
+            appState.npcLoot.adoptSnapshotForTesting(snapshot)
+            XCTAssertEqual(Set(notifier.scheduled), allIdentifiers)
+        }
+
+        // 2. Quiet Hours before first feed fetch cancels persisted alerts.
+        do {
+            let (appState, notifier) = seedAndRelaunch()
+            appState.alertPreferences.quietHoursEnabled = true
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+        }
+
+        // 3. Disabling one NPC loot toggle before first feed fetch cancels persisted alerts; next fetch reschedules remaining.
+        do {
+            let (appState, notifier) = seedAndRelaunch()
+            appState.alertPreferences.npcLootLevel4Enabled = false
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+
+            appState.npcLoot.adoptSnapshotForTesting(snapshot)
+            let expectedRemaining = allIdentifiers.subtracting([
+                NotificationSettingsStore.npcLootNotificationIdentifier(npcID: 15, level: .level4),
+            ])
+            XCTAssertEqual(Set(notifier.scheduled), expectedRemaining)
+        }
+
+        // 4. Silencing notification sound before first feed fetch cancels persisted alerts; next fetch reschedules with .none.
+        do {
+            let (appState, notifier) = seedAndRelaunch()
+            appState.alertPreferences.sound = .none
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+
+            appState.npcLoot.adoptSnapshotForTesting(snapshot)
+            XCTAssertEqual(Set(notifier.scheduled), allIdentifiers)
+            XCTAssertTrue(notifier.scheduledEntries.allSatisfy { $0.sound == .none })
+        }
+    }
+
+    func testAsyncStartupHydrationPreservesPersistedNPCLootAlertsBeforeFirstFetch() async {
+        let defaults = UserDefaults.createMockDefaults()
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: TimeInterval(Self.baseNow)))
+        let snapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: clock.now,
+            feedTimestamp: Self.baseNow,
+            npcs: [
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: Self.baseNow - 11_760, inNextAttack: true),
+            ],
+            lootRangers: LootRangersSchedule(attackAt: Self.baseNow + 1_080, order: [15], reason: nil)
+        )
+
+        let seedNotifier = RecordingNotifier()
+        let first = AppState(
+            session: NPCLootMockSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            notifier: seedNotifier,
+            hydratePersistedStateSynchronously: true
+        )
+        first.npcLoot.setEnabled(true)
+        first.alertPreferences.masterEnabled = true
+        first.alertPreferences.npcLootLevel4Enabled = true
+        first.alertPreferences.lootRangersEnabled = true
+        first.alertPreferences.npcLootLeadMinutes = 10
+        first.alertPreferences.sound = .ping
+        first.npcLoot.adoptSnapshotForTesting(snapshot)
+        let expectedIDs: Set<String> = [
+            NotificationSettingsStore.npcLootNotificationIdentifier(npcID: 15, level: .level4),
+            NotificationSettingsStore.lootRangersNotificationIdentifier,
+        ]
+        XCTAssertEqual(Set(seedNotifier.scheduled), expectedIDs)
+
+        let relaunchedNotifier = RecordingNotifier()
+        let relaunched = AppState(
+            session: NPCLootMockSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            notifier: relaunchedNotifier,
+            hydratePersistedStateSynchronously: false
+        )
+        await relaunched.waitForHydration()
+
+        XCTAssertTrue(relaunched.alertPreferences.npcLootLevel4Enabled)
+        XCTAssertTrue(relaunched.alertPreferences.lootRangersEnabled)
+        XCTAssertEqual(relaunched.alertPreferences.npcLootLeadMinutes, 10)
+        XCTAssertTrue(
+            relaunchedNotifier.cancelled.isEmpty,
+            "async startup hydration must not cancel persisted NPC loot alerts before a feed fetch completes"
+        )
+
+        // When the same snapshot is fetched later, persisted dedup epochs prevent duplicate scheduling.
+        relaunched.npcLoot.adoptSnapshotForTesting(snapshot)
+        XCTAssertTrue(relaunchedNotifier.scheduledEntries.isEmpty)
+    }
+
     func testAlertPreferencesTolerantDecodingAndLeadTimeValidation() throws {
         let legacyJSON = Data("{\"masterEnabled\": true}".utf8)
         let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacyJSON)

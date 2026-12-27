@@ -3,9 +3,10 @@ import SwiftUI
 /// Pure schedule calculator for `NextUpSection` and its upcoming countdown rows.
 ///
 /// The outer board only needs to wake up on discrete state transitions (an event reaching zero,
-/// an event crossing the 24-hour coarse-to-clock threshold, a hidden cooldown finishing, the
-/// stock bonus freshness window expiring, or local midnight rolling day buckets). Individual
-/// row leaves own their own ticking cadence matching their displayed precision.
+/// an event crossing the 24-hour coarse-to-clock threshold, a hidden cooldown finishing, a
+/// Mission Reward entering its 24-hour expiry window or expiring, the stock bonus freshness
+/// window expiring, or local midnight rolling day buckets). Individual row leaves own their
+/// own ticking cadence matching their displayed precision.
 enum NextUpSchedule {
     static let coarseThresholdSeconds = CountdownSchedule.coarseThresholdSeconds
     static let stockBonusFreshnessSeconds: TimeInterval = 600
@@ -28,6 +29,7 @@ enum NextUpSchedule {
         serverClock: ServerClock,
         stockBonusCheckedAt: Date?,
         stockBonusFreshnessSeconds: TimeInterval = NextUpSchedule.stockBonusFreshnessSeconds,
+        missions: UserMissions? = nil,
         now: Date,
         calendar: Calendar = .current
     ) -> [Date] {
@@ -56,6 +58,14 @@ enum NextUpSchedule {
             }
         }
 
+        if let missions {
+            for reward in missions.rewards {
+                guard let expiresAt = reward.expiresAt, expiresAt > nowUnix else { continue }
+                addIfFuture(serverClock.localDate(forServerTimestamp: expiresAt - UserMissions.rewardExpiryWindowSeconds))
+                addIfFuture(serverClock.localDate(forServerTimestamp: expiresAt))
+            }
+        }
+
         if let checked = stockBonusCheckedAt {
             addIfFuture(checked.addingTimeInterval(stockBonusFreshnessSeconds))
         }
@@ -81,6 +91,7 @@ enum NextUpSchedule {
         serverClock: ServerClock,
         stockBonusCheckedAt: Date?,
         stockBonusFreshnessSeconds: TimeInterval = NextUpSchedule.stockBonusFreshnessSeconds,
+        missions: UserMissions? = nil,
         now: Date,
         calendar: Calendar = .current
     ) -> [Date] {
@@ -90,6 +101,7 @@ enum NextUpSchedule {
             serverClock: serverClock,
             stockBonusCheckedAt: stockBonusCheckedAt,
             stockBonusFreshnessSeconds: stockBonusFreshnessSeconds,
+            missions: missions,
             now: now,
             calendar: calendar
         )
@@ -172,6 +184,7 @@ struct NextUpSection: View {
             cooldownEnds: appState.player.cooldownEnds,
             serverClock: appState.player.serverClock,
             stockBonusCheckedAt: stockBonusCheckedAt,
+            missions: appState.player.missions,
             now: anchorNow
         )
 
@@ -186,7 +199,7 @@ struct NextUpSection: View {
 
             VStack(alignment: .leading, spacing: 18) {
                 if !ready.isEmpty {
-                    readySection(ready)
+                    readySection(ready, now: now)
                 }
                 if chain != nil || !upcoming.isEmpty {
                     BoardSection("Next up", note: "soonest first") {
@@ -231,7 +244,7 @@ struct NextUpSection: View {
 
     // MARK: - Ready now
 
-    private func readySection(_ actions: [ReadyAction]) -> some View {
+    private func readySection(_ actions: [ReadyAction], now: Date) -> some View {
         BoardSection("Ready now") {
             VStack(alignment: .leading, spacing: 6) {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
@@ -246,6 +259,16 @@ struct NextUpSection: View {
                 if let unclaimed = appState.player.refills?.unclaimed, !unclaimed.isEmpty,
                    actions.contains(where: { $0.id == "refills" }) {
                     Text("Refills not claimed today: \(unclaimed.joined(separator: ", "))")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                }
+                if actions.contains(where: { $0.id == "mission" }),
+                   let missionDetail = Self.missionReadyDetailText(
+                       missions: appState.player.missions,
+                       serverClock: appState.player.serverClock,
+                       now: now
+                   ) {
+                    Text(missionDetail)
                         .font(.boardDetail)
                         .foregroundStyle(Board.inkSecondary)
                 }
@@ -314,10 +337,51 @@ struct NextUpSection: View {
         if !hiddenCategories.contains(.mission),
            events.contains(where: { $0.category == .mission && $0.isReady })
            || isMissionReady(player: player, now: now) {
-            actions.append(ReadyAction(id: "mission", title: "Missions", spoken: "Open Torn Missions",
+            let spoken: String
+            if let detail = missionReadyDetailText(
+                missions: player.missions,
+                serverClock: player.serverClock,
+                now: now
+            ) {
+                spoken = "Open Torn Missions: \(detail)"
+            } else {
+                spoken = "Open Torn Missions"
+            }
+            actions.append(ReadyAction(id: "mission", title: "Missions", spoken: spoken,
                                        url: TornLink.missions))
         }
         return actions
+    }
+
+    @MainActor
+    static func missionReadyDetailText(
+        missions: UserMissions?,
+        serverClock: ServerClock,
+        now: Date
+    ) -> String? {
+        guard let missions else { return nil }
+        let reasons = missions.readyReasons(at: serverClock.serverUnix(now))
+        guard !reasons.isEmpty else { return nil }
+
+        var parts: [String] = []
+        if !reasons.giversAtContractLimit.isEmpty {
+            let limit = UserMissions.maxContractsPerGiver
+            let names = reasons.giversAtContractLimit.map { giver -> String in
+                let trimmed = giver.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? "Mission giver" : trimmed
+            }
+            parts.append("\(names.joined(separator: ", ")) at \(limit)/\(limit) contracts")
+        }
+        if let soonest = reasons.expiringRewards.first {
+            let whenText = when(serverClock.localDate(forServerTimestamp: soonest.expiresAt), from: now)
+            let extraCount = reasons.expiringRewards.count - 1
+            if extraCount > 0 {
+                parts.append("Reward \(soonest.reward.displayName) expires \(whenText) (+\(extraCount) more)")
+            } else {
+                parts.append("Reward \(soonest.reward.displayName) expires \(whenText)")
+            }
+        }
+        return parts.joined(separator: " · ")
     }
 
     @MainActor
