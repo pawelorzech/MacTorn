@@ -659,7 +659,7 @@ final class AlertSuppressionTests: XCTestCase {
         let silentEntries = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeSound))
         XCTAssertEqual(silentEntries.map(\.identifier), ["5min_alert"])
         XCTAssertEqual(silentEntries.last?.date, expectedFireDate)
-        XCTAssertEqual(silentEntries.last?.sound, .none)
+        XCTAssertEqual(silentEntries.last?.sound, NotificationSound.none)
     }
 
     func testPrePollLandingAlertsReconcileOnSystemTimeZoneDidChange() {

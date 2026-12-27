@@ -461,7 +461,7 @@ final class SettingsBackupTests: XCTestCase {
         let silentScheduled = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeSilent))
         XCTAssertEqual(silentScheduled.map(\.identifier), ["travel_1min_alert"])
         XCTAssertEqual(silentScheduled.last?.date, fireDate)
-        XCTAssertEqual(silentScheduled.last?.sound, .none)
+        XCTAssertEqual(silentScheduled.last?.sound, NotificationSound.none)
         XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), ["travel_1min_alert"])
 
         // 3. Restore a backup changing sound from .none to .glass -> cancels and reschedules with .glass.
