@@ -163,21 +163,54 @@ enum AlertSuppressionEvaluator {
         }
     }
 
+    /// Resolves the earliest local timestamp strictly after `date` matching `minutesOfDay`.
+    /// Evaluates both `.first` and `.last` `repeatedTimePolicy` so repeated fall-back hours
+    /// (for example, the second 01:30 on a DST fall-back day) are never skipped.
+    private static func nextLocalWallClockDate(
+        after date: Date,
+        minutesOfDay: Int,
+        calendar: Calendar
+    ) -> Date? {
+        let normalized = AlertPreferences.normalizedMinutesOfDay(minutesOfDay)
+        let components = DateComponents(hour: normalized / 60, minute: normalized % 60, second: 0)
+        let firstMatch = calendar.nextDate(
+            after: date,
+            matching: components,
+            matchingPolicy: .nextTime,
+            repeatedTimePolicy: .first
+        )
+        let lastMatch = calendar.nextDate(
+            after: date,
+            matching: components,
+            matchingPolicy: .nextTime,
+            repeatedTimePolicy: .last
+        )
+        switch (firstMatch, lastMatch) {
+        case let (first?, last?):
+            return min(first, last)
+        case let (first?, nil):
+            return first
+        case let (nil, last?):
+            return last
+        case (nil, nil):
+            return nil
+        }
+    }
+
     /// Returns the next local timestamp when the active quiet-hours window ends, or `nil`
-    /// when `date` is not inside quiet hours. Uses `Calendar.nextDate` so DST transitions
-    /// resolve to the true local wall-clock end time.
+    /// when `date` is not inside quiet hours. Uses `Calendar.nextDate` across both `.first`
+    /// and `.last` repeated-time policies so DST spring-forward and fall-back transitions
+    /// resolve to the earliest true local wall-clock end time.
     static func quietHoursEndDate(
         for preferences: AlertPreferences,
         at date: Date,
         calendar: Calendar = .autoupdatingCurrent
     ) -> Date? {
         guard isInQuietHours(preferences, at: date, calendar: calendar) else { return nil }
-        let end = AlertPreferences.normalizedMinutesOfDay(preferences.quietHoursEndMinutes)
-        let endComponents = DateComponents(hour: end / 60, minute: end % 60, second: 0)
-        return calendar.nextDate(
+        return nextLocalWallClockDate(
             after: date,
-            matching: endComponents,
-            matchingPolicy: .nextTime
+            minutesOfDay: preferences.quietHoursEndMinutes,
+            calendar: calendar
         )
     }
 
@@ -215,16 +248,28 @@ enum AlertSuppressionEvaluator {
         let end = AlertPreferences.normalizedMinutesOfDay(preferences.quietHoursEndMinutes)
         guard start != end else { return nil }
 
-        if isInQuietHours(preferences, at: date, calendar: calendar) {
-            return quietHoursEndDate(for: preferences, at: date, calendar: calendar)
+        let currentlyInQuietHours = isInQuietHours(preferences, at: date, calendar: calendar)
+        let boundaryCandidate: Date?
+        if currentlyInQuietHours {
+            boundaryCandidate = quietHoursEndDate(for: preferences, at: date, calendar: calendar)
+        } else {
+            boundaryCandidate = nextLocalWallClockDate(
+                after: date,
+                minutesOfDay: start,
+                calendar: calendar
+            )
         }
 
-        let startComponents = DateComponents(hour: start / 60, minute: start % 60, second: 0)
-        return calendar.nextDate(
-            after: date,
-            matching: startComponents,
-            matchingPolicy: .nextTime
-        )
+        // A DST transition (such as fall-back rolling 02:00 back to 01:00) can flip quiet-hours
+        // membership before the next wall-clock start/end boundary.
+        if let dstTransition = calendar.timeZone.nextDaylightSavingTimeTransition(after: date),
+           dstTransition > date,
+           boundaryCandidate.map({ dstTransition < $0 }) ?? true,
+           isInQuietHours(preferences, at: dstTransition, calendar: calendar) != currentlyInQuietHours {
+            return dstTransition
+        }
+
+        return boundaryCandidate
     }
 
     /// Returns `true` when `type` must not be delivered or scheduled at `date`.

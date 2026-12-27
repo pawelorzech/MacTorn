@@ -6,7 +6,7 @@ struct NotificationsSettingsSection: View {
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var coordinator: SettingsCoordinator
-    @State private var timeZoneRevision: UInt = 0
+    @State private var clockRevision: UInt = 0
 
     var body: some View {
         @Bindable var appState = appState
@@ -270,7 +270,7 @@ struct NotificationsSettingsSection: View {
                     AlertSuppressionSchedule(
                         preferences: appState.notifications.alertPreferences,
                         calendar: appState.notifications.calendar,
-                        timeZoneRevision: timeZoneRevision
+                        clockRevision: clockRevision
                     )
                 ) { context in
                     let state = appState.notifications.suppressionState(at: context.date)
@@ -342,9 +342,7 @@ struct NotificationsSettingsSection: View {
                         .accessibilityLabel("Quick mute durations")
                     }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
-                    timeZoneRevision &+= 1
-                }
+                .refreshAlertSuppressionScheduleOnClockChanges($clockRevision)
             }
 
             SwitchRow(

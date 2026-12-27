@@ -327,14 +327,14 @@ private struct ContentHeaderView: View {
 private struct AlertSuppressionHeaderStrip: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
-    @State private var timeZoneRevision: UInt = 0
+    @State private var clockRevision: UInt = 0
 
     var body: some View {
         TimelineView(
             AlertSuppressionSchedule(
                 preferences: appState.notifications.alertPreferences,
                 calendar: appState.notifications.calendar,
-                timeZoneRevision: timeZoneRevision
+                clockRevision: clockRevision
             )
         ) { context in
             let state = appState.notifications.suppressionState(at: context.date)
@@ -346,9 +346,7 @@ private struct AlertSuppressionHeaderStrip: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
-            timeZoneRevision &+= 1
-        }
+        .refreshAlertSuppressionScheduleOnClockChanges($clockRevision)
     }
 
     private func stripContent(state: AlertSuppressionState, statusText: String) -> some View {
@@ -408,14 +406,14 @@ private struct AlertSuppressionHeaderStrip: View {
 private struct AlertMuteHeaderControls: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
-    @State private var timeZoneRevision: UInt = 0
+    @State private var clockRevision: UInt = 0
 
     var body: some View {
         TimelineView(
             AlertSuppressionSchedule(
                 preferences: appState.notifications.alertPreferences,
                 calendar: appState.notifications.calendar,
-                timeZoneRevision: timeZoneRevision
+                clockRevision: clockRevision
             )
         ) { context in
             let state = appState.notifications.suppressionState(at: context.date)
@@ -474,9 +472,7 @@ private struct AlertMuteHeaderControls: View {
             .accessibilityHint("Mute alerts temporarily or resume notifications")
             .uiTestID("uitest.header.alertMuteMenu")
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
-            timeZoneRevision &+= 1
-        }
+        .refreshAlertSuppressionScheduleOnClockChanges($clockRevision)
     }
 
     private func isTemporarilyPaused(_ state: AlertSuppressionState) -> Bool {

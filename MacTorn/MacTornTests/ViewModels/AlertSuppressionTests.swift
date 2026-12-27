@@ -1652,10 +1652,94 @@ final class AlertSuppressionTests: XCTestCase {
         XCTAssertEqual(fallEntries, [fallAnchor, fallStart, fallEnd, fallNextStart])
         XCTAssertEqual(fallEnd.timeIntervalSince(fallStart), 9 * 3600, accuracy: 1)
 
-        // Incrementing timeZoneRevision changes schedule equality so SwiftUI rebuilds entries.
-        let rev0 = AlertSuppressionSchedule(preferences: prefs, calendar: ny, timeZoneRevision: 0)
-        let rev1 = AlertSuppressionSchedule(preferences: prefs, calendar: ny, timeZoneRevision: 1)
+        // Incrementing clockRevision changes schedule equality so SwiftUI rebuilds entries
+        // on time-zone changes, wall-clock adjustments, and system wake/resume.
+        let rev0 = AlertSuppressionSchedule(preferences: prefs, calendar: ny, clockRevision: 0)
+        let rev1 = AlertSuppressionSchedule(preferences: prefs, calendar: ny, clockRevision: 1)
         XCTAssertNotEqual(rev0, rev1)
+    }
+
+    func testAlertSuppressionSchedule_handlesDSTFallBackRepeatedHour() {
+        let ny = makeCalendar(timeZoneID: "America/New_York")
+        let utc = makeCalendar(timeZoneID: "UTC")
+
+        // Quiet hours 00:30–01:30 across America/New_York fall-back on 2026-11-01
+        // (02:00 EDT rolls back to 01:00 EST at 06:00 UTC).
+        var endsInRepeatedHour = AlertPreferences()
+        endsInRepeatedHour.quietHoursEnabled = true
+        endsInRepeatedHour.quietHoursStartMinutes = 30
+        endsInRepeatedHour.quietHoursEndMinutes = 90
+
+        let anchor = makeDate(year: 2026, month: 11, day: 1, hour: 4, minute: 0, calendar: utc) // 00:00 EDT
+        let firstStart = makeDate(year: 2026, month: 11, day: 1, hour: 4, minute: 30, calendar: utc) // 00:30 EDT
+        let firstEnd = makeDate(year: 2026, month: 11, day: 1, hour: 5, minute: 30, calendar: utc) // 01:30 EDT
+        let fallBackRollback = makeDate(year: 2026, month: 11, day: 1, hour: 6, minute: 0, calendar: utc) // 01:00 EST
+        let secondEnd = makeDate(year: 2026, month: 11, day: 1, hour: 6, minute: 30, calendar: utc) // 01:30 EST
+        let nextDayStart = makeDate(year: 2026, month: 11, day: 2, hour: 5, minute: 30, calendar: utc) // 2026-11-02 00:30 EST
+
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.suppressionState(preferences: endsInRepeatedHour, at: firstStart, calendar: ny),
+            .quietHours(until: firstEnd)
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.nextTransitionDate(for: endsInRepeatedHour, after: firstStart, calendar: ny),
+            firstEnd
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.suppressionState(preferences: endsInRepeatedHour, at: firstEnd, calendar: ny),
+            .active
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.nextTransitionDate(for: endsInRepeatedHour, after: firstEnd, calendar: ny),
+            fallBackRollback
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.suppressionState(preferences: endsInRepeatedHour, at: fallBackRollback, calendar: ny),
+            .quietHours(until: secondEnd)
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.nextTransitionDate(for: endsInRepeatedHour, after: fallBackRollback, calendar: ny),
+            secondEnd
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.suppressionState(preferences: endsInRepeatedHour, at: secondEnd, calendar: ny),
+            .active
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.nextTransitionDate(for: endsInRepeatedHour, after: secondEnd, calendar: ny),
+            nextDayStart
+        )
+
+        let repeatedEndEntries = Array(
+            AlertSuppressionSchedule(preferences: endsInRepeatedHour, calendar: ny)
+                .entries(from: anchor, mode: .normal)
+                .prefix(6)
+        )
+        XCTAssertEqual(
+            repeatedEndEntries,
+            [anchor, firstStart, firstEnd, fallBackRollback, secondEnd, nextDayStart]
+        )
+
+        // Quiet hours 01:30–03:00 start inside the repeated hour: active at 01:30 EDT, exits
+        // when clocks roll back to 01:00 EST, re-enters at 01:30 EST, and ends at 03:00 EST.
+        var startsInRepeatedHour = AlertPreferences()
+        startsInRepeatedHour.quietHoursEnabled = true
+        startsInRepeatedHour.quietHoursStartMinutes = 90
+        startsInRepeatedHour.quietHoursEndMinutes = 180
+
+        let firstRepeatedStart = makeDate(year: 2026, month: 11, day: 1, hour: 5, minute: 30, calendar: utc) // 01:30 EDT
+        let secondRepeatedStart = makeDate(year: 2026, month: 11, day: 1, hour: 6, minute: 30, calendar: utc) // 01:30 EST
+        let finalEnd = makeDate(year: 2026, month: 11, day: 1, hour: 8, minute: 0, calendar: utc) // 03:00 EST
+
+        let repeatedStartEntries = Array(
+            AlertSuppressionSchedule(preferences: startsInRepeatedHour, calendar: ny)
+                .entries(from: firstRepeatedStart, mode: .normal)
+                .prefix(4)
+        )
+        XCTAssertEqual(
+            repeatedStartEntries,
+            [firstRepeatedStart, fallBackRollback, secondRepeatedStart, finalEnd]
+        )
     }
 
     func testAlertSuppressionSchedule_wakeupBudgetRegression() {
