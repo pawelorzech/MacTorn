@@ -10,7 +10,7 @@ extension CompanionStore.Feature {
         switch self {
         case .recruiting: return "Open organized-crime slots at or above your pass rate. Shows in Faction."
         case .stocks: return "Bonus progress for your share blocks and bonuses ready to collect. Shows in Stocks."
-        case .competition: return "Your side and score in the running competition, and Torn's calendar. Shows in Status."
+        case .competition: return "Your side and score in the running competition. Shows in Status."
         case .trades: return "Your open trades and what is being offered. Shows in Money."
         case .shops: return "What every shop sells and for how much. Shows in Travel."
         case .company: return "Job points, work stats, employee alerts, and stock health. Shows in Company."

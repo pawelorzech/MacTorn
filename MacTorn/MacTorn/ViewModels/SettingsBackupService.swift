@@ -710,6 +710,7 @@ enum SettingsBackupService {
         appState.syncScheduledNPCLootNotifications()
         appState.notifications.resyncAfterSettingsReplaced()
         appState.syncScheduledCooldownAndReleaseNotifications()
+        appState.syncScheduledCalendarNotifications()
         appState.manageLiveTimer()
         appState.publishWidgets()
     }

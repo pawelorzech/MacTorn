@@ -376,6 +376,8 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     static let defaultPropertyRentLeadDays: Int = 3
     static let missionExpiringLeadHourOptions: [Int] = [24, 6, 1]
     static let defaultMissionExpiringLeadHours: [Int] = [24, 6, 1]
+    static let calendarEventLeadMinutesOptions: [Int] = [0, 15, 60, 1440]
+    static let defaultCalendarEventLeadMinutes: Int = 60
     static let cooldownLeadSecondOptions: [Int] = [0, 60, 120, 300, 600]
     static let releaseLeadSecondOptions: [Int] = [0, 30, 60, 120, 300]
     static let defaultCooldownReleaseLeadSeconds: Int = 0
@@ -466,6 +468,42 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var missionExpiringLeadHours: [Int] = AlertPreferences.defaultMissionExpiringLeadHours
     var missionContractLimitEnabled: Bool = true
     var missionRewardExpiringEnabled: Bool = true
+
+    var calendarEventEnabled: Bool = true
+    var calendarEventLeadMinutes: Int = AlertPreferences.defaultCalendarEventLeadMinutes
+
+    /// Validated calendar event alert lead time in minutes (`0` = at start, `15`, `60`, or `1440`).
+    var effectiveCalendarEventLeadMinutes: Int {
+        Self.validatedCalendarEventLeadMinutes(calendarEventLeadMinutes)
+    }
+
+    static func validatedCalendarEventLeadMinutes(_ minutes: Int) -> Int {
+        calendarEventLeadMinutesOptions.contains(minutes) ? minutes : defaultCalendarEventLeadMinutes
+    }
+
+    static func calendarEventLeadShortLabel(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: return "At start"
+        case 15: return "15m"
+        case 60: return "1h"
+        case 1440: return "24h"
+        default:
+            if minutes >= 60 && minutes % 60 == 0 {
+                return "\(minutes / 60)h"
+            }
+            return "\(minutes)m"
+        }
+    }
+
+    static func calendarEventLeadSpokenLabel(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: return "at event start"
+        case 15: return "15 minutes before"
+        case 60: return "1 hour before"
+        case 1440: return "24 hours before"
+        default: return "\(minutes) minutes before"
+        }
+    }
 
     /// Validated mission expiry warning checkpoints in hours, deduplicated and sorted descending.
     var effectiveMissionExpiringLeadHours: [Int] {
@@ -672,6 +710,10 @@ extension AlertPreferences {
         missionExpiringLeadHours = Self.validatedMissionExpiringLeadHours(rawMissionExpiringLeadHours)
         missionContractLimitEnabled = try container.decodeIfPresent(Bool.self, forKey: .missionContractLimitEnabled) ?? true
         missionRewardExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .missionRewardExpiringEnabled) ?? true
+        calendarEventEnabled = try container.decodeIfPresent(Bool.self, forKey: .calendarEventEnabled) ?? true
+        let rawCalendarEventLeadMinutes = try container.decodeIfPresent(Int.self, forKey: .calendarEventLeadMinutes)
+            ?? Self.defaultCalendarEventLeadMinutes
+        calendarEventLeadMinutes = Self.validatedCalendarEventLeadMinutes(rawCalendarEventLeadMinutes)
     }
 }
 

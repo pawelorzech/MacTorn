@@ -141,6 +141,13 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 onCooldownReleaseAlertPreferencesChanged?()
             }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.sound != oldValue.sound
+                || alertPreferences.calendarEventEnabled != oldValue.calendarEventEnabled
+                || alertPreferences.calendarEventLeadMinutes != oldValue.calendarEventLeadMinutes
+                || suppressionChanged {
+                onCalendarAlertPreferencesChanged?()
+            }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
                 || alertPreferences.companyAddictionAlertEnabled != oldValue.companyAddictionAlertEnabled
                 || alertPreferences.companyAddictionThreshold != oldValue.companyAddictionThreshold
                 || alertPreferences.companyInactiveEmployeesAlertEnabled != oldValue.companyInactiveEmployeesAlertEnabled
@@ -208,6 +215,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onCooldownReleaseAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var onCalendarAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var externalAlertTypeEnabledProvider: ((NotificationType) -> Bool)?
     @ObservationIgnored var isSuppressedDigestDeliveryDeferredProvider: (() -> Bool)?
     @ObservationIgnored var onCompanyAlertPreferencesChanged: (() -> Void)?
@@ -256,6 +264,19 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 defaults.removeObject(forKey: Self.scheduledCooldownReleaseKey)
             } else if newValue != scheduledCooldownReleaseAlerts {
                 defaults.set(newValue, forKey: Self.scheduledCooldownReleaseKey)
+            }
+        }
+    }
+    private static var scheduledCalendarKey: String { "calendarScheduledAlerts" }
+    /// Pending calendar event requests (identifier to dedup key). Persisted so pending
+    /// notifications remain cancellable across relaunches, account switches, and lead-time edits.
+    private var scheduledCalendarAlerts: [String: String] {
+        get { defaults.dictionary(forKey: Self.scheduledCalendarKey) as? [String: String] ?? [:] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Self.scheduledCalendarKey)
+            } else if newValue != scheduledCalendarAlerts {
+                defaults.set(newValue, forKey: Self.scheduledCalendarKey)
             }
         }
     }
@@ -385,6 +406,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         cancelLandingAlerts()
         cancelNPCLootAlerts()
         cancelCooldownAndReleaseAdvanceAlerts()
+        cancelCalendarEventAlerts()
         chainThresholdDangerState.removeAll()
     }
 
@@ -426,6 +448,10 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         if let resyncAdvanceAlerts = onCooldownReleaseAlertPreferencesChanged {
             cancelCooldownAndReleaseAdvanceAlerts()
             resyncAdvanceAlerts()
+        }
+        if let resyncCalendar = onCalendarAlertPreferencesChanged {
+            cancelCalendarEventAlerts()
+            resyncCalendar()
         }
         notifier.reconcilePendingSnoozes(
             preferences: alertPreferences,
@@ -623,6 +649,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 && !alertPreferences.effectiveMissionExpiringLeadHours.isEmpty
         case .missionContractLimit: return alertPreferences.missionContractLimitEnabled
         case .missionRewardExpiring: return alertPreferences.missionRewardExpiringEnabled
+        case .calendarEvent: return alertPreferences.calendarEventEnabled
         }
     }
 
@@ -1894,5 +1921,103 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             }
         }
         return scheduledIdentifiers
+    }
+
+    // MARK: - Calendar Event Scheduling
+
+    private static let maxScheduledCalendarEvents = 16
+
+    static func calendarEventNotificationIdentifier(for entry: CalendarEntry, leadMinutes: Int) -> String {
+        "calendar.event.\(entry.stableIdentifierKey).\(leadMinutes)m"
+    }
+
+    /// Cancels all pending Torn calendar notifications and forgets their dedup epochs so the
+    /// next sync or preference change can schedule them cleanly.
+    func cancelCalendarEventAlerts() {
+        let scheduled = scheduledCalendarAlerts
+        guard !scheduled.isEmpty else { return }
+        notifier.cancelPending(identifiers: Array(scheduled.keys))
+        coordinator.batched {
+            for key in scheduled.values {
+                coordinator.forgetEpoch(forKey: key)
+            }
+        }
+        scheduledCalendarAlerts = [:]
+    }
+
+    /// Reconciles scheduled `UNCalendarNotificationTrigger` notifications for upcoming Torn
+    /// calendar events against user preferences, lead time, quiet hours, and temporary mutes.
+    func syncScheduledCalendarNotifications(entries: [CalendarEntry]) {
+        guard alertPreferences.masterEnabled, alertPreferences.calendarEventEnabled else {
+            cancelCalendarEventAlerts()
+            return
+        }
+        // Before the first calendar fetch there is nothing to compare with, so persisted pending
+        // alerts stay intact until fresh entries arrive or alerts are disabled/reset.
+        guard !entries.isEmpty else { return }
+
+        let leadMinutes = alertPreferences.effectiveCalendarEventLeadMinutes
+        let leadSeconds = TimeInterval(leadMinutes * 60)
+        let now = time.now
+        let sound = alertPreferences.sound
+        let previouslyScheduled = scheduledCalendarAlerts
+        var desiredIdentifiers: Set<String> = []
+        var desiredAlertKeys: [String: String] = [:]
+
+        let upcoming = entries
+            .filter { $0.start > now }
+            .sorted { $0.start < $1.start }
+            .prefix(Self.maxScheduledCalendarEvents)
+
+        coordinator.batched {
+            for entry in upcoming {
+                let fireDate = entry.start.addingTimeInterval(-leadSeconds)
+                guard fireDate > now else { continue }
+                guard !AlertSuppressionEvaluator.shouldSuppress(
+                    .calendarEvent,
+                    preferences: alertPreferences,
+                    at: fireDate,
+                    calendar: calendar
+                ) else { continue }
+
+                let identifier = Self.calendarEventNotificationIdentifier(for: entry, leadMinutes: leadMinutes)
+                let alertKey = AlertKey.calendarEvent(entry.stableIdentifierKey)
+                let epoch = "\(Int(entry.start.timeIntervalSince1970)):\(Int(entry.end.timeIntervalSince1970)):\(leadMinutes):\(sound.rawValue)"
+                desiredIdentifiers.insert(identifier)
+                desiredAlertKeys[identifier] = alertKey
+
+                if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                    let title = leadMinutes == 0
+                        ? "\(entry.title) has started"
+                        : "\(entry.title) starts in \(AlertPreferences.calendarEventLeadShortLabel(leadMinutes))"
+                    let desc = entry.trimmedDescription
+                    let endClause = "Ends \(entry.personalTCTEndLabel)"
+                    let body = desc.isEmpty ? endClause : "\(desc) · \(endClause)"
+
+                    notifier.schedule(
+                        title: title,
+                        body: body,
+                        type: .calendarEvent,
+                        at: fireDate,
+                        identifier: identifier,
+                        url: TornLink.calendar,
+                        sound: sound
+                    )
+                }
+            }
+
+            let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
+            if !staleIdentifiers.isEmpty {
+                notifier.cancelPending(identifiers: Array(staleIdentifiers))
+                let activeAlertKeys = Set(desiredAlertKeys.values)
+                for staleID in staleIdentifiers {
+                    if let key = previouslyScheduled[staleID], !activeAlertKeys.contains(key) {
+                        coordinator.forgetEpoch(forKey: key)
+                    }
+                }
+            }
+        }
+
+        scheduledCalendarAlerts = desiredAlertKeys
     }
 }

@@ -1078,6 +1078,194 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(notifier.sent.isEmpty, "recruiting alerts must be suppressed while user is already in an active OC")
     }
 
+    // MARK: - Torn calendar (default polling, descriptions, and scheduled notifications)
+
+    func testCalendarEntryPreservesDescriptionAndPersonalTCTWindow() {
+        let baseStart = 1_780_000_000 // 2026-05-29 12:26:40 UTC
+        let baseEnd = baseStart + 86_400
+        let offsetActivity = CalendarActivity(
+            title: "CaffeineCon",
+            description: "  Double energy drink effect.  ",
+            start: baseStart,
+            end: baseEnd,
+            fixedStartTime: false
+        )
+        let fixedActivity = CalendarActivity(
+            title: "World Population Day",
+            description: "Global fixed event.",
+            start: baseStart,
+            end: baseEnd,
+            fixedStartTime: true
+        )
+
+        let offsetEntry = CalendarEntry(offsetActivity, isCompetition: false, personalOffset: 3_600)
+        XCTAssertEqual(offsetEntry.description, "  Double energy drink effect.  ")
+        XCTAssertEqual(offsetEntry.trimmedDescription, "Double energy drink effect.")
+        XCTAssertEqual(offsetEntry.start, Date(timeIntervalSince1970: Double(baseStart + 3_600)))
+        XCTAssertEqual(offsetEntry.end, Date(timeIntervalSince1970: Double(baseEnd + 3_600)))
+        XCTAssertTrue(offsetEntry.personalTCTWindow.contains("–"))
+        XCTAssertTrue(offsetEntry.personalTCTEndLabel.hasSuffix(" TCT"))
+
+        let fixedEntry = CalendarEntry(fixedActivity, isCompetition: false, personalOffset: 3_600)
+        XCTAssertEqual(fixedEntry.description, "Global fixed event.")
+        XCTAssertEqual(fixedEntry.start, Date(timeIntervalSince1970: Double(baseStart)))
+        XCTAssertEqual(fixedEntry.end, Date(timeIntervalSince1970: Double(baseEnd)))
+    }
+
+    func testCalendarRefreshesWithoutCompetitionModuleAndRespectsSixHourCadence() async {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let start = Int(now.timeIntervalSince1970) + 7_200
+        let end = start + 86_400
+        let calendarPayload = Data("""
+        {
+          "calendar": {
+            "competitions": [],
+            "events": [
+              {
+                "title": "CaffeineCon",
+                "description": "Double energy drink effect.",
+                "start": \(start),
+                "end": \(end),
+                "fixed_start_time": false
+              }
+            ]
+          }
+        }
+        """.utf8)
+        let userCalendarPayload = Data(#"{"calendar":{"start_time":"11:00 TCT"}}"#.utf8)
+        let session = CompanionConcurrencySession(payloads: [
+            "/v2/torn/calendar": calendarPayload,
+            "/v2/user/calendar": userCalendarPayload,
+        ])
+        let clock = MutableTimeSource(now)
+        let app = makeApp(session, time: clock)
+
+        XCTAssertFalse(app.companion.enabled.contains(.competition))
+
+        // First refresh fetches torn.calendar and user.calendar even with .competition disabled.
+        await app.companion.refreshCalendar()
+        let firstTornCount = await session.requestCount(for: "/v2/torn/calendar")
+        let firstUserCount = await session.requestCount(for: "/v2/user/calendar")
+        XCTAssertEqual(firstTornCount, 1)
+        XCTAssertEqual(firstUserCount, 1)
+        XCTAssertEqual(app.companion.calendarEntries.count, 1)
+        XCTAssertEqual(app.companion.calendarEntries[0].title, "CaffeineCon")
+        XCTAssertEqual(app.companion.calendarEntries[0].trimmedDescription, "Double energy drink effect.")
+        XCTAssertEqual(app.companion.calendarVersion, 1)
+
+        // Immediate second refresh within 6h cadence must not re-fetch.
+        clock.advance(3_600)
+        await app.companion.refreshCalendar()
+        let midTornCount = await session.requestCount(for: "/v2/torn/calendar")
+        let midUserCount = await session.requestCount(for: "/v2/user/calendar")
+        XCTAssertEqual(midTornCount, 1)
+        XCTAssertEqual(midUserCount, 1)
+
+        // After 6 hours (21600s), calendar endpoints become due again.
+        clock.advance(18_000)
+        await app.companion.refreshCalendar()
+        let laterTornCount = await session.requestCount(for: "/v2/torn/calendar")
+        let laterUserCount = await session.requestCount(for: "/v2/user/calendar")
+        XCTAssertEqual(laterTornCount, 2)
+        XCTAssertEqual(laterUserCount, 2)
+    }
+
+    func testCalendarEventNotificationsScheduleCancelAndHonorSuppression() throws {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let clock = MutableTimeSource(now)
+        let notifier = RecordingNotifier()
+        let defaults = UserDefaults.createMockDefaults()
+        let store = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: clock
+        )
+
+        let eventStart = now.addingTimeInterval(7_200) // +2h
+        let eventEnd = eventStart.addingTimeInterval(86_400)
+        let entry = CalendarEntry(
+            CalendarActivity(
+                title: "CaffeineCon",
+                description: "Double energy drink effect.",
+                start: Int(eventStart.timeIntervalSince1970),
+                end: Int(eventEnd.timeIntervalSince1970),
+                fixedStartTime: false
+            ),
+            isCompetition: false,
+            personalOffset: nil
+        )
+
+        // Default preferences: enabled with 60m lead time.
+        XCTAssertTrue(store.alertPreferences.calendarEventEnabled)
+        XCTAssertEqual(store.alertPreferences.calendarEventLeadMinutes, 60)
+
+        store.syncScheduledCalendarNotifications(entries: [entry])
+        XCTAssertEqual(notifier.scheduledEntries.count, 1)
+        let scheduled = try XCTUnwrap(notifier.scheduledEntries.first)
+        XCTAssertEqual(scheduled.type, .calendarEvent)
+        XCTAssertEqual(scheduled.url, TornLink.calendar)
+        XCTAssertEqual(scheduled.date, eventStart.addingTimeInterval(-3_600))
+        XCTAssertTrue(scheduled.title.contains("CaffeineCon"))
+        XCTAssertTrue(scheduled.body.contains("Double energy drink effect."))
+        XCTAssertTrue(scheduled.body.contains("TCT"))
+
+        // Changing lead time to 15m cancels the old notification and reschedules at -15m.
+        let previousID = scheduled.identifier
+        var prefs = store.alertPreferences
+        prefs.calendarEventLeadMinutes = 15
+        store.alertPreferences = prefs
+        store.syncScheduledCalendarNotifications(entries: [entry])
+
+        XCTAssertTrue(notifier.cancelled.flatMap { $0 }.contains(previousID))
+        let rescheduled = try XCTUnwrap(notifier.scheduledEntries.last)
+        XCTAssertEqual(rescheduled.date, eventStart.addingTimeInterval(-900))
+
+        // Temporary mute covering the fire time cancels pending calendar notifications.
+        let countBeforeMute = notifier.scheduledEntries.count
+        var mutedPrefs = store.alertPreferences
+        mutedPrefs.mutedUntil = eventStart.addingTimeInterval(600)
+        store.alertPreferences = mutedPrefs
+        store.syncScheduledCalendarNotifications(entries: [entry])
+        XCTAssertEqual(notifier.scheduledEntries.count, countBeforeMute)
+        XCTAssertTrue(notifier.cancelled.flatMap { $0 }.contains(rescheduled.identifier))
+
+        // Unmuting and disabling calendar alerts keeps them unscheduled.
+        var disabledPrefs = store.alertPreferences
+        disabledPrefs.mutedUntil = nil
+        disabledPrefs.calendarEventEnabled = false
+        store.alertPreferences = disabledPrefs
+        store.syncScheduledCalendarNotifications(entries: [entry])
+        XCTAssertEqual(notifier.scheduledEntries.count, countBeforeMute)
+
+        // Re-enabling at "At start" (0m) schedules at eventStart, and account change cancels it.
+        var atStartPrefs = store.alertPreferences
+        atStartPrefs.calendarEventEnabled = true
+        atStartPrefs.calendarEventLeadMinutes = 0
+        store.alertPreferences = atStartPrefs
+        store.syncScheduledCalendarNotifications(entries: [entry])
+        let atStart = try XCTUnwrap(notifier.scheduledEntries.last)
+        XCTAssertEqual(atStart.date, eventStart)
+
+        store.resetForAccountChange()
+        XCTAssertTrue(notifier.cancelled.flatMap { $0 }.contains(atStart.identifier))
+    }
+
+    func testAlertPreferencesCalendarEventDefaultsAndValidation() throws {
+        // Legacy payload missing calendar fields decodes with enabled=true, lead=60m.
+        let legacyJSON = Data(#"{"quietHoursEnabled":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacyJSON)
+        XCTAssertTrue(decoded.calendarEventEnabled)
+        XCTAssertEqual(decoded.calendarEventLeadMinutes, 60)
+        XCTAssertEqual(decoded.effectiveCalendarEventLeadMinutes, 60)
+
+        // Unsupported lead minute values fall back to the default (60m).
+        XCTAssertEqual(AlertPreferences.validatedCalendarEventLeadMinutes(0), 0)
+        XCTAssertEqual(AlertPreferences.validatedCalendarEventLeadMinutes(15), 15)
+        XCTAssertEqual(AlertPreferences.validatedCalendarEventLeadMinutes(60), 60)
+        XCTAssertEqual(AlertPreferences.validatedCalendarEventLeadMinutes(1440), 1440)
+        XCTAssertEqual(AlertPreferences.validatedCalendarEventLeadMinutes(42), 60)
+    }
+
     // MARK: - Shop search index and bounded search
 
     private static func legacyFilterShops(_ shops: [ShopItem], query: String, country: String?) -> [ShopItem] {

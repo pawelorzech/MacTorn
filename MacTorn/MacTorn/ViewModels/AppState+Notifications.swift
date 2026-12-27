@@ -194,6 +194,10 @@ extension AppState {
         )
     }
 
+    func syncScheduledCalendarNotifications() {
+        notifications.syncScheduledCalendarNotifications(entries: companion.calendarEntries)
+    }
+
     func loadNotificationRules() {
         notifications.loadNotificationRules()
     }

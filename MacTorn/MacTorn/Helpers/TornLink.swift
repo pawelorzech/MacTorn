@@ -30,6 +30,7 @@ enum TornLink {
     static let forums = page("forums.php")
     static let messages = page("messages.php")
     static let events = page("events.php")
+    static let calendar = page("calendar.php")
     static let trades = page("trade.php")
     static let faction = page("factions.php?step=your")
     static let factionWars = factionTab("wars")

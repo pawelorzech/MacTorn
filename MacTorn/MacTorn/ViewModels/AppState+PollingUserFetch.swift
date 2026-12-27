@@ -185,7 +185,8 @@ extension AppState {
             async let virusRead: Void = self.fetchVirusIfNeeded()
             async let racingRead: Void = self.fetchRacingIfNeeded()
             async let missionsRead: Void = self.fetchMissionsIfNeeded()
-            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead, missionsRead)
+            async let calendarRead: Void = self.companion.refreshCalendar()
+            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead, missionsRead, calendarRead)
         }
         return true
     }

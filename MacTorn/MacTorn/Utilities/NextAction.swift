@@ -8,7 +8,7 @@ import Foundation
 enum NextActionCategory: String, CaseIterable, Codable, Sendable {
     case energy, nerve, happy, life
     case drug, medical, booster
-    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing, npcLoot, propertyRent, mission
+    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing, npcLoot, propertyRent, mission, calendarEvent
 
     var label: String {
         switch self {
@@ -33,6 +33,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .npcLoot: return "NPC loot"
         case .propertyRent: return "Property rent"
         case .mission: return "Mission expires"
+        case .calendarEvent: return "Calendar event"
         }
     }
 
@@ -59,6 +60,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .npcLoot: return "target"
         case .propertyRent: return "house.fill"
         case .mission: return "list.bullet.clipboard.fill"
+        case .calendarEvent: return "calendar"
         }
     }
 
@@ -89,6 +91,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .npcLoot: return npcID.map(TornLink.attack)
         case .propertyRent: return TornLink.properties
         case .mission: return TornLink.missions
+        case .calendarEvent: return TornLink.calendar
         }
     }
 
@@ -112,6 +115,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .racing: return "Open Racing"
         case .propertyRent: return "Open Properties"
         case .mission: return "Open Missions"
+        case .calendarEvent: return "Open Calendar"
         }
     }
 
@@ -140,6 +144,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .racing: return "Opens Torn Racing in your browser"
         case .propertyRent: return "Opens Torn Properties in your browser"
         case .mission: return "Opens Torn Missions in your browser"
+        case .calendarEvent: return "Opens Torn Calendar in your browser"
         }
     }
 
@@ -242,6 +247,8 @@ enum NextUpDestination: Equatable, Sendable {
             return .web(TornLink.points, pageName: "Torn Points")
         case .mission:
             return .web(TornLink.missions, pageName: "Torn Missions")
+        case .calendarEvent:
+            return .web(TornLink.calendar, pageName: "Torn Calendar")
         }
     }
 
@@ -315,6 +322,9 @@ struct NextActionSnapshot: Equatable {
     var missionTitle: String?
     var missionGiverName: String?
     var missionReady = false
+    var calendarEventAt: Int?
+    var calendarEventTitle: String?
+    var calendarEventDetailPrefix: String?
     var stockBonusReady = false
     var refillsAvailable: Bool
 
@@ -375,6 +385,15 @@ struct NextActionEngine {
                 fireAt: at,
                 eta: at - s.now,
                 detailPrefix: s.missionGiverName
+            ))
+        }
+        if let at = s.calendarEventAt, at > s.now, !hidden.contains(.calendarEvent) {
+            out.append(NextEvent(
+                category: .calendarEvent,
+                title: s.calendarEventTitle ?? NextActionCategory.calendarEvent.label,
+                fireAt: at,
+                eta: at - s.now,
+                detailPrefix: s.calendarEventDetailPrefix
             ))
         }
 
