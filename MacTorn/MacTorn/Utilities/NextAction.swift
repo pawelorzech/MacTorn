@@ -8,7 +8,7 @@ import Foundation
 enum NextActionCategory: String, CaseIterable, Codable, Sendable {
     case energy, nerve, happy, life
     case drug, medical, booster
-    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing, npcLoot, propertyRent, mission
+    case travel, hospital, jail, education, organizedCrime, chain, rankedWarStart, refills, virus, stockBonus, cityBank, racing, npcLoot, propertyRent, mission
 
     var label: String {
         switch self {
@@ -25,6 +25,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .education: return "Course complete"
         case .organizedCrime: return "OC ready"
         case .chain: return "Chain timeout"
+        case .rankedWarStart: return "Ranked war starts"
         case .refills: return "Refills available"
         case .stockBonus: return "Stock bonus ready"
         case .virus: return "Virus ready"
@@ -51,6 +52,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .education: return "graduationcap.fill"
         case .organizedCrime: return "person.3.sequence.fill"
         case .chain: return "link"
+        case .rankedWarStart: return "shield.lefthalf.filled"
         case .refills: return "arrow.clockwise.circle.fill"
         case .stockBonus: return "gift.fill"
         case .virus: return "externaldrive.badge.checkmark"
@@ -75,7 +77,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .jail: return "Open Jail"
         case .education: return "Open Education"
         case .organizedCrime: return "Open Faction Crimes"
-        case .chain: return "Open Faction Wars"
+        case .chain, .rankedWarStart: return "Open Faction Wars"
         case .refills: return "Open Points"
         case .stockBonus: return "Open Stocks"
         case .cityBank: return "Open City Bank"
@@ -154,6 +156,8 @@ enum NextUpDestination: Equatable, Sendable {
             return .tab(.properties, fallbackURL: TornLink.properties, pageName: "Torn Properties")
         case .chain:
             return .tab(.faction, fallbackURL: TornLink.factionWars, pageName: "Torn Faction")
+        case .rankedWarStart:
+            return .tab(.faction, fallbackURL: TornLink.factionWars, pageName: "Torn Faction Wars")
         case .energy, .happy:
             return .web(TornLink.gym, pageName: "Torn Gym")
         case .nerve:
@@ -238,6 +242,7 @@ struct NextActionSnapshot: Equatable {
     var educationEndsAt: Int?
     var ocReadyAt: Int?
     var chainTimeoutAt: Int?
+    var rankedWarStartAt: Int?
     var virusFinishesAt: Int?
     var cityBankMaturesAt: Int?
     var cityBankReady = false
@@ -285,6 +290,7 @@ struct NextActionEngine {
         addFuture(.education, s.educationEndsAt)
         addFuture(.organizedCrime, s.ocReadyAt)
         addFuture(.chain, s.chainTimeoutAt)
+        addFuture(.rankedWarStart, s.rankedWarStartAt)
         addFuture(.virus, s.virusFinishesAt)
         addFuture(.cityBank, s.cityBankMaturesAt)
         addFuture(.racing, s.raceFinishesAt)

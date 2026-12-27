@@ -387,4 +387,41 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             ).isEmpty
         )
     }
+
+    func testRankedWarStartTriggersUrgentTravelConflictAndRespectsHiddenCategories() throws {
+        // War starts in 2 hours (7,200s):
+        // Mexico airstrip = 34m RT (2,040s) -> safe
+        // Hawaii airstrip = 178m RT (10,680s) -> conflicts
+        let snapshot = makeSnapshot {
+            $0.rankedWarStartAt = now + 7_200
+        }
+
+        XCTAssertTrue(
+            TravelConflictEvaluator.conflicts(for: .mexico, method: .airstrip, snapshot: snapshot).isEmpty
+        )
+
+        let hawaiiConflicts = TravelConflictEvaluator.conflicts(for: .hawaii, method: .airstrip, snapshot: snapshot)
+        XCTAssertEqual(hawaiiConflicts.map(\.category), [.rankedWarStart])
+        let conflict = try XCTUnwrap(hawaiiConflicts.first)
+        XCTAssertEqual(conflict.severity, .urgent)
+        XCTAssertEqual(conflict.shortLabel, "Ranked War")
+        XCTAssertEqual(conflict.spokenLabel, "Ranked war starts")
+
+        let summary = try XCTUnwrap(
+            TravelConflictEvaluator.summary(for: .hawaii, method: .airstrip, snapshot: snapshot)
+        )
+        XCTAssertEqual(summary.severity, .urgent)
+        XCTAssertEqual(summary.headline.category, .rankedWarStart)
+        XCTAssertEqual(summary.inlineLabel, "Ranked War in 2h")
+
+        // Hiding .rankedWarStart suppresses the travel conflict warning.
+        XCTAssertTrue(
+            TravelConflictEvaluator.conflicts(
+                for: .hawaii,
+                method: .airstrip,
+                snapshot: snapshot,
+                hidden: [.rankedWarStart]
+            ).isEmpty
+        )
+    }
 }
