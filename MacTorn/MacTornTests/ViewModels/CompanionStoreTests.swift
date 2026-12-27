@@ -1561,6 +1561,199 @@ final class CompanionStoreTests: XCTestCase {
         }
     }
 
+    func testCalendarEventNotificationReconcilesClockCorrectionWithoutRefiringFiredAlerts() async throws {
+        let localNow = Date(timeIntervalSince1970: 1_780_000_000)
+        let localNowUnix = Int(localNow.timeIntervalSince1970)
+        let earlierStartUnix = localNowUnix + 7_200 // +2h -> 60m lead at T + 3,600
+        let laterStartUnix = localNowUnix + 10_800  // +3h -> 60m lead at T + 7,200
+
+        let earlierEntry = CalendarEntry(
+            CalendarActivity(
+                title: "CaffeineCon",
+                description: "Double energy drink effect.",
+                start: earlierStartUnix,
+                end: earlierStartUnix + 86_400,
+                fixedStartTime: true
+            ),
+            isCompetition: false,
+            personalOffset: nil
+        )
+        let laterEntry = CalendarEntry(
+            CalendarActivity(
+                title: "Tourism Day",
+                description: "Extra travel items.",
+                start: laterStartUnix,
+                end: laterStartUnix + 86_400,
+                fixedStartTime: true
+            ),
+            isCompetition: false,
+            personalOffset: nil
+        )
+        let entries = [earlierEntry, laterEntry]
+        let earlierID = NotificationSettingsStore.calendarEventNotificationIdentifier(for: earlierEntry, leadMinutes: 60)
+        let laterID = NotificationSettingsStore.calendarEventNotificationIdentifier(for: laterEntry, leadMinutes: 60)
+
+        // 1. Direct NotificationSettingsStore reconciliation across clock shift, firing, reversal, and restart.
+        do {
+            let defaults = UserDefaults.createMockDefaults()
+            let notifier = RecordingNotifier()
+            let clock = MutableTimeSource(localNow)
+            let store = NotificationSettingsStore(
+                defaults: defaults,
+                notifier: notifier,
+                time: clock
+            )
+
+            // Initial schedule with offset = 0.
+            store.syncScheduledCalendarNotifications(entries: entries, serverClock: .synchronized)
+            XCTAssertEqual(notifier.scheduledEntries.count, 2)
+
+            // Corrected serverClock (+600s) reschedules both pending alerts 600s earlier.
+            let correctedEarlierClock = ServerClock(offset: 600)
+            store.syncScheduledCalendarNotifications(entries: entries, serverClock: correctedEarlierClock)
+            XCTAssertEqual(notifier.scheduledEntries.count, 4)
+            let rescheduledByID = Dictionary(
+                uniqueKeysWithValues: notifier.scheduledEntries.suffix(2).map { ($0.identifier, $0) }
+            )
+            XCTAssertEqual(rescheduledByID[earlierID]?.date, localNow.addingTimeInterval(3_000))
+            XCTAssertEqual(rescheduledByID[laterID]?.date, localNow.addingTimeInterval(6_600))
+
+            // Re-syncing with the same corrected clock does not duplicate.
+            store.syncScheduledCalendarNotifications(entries: entries, serverClock: correctedEarlierClock)
+            XCTAssertEqual(notifier.scheduledEntries.count, 4)
+
+            // Advance time to T + 3,060: CaffeineCon (scheduled for T + 3,000) has already fired,
+            // while Tourism Day (T + 6,600) is still pending.
+            clock.set(localNow.addingTimeInterval(3_060))
+
+            // Correct serverClock back to offset = 0 (+600s shift):
+            // - CaffeineCon's projected local time moves to T + 3,600 (> now), but it ALREADY fired -> MUST NOT refire.
+            // - Tourism Day is still pending -> MUST reschedule to T + 7,200.
+            store.syncScheduledCalendarNotifications(entries: entries, serverClock: .synchronized)
+            XCTAssertEqual(notifier.scheduledEntries.count, 5)
+            let afterFired = try XCTUnwrap(notifier.scheduledEntries.last)
+            XCTAssertEqual(afterFired.identifier, laterID)
+            XCTAssertEqual(afterFired.date, localNow.addingTimeInterval(7_200))
+
+            // Simulate app restart with a further clock shift (-300s):
+            // already-fired CaffeineCon (pruned from pending store, epoch preserved) still does not refire,
+            // while pending Tourism Day reschedules to T + 7,500.
+            let restartedNotifier = RecordingNotifier()
+            let restartedStore = NotificationSettingsStore(
+                defaults: defaults,
+                notifier: restartedNotifier,
+                time: clock
+            )
+            restartedStore.syncScheduledCalendarNotifications(
+                entries: entries,
+                serverClock: ServerClock(offset: -300)
+            )
+            XCTAssertEqual(restartedNotifier.scheduledEntries.count, 1)
+            XCTAssertEqual(restartedNotifier.scheduledEntries.first?.identifier, laterID)
+            XCTAssertEqual(restartedNotifier.scheduledEntries.first?.date, localNow.addingTimeInterval(7_500))
+        }
+
+        // 2. Poll resync via AppState.publishSnapshot when serverClock updates with identical calendar entries.
+        do {
+            let calendarPayload = Data("""
+            {
+              "calendar": {
+                "competitions": [],
+                "events": [
+                  {
+                    "title": "CaffeineCon",
+                    "description": "Double energy drink effect.",
+                    "start": \(earlierStartUnix),
+                    "end": \(earlierStartUnix + 86_400),
+                    "fixed_start_time": true
+                  },
+                  {
+                    "title": "Tourism Day",
+                    "description": "Extra travel items.",
+                    "start": \(laterStartUnix),
+                    "end": \(laterStartUnix + 86_400),
+                    "fixed_start_time": true
+                  }
+                ]
+              }
+            }
+            """.utf8)
+            let userCalendarPayload = Data(#"{"calendar":{"start_time":"00:00 TCT"}}"#.utf8)
+            let session = CompanionConcurrencySession(payloads: [
+                "/v2/torn/calendar": calendarPayload,
+                "/v2/user/calendar": userCalendarPayload,
+            ])
+            let clock = MutableTimeSource(localNow)
+            let defaults = UserDefaults.createMockDefaults()
+            let notifier = RecordingNotifier()
+            let app = AppState(
+                session: session,
+                connectivity: ControllableConnectivity(),
+                defaults: defaults,
+                time: clock,
+                accountSession: AccountSessionStore(defaults: defaults, credentialStore: CompanionTestKeyStore(), hydrateSynchronously: true),
+                notifier: notifier,
+                hydratePersistedStateSynchronously: true,
+                itemCatalogCacheURL: makeTempCacheURL()
+            )
+            defer { app.stopPolling() }
+
+            func makePollPayload(serverTime: Int) -> UserSnapshotPayload {
+                UserSnapshotPayload(
+                    snapshot: TornResponse(
+                        name: "TestPlayer",
+                        playerId: 123,
+                        energy: nil,
+                        nerve: nil,
+                        life: nil,
+                        happy: nil,
+                        cooldowns: nil,
+                        travel: nil,
+                        status: nil,
+                        events: nil,
+                        serverTimestamp: serverTime,
+                        legacyTimestamp: nil
+                    ),
+                    money: MoneyData(cash: 0, vault: 0, points: 0, tokens: 0, cayman: 0, cityBankAmount: 0, cityBankTimeLeft: nil),
+                    battleStats: BattleStats(strength: 0, defense: 0, speed: 0, dexterity: 0),
+                    recentAttacks: nil,
+                    properties: nil,
+                    stocks: []
+                )
+            }
+
+            // Initial calendar fetch schedules both events under default synchronized clock.
+            await app.companion.refreshCalendar()
+            XCTAssertEqual(notifier.scheduledEntries.count, 2)
+
+            // User poll corrects serverClock to +600s without re-fetching calendar entries:
+            // both pending calendar notifications must be rescheduled 600s earlier.
+            app.publishSnapshot(makePollPayload(serverTime: localNowUnix + 600), receivedAt: clock.now)
+            XCTAssertEqual(app.player.serverClock, ServerClock(offset: 600))
+            XCTAssertEqual(notifier.scheduledEntries.count, 4)
+            let pollRescheduled = Dictionary(
+                uniqueKeysWithValues: notifier.scheduledEntries.suffix(2).map { ($0.identifier, $0) }
+            )
+            XCTAssertEqual(pollRescheduled[earlierID]?.date, localNow.addingTimeInterval(3_000))
+            XCTAssertEqual(pollRescheduled[laterID]?.date, localNow.addingTimeInterval(6_600))
+            let tornCalendarFetchCount = await session.requestCount(for: "/v2/torn/calendar")
+            XCTAssertEqual(tornCalendarFetchCount, 1)
+
+            // Repeating poll with unchanged +600s skew does not duplicate schedules.
+            app.publishSnapshot(makePollPayload(serverTime: localNowUnix + 600), receivedAt: clock.now)
+            XCTAssertEqual(notifier.scheduledEntries.count, 4)
+
+            // After CaffeineCon fires (T + 3,060), a poll correcting serverClock back to offset = 0
+            // reschedules only still-pending Tourism Day and never refires CaffeineCon.
+            clock.set(localNow.addingTimeInterval(3_060))
+            app.publishSnapshot(makePollPayload(serverTime: localNowUnix + 3_060), receivedAt: clock.now)
+            XCTAssertEqual(app.player.serverClock, .synchronized)
+            XCTAssertEqual(notifier.scheduledEntries.count, 5)
+            XCTAssertEqual(notifier.scheduledEntries.last?.identifier, laterID)
+            XCTAssertEqual(notifier.scheduledEntries.last?.date, localNow.addingTimeInterval(7_200))
+        }
+    }
+
     func testAlertPreferencesCalendarEventDefaultsAndValidation() throws {
         // Legacy payload missing calendar fields decodes with enabled=true, lead=60m.
         let legacyJSON = Data(#"{"quietHoursEnabled":false}"#.utf8)

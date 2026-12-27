@@ -203,6 +203,9 @@ extension AppState {
         let mergedClock = player.serverClock.merged(with: derivedClock)
         if player.serverClock != mergedClock {
             player.serverClock = mergedClock
+            if let entries = companion.loadedCalendarEntries, !entries.isEmpty {
+                syncScheduledCalendarNotifications()
+            }
         }
 
         let nextCooldownEnds: CooldownEnds?
