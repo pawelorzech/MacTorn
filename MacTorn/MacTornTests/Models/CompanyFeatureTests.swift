@@ -1000,11 +1000,12 @@ final class CompanyFeatureTests: XCTestCase {
 
         // Backup restore disabling the Company module also cancels the scheduled timer.
         XCTAssertTrue(
-            app.companion.replaceBackupSettings(
+            app.companion.applyPreEncodedBackupSettings(
                 enabled: [],
                 alerts: [],
                 minimumCPR: 0,
-                stockPriceAlerts: []
+                stockPriceAlerts: [:],
+                encodedStockAlertsData: nil
             )
         )
         XCTAssertNil(app.companyPreResetTask)
