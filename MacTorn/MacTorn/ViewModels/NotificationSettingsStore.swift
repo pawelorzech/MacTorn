@@ -1947,31 +1947,43 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
     /// Reconciles scheduled `UNCalendarNotificationTrigger` notifications for upcoming Torn
     /// calendar events against user preferences, lead time, quiet hours, and temporary mutes.
-    func syncScheduledCalendarNotifications(entries: [CalendarEntry]) {
+    func syncScheduledCalendarNotifications(
+        entries: [CalendarEntry]?,
+        serverClock: ServerClock = .synchronized
+    ) {
         guard alertPreferences.masterEnabled, alertPreferences.calendarEventEnabled else {
             cancelCalendarEventAlerts()
             return
         }
-        // Before the first calendar fetch there is nothing to compare with, so persisted pending
-        // alerts stay intact until fresh entries arrive or alerts are disabled/reset.
-        guard !entries.isEmpty else { return }
+        guard let entries else {
+            // Without live calendar data we cannot re-evaluate suppression, lead time, sound,
+            // or removed events, so fail closed on non-hydration syncs and let the next
+            // calendar fetch reschedule eligible alerts.
+            if !isApplyingHydration {
+                cancelCalendarEventAlerts()
+            }
+            return
+        }
 
         let leadMinutes = alertPreferences.effectiveCalendarEventLeadMinutes
         let leadSeconds = TimeInterval(leadMinutes * 60)
         let now = time.now
+        let serverNow = serverClock.serverNow(now)
         let sound = alertPreferences.sound
         let previouslyScheduled = scheduledCalendarAlerts
         var desiredIdentifiers: Set<String> = []
         var desiredAlertKeys: [String: String] = [:]
 
         let upcoming = entries
-            .filter { $0.start > now }
+            .filter { $0.start > serverNow }
             .sorted { $0.start < $1.start }
             .prefix(Self.maxScheduledCalendarEvents)
 
         coordinator.batched {
             for entry in upcoming {
-                let fireDate = entry.start.addingTimeInterval(-leadSeconds)
+                let startUnix = Int(entry.start.timeIntervalSince1970)
+                let fireDate = serverClock.localDate(forServerTimestamp: startUnix)
+                    .addingTimeInterval(-leadSeconds)
                 guard fireDate > now else { continue }
                 guard !AlertSuppressionEvaluator.shouldSuppress(
                     .calendarEvent,
@@ -1982,7 +1994,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
                 let identifier = Self.calendarEventNotificationIdentifier(for: entry, leadMinutes: leadMinutes)
                 let alertKey = AlertKey.calendarEvent(entry.stableIdentifierKey)
-                let epoch = "\(Int(entry.start.timeIntervalSince1970)):\(Int(entry.end.timeIntervalSince1970)):\(leadMinutes):\(sound.rawValue)"
+                let epoch = "\(startUnix):\(Int(entry.end.timeIntervalSince1970)):\(leadMinutes):\(sound.rawValue)"
                 desiredIdentifiers.insert(identifier)
                 desiredAlertKeys[identifier] = alertKey
 

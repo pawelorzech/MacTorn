@@ -340,6 +340,14 @@ final class CompanionStore: AccountResettable {
     /// Calendar activities with trustworthy dates and the user's personal start applied.
     /// Cached and rebuilt only when activities or start time change, not on every view render.
     private(set) var calendarEntries: [CalendarEntry] = []
+    /// Tracks whether `torn.calendar` has completed at least one authoritative fetch for the
+    /// current account session so an empty calendar can be distinguished from pre-fetch state.
+    @ObservationIgnored private(set) var hasLoadedCalendar = false
+    /// Authoritative calendar entries once `torn.calendar` has loaded (including an authoritative
+    /// empty list), or `nil` before the first fetch completes.
+    var loadedCalendarEntries: [CalendarEntry]? {
+        (hasLoadedCalendar || !calendarEntries.isEmpty) ? calendarEntries : nil
+    }
     @ObservationIgnored private(set) var calendarVersion: UInt = 0
     @ObservationIgnored var onCalendarEntriesUpdated: (() -> Void)?
     /// Torn code 32/33 per endpoint: healthy but nothing to serve right now. Not an error.
@@ -659,6 +667,7 @@ final class CompanionStore: AccountResettable {
         for task in running {
             task.cancel()
         }
+        hasLoadedCalendar = false
         shopsLoadedAt = nil
         recruiting = []; stocks = []; stockReferences = []; competition = nil
         calendarActivities = []; calendarStartTime = nil; notAvailable = [:]
@@ -1473,10 +1482,14 @@ final class CompanionStore: AccountResettable {
               let value: TornCalendarResponse = await request("torn.calendar"),
               !Task.isCancelled,
               resetGeneration == resetToken else { return }
+        let becameLoaded = !hasLoadedCalendar
+        hasLoadedCalendar = true
         let updated = value.calendar.competitions.map { (activity: $0, isCompetition: true) }
             + value.calendar.events.map { (activity: $0, isCompetition: false) }
         if !calendarActivities.elementsEqual(updated, by: { $0.activity == $1.activity && $0.isCompetition == $1.isCompetition }) {
             calendarActivities = updated
+        } else if becameLoaded {
+            onCalendarEntriesUpdated?()
         }
     }
 
