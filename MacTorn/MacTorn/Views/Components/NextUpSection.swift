@@ -144,7 +144,7 @@ extension NextUpDestination {
     /// Trailing destination cue matching the effective click action.
     func cue(hasNavigation: Bool) -> CountdownRow.DestinationCue {
         switch action(hasNavigation: hasNavigation) {
-        case .selectTab: return .inAppTab
+        case .selectTab, .selectMoneyProperties: return .inAppTab
         case .openURL: return .externalLink
         }
     }
@@ -209,6 +209,9 @@ struct NextUpSection: View {
                         let onSelectTab: ((AppTab) -> Void)? = navigation.map { nav in
                             { nav.select($0) }
                         }
+                        let onSelectMoneyProperties: (() -> Void)? = navigation.map { nav in
+                            { nav.selectMoneyProperties() }
+                        }
                         let hasMissingOCItem = appState.hasMissingOCItem
                         ForEach(Array(upcoming.enumerated()), id: \.element.id) { index, event in
                             NextUpRow(
@@ -229,7 +232,8 @@ struct NextUpSection: View {
                                     boosterTarget: preferences.boosterCooldownTarget,
                                     npcID: event.targetNPCID
                                 ),
-                                onSelectTab: onSelectTab
+                                onSelectTab: onSelectTab,
+                                onSelectMoneyProperties: onSelectMoneyProperties
                             )
                             .uiTestID(ready.isEmpty && chain == nil && index == 0 ? "uitest.nextAction" : "nextUp.\(event.id)")
                         }
@@ -551,6 +555,7 @@ private struct NextUpRow: View {
     let anchorDate: Date
     let destination: NextUpDestination?
     let onSelectTab: ((AppTab) -> Void)?
+    let onSelectMoneyProperties: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -636,6 +641,8 @@ private struct NextUpRow: View {
         switch destination.action(hasNavigation: onSelectTab != nil) {
         case .selectTab(let tab):
             onSelectTab?(tab)
+        case .selectMoneyProperties:
+            onSelectMoneyProperties?()
         case .openURL(let url):
             BrowserManager.shared.open(url)
         }

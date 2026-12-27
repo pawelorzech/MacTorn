@@ -118,7 +118,7 @@ struct ContentView: View {
 
     // MARK: - Popover Keyboard Shortcuts
 
-    /// Registers popover keyboard shortcuts (⌘K, ⌘R, ⌘,, ⌘1–⌘9/⌘0, and ⌘Q) without visible
+    /// Registers popover keyboard shortcuts (⌘K, ⌘R, ⌘,, ⌘1–⌘9, and ⌘Q) without visible
     /// rail chrome. Keeps ⌘K active while the Command Palette is open so it can toggle closed,
     /// while gating navigation, refresh, and Settings behind `!isShowingModalPrompt`.
     private var popoverShortcuts: some View {
@@ -241,8 +241,6 @@ struct ContentView: View {
             TravelView()
         case .money:
             MoneyView()
-        case .properties:
-            PropertiesView()
         case .stocks:
             StocksView()
         case .company:

@@ -1070,7 +1070,7 @@ final class CompanyFeatureTests: XCTestCase {
         let positions = (1...11).map { MacTornCommand.keyEquivalent(forPosition: $0) }
         XCTAssertEqual(positions[0], "1")
         XCTAssertEqual(positions[8], "9")
-        XCTAssertEqual(positions[9], "0")
+        XCTAssertNil(positions[9])
         XCTAssertNil(positions[10])
     }
 }

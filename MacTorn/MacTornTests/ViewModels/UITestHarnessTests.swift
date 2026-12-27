@@ -281,6 +281,8 @@ final class UITestHarnessTests: XCTestCase {
     func testNavigationGroupsCoverEveryTabExactlyOnce() {
         let groupedTabs = AppGroup.allCases.flatMap(\.tabs)
 
+        XCTAssertEqual(AppTab.allCases.count, 9)
+        XCTAssertEqual(AppGroup.allCases.map(\.tabs.count), [3, 4, 2])
         XCTAssertEqual(groupedTabs.count, AppTab.allCases.count)
         XCTAssertEqual(Set(groupedTabs), Set(AppTab.allCases))
     }
@@ -299,7 +301,55 @@ final class UITestHarnessTests: XCTestCase {
 
         XCTAssertEqual(Set(commands.compactMap(\.tab)), Set(AppTab.allCases))
         XCTAssertEqual(Set(commands.compactMap(\.keyEquivalent)).count, AppTab.allCases.count)
-        XCTAssertEqual(commands.compactMap(\.keyEquivalent), Array("1234567890"))
+        XCTAssertEqual(commands.compactMap(\.keyEquivalent), Array("123456789"))
+    }
+
+    func testPropertiesDeepLinkAndLegacyTabMigrationOpenMoneyWithPropertiesExpanded() {
+        XCTAssertEqual(AppTab(route: "properties"), .money)
+        XCTAssertEqual(AppTab(route: "Properties"), .money)
+        XCTAssertEqual(AppTab.migrated(from: "Properties"), .money)
+        XCTAssertEqual(AppTab.migrated(from: "properties"), .money)
+
+        let navigation = AppNavigationState()
+        navigation.showSettings(.notifications)
+        navigation.showCommandPalette()
+
+        navigation.open(url: URL(string: "mactorn://properties")!)
+        XCTAssertEqual(navigation.selectedTab, .money)
+        XCTAssertFalse(navigation.isShowingSettings)
+        XCTAssertFalse(navigation.isShowingCommandPalette)
+        XCTAssertEqual(navigation.pendingMoneySection, .properties)
+        XCTAssertEqual(navigation.consumePendingMoneySection(), .properties)
+        XCTAssertNil(navigation.pendingMoneySection)
+
+        navigation.selectMoneyProperties()
+        XCTAssertEqual(navigation.selectedTab, .money)
+        XCTAssertEqual(navigation.pendingMoneySection, .properties)
+
+        // Plain tab selection clears any pending section expansion.
+        navigation.select(.money)
+        XCTAssertNil(navigation.pendingMoneySection)
+
+        // Unknown routes still fall back to Status without expanding Properties.
+        navigation.open(url: URL(string: "mactorn://unknown")!)
+        XCTAssertEqual(navigation.selectedTab, .status)
+        XCTAssertNil(navigation.pendingMoneySection)
+    }
+
+    func testMoneyViewPropertiesSummaryFormatsCountAndTotalMarketValue() {
+        XCTAssertEqual(MoneyView.propertiesSummary(for: nil), "Unavailable")
+        XCTAssertEqual(MoneyView.propertiesSummary(for: []), "0 properties")
+        XCTAssertEqual(
+            MoneyView.propertiesSummary(for: [PropertyInfo(id: 1, marketprice: 750_000)]),
+            "1 property · $750,000"
+        )
+        XCTAssertEqual(
+            MoneyView.propertiesSummary(for: [
+                PropertyInfo(id: 1, marketprice: 750_000),
+                PropertyInfo(id: 2, marketprice: 250_000),
+            ]),
+            "2 properties · $1,000,000"
+        )
     }
 
     /// A module can send the player straight to its own switches, and plain "open

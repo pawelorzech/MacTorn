@@ -55,7 +55,7 @@ struct MacTornApp: App {
                 .handlesExternalEvents(preferring: ["mactorn"], allowing: ["mactorn"])
                 .onOpenURL { url in
                     guard url.scheme == "mactorn" else { return }
-                    navigation.select(url.host.flatMap(AppTab.init(route:)) ?? .status)
+                    navigation.open(url: url)
                     NSApp.activate()
                 }
         }

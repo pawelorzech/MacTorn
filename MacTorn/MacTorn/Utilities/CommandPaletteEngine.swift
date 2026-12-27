@@ -24,6 +24,7 @@ enum CommandPaletteSection: String, CaseIterable, Hashable, Sendable {
 /// Concrete action executed when the user activates a Command Palette row.
 enum CommandPaletteAction: Equatable, Sendable {
     case selectTab(AppTab)
+    case openMoneyProperties
     case openSettings(SettingsSection?)
     case muteAlerts(QuickMutePreset)
     case resumeAlerts
@@ -289,9 +290,19 @@ struct CommandPaletteInput: Equatable, Sendable {
 /// Pure, deterministic indexing and ranking engine for the Cmd+K Command Palette.
 /// Performs no I/O, no network calls, and no SwiftUI view work.
 struct CommandPaletteEngine: Sendable {
-    private static let moduleItems: [CommandPaletteItem] = AppTab.inNavigationOrder.map { tab in
+    private static let propertiesModuleItem = CommandPaletteItem(
+        id: "module.properties",
+        section: .modules,
+        title: "Properties",
+        subtitle: "Money · Account",
+        keywords: ["money", "account", "property", "rent", "lease", "market value", "tab", "module"],
+        systemImage: "house",
+        action: .openMoneyProperties
+    )
+
+    private static let moduleItems: [CommandPaletteItem] = AppTab.inNavigationOrder.flatMap { tab in
         let shortcut = MacTornCommand.go(tab).keyEquivalent.map { "Cmd+\($0)" }
-        return CommandPaletteItem(
+        let item = CommandPaletteItem(
             id: "module.\(tab.rawValue.lowercased())",
             section: .modules,
             title: tab.rawValue,
@@ -301,6 +312,7 @@ struct CommandPaletteEngine: Sendable {
             shortcutHint: shortcut,
             action: .selectTab(tab)
         )
+        return tab == .money ? [item, propertiesModuleItem] : [item]
     }
 
     private static let settingsItems: [CommandPaletteItem] = SettingsSection.allCases.map(makeSettingsItem(for:))
@@ -447,6 +459,11 @@ struct CommandPaletteEngine: Sendable {
                 keywords.append(tab.rawValue)
                 keywords.append(tab.group.rawValue)
                 keywords.append("tab")
+            case .selectMoneyProperties:
+                action = .openMoneyProperties
+                isExternalLink = false
+                subtitle = "Open Properties in Money"
+                keywords.append(contentsOf: ["Properties", AppTab.money.rawValue, AppTab.money.group.rawValue, "tab"])
             case .openURL(let url):
                 action = .openURL(url)
                 isExternalLink = true
@@ -614,6 +631,8 @@ struct CommandPaletteEngine: Sendable {
         switch item.action {
         case .selectTab(let tab):
             return "Opens \(tab.rawValue) tab in MacTorn"
+        case .openMoneyProperties:
+            return "Opens Properties in Money tab in MacTorn"
         case .openSettings(let section):
             if let section {
                 return "Opens \(section.title) settings in MacTorn"

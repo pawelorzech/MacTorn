@@ -37,12 +37,23 @@ final class CommandPaletteEngineTests: XCTestCase {
 
         XCTAssertEqual(results, catalog)
 
-        // All 10 AppTab modules with Cmd+1..Cmd+9 and Cmd+0 hints and AppGroup subtitles.
+        // All 9 AppTab modules with Cmd+1..Cmd+9 hints plus the Properties entry under Money.
         let moduleItems = results.filter { $0.section == .modules }
-        XCTAssertEqual(moduleItems.count, AppTab.allCases.count)
-        XCTAssertEqual(moduleItems.map(\.title), AppTab.inNavigationOrder.map(\.rawValue))
-        XCTAssertEqual(moduleItems.map(\.shortcutHint), (1...9).map { "Cmd+\($0)" } + ["Cmd+0"])
-        XCTAssertEqual(moduleItems.map(\.subtitle), AppTab.inNavigationOrder.map(\.group.rawValue))
+        let tabModuleItems = moduleItems.filter { $0.id != "module.properties" }
+        XCTAssertEqual(tabModuleItems.count, AppTab.allCases.count)
+        XCTAssertEqual(tabModuleItems.map(\.title), AppTab.inNavigationOrder.map(\.rawValue))
+        XCTAssertEqual(tabModuleItems.map(\.shortcutHint), (1...9).map { "Cmd+\($0)" })
+        XCTAssertEqual(tabModuleItems.map(\.subtitle), AppTab.inNavigationOrder.map(\.group.rawValue))
+
+        let propertiesItem = moduleItems.first { $0.id == "module.properties" }
+        XCTAssertEqual(propertiesItem?.title, "Properties")
+        XCTAssertEqual(propertiesItem?.subtitle, "Money · Account")
+        XCTAssertNil(propertiesItem?.shortcutHint)
+        XCTAssertEqual(propertiesItem?.action, .openMoneyProperties)
+
+        let propertiesSearch = engine.search(query: "Properties", in: catalog)
+        XCTAssertEqual(propertiesSearch.first?.id, "module.properties")
+        XCTAssertEqual(propertiesSearch.first?.action, .openMoneyProperties)
 
         // All 5 Settings sections.
         let settingsItems = results.filter { $0.section == .settings }
@@ -317,26 +328,26 @@ final class CommandPaletteEngineTests: XCTestCase {
 
     func testModuleBackedNextUpTimersRouteToInAppTabsMatchingNextUpDestination() throws {
         let now = 1_700_000_000
-        let expected: [(NextActionCategory, AppTab)] = [
+        let expectedTabs: [(NextActionCategory, AppTab)] = [
             (.travel, .travel),
             (.organizedCrime, .faction),
             (.cityBank, .money),
             (.stockBonus, .stocks),
-            (.propertyRent, .properties),
             (.chain, .faction),
         ]
 
-        let events = expected.enumerated().map { idx, pair in
+        let allCategories = expectedTabs.map(\.0) + [.propertyRent]
+        let events = allCategories.enumerated().map { idx, category in
             NextEvent(
-                category: pair.0,
-                title: pair.0.label,
+                category: category,
+                title: category.label,
                 fireAt: now + 600 + (idx * 60),
                 eta: 600 + (idx * 60)
             )
         }
         let catalog = engine.items(from: CommandPaletteInput(hasAPIKey: true, upcomingEvents: events))
 
-        for (category, expectedTab) in expected {
+        for (category, expectedTab) in expectedTabs {
             let item = try XCTUnwrap(
                 catalog.first { $0.id == "nextUp.\(category.rawValue)" },
                 "Missing Next up item for \(category)"
@@ -353,6 +364,17 @@ final class CommandPaletteEngineTests: XCTestCase {
             let destination = try XCTUnwrap(NextUpDestination.resolve(for: category))
             XCTAssertEqual(destination.action(hasNavigation: true), .selectTab(expectedTab))
         }
+
+        let propertyRentItem = try XCTUnwrap(catalog.first { $0.id == "nextUp.propertyRent" })
+        XCTAssertEqual(propertyRentItem.action, .openMoneyProperties)
+        XCTAssertFalse(propertyRentItem.isExternalLink)
+        XCTAssertEqual(propertyRentItem.subtitle, "Open Properties in Money")
+        XCTAssertEqual(
+            CommandPaletteEngine.accessibilityHint(for: propertyRentItem),
+            "Opens Properties in Money tab in MacTorn"
+        )
+        let propertyDestination = try XCTUnwrap(NextUpDestination.resolve(for: .propertyRent))
+        XCTAssertEqual(propertyDestination.action(hasNavigation: true), .selectMoneyProperties)
 
         // Searching "bank" and "travel" surfaces the corresponding in-app Next up timers.
         let bankResults = engine.search(query: "bank", in: catalog)

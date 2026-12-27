@@ -4,14 +4,24 @@ import SwiftUI
 /// and vault it is made of.
 struct MoneyView: View {
     @Environment(AppState.self) private var appState
+    @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @Environment(\.openMacTornSettings) private var openSettings
     @State private var isBreakdownExpanded = false
+    @State private var isPropertiesExpanded: Bool
 
     #if DEBUG
     private let onBodyEvaluation: (@MainActor () -> Void)?
 
-    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+    init(
+        initialPropertiesExpanded: Bool = false,
+        onBodyEvaluation: (@MainActor () -> Void)? = nil
+    ) {
+        _isPropertiesExpanded = State(initialValue: initialPropertiesExpanded)
         self.onBodyEvaluation = onBodyEvaluation
+    }
+    #else
+    init(initialPropertiesExpanded: Bool = false) {
+        _isPropertiesExpanded = State(initialValue: initialPropertiesExpanded)
     }
     #endif
 
@@ -54,6 +64,8 @@ struct MoneyView: View {
                 }
             }
 
+            propertiesSection
+
             // Renders nothing unless the trades module is on.
             TradesPanel()
 
@@ -67,6 +79,16 @@ struct MoneyView: View {
             }
         }
         .accessibilityIdentifier("account.money")
+        .onAppear {
+            if navigation?.consumePendingMoneySection() == .properties {
+                isPropertiesExpanded = true
+            }
+        }
+        .onChange(of: navigation?.pendingMoneySection) { _, newValue in
+            if newValue == .properties, navigation?.consumePendingMoneySection() == .properties {
+                isPropertiesExpanded = true
+            }
+        }
     }
 
     // MARK: - Total
@@ -138,6 +160,14 @@ struct MoneyView: View {
         "\(count) \(count == 1 ? "category" : "categories")"
     }
 
+    static func propertiesSummary(for properties: [PropertyInfo]?) -> String {
+        guard let properties else { return "Unavailable" }
+        guard !properties.isEmpty else { return "0 properties" }
+        let countText = properties.count == 1 ? "1 property" : "\(properties.count) properties"
+        let total = NumericSafety.total(properties.map(\.marketprice))
+        return "\(countText) · \(TornFormatter.formatMoney(total))"
+    }
+
     private func trackedFallbackHero(_ money: MoneyData) -> some View {
         let propertyMarketTotal = NumericSafety.total((appState.player.propertiesData ?? []).map(\.marketprice))
         let stocksMarketTotal = NumericSafety.optionalTotal(appState.player.stocksData.map {
@@ -193,6 +223,56 @@ struct MoneyView: View {
                 )
                 .uiTestID("uitest.money.networth.\(bucket.id)")
             }
+        }
+    }
+
+    // MARK: - Properties
+
+    private var propertiesSection: some View {
+        let properties = appState.player.propertiesData
+        return CollapsibleBoardSection(
+            title: "Properties",
+            summary: Self.propertiesSummary(for: properties),
+            expandedSummary: Self.propertiesSummary(for: properties),
+            isExpanded: $isPropertiesExpanded,
+            toggleTestID: "uitest.money.properties.toggle"
+        ) {
+            PropertiesSectionStateView(
+                hasContent: properties != nil,
+                onRetry: appState.refreshNow
+            )
+            .padding(.top, Board.Space.xs)
+
+            if let properties, !properties.isEmpty {
+                ForEach(properties) { property in
+                    PropertyCard(property: property)
+                }
+            } else if properties == nil {
+                BoardEmptyState(
+                    title: "Property data unavailable",
+                    detail: "Check the status line above, or whether your API key can read properties."
+                ) {
+                    Button("Account Settings") { openSettings(.account) }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Open Account Settings")
+                }
+                .padding(.top, Board.Space.s)
+            } else {
+                BoardEmptyState(
+                    title: "No properties found",
+                    detail: "Torn updates property data about once an hour, so a property you just bought can take a while to show up here."
+                )
+                .padding(.top, Board.Space.s)
+            }
+
+            TornLinks(
+                links: [
+                    TornLinks.Link(title: "Properties", url: TornLink.page("properties.php")),
+                    TornLinks.Link(title: "Estate agents", url: TornLink.page("estateagents.php")),
+                ],
+                columns: 2
+            )
+            .padding(.top, Board.Space.s)
         }
     }
 
@@ -369,5 +449,110 @@ private struct MoneyLine: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
+    }
+}
+
+/// Scoped leaf view that inspects `"properties"` selection permission and endpoint health
+/// inside its own body so steady-state polls never invalidate `MoneyView.body`.
+private struct PropertiesSectionStateView: View {
+    let hasContent: Bool
+    let onRetry: () -> Void
+
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        let state = appState.propertiesPresentationState(hasContent: hasContent)
+        ModuleStateView(state: state, onRetry: onRetry)
+    }
+}
+
+// MARK: - Property row
+
+/// One property: what it is and what it is worth, then a line of facts. Keeps its old name
+/// because the UI tests and fixtures refer to it.
+struct PropertyCard: View {
+    let property: PropertyInfo
+
+    var body: some View {
+        BoardRow(verticalPadding: 9) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: Board.Space.m) {
+                    Text(property.propertyType)
+                        .font(.boardStrong)
+                        .foregroundStyle(Board.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: Board.Space.s)
+                    Text(TornFormatter.formatMoney(property.marketprice))
+                        .font(.figureValue)
+                        .foregroundStyle(Board.ink)
+                        .lineLimit(1)
+                }
+
+                if !property.status.isEmpty {
+                    Text(property.status)
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                }
+
+                if !facts.isEmpty {
+                    Text(facts.joined(separator: ", "))
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                }
+
+                if let days = property.rentDaysLeft, days > 0 {
+                    Text("Rent ends in \(days) \(days == 1 ? "day" : "days")")
+                        .font(.boardDetail.weight(.medium))
+                        .foregroundStyle(rentTone(days: days).ink)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityDescription)
+        .uiTestID("uitest.property.\(property.id)")
+    }
+
+    private var facts: [String] {
+        var parts: [String] = []
+        if property.rented { parts.append("Rented out") }
+        if property.happy > 0 { parts.append("\(TornFormatter.formatNumber(property.happy)) happy") }
+        if property.cost > 0 { parts.append("cost \(TornFormatter.formatMoney(property.cost))") }
+        return parts
+    }
+
+    /// Rent running out is the one thing here that is time-critical.
+    private func rentTone(days: Int) -> Board.Tone {
+        if days <= 1 { return .alert }
+        if days <= 3 { return .counting }
+        return .idle
+    }
+
+    /// Colour-only meaning (the "rented out" fact, the <=3-day rent-countdown
+    /// urgency) folded into text so VoiceOver users get the same information
+    /// sighted users read from colour alone.
+    private var accessibilityDescription: String {
+        var parts: [String] = [property.propertyType]
+
+        if !property.status.isEmpty {
+            parts.append(property.status)
+        }
+        if property.rented {
+            parts.append("rented out")
+        }
+
+        parts.append("market value \(TornFormatter.formatMoney(property.marketprice))")
+        if property.cost > 0 {
+            parts.append("cost \(TornFormatter.formatMoney(property.cost))")
+        }
+        if property.happy > 0 {
+            parts.append("\(property.happy) happy")
+        }
+        if let days = property.rentDaysLeft, days > 0 {
+            parts.append(days <= 3
+                ? "rent due in \(days) days, urgent"
+                : "rent due in \(days) days")
+        }
+
+        return parts.joined(separator: ", ")
     }
 }

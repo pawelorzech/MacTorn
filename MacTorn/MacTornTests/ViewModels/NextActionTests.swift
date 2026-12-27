@@ -804,7 +804,6 @@ final class NextUpDestinationTests: XCTestCase {
             (.organizedCrime, .faction, TornLink.factionCrimes, "Torn Faction Crimes"),
             (.cityBank, .money, TornLink.bank, "Torn City Bank"),
             (.stockBonus, .stocks, TornLink.stocks, "Torn Stocks"),
-            (.propertyRent, .properties, TornLink.properties, "Torn Properties"),
             (.chain, .faction, TornLink.factionWars, "Torn Faction"),
             (.rankedWarStart, .faction, TornLink.factionWars, "Torn Faction Wars"),
         ]
@@ -833,6 +832,24 @@ final class NextUpDestinationTests: XCTestCase {
                 "Opens \(expectedPage) in your browser"
             )
         }
+
+        // Property rent routes to Money with the Properties section expanded.
+        let propertyDestination = try XCTUnwrap(NextUpDestination.resolve(for: .propertyRent))
+        XCTAssertEqual(propertyDestination.tab, .money)
+        XCTAssertEqual(propertyDestination.fallbackURL, TornLink.properties)
+        XCTAssertTrue(BrowserManager.isWebURL(propertyDestination.fallbackURL))
+        XCTAssertEqual(propertyDestination.action(hasNavigation: true), .selectMoneyProperties)
+        XCTAssertEqual(propertyDestination.cue(hasNavigation: true), .inAppTab)
+        XCTAssertEqual(
+            propertyDestination.accessibilityHint(hasNavigation: true),
+            "Opens Properties in Money tab in MacTorn"
+        )
+        XCTAssertEqual(propertyDestination.action(hasNavigation: false), .openURL(TornLink.properties))
+        XCTAssertEqual(propertyDestination.cue(hasNavigation: false), .externalLink)
+        XCTAssertEqual(
+            propertyDestination.accessibilityHint(hasNavigation: false),
+            "Opens Torn Properties in your browser"
+        )
     }
 
     func testTornOnlyCategories_routeToVerifiedTornLinks() throws {

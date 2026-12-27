@@ -52,6 +52,10 @@ final class DiagnosticsTests: XCTestCase {
                                           staleAfter: 120, requiredUserSelections: ["money"])
         XCTAssertEqual(money.kind, .permission)
         XCTAssertEqual(money.recovery, .settings)
+
+        let properties = app.propertiesPresentationState(hasContent: false)
+        XCTAssertEqual(properties.kind, .permission)
+        XCTAssertEqual(properties.recovery, .settings)
     }
 
     func testFailureDoesNotAdvanceDisplayedDataTimestamp() throws {

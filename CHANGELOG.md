@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Properties moved into the Money tab as a collapsible section. The rail has nine modules, so `⌘5` to `⌘9`
+  now open Stocks, Company, Faction, Watchlist and Forums, and `⌘0` is no longer used.
+- The rail's `…` menu is gone. Commands are in the command palette (`⌘K`), mute is under the header bell,
+  and Quit is at the bottom of Settings (`⌘Q`).
+- Settings → Alerts shows a group's options only while its switch is on. Pause alerts is under the header
+  bell and in the command palette; landing reminders are on the Travel tab.
+
 ## [2.3.0] - 2026-12-25
 
 Organized Crime item and idle alerts, a muted-alerts strip in the header, two more flight types, and

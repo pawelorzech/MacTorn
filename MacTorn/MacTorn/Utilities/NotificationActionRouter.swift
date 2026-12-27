@@ -95,10 +95,8 @@ extension NotificationType {
             return .travel
         case .stockBonus, .stockPriceAlert:
             return .stocks
-        case .tradeChanged, .cityBankReady:
+        case .tradeChanged, .cityBankReady, .propertyRentExpiring:
             return .money
-        case .propertyRentExpiring:
-            return .properties
         case .forumNewPosts, .factionNewThread:
             return .forums
         case .companyAddiction, .companyInactiveEmployees, .companyLowStock:
@@ -116,7 +114,10 @@ extension NotificationType {
 
     /// Deep link opening `panelTab` in MacTorn via `MacTornApp.onOpenURL`.
     var panelURL: URL {
-        NotificationActionRouter.panelURL(for: panelTab)
+        if self == .propertyRentExpiring {
+            return URL(string: "mactorn://properties") ?? NotificationActionRouter.fallbackPanelURL
+        }
+        return NotificationActionRouter.panelURL(for: panelTab)
     }
 
     /// Title of the primary Torn action shown in the banner's Options menu.
@@ -131,7 +132,10 @@ extension NotificationType {
 
     /// Title of the MacTorn panel action shown in the banner's Options menu.
     var panelActionTitle: String {
-        "Open \(panelTab.rawValue)"
+        if self == .propertyRentExpiring {
+            return "Open Properties"
+        }
+        return "Open \(panelTab.rawValue)"
     }
 }
 

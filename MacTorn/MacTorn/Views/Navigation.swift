@@ -6,11 +6,11 @@ enum AppGroup: String, CaseIterable {
     case account = "Account"
     case watch = "Watch"
 
-    /// Display order within the group, and — flattened — the order of the ⌘1…⌘9 / ⌘0 shortcuts.
+    /// Display order within the group, and — flattened — the order of the ⌘1…⌘9 shortcuts.
     var tabs: [AppTab] {
         switch self {
         case .now: return [.status, .travel, .attacks]
-        case .account: return [.money, .properties, .stocks, .company, .faction]
+        case .account: return [.money, .stocks, .company, .faction]
         case .watch: return [.watchlist, .forums]
         }
     }
@@ -24,7 +24,6 @@ enum AppTab: String, CaseIterable {
     case status = "Status"
     case travel = "Travel"
     case money = "Money"
-    case properties = "Properties"
     case stocks = "Stocks"
     case company = "Company"
     case attacks = "Attacks"
@@ -35,11 +34,23 @@ enum AppTab: String, CaseIterable {
     static var inNavigationOrder: [AppTab] { AppGroup.allCases.flatMap(\.tabs) }
 
     /// `mactorn://travel` and friends: the lowercased tab name.
+    /// Legacy `"properties"` / `"Properties"` routes map to `.money`.
     init?(route: String) {
-        guard let tab = AppTab.allCases.first(where: { $0.rawValue.lowercased() == route.lowercased() }) else {
+        let normalized = route.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized == "properties" {
+            self = .money
+            return
+        }
+        guard let tab = AppTab.allCases.first(where: { $0.rawValue.lowercased() == normalized }) else {
             return nil
         }
         self = tab
+    }
+
+    /// Resolves a persisted or deep-linked tab name, mapping legacy `"Properties"` / `"properties"`
+    /// values to `.money`.
+    static func migrated(from rawValue: String) -> AppTab? {
+        AppTab(route: rawValue)
     }
 
     var icon: String {
@@ -47,7 +58,6 @@ enum AppTab: String, CaseIterable {
         case .status: return "waveform.path.ecg"
         case .travel: return "airplane"
         case .money: return "dollarsign.circle"
-        case .properties: return "house"
         case .stocks: return "chart.line.uptrend.xyaxis"
         case .company: return "briefcase"
         case .attacks: return "scope"
@@ -58,6 +68,11 @@ enum AppTab: String, CaseIterable {
     }
 
     var group: AppGroup { AppGroup.group(of: self) }
+}
+
+/// Specific collapsible sections inside `MoneyView` that navigation can focus and expand.
+enum MoneySection: Hashable, Sendable {
+    case properties
 }
 
 /// The keyboard contract for MacTorn itself, shared by the macOS command menu and the
@@ -89,13 +104,8 @@ enum MacTornCommand: Hashable, Identifiable {
     }
 
     static func keyEquivalent(forPosition position: Int) -> Character? {
-        if (1...9).contains(position) {
-            return Character(String(position))
-        }
-        if position == 10 {
-            return "0"
-        }
-        return nil
+        guard (1...9).contains(position) else { return nil }
+        return Character(String(position))
     }
 
     var keyEquivalent: Character? {
@@ -123,6 +133,9 @@ final class AppNavigationState {
     private(set) var selectedTab: AppTab
     private(set) var isShowingSettings: Bool
     private(set) var isShowingCommandPalette: Bool
+    /// Pending Money sub-section focus request (e.g. from `mactorn://properties`,
+    /// Status Next Up rent expiry, rent alerts, or Cmd+K `"Properties"`).
+    private(set) var pendingMoneySection: MoneySection?
     /// Which Settings section is open. Lives here rather than in the view so a module can
     /// send the player straight to its own switches.
     var settingsSection: SettingsSection = .account
@@ -141,6 +154,39 @@ final class AppNavigationState {
         selectedTab = tab
         isShowingSettings = false
         isShowingCommandPalette = false
+        pendingMoneySection = nil
+    }
+
+    func selectMoneyProperties() {
+        selectedTab = .money
+        isShowingSettings = false
+        isShowingCommandPalette = false
+        pendingMoneySection = .properties
+    }
+
+    @discardableResult
+    func consumePendingMoneySection() -> MoneySection? {
+        defer { pendingMoneySection = nil }
+        return pendingMoneySection
+    }
+
+    /// Routes a deep-link host or persisted tab name, mapping `"properties"` to `.money`
+    /// with the Properties section expanded.
+    func open(route: String?) {
+        guard let route = route?.trimmingCharacters(in: .whitespacesAndNewlines), !route.isEmpty else {
+            select(.status)
+            return
+        }
+        if route.caseInsensitiveCompare("properties") == .orderedSame {
+            selectMoneyProperties()
+            return
+        }
+        select(AppTab(route: route) ?? .status)
+    }
+
+    func open(url: URL) {
+        guard url.scheme?.lowercased() == "mactorn" else { return }
+        open(route: url.host)
     }
 
     func showSettings(_ section: SettingsSection? = nil) {
