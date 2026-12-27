@@ -15,9 +15,14 @@ permissions:
   contents: read
   pull-requests: write # allow gitleaks to comment findings on PRs
 
+# Isolate concurrency groups by event_name so schedule and workflow_dispatch
+# runs never collide with push scans. Each push uses github.run_id because
+# gitleaks/gitleaks-action@v3.0.0 scans only the pushed commit range on push
+# (unlike a full-history push scan), so cancelling or dropping burst pushes
+# would skip commits; only superseded pull_request runs are cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gitleaks:
