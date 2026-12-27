@@ -598,10 +598,10 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         XCTAssertEqual(activeTicksInMinute.count, 0, "Outer board must not tick at 1Hz during active countdowns or faction chains")
     }
 
-    // MARK: - Destination URL & VoiceOver Hint Mapping (All 21 Categories)
+    // MARK: - Destination URL & VoiceOver Hint Mapping (All 22 Categories)
 
     func testAllTwentyNextActionCategoriesMapToCanonicalTornURLs() throws {
-        XCTAssertEqual(NextActionCategory.allCases.count, 21)
+        XCTAssertEqual(NextActionCategory.allCases.count, 22)
 
         let expected: [NextActionCategory: URL] = [
             .energy: TornLink.gym,
@@ -617,6 +617,7 @@ final class NextUpTimelineScheduleTests: XCTestCase {
             .education: TornLink.education,
             .organizedCrime: TornLink.factionCrimes,
             .chain: TornLink.factionWars,
+            .rankedWarStart: TornLink.factionWars,
             .refills: TornLink.points,
             .virus: TornLink.computer,
             .stockBonus: TornLink.stocks,
@@ -779,6 +780,55 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         }
         appState.player.organizedCrime = OrganizedCrime2(id: 9, name: "OC", readyAt: nowUnix + 3_600)
         XCTAssertEqual(ocChanges.count, 1)
+
+        // Verify Ranked War changes also invalidate the travel conflict snapshot observer.
+        let warChanges = NextActionObservationCounter()
+        withObservationTracking {
+            _ = appState.makeTravelConflictSnapshot(now: now)
+        } onChange: {
+            warChanges.increment()
+        }
+        appState.faction.wars = [
+            RankedWar(id: 77, start: nowUnix + 5_400, end: 0, target: 1_250, winner: nil, factions: [])
+        ]
+        XCTAssertEqual(warChanges.count, 1)
+        XCTAssertEqual(appState.makeTravelConflictSnapshot(now: now).rankedWarStartAt, nowUnix + 5_400)
+    }
+
+    @MainActor
+    func testUpcomingRankedWarAppearsInNextEventsAndClearsOnceStarted() throws {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        let appState = AppState(
+            session: MockNetworkSession(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource(now),
+            hydratePersistedStateSynchronously: true
+        )
+        defer { appState.stopPolling() }
+
+        let upcomingWar = RankedWar(
+            id: 501,
+            start: nowUnix + 7_200,
+            end: 0,
+            target: 1_250,
+            winner: nil,
+            factions: [
+                RankedWarFaction(id: 1, name: "Monarch", score: 0, chain: 0),
+                RankedWarFaction(id: 2, name: "Natural Selection", score: 0, chain: 0),
+            ]
+        )
+        appState.faction.wars = [upcomingWar]
+
+        let events = appState.nextEvents(now: now)
+        let warEvent = try XCTUnwrap(events.first { $0.category == .rankedWarStart })
+        XCTAssertEqual(warEvent.fireAt, nowUnix + 7_200)
+        XCTAssertEqual(warEvent.eta, 7_200)
+        XCTAssertEqual(warEvent.title, "Ranked war starts")
+
+        // Once kickoff time is reached, the event drops out of Next Up.
+        let atKickoff = Date(timeIntervalSince1970: TimeInterval(nowUnix + 7_200))
+        XCTAssertNil(appState.nextEvents(now: atKickoff).first { $0.category == .rankedWarStart })
     }
 }
 
@@ -804,6 +854,7 @@ final class NextUpDestinationTests: XCTestCase {
             (.stockBonus, .stocks, TornLink.stocks, "Torn Stocks"),
             (.propertyRent, .properties, TornLink.properties, "Torn Properties"),
             (.chain, .faction, TornLink.factionWars, "Torn Faction"),
+            (.rankedWarStart, .faction, TornLink.factionWars, "Torn Faction Wars"),
         ]
 
         for (category, expectedTab, expectedFallback, expectedPage) in expected {
@@ -883,7 +934,7 @@ final class NextUpDestinationTests: XCTestCase {
     }
 
     func testAllNextActionCategories_haveValidDestinationsAndNonEmptyHints() throws {
-        XCTAssertEqual(NextActionCategory.allCases.count, 21)
+        XCTAssertEqual(NextActionCategory.allCases.count, 22)
         XCTAssertNil(NextUpDestination.resolve(for: .npcLoot))
         for category in NextActionCategory.allCases {
             let destination = try XCTUnwrap(NextUpDestination.resolve(for: category, npcID: 4))

@@ -126,6 +126,14 @@ struct NotificationsSettingsSection: View {
                     chainSound: $appState.alertPreferences.chainSound
                 )
 
+                alertGroupHeading("Ranked war")
+                rankedWarGroup(
+                    rankedWarAlertsEnabled: $appState.alertPreferences.rankedWarAlertsEnabled,
+                    rankedWarLeadMinutes: $appState.alertPreferences.rankedWarLeadMinutes,
+                    rankedWarStartAlertEnabled: $appState.alertPreferences.rankedWarStartAlertEnabled,
+                    rankedWarSound: $appState.alertPreferences.rankedWarSound
+                )
+
                 alertGroupHeading("NPC loot")
                 npcLootGroup(
                     level4Enabled: $appState.alertPreferences.npcLootLevel4Enabled,
@@ -878,6 +886,115 @@ struct NotificationsSettingsSection: View {
             }
             .disabled(!appState.alertPreferences.chainExpiringEnabled)
             .opacity(appState.alertPreferences.chainExpiringEnabled ? 1 : 0.55)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
+    }
+
+    private func rankedWarGroup(
+        rankedWarAlertsEnabled: Binding<Bool>,
+        rankedWarLeadMinutes: Binding<[Int]>,
+        rankedWarStartAlertEnabled: Binding<Bool>,
+        rankedWarSound: Binding<NotificationSound?>
+    ) -> some View {
+        let chipColumns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            SwitchRow(
+                title: "Ranked war alerts",
+                detail: "Notify before a scheduled Ranked War begins.",
+                isOn: rankedWarAlertsEnabled
+            )
+            .uiTestID("uitest.alerts.rankedWarAlerts")
+
+            VStack(alignment: .leading, spacing: 0) {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Alert before start")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+
+                        LazyVGrid(columns: chipColumns, spacing: 4) {
+                            ForEach(AlertPreferences.rankedWarLeadMinuteOptions, id: \.self) { minutes in
+                                ToggleChip(
+                                    title: AlertPreferences.rankedWarLeadShortLabel(minutes),
+                                    isOn: Binding(
+                                        get: {
+                                            appState.alertPreferences.effectiveRankedWarLeadMinutes.contains(minutes)
+                                        },
+                                        set: { isOn in
+                                            var updated = Set(appState.alertPreferences.effectiveRankedWarLeadMinutes)
+                                            if isOn {
+                                                updated.insert(minutes)
+                                            } else {
+                                                updated.remove(minutes)
+                                            }
+                                            rankedWarLeadMinutes.wrappedValue =
+                                                AlertPreferences.validatedRankedWarLeadMinutes(Array(updated))
+                                        }
+                                    )
+                                )
+                                .accessibilityLabel(
+                                    "Alert \(AlertPreferences.rankedWarLeadSpokenLabel(minutes)) before Ranked War starts"
+                                )
+                            }
+
+                            ToggleChip(
+                                title: "At start",
+                                isOn: rankedWarStartAlertEnabled
+                            )
+                            .accessibilityLabel("Alert when Ranked War starts")
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Ranked War pre-start alert times")
+
+                        if appState.alertPreferences.rankedWarAlertsEnabled
+                            && !appState.alertPreferences.hasAnyRankedWarAlertSelected {
+                            BoardNotice(
+                                tone: .counting,
+                                message: "Select at least one reminder, Ranked War alerts are inactive."
+                            )
+                        }
+
+                        Text("Scheduled locally before war kickoff using Torn server time.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                HStack(spacing: Board.Space.s) {
+                    Text("Alert sound")
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+                    Spacer(minLength: Board.Space.s)
+                    Picker("Ranked war alert sound", selection: rankedWarSound) {
+                        Text("Use Global Sound").tag(Optional<NotificationSound>.none)
+                        ForEach(NotificationSound.allCases, id: \.self) { sound in
+                            Text(sound.displayName).tag(Optional(sound))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Ranked war alert sound")
+                    .uiTestID("uitest.alerts.rankedWarSound")
+
+                    let previewSound = appState.alertPreferences.effectiveRankedWarSound
+                    IconButton(systemImage: "speaker.wave.2", label: "Preview Ranked War alert sound") {
+                        appState.notifier.play(previewSound)
+                    }
+                    .disabled(previewSound == .none)
+                }
+                .padding(.vertical, 8)
+            }
+            .disabled(!appState.alertPreferences.rankedWarAlertsEnabled)
+            .opacity(appState.alertPreferences.rankedWarAlertsEnabled ? 1 : 0.55)
         }
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))

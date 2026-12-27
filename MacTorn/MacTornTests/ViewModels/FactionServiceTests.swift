@@ -1113,6 +1113,226 @@ final class FactionServiceTests: XCTestCase {
         )
     }
 
+    // MARK: - Ranked War Phase, Countdown & Pre-Start Alerts
+
+    func testRankedWarPhaseSecondsUntilStartAndSoonestUpcoming() {
+        let nowUnix = 1_780_000_000
+        let upcomingSoon = RankedWar(id: 1, start: nowUnix + 3_600, end: 0, target: 1_250, winner: nil, factions: [])
+        let upcomingLater = RankedWar(id: 2, start: nowUnix + 14_400, end: 0, target: 1_250, winner: nil, factions: [])
+        let activeWar = RankedWar(id: 3, start: nowUnix - 600, end: 0, target: 1_250, winner: nil, factions: [])
+        let finishedWar = RankedWar(id: 4, start: nowUnix - 10_000, end: nowUnix - 500, target: 1_250, winner: 10, factions: [])
+
+        XCTAssertEqual(upcomingSoon.phase(atServerUnix: nowUnix), .upcoming)
+        XCTAssertEqual(upcomingSoon.secondsUntilStart(atServerUnix: nowUnix), 3_600)
+
+        XCTAssertEqual(activeWar.phase(atServerUnix: nowUnix), .active)
+        XCTAssertNil(activeWar.secondsUntilStart(atServerUnix: nowUnix))
+        XCTAssertTrue(activeWar.isActive)
+
+        XCTAssertEqual(finishedWar.phase(atServerUnix: nowUnix), .finished)
+        XCTAssertNil(finishedWar.secondsUntilStart(atServerUnix: nowUnix))
+        XCTAssertFalse(finishedWar.isActive)
+
+        let soonest = RankedWar.soonestUpcoming(
+            in: [finishedWar, upcomingLater, activeWar, upcomingSoon],
+            atServerUnix: nowUnix
+        )
+        XCTAssertEqual(soonest?.id, 1)
+    }
+
+    func testRankedWarFormattedLocalStartCoversTodayTomorrowAndLaterDates() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let locale = Locale(identifier: "en_GB")
+
+        // 2026-06-15 12:00:00 UTC
+        let now = Date(timeIntervalSince1970: 1_781_524_800)
+        // Server clock is 60s ahead of local clock
+        let clock = ServerClock(anchor: 1_781_524_860, localNow: now)
+
+        // Same day at 18:00 UTC local -> server timestamp is 18:01 UTC
+        let todayServerUnix = 1_781_524_860 + 6 * 3_600
+        let todayText = RankedWarView.formattedLocalStart(
+            forServerTimestamp: todayServerUnix,
+            serverClock: clock,
+            now: now,
+            calendar: calendar,
+            locale: locale
+        )
+        XCTAssertEqual(todayText, "Starts Today, 18:00 local")
+
+        // Tomorrow at 14:00 UTC local
+        let tomorrowServerUnix = 1_781_524_860 + 26 * 3_600
+        let tomorrowText = RankedWarView.formattedLocalStart(
+            forServerTimestamp: tomorrowServerUnix,
+            serverClock: clock,
+            now: now,
+            calendar: calendar,
+            locale: locale
+        )
+        XCTAssertEqual(tomorrowText, "Starts Tomorrow, 14:00 local")
+
+        // 3 days later
+        let laterServerUnix = 1_781_524_860 + 72 * 3_600
+        let laterText = RankedWarView.formattedLocalStart(
+            forServerTimestamp: laterServerUnix,
+            serverClock: clock,
+            now: now,
+            calendar: calendar,
+            locale: locale
+        )
+        XCTAssertTrue(laterText.hasPrefix("Starts "))
+        XCTAssertTrue(laterText.hasSuffix(" local"))
+        XCTAssertFalse(laterText.contains("Today"))
+        XCTAssertFalse(laterText.contains("Tomorrow"))
+    }
+
+    func testAlertPreferencesRankedWarDefaultsValidationAndLegacyDecoding() throws {
+        let defaults = AlertPreferences()
+        XCTAssertTrue(defaults.rankedWarAlertsEnabled)
+        XCTAssertEqual(defaults.rankedWarLeadMinutes, [360, 60, 30, 10])
+        XCTAssertFalse(defaults.rankedWarStartAlertEnabled)
+        XCTAssertNil(defaults.rankedWarSound)
+        XCTAssertTrue(defaults.hasAnyRankedWarAlertSelected)
+        XCTAssertEqual(defaults.effectiveRankedWarSound, defaults.sound)
+
+        // Validation filters unsupported values, deduplicates, and sorts descending.
+        XCTAssertEqual(
+            AlertPreferences.validatedRankedWarLeadMinutes([10, 999, 60, 10, -5, 360]),
+            [360, 60, 10]
+        )
+
+        // Legacy JSON missing all Ranked War keys decodes cleanly with defaults.
+        let legacyJSON = Data(#"{"masterEnabled":true,"sound":"Glass"}"#.utf8)
+        let decoded = try JSONDecoder().decode(AlertPreferences.self, from: legacyJSON)
+        XCTAssertTrue(decoded.rankedWarAlertsEnabled)
+        XCTAssertEqual(decoded.rankedWarLeadMinutes, AlertPreferences.defaultRankedWarLeadMinutes)
+        XCTAssertFalse(decoded.rankedWarStartAlertEnabled)
+        XCTAssertNil(decoded.rankedWarSound)
+        XCTAssertEqual(decoded.effectiveRankedWarSound, .glass)
+    }
+
+    func testSyncScheduledRankedWarNotificationsSchedulesDeduplicatesAndRespectsClockSkew() {
+        let defaults = UserDefaults.createMockDefaults()
+        let notifier = MockNotifier()
+        let localNow = Date(timeIntervalSince1970: 1_780_000_000)
+        let time = MutableTimeSource(localNow)
+        // Server clock is 30 seconds ahead of local clock.
+        let serverClock = ServerClock(anchor: 1_780_000_030, localNow: localNow)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        let store = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: time,
+            calendar: calendar
+        )
+        store.alertPreferences.rankedWarStartAlertEnabled = true
+        store.alertPreferences.rankedWarSound = .hero
+
+        // War starts 2 hours from server now -> 6h lead is in the past; 1h, 30m, 10m, and At start are in the future.
+        let warStartServerUnix = 1_780_000_030 + 7_200
+        let war = RankedWar(
+            id: 9001,
+            start: warStartServerUnix,
+            end: 0,
+            target: 1_250,
+            winner: nil,
+            factions: [
+                RankedWarFaction(id: 10, name: "Monarch", score: 0, chain: 0),
+                RankedWarFaction(id: 20, name: "Natural Selection", score: 0, chain: 0),
+            ]
+        )
+
+        store.syncScheduledRankedWarNotifications(wars: [war], myFactionId: 10, serverClock: serverClock)
+
+        XCTAssertEqual(notifier.scheduledEntries.count, 4)
+        let byID = Dictionary(uniqueKeysWithValues: notifier.scheduledEntries.map { ($0.identifier, $0) })
+
+        let oneHourID = NotificationSettingsStore.rankedWarStartingNotificationIdentifier(warID: 9001, leadMinutes: 60)
+        let oneHourEntry = byID[oneHourID]
+        XCTAssertEqual(oneHourEntry?.type, .rankedWarStarting)
+        XCTAssertEqual(oneHourEntry?.url, TornLink.factionWars)
+        XCTAssertEqual(oneHourEntry?.sound, .hero)
+        XCTAssertEqual(oneHourEntry?.date, localNow.addingTimeInterval(3_600))
+        XCTAssertTrue(oneHourEntry?.body.contains("Natural Selection") == true)
+
+        let startID = NotificationSettingsStore.rankedWarStartedNotificationIdentifier(warID: 9001)
+        let startEntry = byID[startID]
+        XCTAssertEqual(startEntry?.type, .rankedWarStarted)
+        XCTAssertEqual(startEntry?.date, localNow.addingTimeInterval(7_200))
+
+        // Re-syncing with the same war does not duplicate scheduled notifications.
+        store.syncScheduledRankedWarNotifications(wars: [war], myFactionId: 10, serverClock: serverClock)
+        XCTAssertEqual(notifier.scheduledEntries.count, 4)
+
+        // Simulating app restart on the same UserDefaults preserves dedup epochs.
+        let restartedNotifier = MockNotifier()
+        let restartedStore = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: restartedNotifier,
+            time: time,
+            calendar: calendar
+        )
+        restartedStore.syncScheduledRankedWarNotifications(wars: [war], myFactionId: 10, serverClock: serverClock)
+        XCTAssertTrue(restartedNotifier.scheduledEntries.isEmpty)
+
+        // Disabling Ranked War alerts cancels pending notifications.
+        restartedStore.alertPreferences.rankedWarAlertsEnabled = false
+        restartedStore.syncScheduledRankedWarNotifications(wars: [war], myFactionId: 10, serverClock: serverClock)
+        XCTAssertEqual(Set(restartedNotifier.cancelled.flatMap { $0 }).count, 4)
+    }
+
+    func testSyncScheduledRankedWarNotificationsRespectsMasterMuteAndQuietHours() {
+        let defaults = UserDefaults.createMockDefaults()
+        let notifier = MockNotifier()
+        // 2026-06-15 21:00:00 UTC
+        let localNow = Date(timeIntervalSince1970: 1_781_557_200)
+        let time = MutableTimeSource(localNow)
+        let serverClock = ServerClock.synchronized
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        let store = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: time,
+            calendar: calendar
+        )
+        // Quiet hours 22:00 - 07:00 UTC
+        store.alertPreferences.quietHoursEnabled = true
+        store.alertPreferences.quietHoursStartMinutes = 22 * 60
+        store.alertPreferences.quietHoursEndMinutes = 7 * 60
+        store.alertPreferences.rankedWarLeadMinutes = [60, 30]
+
+        // War starts at 22:45 UTC:
+        // - 60m lead fires at 21:45 UTC (outside quiet hours -> scheduled)
+        // - 30m lead fires at 22:15 UTC (inside quiet hours -> suppressed)
+        let war = RankedWar(
+            id: 9002,
+            start: Int(localNow.timeIntervalSince1970) + 105 * 60,
+            end: 0,
+            target: 1_000,
+            winner: nil,
+            factions: []
+        )
+
+        store.syncScheduledRankedWarNotifications(wars: [war], myFactionId: nil, serverClock: serverClock)
+        XCTAssertEqual(
+            notifier.scheduled,
+            [NotificationSettingsStore.rankedWarStartingNotificationIdentifier(warID: 9002, leadMinutes: 60)]
+        )
+
+        // Turning masterEnabled off cancels the scheduled notification.
+        store.alertPreferences.masterEnabled = false
+        store.syncScheduledRankedWarNotifications(wars: [war], myFactionId: nil, serverClock: serverClock)
+        XCTAssertEqual(
+            notifier.cancelled.last,
+            [NotificationSettingsStore.rankedWarStartingNotificationIdentifier(warID: 9002, leadMinutes: 60)]
+        )
+    }
+
     private func makeService() -> (FactionStore, MockNetworkSession) {
         (FactionStore(), MockNetworkSession())
     }

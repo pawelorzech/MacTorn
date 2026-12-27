@@ -35,10 +35,16 @@ extension AppState {
               let wars = await requester.fetch("faction.rankedwars", decode: FactionStore.decodeWars).value else {
             return
         }
-        if faction.wars != wars {
+        let warsChanged = faction.wars != wars
+        if warsChanged {
             faction.wars = wars
         }
         syncEnemyRosterForActiveWar()
+        syncScheduledRankedWarNotifications()
+        if warsChanged {
+            scheduleLiveTimerUpdate()
+            publishWidgets()
+        }
     }
 
     private func fetchFactionNews(isDue: Bool) async {

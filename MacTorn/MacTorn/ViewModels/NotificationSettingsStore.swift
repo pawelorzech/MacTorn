@@ -111,6 +111,15 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 onChainAlertPreferencesChanged?()
             }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.sound != oldValue.sound
+                || alertPreferences.rankedWarAlertsEnabled != oldValue.rankedWarAlertsEnabled
+                || alertPreferences.rankedWarLeadMinutes != oldValue.rankedWarLeadMinutes
+                || alertPreferences.rankedWarStartAlertEnabled != oldValue.rankedWarStartAlertEnabled
+                || alertPreferences.rankedWarSound != oldValue.rankedWarSound
+                || suppressionChanged {
+                onRankedWarAlertPreferencesChanged?()
+            }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
                 || alertPreferences.foreignStockRestockEnabled != oldValue.foreignStockRestockEnabled {
                 onForeignStockAlertPreferencesChanged?()
             }
@@ -204,6 +213,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
     @ObservationIgnored var onTravelNotificationSettingsChanged: (() -> Void)?
     @ObservationIgnored var onChainAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var onRankedWarAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onForeignStockAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
@@ -256,6 +266,24 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 defaults.removeObject(forKey: Self.scheduledCooldownReleaseKey)
             } else if newValue != scheduledCooldownReleaseAlerts {
                 defaults.set(newValue, forKey: Self.scheduledCooldownReleaseKey)
+            }
+        }
+    }
+    private struct ScheduledRankedWarAlert: Codable, Equatable {
+        let alertKey: String
+        let fireAtUnix: Int
+    }
+    private static var scheduledRankedWarKey: String { "rankedWarScheduledAlerts" }
+    /// Pending Ranked War pre-start and kickoff notifications (identifier to dedup key and
+    /// scheduled local fire timestamp). Persisted so pending requests remain cancellable
+    /// across relaunches without forgetting epochs of alerts that already fired.
+    private var scheduledRankedWarAlerts: [String: ScheduledRankedWarAlert] {
+        get { defaults.decoded([String: ScheduledRankedWarAlert].self, forKey: Self.scheduledRankedWarKey) ?? [:] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Self.scheduledRankedWarKey)
+            } else if newValue != scheduledRankedWarAlerts {
+                defaults.setEncoded(newValue, forKey: Self.scheduledRankedWarKey)
             }
         }
     }
@@ -385,6 +413,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         cancelLandingAlerts()
         cancelNPCLootAlerts()
         cancelCooldownAndReleaseAdvanceAlerts()
+        cancelRankedWarAlerts()
         chainThresholdDangerState.removeAll()
     }
 
@@ -426,6 +455,10 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         if let resyncAdvanceAlerts = onCooldownReleaseAlertPreferencesChanged {
             cancelCooldownAndReleaseAdvanceAlerts()
             resyncAdvanceAlerts()
+        }
+        if let resyncRankedWar = onRankedWarAlertPreferencesChanged {
+            cancelRankedWarAlerts()
+            resyncRankedWar()
         }
         notifier.reconcilePendingSnoozes(
             preferences: alertPreferences,
@@ -584,6 +617,10 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         case .landed: return alertPreferences.landedEnabled
         case .chainExpiring:
             return alertPreferences.chainExpiringEnabled && !cachedEnabledChainThresholds.isEmpty
+        case .rankedWarStarting:
+            return alertPreferences.rankedWarAlertsEnabled && !alertPreferences.effectiveRankedWarLeadMinutes.isEmpty
+        case .rankedWarStarted:
+            return alertPreferences.rankedWarAlertsEnabled && alertPreferences.rankedWarStartAlertEnabled
         case .released: return alertPreferences.releasedEnabled
         case .energy: return hasEnabledNotificationRule(for: .energy)
         case .nerve: return hasEnabledNotificationRule(for: .nerve)
@@ -1842,6 +1879,165 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         }
 
         scheduledCooldownReleaseAlerts = desiredAlertKeys
+    }
+
+    // MARK: - Ranked War Pre-Start & Kickoff Scheduling
+
+    static func rankedWarStartingNotificationIdentifier(warID: Int, leadMinutes: Int) -> String {
+        "rankedWar.starting.\(warID).\(leadMinutes)m"
+    }
+
+    static func rankedWarStartedNotificationIdentifier(warID: Int) -> String {
+        "rankedWar.started.\(warID)"
+    }
+
+    /// Cancels pending Ranked War pre-start and kickoff notifications and forgets epochs
+    /// only for alerts whose scheduled fire time is still in the future.
+    func cancelRankedWarAlerts() {
+        let scheduled = scheduledRankedWarAlerts
+        guard !scheduled.isEmpty else { return }
+        let nowUnix = Int(time.now.timeIntervalSince1970)
+        notifier.cancelPending(identifiers: Array(scheduled.keys))
+        coordinator.batched {
+            for entry in scheduled.values where entry.fireAtUnix > nowUnix {
+                coordinator.forgetEpoch(forKey: entry.alertKey)
+            }
+        }
+        scheduledRankedWarAlerts = [:]
+    }
+
+    /// Reconciles scheduled local notifications for upcoming Ranked Wars against the latest
+    /// `faction.rankedwars` data and user alert preferences.
+    func syncScheduledRankedWarNotifications(
+        wars: [RankedWar],
+        myFactionId: Int?,
+        serverClock: ServerClock
+    ) {
+        guard alertPreferences.masterEnabled,
+              alertPreferences.rankedWarAlertsEnabled,
+              alertPreferences.hasAnyRankedWarAlertSelected else {
+            cancelRankedWarAlerts()
+            return
+        }
+
+        let now = time.now
+        let nowUnix = Int(now.timeIntervalSince1970)
+        let serverNowUnix = serverClock.serverUnix(now)
+        let sound = alertPreferences.effectiveRankedWarSound
+        let leadMinutesList = alertPreferences.effectiveRankedWarLeadMinutes
+        let startAlertEnabled = alertPreferences.rankedWarStartAlertEnabled
+        let previouslyScheduled = scheduledRankedWarAlerts
+
+        var desiredIdentifiers: Set<String> = []
+        var desiredAlerts: [String: ScheduledRankedWarAlert] = [:]
+
+        coordinator.batched {
+            for war in wars where war.phase(atServerUnix: serverNowUnix) == .upcoming {
+                let opponentName = myFactionId.flatMap { war.opponent(of: $0)?.name }
+                let matchupNames = war.factions.map(\.name).filter { !$0.isEmpty }
+                let matchup = matchupNames.count >= 2
+                    ? "\(matchupNames[0]) vs \(matchupNames[1])"
+                    : matchupNames.first
+
+                for leadMinutes in leadMinutesList {
+                    let fireDate = serverClock.localDate(forServerTimestamp: war.start)
+                        .addingTimeInterval(-TimeInterval(leadMinutes * 60))
+                    guard fireDate > now else { continue }
+                    guard !AlertSuppressionEvaluator.shouldSuppress(
+                        .rankedWarStarting,
+                        preferences: alertPreferences,
+                        at: fireDate,
+                        calendar: calendar
+                    ) else { continue }
+
+                    let identifier = Self.rankedWarStartingNotificationIdentifier(
+                        warID: war.id,
+                        leadMinutes: leadMinutes
+                    )
+                    let alertKey = AlertKey.rankedWarStarting(warID: war.id, leadMinutes: leadMinutes)
+                    let epoch = "\(war.start):\(leadMinutes):\(sound.rawValue)"
+                    desiredIdentifiers.insert(identifier)
+                    desiredAlerts[identifier] = ScheduledRankedWarAlert(
+                        alertKey: alertKey,
+                        fireAtUnix: Int(fireDate.timeIntervalSince1970)
+                    )
+
+                    if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                        let shortLead = AlertPreferences.rankedWarLeadShortLabel(leadMinutes)
+                        let spokenLead = AlertPreferences.rankedWarLeadSpokenLabel(leadMinutes)
+                        let body: String
+                        if let opponentName, !opponentName.isEmpty {
+                            body = "Ranked War against \(opponentName) starts in \(spokenLead)."
+                        } else if let matchup, !matchup.isEmpty {
+                            body = "Ranked War (\(matchup)) starts in \(spokenLead)."
+                        } else {
+                            body = "Scheduled Ranked War starts in \(spokenLead)."
+                        }
+                        notifier.schedule(
+                            title: "Ranked War in \(shortLead)",
+                            body: body,
+                            type: .rankedWarStarting,
+                            at: fireDate,
+                            identifier: identifier,
+                            url: TornLink.factionWars,
+                            sound: sound
+                        )
+                    }
+                }
+
+                if startAlertEnabled {
+                    let fireDate = serverClock.localDate(forServerTimestamp: war.start)
+                    if fireDate > now,
+                       !AlertSuppressionEvaluator.shouldSuppress(
+                           .rankedWarStarted,
+                           preferences: alertPreferences,
+                           at: fireDate,
+                           calendar: calendar
+                       ) {
+                        let identifier = Self.rankedWarStartedNotificationIdentifier(warID: war.id)
+                        let alertKey = AlertKey.rankedWarStarted(warID: war.id)
+                        let epoch = "\(war.start):start:\(sound.rawValue)"
+                        desiredIdentifiers.insert(identifier)
+                        desiredAlerts[identifier] = ScheduledRankedWarAlert(
+                            alertKey: alertKey,
+                            fireAtUnix: Int(fireDate.timeIntervalSince1970)
+                        )
+
+                        if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                            let body: String
+                            if let opponentName, !opponentName.isEmpty {
+                                body = "Ranked War against \(opponentName) has started."
+                            } else if let matchup, !matchup.isEmpty {
+                                body = "Ranked War (\(matchup)) has started."
+                            } else {
+                                body = "Your Ranked War has started."
+                            }
+                            notifier.schedule(
+                                title: "Ranked War Started",
+                                body: body,
+                                type: .rankedWarStarted,
+                                at: fireDate,
+                                identifier: identifier,
+                                url: TornLink.factionWars,
+                                sound: sound
+                            )
+                        }
+                    }
+                }
+            }
+
+            let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
+            if !staleIdentifiers.isEmpty {
+                notifier.cancelPending(identifiers: Array(staleIdentifiers))
+                for staleID in staleIdentifiers {
+                    if let entry = previouslyScheduled[staleID], entry.fireAtUnix > nowUnix {
+                        coordinator.forgetEpoch(forKey: entry.alertKey)
+                    }
+                }
+            }
+        }
+
+        scheduledRankedWarAlerts = desiredAlerts
     }
 
     func scheduleTravelNotifications(for travel: Travel, serverClock: ServerClock) {

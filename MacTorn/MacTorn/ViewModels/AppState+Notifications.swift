@@ -366,6 +366,14 @@ extension AppState {
         )
     }
 
+    func syncScheduledRankedWarNotifications() {
+        notifications.syncScheduledRankedWarNotifications(
+            wars: faction.wars,
+            myFactionId: faction.basic?.factionId,
+            serverClock: player.serverClock
+        )
+    }
+
     /// Background NPC loot polling runs only while app polling is active, NPC loot timers
     /// are opted in, and at least one NPC loot or Loot Rangers alert is enabled. Turning
     /// any of these off stops the timer and cancels any in-flight background fetch without

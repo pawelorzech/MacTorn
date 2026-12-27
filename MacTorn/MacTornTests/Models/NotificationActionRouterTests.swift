@@ -41,6 +41,12 @@ final class NotificationActionRouterTests: XCTestCase {
         XCTAssertEqual(NotificationType.ocMissingItem.categoryGroup, .general)
         XCTAssertEqual(NotificationType.ocIdle.panelTab, .faction)
         XCTAssertEqual(NotificationType.ocIdle.categoryGroup, .general)
+        XCTAssertEqual(NotificationType.rankedWarStarting.url, TornLink.factionWars)
+        XCTAssertEqual(NotificationType.rankedWarStarting.panelTab, .faction)
+        XCTAssertEqual(NotificationType.rankedWarStarting.categoryGroup, .combat)
+        XCTAssertEqual(NotificationType.rankedWarStarted.url, TornLink.factionWars)
+        XCTAssertEqual(NotificationType.rankedWarStarted.panelTab, .faction)
+        XCTAssertEqual(NotificationType.rankedWarStarted.categoryGroup, .combat)
 
         for duration in BannerSnoozeDuration.allCases {
             let categories = NotificationActionRouter.categories(snoozeDuration: duration)

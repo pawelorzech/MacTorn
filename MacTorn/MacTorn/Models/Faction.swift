@@ -144,7 +144,16 @@ struct FactionChain: Codable, Equatable {
 }
 
 // MARK: - Faction Ranked War (v2 /faction/rankedwars)
-struct RankedWar: Codable, Equatable, Identifiable {
+struct RankedWar: Codable, Equatable, Identifiable, Sendable {
+    enum Phase: Equatable, Sendable {
+        /// Scheduled war whose kickoff (`start`) is still in the future relative to Torn's server clock.
+        case upcoming
+        /// Live war (`end == 0` and `start <= now`).
+        case active
+        /// Completed war (`end > 0`).
+        case finished
+    }
+
     let id: Int
     let start: Int
     let end: Int
@@ -152,14 +161,57 @@ struct RankedWar: Codable, Equatable, Identifiable {
     let winner: Int?
     let factions: [RankedWarFaction]
 
-    /// Ongoing war: no end timestamp yet. Shape verified live 2026-07-03.
+    /// Unfinished war: no end timestamp yet (covers both upcoming and active phases).
+    /// Shape verified live 2026-07-03.
     var isActive: Bool { end == 0 }
+
+    /// Evaluates whether this war is upcoming, active, or finished at `nowUnix` (Torn server Unix seconds).
+    func phase(atServerUnix nowUnix: Int) -> Phase {
+        if end > 0 { return .finished }
+        if start > nowUnix { return .upcoming }
+        return .active
+    }
+
+    /// Evaluates the war's phase at `serverNow` (Torn server clock `Date`).
+    func phase(at serverNow: Date) -> Phase {
+        phase(atServerUnix: Int(serverNow.timeIntervalSince1970))
+    }
+
+    /// Evaluates the war's phase using `serverClock` to convert local `date` to Torn server time.
+    func phase(serverClock: ServerClock, at localNow: Date) -> Phase {
+        phase(atServerUnix: serverClock.serverUnix(localNow))
+    }
+
+    /// Remaining seconds until kickoff when the war is `.upcoming`, or `nil` once active or finished.
+    func secondsUntilStart(atServerUnix nowUnix: Int) -> Int? {
+        guard end == 0,
+              start > 0,
+              let remaining = NumericSafety.remaining(until: start, now: nowUnix),
+              remaining > 0 else {
+            return nil
+        }
+        return remaining
+    }
+
+    /// Remaining seconds until kickoff at `serverNow` (Torn server clock `Date`), or `nil` once active or finished.
+    func secondsUntilStart(at serverNow: Date) -> Int? {
+        secondsUntilStart(atServerUnix: Int(serverNow.timeIntervalSince1970))
+    }
+
+    /// Soonest scheduled war (`end == 0 && start > nowUnix`) in `wars`, with deterministic ID tie-breaking.
+    static func soonestUpcoming(in wars: [RankedWar], atServerUnix nowUnix: Int) -> RankedWar? {
+        wars
+            .filter { $0.phase(atServerUnix: nowUnix) == .upcoming }
+            .min { lhs, rhs in
+                lhs.start != rhs.start ? lhs.start < rhs.start : lhs.id < rhs.id
+            }
+    }
 
     func faction(id: Int) -> RankedWarFaction? { factions.first { $0.id == id } }
     func opponent(of factionId: Int) -> RankedWarFaction? { factions.first { $0.id != factionId } }
 }
 
-struct RankedWarFaction: Codable, Equatable, Identifiable {
+struct RankedWarFaction: Codable, Equatable, Identifiable, Sendable {
     let id: Int
     let name: String
     let score: Int
