@@ -28,55 +28,44 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             // Deadline at 40m (2,400s): overlaps Mexico standard (48m RT), safe for Mexico airstrip (34m RT)
             let snapshot = makeSnapshot { setDeadline(&$0, now + 40 * 60) }
 
-            let standardConflicts = TravelConflictEvaluator.conflicts(
-                for: .mexico,
+            let standardSummaries = TravelConflictEvaluator.summariesByDestination(
                 method: .standard,
                 snapshot: snapshot
             )
+            let standardConflicts = standardSummaries[.mexico]?.conflicts ?? []
             XCTAssertEqual(standardConflicts.map(\.category), [category], "Expected \(category) conflict for standard Mexico")
             XCTAssertEqual(standardConflicts.first?.severity, expectedSeverity)
 
-            let airstripConflicts = TravelConflictEvaluator.conflicts(
-                for: .mexico,
+            let airstripSummaries = TravelConflictEvaluator.summariesByDestination(
                 method: .airstrip,
                 snapshot: snapshot
             )
-            XCTAssertTrue(airstripConflicts.isEmpty, "Expected no \(category) conflict for airstrip Mexico")
+            XCTAssertNil(airstripSummaries[.mexico], "Expected no \(category) conflict for airstrip Mexico")
 
             // Both methods conflict for Hawaii (178m airstrip RT / 254m standard RT)
             XCTAssertEqual(
-                TravelConflictEvaluator.conflicts(for: .hawaii, method: .airstrip, snapshot: snapshot).map(\.category),
+                airstripSummaries[.hawaii]?.conflicts.map(\.category),
                 [category]
             )
             XCTAssertEqual(
-                TravelConflictEvaluator.conflicts(for: .hawaii, method: .standard, snapshot: snapshot).map(\.category),
+                standardSummaries[.hawaii]?.conflicts.map(\.category),
                 [category]
             )
         }
     }
 
-    func testExactRoundTripBoundaryAndOptionalVarianceMargin() {
+    func testExactRoundTripBoundary() {
         // Mexico airstrip: 17m * 2 = 34m = 2,040s
         let exactBoundary = makeSnapshot { $0.drugReadyAt = now + 2_040 }
         XCTAssertEqual(
-            TravelConflictEvaluator.conflicts(for: .mexico, method: .airstrip, snapshot: exactBoundary).map(\.category),
+            TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: exactBoundary)[.mexico]?.conflicts.map(\.category),
             [.drug]
         )
 
-        // 1 second after round-trip return is conflict-free under base math,
-        // but flagged when the +3% variance safety margin is requested.
+        // 1 second after round-trip return is conflict-free under base round-trip math.
         let oneSecondAfter = makeSnapshot { $0.drugReadyAt = now + 2_041 }
-        XCTAssertTrue(
-            TravelConflictEvaluator.conflicts(for: .mexico, method: .airstrip, snapshot: oneSecondAfter).isEmpty
-        )
-        XCTAssertEqual(
-            TravelConflictEvaluator.conflicts(
-                for: .mexico,
-                method: .airstrip,
-                snapshot: oneSecondAfter,
-                includeVarianceMargin: true
-            ).map(\.category),
-            [.drug]
+        XCTAssertNil(
+            TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: oneSecondAfter)[.mexico]
         )
     }
 
@@ -92,64 +81,46 @@ final class TravelConflictEvaluatorTests: XCTestCase {
         // Deadline in 5h (18,000s): conflicts on Airstrip, safe on WLT and Business Class.
         let fiveHourDeadline = makeSnapshot { $0.drugReadyAt = now + 5 * 3_600 }
         XCTAssertEqual(
-            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .airstrip, snapshot: fiveHourDeadline).map(\.category),
+            TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: fiveHourDeadline)[.southAfrica]?.conflicts.map(\.category),
             [.drug]
         )
-        XCTAssertTrue(
-            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .wlt, snapshot: fiveHourDeadline).isEmpty
+        XCTAssertNil(
+            TravelConflictEvaluator.summariesByDestination(method: .wlt, snapshot: fiveHourDeadline)[.southAfrica]
         )
-        XCTAssertTrue(
-            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .businessClass, snapshot: fiveHourDeadline).isEmpty
+        XCTAssertNil(
+            TravelConflictEvaluator.summariesByDestination(method: .businessClass, snapshot: fiveHourDeadline)[.southAfrica]
         )
 
         // Deadline in 3h (10,800s): conflicts on WLT, safe on Business Class.
         let threeHourDeadline = makeSnapshot { $0.drugReadyAt = now + 3 * 3_600 }
         XCTAssertEqual(
-            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .wlt, snapshot: threeHourDeadline).map(\.category),
+            TravelConflictEvaluator.summariesByDestination(method: .wlt, snapshot: threeHourDeadline)[.southAfrica]?.conflicts.map(\.category),
             [.drug]
         )
-        XCTAssertTrue(
-            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .businessClass, snapshot: threeHourDeadline).isEmpty
+        XCTAssertNil(
+            TravelConflictEvaluator.summariesByDestination(method: .businessClass, snapshot: threeHourDeadline)[.southAfrica]
         )
 
-        // Exact boundary and +3% variance margin for Mexico WLT (12m * 2 = 1,440s)
+        // Exact base round-trip boundaries for Mexico WLT (12m * 2 = 1,440s)
         // and Mexico Business Class (7m * 2 = 840s).
         let wltExact = makeSnapshot { $0.energyFullAt = now + 1_440 }
         let wltAfter = makeSnapshot { $0.energyFullAt = now + 1_441 }
         XCTAssertEqual(
-            TravelConflictEvaluator.conflicts(for: .mexico, method: .wlt, snapshot: wltExact).map(\.category),
+            TravelConflictEvaluator.summariesByDestination(method: .wlt, snapshot: wltExact)[.mexico]?.conflicts.map(\.category),
             [.energy]
         )
-        XCTAssertTrue(
-            TravelConflictEvaluator.conflicts(for: .mexico, method: .wlt, snapshot: wltAfter).isEmpty
-        )
-        XCTAssertEqual(
-            TravelConflictEvaluator.conflicts(
-                for: .mexico,
-                method: .wlt,
-                snapshot: wltAfter,
-                includeVarianceMargin: true
-            ).map(\.category),
-            [.energy]
+        XCTAssertNil(
+            TravelConflictEvaluator.summariesByDestination(method: .wlt, snapshot: wltAfter)[.mexico]
         )
 
         let businessExact = makeSnapshot { $0.energyFullAt = now + 840 }
         let businessAfter = makeSnapshot { $0.energyFullAt = now + 841 }
         XCTAssertEqual(
-            TravelConflictEvaluator.conflicts(for: .mexico, method: .businessClass, snapshot: businessExact).map(\.category),
+            TravelConflictEvaluator.summariesByDestination(method: .businessClass, snapshot: businessExact)[.mexico]?.conflicts.map(\.category),
             [.energy]
         )
-        XCTAssertTrue(
-            TravelConflictEvaluator.conflicts(for: .mexico, method: .businessClass, snapshot: businessAfter).isEmpty
-        )
-        XCTAssertEqual(
-            TravelConflictEvaluator.conflicts(
-                for: .mexico,
-                method: .businessClass,
-                snapshot: businessAfter,
-                includeVarianceMargin: true
-            ).map(\.category),
-            [.energy]
+        XCTAssertNil(
+            TravelConflictEvaluator.summariesByDestination(method: .businessClass, snapshot: businessAfter)[.mexico]
         )
     }
 
@@ -164,22 +135,15 @@ final class TravelConflictEvaluatorTests: XCTestCase {
 
         let hidden: Set<NextActionCategory> = [.energy, .drug, .organizedCrime]
         XCTAssertTrue(
-            TravelConflictEvaluator.conflicts(for: .southAfrica, method: .standard, snapshot: snapshot, hidden: hidden).isEmpty
-        )
-        XCTAssertTrue(
             TravelConflictEvaluator.summariesByDestination(method: .standard, snapshot: snapshot, hidden: hidden).isEmpty
-        )
-        XCTAssertTrue(
-            TravelConflictEvaluator.conflictingDestinations(method: .standard, snapshot: snapshot, hidden: hidden).isEmpty
         )
 
         // Hiding only drug leaves energy and OC intact
-        let partiallyHidden = TravelConflictEvaluator.conflicts(
-            for: .mexico,
+        let partiallyHidden = TravelConflictEvaluator.summariesByDestination(
             method: .standard,
             snapshot: snapshot,
             hidden: [.drug]
-        )
+        )[.mexico]?.conflicts ?? []
         XCTAssertEqual(partiallyHidden.map(\.category), [.energy, .organizedCrime])
     }
 
@@ -187,7 +151,7 @@ final class TravelConflictEvaluatorTests: XCTestCase {
         let empty = NextActionSnapshot(now: now)
         XCTAssertTrue(TravelConflictEvaluator.activeDeadlines(in: empty).isEmpty)
         XCTAssertTrue(TravelConflictEvaluator.summariesByDestination(method: .standard, snapshot: empty).isEmpty)
-        XCTAssertTrue(TravelConflictEvaluator.conflictingDestinations(method: .airstrip, snapshot: empty).isEmpty)
+        XCTAssertTrue(TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: empty).isEmpty)
 
         let expired = makeSnapshot {
             $0.energyFullAt = now - 60
@@ -198,7 +162,7 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             $0.ocReadyAt = now - 3_600
         }
         XCTAssertTrue(TravelConflictEvaluator.activeDeadlines(in: expired).isEmpty)
-        XCTAssertNil(TravelConflictEvaluator.summary(for: .southAfrica, method: .standard, snapshot: expired))
+        XCTAssertTrue(TravelConflictEvaluator.summariesByDestination(method: .standard, snapshot: expired).isEmpty)
     }
 
     func testUntrackedNextActionCategoriesDoNotTriggerTravelConflicts() {
@@ -232,7 +196,7 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             $0.energyFullAt = now + 1_200 // 20m
             $0.drugReadyAt = now + 1_800  // 30m
         }
-        let mixedSummary = TravelConflictEvaluator.summary(for: .mexico, method: .standard, snapshot: mixed)
+        let mixedSummary = TravelConflictEvaluator.summariesByDestination(method: .standard, snapshot: mixed)[.mexico]
         XCTAssertEqual(mixedSummary?.soonest.category, .energy)
         XCTAssertEqual(mixedSummary?.headline.category, .drug)
         XCTAssertEqual(mixedSummary?.additionalCount, 1)
@@ -252,7 +216,7 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             $0.energyFullAt = now + 2 * 3600 + 10 * 60 // 2h 10m
             $0.nerveFullAt = now + 2 * 3600 + 30 * 60  // 2h 30m
         }
-        let hawaiiSummary = TravelConflictEvaluator.summary(for: .hawaii, method: .airstrip, snapshot: barsOnly)
+        let hawaiiSummary = TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: barsOnly)[.hawaii]
         XCTAssertEqual(hawaiiSummary?.severity, .bar)
         XCTAssertEqual(hawaiiSummary?.headline.category, .energy)
         XCTAssertEqual(hawaiiSummary?.inlineLabel, "Energy in 2h 10m · +1 more")
@@ -273,7 +237,7 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             $0.medicalReadyAt = now + 25 * 60 // 25m (.urgent)
             $0.ocReadyAt = now + 40 * 60      // 40m (.urgent)
         }
-        let summary = TravelConflictEvaluator.summary(for: .mexico, method: .standard, snapshot: mixed)
+        let summary = TravelConflictEvaluator.summariesByDestination(method: .standard, snapshot: mixed)[.mexico]
         XCTAssertEqual(summary?.soonest.category, .energy)
         XCTAssertEqual(summary?.headline.category, .medical)
         XCTAssertEqual(summary?.severity, .urgent)
@@ -292,7 +256,7 @@ final class TravelConflictEvaluatorTests: XCTestCase {
         let singleOC = makeSnapshot {
             $0.ocReadyAt = now + 45 // <1m
         }
-        let singleSummary = TravelConflictEvaluator.summary(for: .mexico, method: .airstrip, snapshot: singleOC)
+        let singleSummary = TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: singleOC)[.mexico]
         XCTAssertEqual(singleSummary?.headline.category, .organizedCrime)
         XCTAssertEqual(singleSummary?.inlineLabel, "OC in <1m")
         XCTAssertEqual(
@@ -309,11 +273,10 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             $0.medicalReadyAt = now + 90 * 60    // 1h 30m
             $0.boosterReadyAt = now + 120 * 60   // 2h
         }
-        let ukSummary = TravelConflictEvaluator.summary(
-            for: .unitedKingdom,
+        let ukSummary = TravelConflictEvaluator.summariesByDestination(
             method: .airstrip,
             snapshot: threeConflicts
-        )
+        )[.unitedKingdom]
         XCTAssertEqual(ukSummary?.headline.category, .drug)
         XCTAssertEqual(ukSummary?.inlineLabel, "Drug in 1h 12m · +2 more")
         XCTAssertEqual(
@@ -329,16 +292,15 @@ final class TravelConflictEvaluatorTests: XCTestCase {
         XCTAssertEqual(TravelConflictEvaluator.compactDuration(24 * 3600), "1d")
     }
 
-    func testSummariesByDestinationAndConflictingDestinationsMatchAcrossAllDestinations() {
+    func testSummariesByDestinationFlagsExpectedDestinationsAcrossAllDestinations() {
         // Deadline in 60m (3,600s) under airstrip:
         // Safe: Mexico (34m RT), Cayman Islands (46m RT), Canada (54m RT)
         // Conflicting: Hawaii (178m RT) and everything farther (8 destinations)
         let snapshot = makeSnapshot { $0.energyFullAt = now + 60 * 60 }
 
         let summaries = TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: snapshot)
-        let conflicting = TravelConflictEvaluator.conflictingDestinations(method: .airstrip, snapshot: snapshot)
+        let conflicting = Set(summaries.keys)
 
-        XCTAssertEqual(Set(summaries.keys), conflicting)
         XCTAssertFalse(conflicting.contains(.mexico))
         XCTAssertFalse(conflicting.contains(.caymanIslands))
         XCTAssertFalse(conflicting.contains(.canada))
@@ -367,19 +329,6 @@ final class TravelConflictEvaluatorTests: XCTestCase {
                 hidden: hidden
             )
         )
-        XCTAssertEqual(
-            TravelConflictEvaluator.summariesByDestination(
-                method: .airstrip,
-                activeDeadlines: deadlines,
-                includeVarianceMargin: true
-            ),
-            TravelConflictEvaluator.summariesByDestination(
-                method: .airstrip,
-                snapshot: snapshot,
-                hidden: hidden,
-                includeVarianceMargin: true
-            )
-        )
         XCTAssertTrue(
             TravelConflictEvaluator.summariesByDestination(
                 method: .standard,
@@ -396,32 +345,27 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             $0.rankedWarStartAt = now + 7_200
         }
 
-        XCTAssertTrue(
-            TravelConflictEvaluator.conflicts(for: .mexico, method: .airstrip, snapshot: snapshot).isEmpty
-        )
+        let summaries = TravelConflictEvaluator.summariesByDestination(method: .airstrip, snapshot: snapshot)
+        XCTAssertNil(summaries[.mexico])
 
-        let hawaiiConflicts = TravelConflictEvaluator.conflicts(for: .hawaii, method: .airstrip, snapshot: snapshot)
-        XCTAssertEqual(hawaiiConflicts.map(\.category), [.rankedWarStart])
-        let conflict = try XCTUnwrap(hawaiiConflicts.first)
+        let summary = try XCTUnwrap(summaries[.hawaii])
+        XCTAssertEqual(summary.conflicts.map(\.category), [.rankedWarStart])
+        let conflict = try XCTUnwrap(summary.conflicts.first)
         XCTAssertEqual(conflict.severity, .urgent)
         XCTAssertEqual(conflict.shortLabel, "Ranked War")
         XCTAssertEqual(conflict.spokenLabel, "Ranked war starts")
 
-        let summary = try XCTUnwrap(
-            TravelConflictEvaluator.summary(for: .hawaii, method: .airstrip, snapshot: snapshot)
-        )
         XCTAssertEqual(summary.severity, .urgent)
         XCTAssertEqual(summary.headline.category, .rankedWarStart)
         XCTAssertEqual(summary.inlineLabel, "Ranked War in 2h")
 
         // Hiding .rankedWarStart suppresses the travel conflict warning.
-        XCTAssertTrue(
-            TravelConflictEvaluator.conflicts(
-                for: .hawaii,
+        XCTAssertNil(
+            TravelConflictEvaluator.summariesByDestination(
                 method: .airstrip,
                 snapshot: snapshot,
                 hidden: [.rankedWarStart]
-            ).isEmpty
+            )[.hawaii]
         )
     }
 }

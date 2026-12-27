@@ -2198,9 +2198,11 @@ final class ForeignStockTests: XCTestCase {
         var timerSnapshot = NextActionSnapshot(now: now)
         timerSnapshot.drugReadyAt = now + 60 * 60 // 60m: Mexico fits, UAE & South Africa conflict
 
-        let conflicting = TravelConflictEvaluator.conflictingDestinations(
-            method: .airstrip,
-            snapshot: timerSnapshot
+        let conflicting = Set(
+            TravelConflictEvaluator.summariesByDestination(
+                method: .airstrip,
+                snapshot: timerSnapshot
+            ).keys
         )
         XCTAssertFalse(conflicting.contains(.mexico))
         XCTAssertTrue(conflicting.contains(.uae))
@@ -2532,7 +2534,7 @@ final class ForeignStockTests: XCTestCase {
         var snapshot = NextActionSnapshot(now: now)
         snapshot.drugReadyAt = now + 30 * 60
         let summary = try XCTUnwrap(
-            TravelConflictEvaluator.summary(for: .mexico, method: .standard, snapshot: snapshot)
+            TravelConflictEvaluator.summariesByDestination(method: .standard, snapshot: snapshot)[.mexico]
         )
         let active = ForeignStockPanel.TimerConflictState.active([.mexico: summary])
         XCTAssertTrue(active.isAvailable)
