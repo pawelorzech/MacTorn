@@ -447,17 +447,12 @@ struct NotificationsSettingsSection: View {
 
                     HStack(spacing: 4) {
                         ForEach(options, id: \.self) { seconds in
-                            ToggleChip(
+                            ChoiceChip(
                                 title: AlertPreferences.leadTimeShortLabel(seconds),
-                                isOn: Binding(
-                                    get: { selectedLeadSeconds == seconds },
-                                    set: { isSelected in
-                                        if isSelected {
-                                            leadSeconds.wrappedValue = seconds
-                                        }
-                                    }
-                                )
-                            )
+                                isSelected: selectedLeadSeconds == seconds
+                            ) {
+                                leadSeconds.wrappedValue = seconds
+                            }
                             .accessibilityLabel(
                                 seconds == 0
                                     ? "\(title) advance warning off"
@@ -1106,17 +1101,12 @@ struct NotificationsSettingsSection: View {
 
                             HStack(spacing: 4) {
                                 ForEach(AlertPreferences.companyResetLeadOptions, id: \.self) { minutes in
-                                    ToggleChip(
+                                    ChoiceChip(
                                         title: "\(minutes)m",
-                                        isOn: Binding(
-                                            get: { selectedLead == minutes },
-                                            set: { isSelected in
-                                                if isSelected {
-                                                    leadMinutes.wrappedValue = minutes
-                                                }
-                                            }
-                                        )
-                                    )
+                                        isSelected: selectedLead == minutes
+                                    ) {
+                                        leadMinutes.wrappedValue = minutes
+                                    }
                                     .accessibilityLabel("Warn \(minutes) minutes before 18:00 TCT reset")
                                 }
                             }
@@ -1276,17 +1266,12 @@ struct NotificationsSettingsSection: View {
 
                             HStack(spacing: 4) {
                                 ForEach(AlertPreferences.calendarEventLeadMinutesOptions, id: \.self) { minutes in
-                                    ToggleChip(
+                                    ChoiceChip(
                                         title: AlertPreferences.calendarEventLeadShortLabel(minutes),
-                                        isOn: Binding(
-                                            get: { selectedLeadMinutes == minutes },
-                                            set: { isSelected in
-                                                if isSelected {
-                                                    calendarEventLeadMinutes.wrappedValue = minutes
-                                                }
-                                            }
-                                        )
-                                    )
+                                        isSelected: selectedLeadMinutes == minutes
+                                    ) {
+                                        calendarEventLeadMinutes.wrappedValue = minutes
+                                    }
                                     .accessibilityLabel(
                                         "Notify \(AlertPreferences.calendarEventLeadSpokenLabel(minutes))"
                                     )
@@ -1374,6 +1359,7 @@ struct NotificationsSettingsSection: View {
                     Text("\(rule.isFallingThreshold ? "≤" : "≥") \(currentThreshold)%")
                         .font(.figureValue)
                         .foregroundStyle(Board.inkSecondary)
+                        .accessibilityHidden(currentEnabled)
 
                     if currentEnabled {
                         Stepper("", value: Binding(
@@ -1401,17 +1387,12 @@ struct NotificationsSettingsSection: View {
                 if currentEnabled {
                     HStack(spacing: 4) {
                         ForEach(rule.thresholdPresets, id: \.self) { preset in
-                            ToggleChip(
+                            ChoiceChip(
                                 title: "\(preset)%",
-                                isOn: Binding(
-                                    get: { currentThreshold == preset },
-                                    set: { isSelected in
-                                        if isSelected {
-                                            appState.updateNotificationRule(id: rule.id, threshold: preset)
-                                        }
-                                    }
-                                )
-                            )
+                                isSelected: currentThreshold == preset
+                            ) {
+                                appState.updateNotificationRule(id: rule.id, threshold: preset)
+                            }
                             .accessibilityLabel("Set \(rule.displayTitle) threshold to \(preset) percent")
                             .uiTestID("uitest.alerts.bar.\(rule.id).preset.\(preset)")
                         }

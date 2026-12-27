@@ -169,6 +169,33 @@ struct ToggleChip: View {
     }
 }
 
+/// A single-select choice among mutually exclusive peers ("warn 5m before", "40% preset").
+/// Selected is the accent, filled.
+struct ChoiceChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.boardCaption.weight(isSelected ? .semibold : .regular))
+                .lineLimit(1)
+                .foregroundStyle(isSelected ? Board.onAccent : Board.inkSecondary)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .background(isSelected ? Board.accent : Color.clear, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Board.Radius.control)
+                        .strokeBorder(isSelected ? Board.accent : Board.outline, lineWidth: 1)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: Board.Radius.control))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 /// An applied filter, removed with one press. Without the cross it is the quieter
 /// "Clear all" that sits next to them.
 struct FilterChip: View {
