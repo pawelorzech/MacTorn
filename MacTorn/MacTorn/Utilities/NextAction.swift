@@ -64,37 +64,6 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    /// Canonical Torn destination URL for this timer category.
-    /// `.booster` follows the user's `BoosterCooldownTarget` preference to match `readyActions`.
-    /// `.npcLoot` opens the same attack page as its notification, so without an NPC ID
-    /// there is nowhere to go.
-    func destinationURL(boosterTarget: BoosterCooldownTarget = .boosters, npcID: Int? = nil) -> URL? {
-        switch self {
-        case .energy: return TornLink.gym
-        case .nerve: return TornLink.crimes
-        case .happy: return TornLink.gym
-        case .life: return TornLink.hospital
-        case .drug: return TornLink.drugItems
-        case .medical: return TornLink.medicalItems
-        case .booster: return boosterTarget.itemsURL
-        case .travel: return TornLink.travelAgency
-        case .hospital: return TornLink.hospital
-        case .jail: return TornLink.jail
-        case .education: return TornLink.education
-        case .organizedCrime: return TornLink.factionCrimes
-        case .chain: return TornLink.factionWars
-        case .refills: return TornLink.points
-        case .virus: return TornLink.computer
-        case .stockBonus: return TornLink.stocks
-        case .cityBank: return TornLink.bank
-        case .racing: return TornLink.racing
-        case .npcLoot: return npcID.map(TornLink.attack)
-        case .propertyRent: return TornLink.properties
-        case .mission: return TornLink.missions
-        case .calendarEvent: return TornLink.calendar
-        }
-    }
-
     /// Short destination label used in the Command Palette (e.g. "Open Gym", "Open Items").
     var destinationLabel: String {
         switch self {
@@ -116,35 +85,6 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .propertyRent: return "Open Properties"
         case .mission: return "Open Missions"
         case .calendarEvent: return "Open Calendar"
-        }
-    }
-
-    /// Category-specific VoiceOver hint describing where activating the row navigates.
-    func accessibilityActionHint(boosterTarget: BoosterCooldownTarget = .boosters) -> String {
-        switch self {
-        case .energy, .happy: return "Opens Torn Gym in your browser"
-        case .nerve: return "Opens Torn Crimes in your browser"
-        case .virus: return "Opens Torn Computer in your browser"
-        case .life, .hospital: return "Opens Torn Hospital in your browser"
-        case .npcLoot: return "Opens Torn Attack in your browser"
-        case .drug: return "Opens Torn Drugs in your browser"
-        case .medical: return "Opens Torn Medical Items in your browser"
-        case .booster:
-            return boosterTarget == .alcohol
-                ? "Opens Torn Alcohol Items in your browser"
-                : "Opens Torn Boosters in your browser"
-        case .travel: return "Opens Torn Travel Agency in your browser"
-        case .jail: return "Opens Torn Jail in your browser"
-        case .education: return "Opens Torn Education in your browser"
-        case .organizedCrime: return "Opens Torn Faction Crimes in your browser"
-        case .chain: return "Opens Torn Faction Wars in your browser"
-        case .refills: return "Opens Torn Points Building in your browser"
-        case .stockBonus: return "Opens Torn Stock Market in your browser"
-        case .cityBank: return "Opens Torn City Bank in your browser"
-        case .racing: return "Opens Torn Racing in your browser"
-        case .propertyRent: return "Opens Torn Properties in your browser"
-        case .mission: return "Opens Torn Missions in your browser"
-        case .calendarEvent: return "Opens Torn Calendar in your browser"
         }
     }
 
@@ -171,11 +111,6 @@ struct NextEvent: Identifiable, Equatable, Sendable {
     var id: String { category.rawValue }
     var systemImage: String { category.systemImage }
     var isReady: Bool { eta <= 0 }
-
-    /// Where activating this event leads, or `nil` when there is nowhere to go.
-    func destinationURL(boosterTarget: BoosterCooldownTarget = .boosters) -> URL? {
-        category.destinationURL(boosterTarget: boosterTarget, npcID: targetNPCID)
-    }
 
     /// Shared destination route for this event (in-app tab for module-backed timers,
     /// canonical Torn web URL otherwise, or `nil` when there is nowhere to go).
