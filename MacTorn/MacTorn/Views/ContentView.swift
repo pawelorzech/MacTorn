@@ -204,8 +204,6 @@ struct ContentView: View {
             TravelView()
         case .money:
             MoneyView()
-        case .properties:
-            PropertiesView()
         case .stocks:
             StocksView()
         case .company:

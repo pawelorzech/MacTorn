@@ -32,4 +32,8 @@ extension AppState {
     func presentationState(for tab: AppTab, hasContent: Bool) -> ModulePresentationState {
         diagnostics.presentationState(for: tab, hasContent: hasContent)
     }
+
+    func propertiesPresentationState(hasContent: Bool) -> ModulePresentationState {
+        diagnostics.propertiesPresentationState(hasContent: hasContent)
+    }
 }

@@ -125,6 +125,7 @@ struct NextEvent: Identifiable, Equatable, Sendable {
 /// or the Cmd+K Command Palette.
 enum NextUpAction: Equatable, Sendable {
     case selectTab(AppTab)
+    case selectMoneyProperties
     case openURL(URL)
 }
 
@@ -135,6 +136,7 @@ enum NextUpAction: Equatable, Sendable {
 /// their corresponding canonical Torn page in the browser.
 enum NextUpDestination: Equatable, Sendable {
     case tab(AppTab, fallbackURL: URL, pageName: String)
+    case moneyProperties(fallbackURL: URL, pageName: String)
     case web(URL, pageName: String)
 
     static func resolve(
@@ -156,7 +158,7 @@ enum NextUpDestination: Equatable, Sendable {
         case .stockBonus:
             return .tab(.stocks, fallbackURL: TornLink.stocks, pageName: "Torn Stocks")
         case .propertyRent:
-            return .tab(.properties, fallbackURL: TornLink.properties, pageName: "Torn Properties")
+            return .moneyProperties(fallbackURL: TornLink.properties, pageName: "Torn Properties")
         case .chain:
             return .tab(.faction, fallbackURL: TornLink.factionWars, pageName: "Torn Faction")
         case .rankedWarStart:
@@ -194,7 +196,7 @@ enum NextUpDestination: Equatable, Sendable {
     /// Torn web URL used directly for `.web` destinations or as a fallback when navigation is absent.
     var fallbackURL: URL {
         switch self {
-        case .tab(_, let fallbackURL, _): return fallbackURL
+        case .tab(_, let fallbackURL, _), .moneyProperties(let fallbackURL, _): return fallbackURL
         case .web(let url, _): return url
         }
     }
@@ -203,6 +205,7 @@ enum NextUpDestination: Equatable, Sendable {
     var tab: AppTab? {
         switch self {
         case .tab(let tab, _, _): return tab
+        case .moneyProperties: return .money
         case .web: return nil
         }
     }
@@ -212,7 +215,9 @@ enum NextUpDestination: Equatable, Sendable {
         switch self {
         case .tab(let tab, _, _) where hasNavigation:
             return .selectTab(tab)
-        case .tab(_, let fallbackURL, _):
+        case .moneyProperties where hasNavigation:
+            return .selectMoneyProperties
+        case .tab(_, let fallbackURL, _), .moneyProperties(let fallbackURL, _):
             return .openURL(fallbackURL)
         case .web(let url, _):
             return .openURL(url)
@@ -224,7 +229,9 @@ enum NextUpDestination: Equatable, Sendable {
         switch self {
         case .tab(let tab, _, _) where hasNavigation:
             return "Opens \(tab.rawValue) tab in MacTorn"
-        case .tab(_, _, let pageName), .web(_, let pageName):
+        case .moneyProperties where hasNavigation:
+            return "Opens Properties in Money tab in MacTorn"
+        case .tab(_, _, let pageName), .moneyProperties(_, let pageName), .web(_, let pageName):
             return "Opens \(pageName) in your browser"
         }
     }

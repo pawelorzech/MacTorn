@@ -267,6 +267,8 @@ struct CommandPaletteView: View {
         switch item.action {
         case .selectTab(let tab):
             navigation.select(tab)
+        case .openMoneyProperties:
+            navigation.selectMoneyProperties()
         case .openSettings(let section):
             navigation.showSettings(section)
         case .muteAlerts(let preset):

@@ -20,7 +20,7 @@ forum updates without keeping the game open.
 
 - **Always-visible state:** the menu bar shows travel, hospital, jail, or the next
   cooldown as a live countdown.
-- **Ten focused modules:** Status, Travel, Attacks, Money, Properties, Stocks,
+- **Nine focused modules:** Status, Travel, Attacks, Money, Stocks,
   Company, Faction, Watchlist, and Forums, each one click away on an icon rail in a compact
   360 pt panel.
 - **Built around the countdown:** Status lists what is ready now and everything that is
@@ -53,8 +53,9 @@ forum updates without keeping the game open.
 
 ### Account
 
-- **Money:** cash, vault, Cayman, points, tokens, tracked total, and common money actions.
-- **Properties:** market value, cost, happy, ownership/rental state, and rental expiry.
+- **Money:** cash, vault, Cayman, points, tokens, tracked total, collapsible Properties
+  holdings (market value, cost, happy, ownership/rental state, and rental expiry), and
+  common money actions.
 - **Stocks:** scrollable holdings with names, acronyms, market value, and cost basis.
 - **Company:** current job/company summary, 18:00 TCT daily reset countdown, job points,
   work stats, and opt-in director alerts for employee inactivity, addiction penalties, and low stock.

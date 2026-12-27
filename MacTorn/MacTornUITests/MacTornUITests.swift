@@ -367,13 +367,23 @@ final class MacTornUITests: XCTestCase {
         XCTAssertTrue(tokensRow.waitForExistence(timeout: 10))
         XCTAssertEqual(tokensRow.label, "Tokens: 0")
 
-        // MARK: Properties — PropertyCard. The "rented out" badge today is colour
-        // (orange text) only; the rent countdown's urgency (<=3 days => orange) is
-        // also colour-only. Both must be readable from the label text alone.
-        win.buttons["uitest.tab.Properties"].click()
+        // MARK: Properties — PropertyCard inside Money's collapsible Properties section.
+        // The "rented out" badge today is colour (orange text) only; the rent countdown's
+        // urgency (<=3 days => orange) is also colour-only. Both must be readable from the
+        // label text alone.
+        XCTAssertFalse(win.buttons["uitest.tab.Properties"].exists,
+                       "Properties must no longer appear as a standalone rail tab")
+        let moneyScroll = win.scrollViews["uitest.tabContent.Money"]
+        let propertiesToggle = win.buttons["uitest.money.properties.toggle"]
+        for _ in 0..<8 where !propertiesToggle.isHittable { moneyScroll.swipeUp() }
+        XCTAssertTrue(propertiesToggle.waitForExistence(timeout: 10),
+                      "Money must expose the collapsible Properties section toggle")
+        propertiesToggle.click()
 
-        let propertyCard = win.descendants(matching: .any)["uitest.property.9101"]
-        XCTAssertTrue(propertyCard.waitForExistence(timeout: 10),
+        let propertyCard = scrollToElement("uitest.property.9101",
+                                           in: moneyScroll,
+                                           within: win)
+        XCTAssertTrue(propertyCard.exists,
                       "A property card must be one combined accessibility element")
         for expectedFragment in ["Property", "rented out", "$750,000", "$500,000", "200", "2 days"] {
             XCTAssertTrue(
@@ -946,7 +956,7 @@ final class MacTornUITests: XCTestCase {
     }
 
     private static let allModules = [
-        "Status", "Travel", "Attacks", "Money", "Properties", "Stocks", "Faction", "Watchlist", "Forums",
+        "Status", "Travel", "Attacks", "Money", "Stocks", "Company", "Faction", "Watchlist", "Forums",
     ]
 
     /// All nine modules and Settings are on screen, hittable, inside the window and

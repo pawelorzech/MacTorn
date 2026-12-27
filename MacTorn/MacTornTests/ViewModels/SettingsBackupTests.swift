@@ -2619,4 +2619,43 @@ final class SettingsBackupTests: XCTestCase {
             TornDestination.FlightMethod.standard.rawValue
         )
     }
+
+    @MainActor
+    func testBackupIgnoresUnknownPropertiesCompanionFeatureAndPreservesPropertyRentAlerts() async throws {
+        let companion = CompanionBackup(
+            enabledFeatures: ["stocks", "properties"],
+            alertFeatures: ["stocks", "properties"],
+            minimumCPR: 0,
+            stockPriceAlerts: []
+        ).sanitized()
+        XCTAssertEqual(companion.enabledFeatures, ["stocks"])
+        XCTAssertEqual(companion.alertFeatures, ["stocks"])
+
+        let (sourceState, _, _) = makeAppState(apiKey: "TEST_SOURCE_KEY")
+        sourceState.notifications.alertPreferences.propertyRentExpiringEnabled = false
+        sourceState.notifications.alertPreferences.propertyRentLeadDays = 7
+        sourceState.notifications.alertPreferences.propertyRentIncludeTenants = true
+
+        var snapshot = SettingsBackupService.export(from: sourceState)
+        snapshot.companion = CompanionBackup(
+            enabledFeatures: ["stocks", "properties"],
+            alertFeatures: ["stocks", "properties"],
+            minimumCPR: snapshot.companion.minimumCPR,
+            stockPriceAlerts: snapshot.companion.stockPriceAlerts
+        )
+
+        let data = try SettingsBackupService.encode(snapshot)
+        let preview = try SettingsBackupService.validateAndDecode(
+            data: data,
+            fileName: "mactorn-backup.json"
+        )
+
+        let (destState, _, _) = makeAppState(apiKey: "TEST_DEST_KEY")
+        try await SettingsBackupService.apply(preview.snapshot, to: destState)
+        XCTAssertEqual(destState.companion.enabled, [.stocks])
+        XCTAssertEqual(destState.companion.alerts, [.stocks])
+        XCTAssertFalse(destState.notifications.alertPreferences.propertyRentExpiringEnabled)
+        XCTAssertEqual(destState.notifications.alertPreferences.propertyRentLeadDays, 7)
+        XCTAssertTrue(destState.notifications.alertPreferences.propertyRentIncludeTenants)
+    }
 }

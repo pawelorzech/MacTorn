@@ -266,7 +266,6 @@ final class DiagnosticsStore {
         case .status: facts = .status
         case .travel: facts = .travel
         case .money: facts = .money
-        case .properties: facts = .properties
         case .stocks: facts = .stocks
         case .company: facts = .company
         case .attacks: facts = .attacks
@@ -274,6 +273,16 @@ final class DiagnosticsStore {
         case .watchlist: return watchlistPresentationState
         case .forums: return forumPresentationState
         }
+        return presentationState(
+            endpointIDs: facts.endpointIDs,
+            hasContent: hasContent,
+            staleAfter: max(facts.staleAfter, 2 * Double(polling.refreshInterval)),
+            requiredUserSelections: facts.requiredUserSelections
+        )
+    }
+
+    func propertiesPresentationState(hasContent: Bool) -> ModulePresentationState {
+        let facts = DiagnosticsModuleFacts.properties
         return presentationState(
             endpointIDs: facts.endpointIDs,
             hasContent: hasContent,

@@ -143,7 +143,7 @@ final class HostileNumericTests: XCTestCase {
         state.player.stocksData = [StockHolding(stockId: 1, totalShares: 2, transactions: nil)]
         state.stocksMetadata = [1: StockMetadata(id: 1, name: "Fixture", acronym: "F", currentPrice: 1e300)]
         render(MoneyView().environment(state))
-        render(PropertiesView().environment(state))
+        render(MoneyView(initialPropertiesExpanded: true).environment(state))
         render(StocksView().environment(state))
         render(StatusView().environment(state))
         let oc = OrganizedCrime2(id: 1, name: "Fixture", readyAt: Int.min)

@@ -128,11 +128,6 @@ final class ModuleStateObservationTests: XCTestCase {
                 { app in app.player.moneyData = MoneyData(cash: 999_999, vault: 1_000_000) }
             ),
             (
-                "PropertiesView",
-                { onEval in AnyView(PropertiesView(onBodyEvaluation: onEval)) },
-                { app in app.player.propertiesData = [] }
-            ),
-            (
                 "StocksView",
                 { onEval in AnyView(StocksView(onBodyEvaluation: onEval)) },
                 { app in app.player.stocksData = [] }

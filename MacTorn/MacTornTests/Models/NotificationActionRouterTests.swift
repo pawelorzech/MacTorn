@@ -178,6 +178,8 @@ final class NotificationActionRouterTests: XCTestCase {
         )
         XCTAssertEqual(lootRangersPanel, .openPanel(URL(string: "mactorn://attacks")!))
 
+        XCTAssertEqual(NotificationType.propertyRentExpiring.panelTab, .money)
+        XCTAssertEqual(NotificationType.propertyRentExpiring.panelActionTitle, "Open Properties")
         let propertyRentPanel = NotificationActionRouter.route(
             actionIdentifier: NotificationActionIdentifier.openPanel,
             categoryIdentifier: NotificationType.propertyRentExpiring.rawValue,

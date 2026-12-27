@@ -60,7 +60,6 @@
 		AAA00018 /* FactionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10019 /* FactionView.swift */; };
 		C0A100010000000000000002 /* CompanyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100020000000000000002 /* CompanyView.swift */; };
 		AAA00019 /* WatchlistView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10020 /* WatchlistView.swift */; };
-		AAA00020 /* PropertiesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10021 /* PropertiesView.swift */; };
 		AAA00021 /* NetworkSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10022 /* NetworkSession.swift */; };
 		AAA00022 /* TravelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10023 /* TravelView.swift */; };
 		AAA00023 /* CreditsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10024 /* CreditsView.swift */; };
@@ -327,7 +326,6 @@
 		AAA10019 /* FactionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FactionView.swift; sourceTree = "<group>"; };
 		C0A100020000000000000002 /* CompanyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyView.swift; sourceTree = "<group>"; };
 		AAA10020 /* WatchlistView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchlistView.swift; sourceTree = "<group>"; };
-		AAA10021 /* PropertiesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PropertiesView.swift; sourceTree = "<group>"; };
 		AAA10022 /* NetworkSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkSession.swift; sourceTree = "<group>"; };
 		AAA10023 /* TravelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelView.swift; sourceTree = "<group>"; };
 		AAA10024 /* CreditsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreditsView.swift; sourceTree = "<group>"; };
@@ -685,7 +683,6 @@
 				C0A100020000000000000002 /* CompanyView.swift */,
 				AAA10020 /* WatchlistView.swift */,
 				AAA10029 /* ForumWatchView.swift */,
-				AAA10021 /* PropertiesView.swift */,
 				AAA10052 /* StocksView.swift */,
 				AAA10036 /* DiagnosticsView.swift */,
 				AAA30006 /* Components */,
@@ -1183,7 +1180,6 @@
 				AAA00018 /* FactionView.swift in Sources */,
 				C0A100010000000000000002 /* CompanyView.swift in Sources */,
 				AAA00019 /* WatchlistView.swift in Sources */,
-				AAA00020 /* PropertiesView.swift in Sources */,
 				AAA00052 /* StocksView.swift in Sources */,
 				AAA00021 /* NetworkSession.swift in Sources */,
 				AAA00030 /* TornEndpoint.swift in Sources */,
