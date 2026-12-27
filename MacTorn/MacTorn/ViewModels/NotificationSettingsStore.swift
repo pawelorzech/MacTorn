@@ -100,9 +100,13 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.quietHoursStartMinutes != oldValue.quietHoursStartMinutes
                 || alertPreferences.quietHoursEndMinutes != oldValue.quietHoursEndMinutes
                 || alertPreferences.allowCriticalAlertsDuringQuietHours != oldValue.allowCriticalAlertsDuringQuietHours
+            let travelSoundOrSuppressionChanged = alertPreferences.sound != oldValue.sound
+                || suppressionChanged
+            if travelSoundOrSuppressionChanged {
+                invalidatedTravelAlertIdentifiers.formUnion(scheduledTravelAlertIdentifiers)
+            }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
-                || alertPreferences.sound != oldValue.sound
-                || suppressionChanged {
+                || travelSoundOrSuppressionChanged {
                 onTravelNotificationSettingsChanged?()
             }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
@@ -448,6 +452,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// system time zone changes so local-time quiet hours and calendar triggers stay accurate.
     func handleSystemTimeZoneDidChange() {
         expireMuteIfNeeded()
+        invalidatedTravelAlertIdentifiers.formUnion(scheduledTravelAlertIdentifiers)
         onTravelNotificationSettingsChanged?()
         if let resyncNPCLoot = onNPCLootAlertPreferencesChanged {
             cancelNPCLootAlerts()
@@ -1612,7 +1617,12 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             cancelNPCLootAlerts()
             return
         }
-        guard let snapshot else { return }
+        guard let snapshot else {
+            if !isApplyingHydration {
+                cancelNPCLootAlerts()
+            }
+            return
+        }
 
         let leadMinutes = alertPreferences.effectiveNPCLootLeadMinutes
         let leadSeconds = TimeInterval(leadMinutes * 60)
@@ -1758,8 +1768,14 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             cancelCooldownAndReleaseAdvanceAlerts()
             return
         }
-        // Before the first poll there is nothing to compare with, so pending alerts stay as they are.
-        guard cooldownEnds != nil || status != nil else { return }
+        guard cooldownEnds != nil || status != nil else {
+            // Without live data we cannot re-evaluate suppression, toggles, lead time, or sound,
+            // so fail closed on non-hydration syncs and let the next poll reschedule eligible alerts.
+            if !isApplyingHydration {
+                cancelCooldownAndReleaseAdvanceAlerts()
+            }
+            return
+        }
 
         let now = time.now
         let sound = alertPreferences.sound
@@ -1898,6 +1914,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             cancelRankedWarAlerts()
             return
         }
+        // Startup hydration runs before the first war fetch: keep persisted requests pending.
+        if wars.isEmpty && isApplyingHydration { return }
 
         let now = time.now
         let nowUnix = Int(now.timeIntervalSince1970)

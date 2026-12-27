@@ -379,6 +379,120 @@ final class SettingsBackupTests: XCTestCase {
         )
     }
 
+    func testRestoringBackupWithQuietHoursOrSoundChangeReconcilesPrePollLandingAlerts() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        let start = Date(timeIntervalSince1970: 1_797_955_200)
+        let clock = MutableTimeSource(start)
+        let notifier = RecordingNotifier()
+        let (appState, _, _) = makeAppState(
+            defaults: defaults,
+            notifier: notifier,
+            time: clock
+        )
+        defer { appState.stopPolling() }
+        XCTAssertNil(appState.player.data)
+
+        let arrival = start.addingTimeInterval(15 * 60)
+        let fireDate = arrival.addingTimeInterval(-60)
+        appState.notifications.syncScheduledTravelNotifications(
+            travel: makeTravel(
+                destination: "Japan",
+                timestamp: Int(arrival.timeIntervalSince1970),
+                departed: Int(start.timeIntervalSince1970),
+                timeLeft: 15 * 60
+            ),
+            serverClock: .synchronized
+        )
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), ["travel_1min_alert"])
+
+        // 1. Restore a backup enabling Quiet Hours (without critical bypass) over the landing alert fire time.
+        let cal = appState.notifications.calendar
+        let fireMinute = cal.component(.hour, from: fireDate) * 60 + cal.component(.minute, from: fireDate)
+        var quietPrefs = AlertPreferences()
+        quietPrefs.masterEnabled = true
+        quietPrefs.quietHoursEnabled = true
+        quietPrefs.quietHoursStartMinutes = (fireMinute - 30 + 1440) % 1440
+        quietPrefs.quietHoursEndMinutes = (fireMinute + 30) % 1440
+        quietPrefs.allowCriticalAlertsDuringQuietHours = false
+
+        let quietBackup = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: start,
+            appVersion: "2.4.0",
+            notifications: NotificationsBackup(
+                notificationRules: NotificationRule.defaults,
+                travelNotificationSettings: TravelNotificationSetting.defaults,
+                alertPreferences: quietPrefs
+            )
+        )
+
+        let cancelledBeforeQuiet = notifier.cancelled.count
+        let scheduledBeforeQuiet = notifier.scheduledEntries.count
+        try await SettingsBackupService.apply(quietBackup, to: appState)
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeQuiet).contains { $0.contains("travel_1min_alert") },
+            "Restoring a backup with Quiet Hours must cancel tracked pre-poll landing alerts"
+        )
+        XCTAssertEqual(notifier.scheduledEntries.count, scheduledBeforeQuiet)
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+        XCTAssertNotNil(defaults.data(forKey: "travelScheduledFlight"))
+
+        // 2. Restore a backup disabling Quiet Hours and setting sound to .none -> reschedules silently.
+        var silentPrefs = AlertPreferences()
+        silentPrefs.masterEnabled = true
+        silentPrefs.quietHoursEnabled = false
+        silentPrefs.sound = .none
+
+        let silentBackup = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: start,
+            appVersion: "2.4.0",
+            notifications: NotificationsBackup(
+                notificationRules: NotificationRule.defaults,
+                travelNotificationSettings: TravelNotificationSetting.defaults,
+                alertPreferences: silentPrefs
+            )
+        )
+
+        let scheduledBeforeSilent = notifier.scheduledEntries.count
+        try await SettingsBackupService.apply(silentBackup, to: appState)
+
+        let silentScheduled = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeSilent))
+        XCTAssertEqual(silentScheduled.map(\.identifier), ["travel_1min_alert"])
+        XCTAssertEqual(silentScheduled.last?.date, fireDate)
+        XCTAssertEqual(silentScheduled.last?.sound, NotificationSound.none)
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), ["travel_1min_alert"])
+
+        // 3. Restore a backup changing sound from .none to .glass -> cancels and reschedules with .glass.
+        var glassPrefs = silentPrefs
+        glassPrefs.sound = .glass
+
+        let glassBackup = SettingsBackupSnapshot(
+            schemaVersion: 1,
+            exportedAt: start,
+            appVersion: "2.4.0",
+            notifications: NotificationsBackup(
+                notificationRules: NotificationRule.defaults,
+                travelNotificationSettings: TravelNotificationSetting.defaults,
+                alertPreferences: glassPrefs
+            )
+        )
+
+        let cancelledBeforeGlass = notifier.cancelled.count
+        let scheduledBeforeGlass = notifier.scheduledEntries.count
+        try await SettingsBackupService.apply(glassBackup, to: appState)
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeGlass).contains { $0.contains("travel_1min_alert") },
+            "Restoring a backup that changes alert sound must cancel stale pre-poll landing alerts"
+        )
+        let glassScheduled = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeGlass))
+        XCTAssertEqual(glassScheduled.map(\.identifier), ["travel_1min_alert"])
+        XCTAssertEqual(glassScheduled.last?.date, fireDate)
+        XCTAssertEqual(glassScheduled.last?.sound, .glass)
+    }
+
     func testEnablingLandingAlertWhileTravelIsUnknownSkipsWhenFlightAbsentOrExpired() {
         let start = Date(timeIntervalSince1970: 1_797_955_200)
         let newlyEnabled = TravelNotificationSetting(id: "travel_2min", secondsBefore: 120, enabled: true)

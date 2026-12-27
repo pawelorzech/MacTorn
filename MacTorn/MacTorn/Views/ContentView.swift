@@ -322,14 +322,21 @@ private struct ContentHeaderView: View {
 
 /// Compact full-width suppression strip rendered below the header row while alerts are
 /// temporarily muted or inside daily quiet hours.
-/// Kept in its own view with a 30-second `TimelineView` so quiet-hours transitions and
-/// timed mute expirations refresh automatically without invalidating the rest of the header.
+/// Kept in its own view with an `AlertSuppressionSchedule` so quiet-hours transitions and
+/// timed mute expirations refresh automatically without idle polling or invalidating the rest of the header.
 private struct AlertSuppressionHeaderStrip: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
+    @State private var clockRevision: UInt = 0
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
+        TimelineView(
+            AlertSuppressionSchedule(
+                preferences: appState.notifications.alertPreferences,
+                calendar: appState.notifications.calendar,
+                clockRevision: clockRevision
+            )
+        ) { context in
             let state = appState.notifications.suppressionState(at: context.date)
             let statusText = state.statusText()
 
@@ -339,6 +346,7 @@ private struct AlertSuppressionHeaderStrip: View {
                 }
             }
         }
+        .refreshAlertSuppressionScheduleOnClockChanges($clockRevision)
     }
 
     private func stripContent(state: AlertSuppressionState, statusText: String) -> some View {
@@ -393,14 +401,21 @@ private struct AlertSuppressionHeaderStrip: View {
 }
 
 /// Compact bell menu in `ContentHeaderView`.
-/// Kept in its own view with a 30-second `TimelineView` so quiet-hours transitions and
-/// timed mute expirations refresh automatically without invalidating the rest of the header.
+/// Kept in its own view with an `AlertSuppressionSchedule` so quiet-hours transitions and
+/// timed mute expirations refresh automatically without idle polling or invalidating the rest of the header.
 private struct AlertMuteHeaderControls: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
+    @State private var clockRevision: UInt = 0
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
+        TimelineView(
+            AlertSuppressionSchedule(
+                preferences: appState.notifications.alertPreferences,
+                calendar: appState.notifications.calendar,
+                clockRevision: clockRevision
+            )
+        ) { context in
             let state = appState.notifications.suppressionState(at: context.date)
             let isPaused = isTemporarilyPaused(state)
             let isMuted = isTemporarilyMuted(state)
@@ -457,6 +472,7 @@ private struct AlertMuteHeaderControls: View {
             .accessibilityHint("Mute alerts temporarily or resume notifications")
             .uiTestID("uitest.header.alertMuteMenu")
         }
+        .refreshAlertSuppressionScheduleOnClockChanges($clockRevision)
     }
 
     private func isTemporarilyPaused(_ state: AlertSuppressionState) -> Bool {

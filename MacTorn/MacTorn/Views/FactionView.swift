@@ -485,7 +485,10 @@ private struct EnemyRosterSection: View {
     let opponent: RankedWarFaction
     let appState: AppState
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var stakeoutNotice: String?
+    @State private var isHeaderHovered = false
+    @FocusState private var isHeaderFocused: Bool
 
     private var isExpanded: Bool { appState.faction.isEnemyRosterExpanded }
     private var selectedFilter: EnemyRosterFilter { appState.faction.enemyRosterFilter }
@@ -511,45 +514,48 @@ private struct EnemyRosterSection: View {
             headerRow
                 .padding(.top, Board.Space.s)
                 .padding(.bottom, isExpanded ? Board.Space.s : 4)
+                .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isExpanded)
 
-            if isExpanded {
-                VStack(alignment: .leading, spacing: Board.Space.xs) {
-                    filterChipsRow
+            BoardDisclosure(isPresented: isExpanded) {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: Board.Space.xs) {
+                        filterChipsRow
 
-                    HStack(alignment: .center, spacing: Board.Space.xs) {
-                        if let updatedAt {
-                            freshnessLabel(updatedAt: updatedAt)
+                        HStack(alignment: .center, spacing: Board.Space.xs) {
+                            if let updatedAt {
+                                freshnessLabel(updatedAt: updatedAt)
+                            }
+                            Spacer(minLength: Board.Space.xs)
+                            sortMenu
                         }
-                        Spacer(minLength: Board.Space.xs)
-                        sortMenu
-                    }
-                }
-                .padding(.bottom, Board.Space.s)
-
-                if let stakeoutNotice {
-                    BoardNotice(tone: .alert, message: stakeoutNotice)
-                        .padding(.bottom, Board.Space.s)
-                        .uiTestID("uitest.faction.enemyRoster.stakeoutNotice")
-                }
-
-                if let error = appState.faction.enemyMembersError {
-                    BoardNotice(tone: .alert, message: error) {
-                        Button("Retry") {
-                            stakeoutNotice = nil
-                            appState.refreshEnemyRoster(opponentFactionId: opponent.id)
-                        }
-                        .buttonStyle(.boardInline)
-                        .disabled(appState.faction.isLoadingEnemyMembers || !appState.canTalkToTorn)
-                        .uiTestID("uitest.faction.enemyRoster.retry")
                     }
                     .padding(.bottom, Board.Space.s)
-                    .uiTestID("uitest.faction.enemyRoster.error")
-                }
 
-                if !members.isEmpty || appState.faction.isLoadingEnemyMembers || appState.faction.enemyMembersError == nil {
-                    Board.hairline.frame(height: 1)
+                    BoardDisclosure(item: stakeoutNotice) { notice in
+                        BoardNotice(tone: .alert, message: notice)
+                            .padding(.bottom, Board.Space.s)
+                            .uiTestID("uitest.faction.enemyRoster.stakeoutNotice")
+                    }
 
-                    rosterBody
+                    BoardDisclosure(item: appState.faction.enemyMembersError) { error in
+                        BoardNotice(tone: .alert, message: error) {
+                            Button("Retry") {
+                                stakeoutNotice = nil
+                                appState.refreshEnemyRoster(opponentFactionId: opponent.id)
+                            }
+                            .buttonStyle(.boardInline)
+                            .disabled(appState.faction.isLoadingEnemyMembers || !appState.canTalkToTorn)
+                            .uiTestID("uitest.faction.enemyRoster.retry")
+                        }
+                        .padding(.bottom, Board.Space.s)
+                        .uiTestID("uitest.faction.enemyRoster.error")
+                    }
+
+                    if !members.isEmpty || appState.faction.isLoadingEnemyMembers || appState.faction.enemyMembersError == nil {
+                        Board.hairline.frame(height: 1)
+
+                        rosterBody
+                    }
                 }
             }
         }
@@ -623,9 +629,31 @@ private struct EnemyRosterSection: View {
                             .lineLimit(1)
                     }
                 }
+                .padding(.horizontal, Board.Space.xs)
+                .padding(.vertical, 2)
+                .background(
+                    isHeaderHovered ? Board.well : Color.clear,
+                    in: RoundedRectangle(cornerRadius: Board.Radius.small)
+                )
+                .overlay {
+                    if isHeaderFocused {
+                        RoundedRectangle(cornerRadius: Board.Radius.small)
+                            .strokeBorder(Board.accent, lineWidth: 1)
+                    }
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focused($isHeaderFocused)
+            .onHover { hovering in
+                if reduceMotion {
+                    isHeaderHovered = hovering
+                } else {
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        isHeaderHovered = hovering
+                    }
+                }
+            }
             .accessibilityLabel(
                 members.isEmpty
                     ? "Enemy roster for \(opponent.name)"
@@ -650,8 +678,10 @@ private struct EnemyRosterSection: View {
                     .disabled(appState.faction.isLoadingEnemyMembers || !appState.canTalkToTorn)
                     .uiTestID("uitest.faction.enemyRoster.refresh")
                 }
+                .transition(.opacity)
             }
         }
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isExpanded)
     }
 
     private var cadenceMenu: some View {
@@ -702,7 +732,9 @@ private struct EnemyRosterSection: View {
                 let isSelected = selectedFilter == filter
 
                 Button {
-                    appState.faction.enemyRosterFilter = filter
+                    withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                        appState.faction.enemyRosterFilter = filter
+                    }
                 } label: {
                     Text("\(filter.label) \(count)")
                         .font(.boardDetail.weight(isSelected ? .semibold : .medium))
@@ -725,6 +757,7 @@ private struct EnemyRosterSection: View {
             }
             Spacer(minLength: 0)
         }
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: selectedFilter)
     }
 
     private var sortMenu: some View {
@@ -768,8 +801,15 @@ private struct EnemyRosterSection: View {
         } else if members.isEmpty && appState.faction.enemyMembersError == nil {
             BoardEmptyState(
                 title: "No opposing members loaded",
-                detail: "Tap refresh to load \(opponent.name)'s roster."
-            )
+                detail: "Click Refresh to load \(opponent.name)'s roster."
+            ) {
+                Button("Refresh") {
+                    stakeoutNotice = nil
+                    appState.refreshEnemyRoster(opponentFactionId: opponent.id)
+                }
+                .buttonStyle(.boardInline)
+                .disabled(appState.faction.isLoadingEnemyMembers || !appState.canTalkToTorn)
+            }
         } else if !members.isEmpty {
             let serverClock = appState.player.serverClock
             let anchorNow = appState.time.now

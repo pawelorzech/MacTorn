@@ -481,10 +481,36 @@ struct UserMissions: Codable, Equatable, Sendable {
         }
     }
 
+    /// Structured summary of why the `Missions` ready action is active at a given timestamp.
+    struct ReadyReasons: Equatable, Sendable {
+        struct ExpiringReward: Equatable, Sendable {
+            let reward: MissionReward
+            let expiresAt: Int
+        }
+
+        let giversAtContractLimit: [MissionGiver]
+        let expiringRewards: [ExpiringReward]
+
+        var isEmpty: Bool {
+            giversAtContractLimit.isEmpty && expiringRewards.isEmpty
+        }
+    }
+
+    /// Computes structured ready reasons at `nowUnix` (givers at contract limit and Mission
+    /// Rewards expiring within 24 hours).
+    func readyReasons(at nowUnix: Int) -> ReadyReasons {
+        ReadyReasons(
+            giversAtContractLimit: giversAtContractLimit,
+            expiringRewards: expiringRewards(at: nowUnix).map {
+                ReadyReasons.ExpiringReward(reward: $0.reward, expiresAt: $0.expiresAt)
+            }
+        )
+    }
+
     /// True when the `Missions` ready button should appear in Ready now (giver at contract
     /// limit or a Mission Reward expiring within 24 hours).
     func isReadyForAction(at nowUnix: Int) -> Bool {
-        !giversAtContractLimit.isEmpty || !expiringRewards(at: nowUnix).isEmpty
+        !readyReasons(at: nowUnix).isEmpty
     }
 
     /// Stable epoch key representing any accepted contract or reward whose known expiry

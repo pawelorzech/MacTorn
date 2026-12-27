@@ -206,11 +206,10 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
     }
 
     func schedule(title: String, body: String, type: NotificationType, at date: Date, identifier: String, url: URL?, sound: NotificationSound) {
-        let components = Calendar.autoupdatingCurrent.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         let request = UNNotificationRequest(
             identifier: identifier,
             content: Self.scheduledContent(title: title, body: body, type: type, url: url, sound: sound),
-            trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            trigger: Self.scheduledTrigger(for: date)
         )
         UNUserNotificationCenter.current().add(request) { error in
             if let error {
@@ -270,6 +269,20 @@ final class NotificationManager: NSObject, Notifying, UNUserNotificationCenterDe
             content.userInfo[NotificationUserInfoKey.customURL] = url.absoluteString
         }
         return content
+    }
+
+    /// Builds a calendar trigger anchored to the exact fire instant by including `.timeZone`
+    /// in the date components so pending requests do not drift across system time zone changes.
+    /// `internal` for `@testable` verification without touching `UNUserNotificationCenter`.
+    static func scheduledTrigger(
+        for date: Date,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> UNCalendarNotificationTrigger {
+        let components = calendar.dateComponents(
+            [.timeZone, .year, .month, .day, .hour, .minute, .second],
+            from: date
+        )
+        return UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
     }
 
     private static func makeContent(

@@ -93,6 +93,7 @@
 		AAA0007D /* NotificationSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1007D /* NotificationSettingsStore.swift */; };
 		AAA0007E /* LiveNextActionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1007E /* LiveNextActionStore.swift */; };
 		AAA0007F /* CountdownSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1007F /* CountdownSchedule.swift */; };
+		AAA000D6 /* AlertSuppressionSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D6 /* AlertSuppressionSchedule.swift */; };
 		AAA00080 /* CountdownScheduleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10080 /* CountdownScheduleTests.swift */; };
 		AAA00081 /* PollerConcurrencyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10081 /* PollerConcurrencyTests.swift */; };
 		AAA00082 /* UndoControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10082 /* UndoControllerTests.swift */; };
@@ -359,6 +360,7 @@
 		AAA1007D /* NotificationSettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotificationSettingsStore.swift"; sourceTree = "<group>"; };
 		AAA1007E /* LiveNextActionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LiveNextActionStore.swift"; sourceTree = "<group>"; };
 		AAA1007F /* CountdownSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CountdownSchedule.swift"; sourceTree = "<group>"; };
+		AAA100D6 /* AlertSuppressionSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AlertSuppressionSchedule.swift"; sourceTree = "<group>"; };
 		AAA10080 /* CountdownScheduleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CountdownScheduleTests.swift"; sourceTree = "<group>"; };
 		AAA10081 /* PollerConcurrencyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PollerConcurrencyTests.swift"; sourceTree = "<group>"; };
 		AAA10082 /* UndoControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UndoControllerTests.swift"; sourceTree = "<group>"; };
@@ -786,6 +788,7 @@
 		AAA30009 /* Helpers */ = {
 			isa = PBXGroup;
 			children = (
+				AAA100D6 /* AlertSuppressionSchedule.swift */,
 				AAA1007F /* CountdownSchedule.swift */,
 				AAA1007A /* ConcurrencyLimiter.swift */,
 				AAA10067 /* SnapshotSupport.swift */,
@@ -1129,6 +1132,7 @@
 				AAA00087 /* StockPriceAlert.swift in Sources */,
 				AAA00085 /* PlayerStatusBadge.swift in Sources */,
 				AAA00084 /* TornPlayerStatus.swift in Sources */,
+				AAA000D6 /* AlertSuppressionSchedule.swift in Sources */,
 				AAA0007F /* CountdownSchedule.swift in Sources */,
 				AAA00072 /* StakeoutService.swift in Sources */,
 				AAA00073 /* AppState+Stakeouts.swift in Sources */,
