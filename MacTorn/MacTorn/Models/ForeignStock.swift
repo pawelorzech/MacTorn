@@ -292,6 +292,7 @@ struct ForeignStockProfitRow: Identifiable, Equatable, Sendable {
     let marketPriceSource: ForeignStockMarketPriceSource
     let capacity: Int
     let roundTripMinutes: Int
+    let totalBuyCost: Int?
     let profitPerItem: Int?
     let profitPerTrip: Int?
     let profitPerHour: Int?
@@ -313,6 +314,13 @@ struct ForeignStockProfitRow: Identifiable, Equatable, Sendable {
         let oneWay = entry.country.flightTimeMinutes(method: flightMethod)
         let roundTrip = oneWay * 2
         self.roundTripMinutes = roundTrip
+
+        if entry.buyPrice > 0 {
+            let (totalCost, costOverflow) = entry.buyPrice.multipliedReportingOverflow(by: clampedCapacity)
+            self.totalBuyCost = costOverflow ? nil : totalCost
+        } else {
+            self.totalBuyCost = nil
+        }
 
         if let marketPrice, marketPrice > 0, entry.buyPrice > 0 {
             self.marketPrice = marketPrice
@@ -340,6 +348,16 @@ struct ForeignStockProfitRow: Identifiable, Equatable, Sendable {
             self.profitPerTrip = nil
             self.profitPerHour = nil
         }
+    }
+
+    /// Exact dollar shortfall to purchase a full load (`capacity` items) with `cashOnHand`.
+    /// Returns `nil` when `cashOnHand` or `totalBuyCost` is unavailable, or when `cashOnHand`
+    /// covers the full load cost.
+    func cashShortfall(cashOnHand: Int?) -> Int? {
+        guard let cashOnHand, let totalBuyCost else { return nil }
+        let availableCash = max(0, cashOnHand)
+        let shortfall = totalBuyCost - availableCash
+        return shortfall > 0 ? shortfall : nil
     }
 
     private static func computeProfitPerHour(profitPerTrip: Int, roundTripMinutes: Int) -> Int? {
