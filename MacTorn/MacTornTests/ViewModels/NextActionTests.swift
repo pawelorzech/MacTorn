@@ -743,6 +743,12 @@ private final class NextActionObservationCounter: @unchecked Sendable {
 }
 
 final class NextUpDestinationTests: XCTestCase {
+    private func utcCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
     func testModuleBackedCategories_routeToExpectedTabsWithVerifiedWebFallbacks() throws {
         let expected: [(NextActionCategory, AppTab, URL, String)] = [
             (.travel, .travel, TornLink.travelAgency, "Torn Travel Agency"),

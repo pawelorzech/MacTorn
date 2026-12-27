@@ -43,7 +43,7 @@ struct TravelView: View {
                 } else if travel.isAbroad {
                     abroad(travel)
                 } else {
-                    PlaceLine(tone: .ready, place: "In Torn", note: "Ready to travel")
+                    inTornHeader
                 }
             } else {
                 // No travel data: don't claim "In Torn" — the player may well be abroad.
@@ -88,6 +88,27 @@ struct TravelView: View {
             announcement: { $0.restoreAnnouncement }
         ) { removed in
             appState.foreignStocks.restoreWatchRule(removed.rule, at: removed.index)
+        }
+    }
+
+    // MARK: - In Torn
+
+    private var inTornHeader: some View {
+        HStack(alignment: .center, spacing: Board.Space.s) {
+            PlaceLine(tone: .ready, place: "In Torn", note: "Ready to travel")
+            if let cash = appState.player.moneyData?.cash {
+                Spacer(minLength: Board.Space.s)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("Wallet")
+                        .font(.boardCaption)
+                        .foregroundStyle(Board.inkSecondary)
+                    Text(TornFormatter.formatMoney(cash))
+                        .font(.figureValue)
+                        .foregroundStyle(Board.ink)
+                        .lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 

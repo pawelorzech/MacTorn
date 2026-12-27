@@ -2877,6 +2877,249 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertNil(undo.pending)
         XCTAssertEqual(announcements.count, 2)
     }
+
+    // MARK: - Travel Load Cost & Cash Check
+
+    func testTotalBuyCostComputesFullLoadAndHandlesMissingMarketPrice() {
+        let xanax = ForeignStockEntry(
+            itemId: 206,
+            name: "Xanax",
+            country: .southAfrica,
+            quantity: 18,
+            buyPrice: 750_000,
+            updatedAt: 1_700_000_000
+        )
+
+        let withMarket = ForeignStockProfitRow(
+            entry: xanax,
+            itemType: .drug,
+            marketPrice: 838_000,
+            marketPriceSource: .catalog,
+            capacity: 19,
+            flightMethod: .airstrip
+        )
+        XCTAssertEqual(withMarket.totalBuyCost, 14_250_000)
+
+        let withoutMarket = ForeignStockProfitRow(
+            entry: xanax,
+            itemType: .drug,
+            marketPrice: nil,
+            marketPriceSource: .unavailable,
+            capacity: 19,
+            flightMethod: .airstrip
+        )
+        XCTAssertNil(withoutMarket.marketPrice)
+        XCTAssertEqual(withoutMarket.totalBuyCost, 14_250_000)
+
+        let clampedCapacityRow = ForeignStockProfitRow(
+            entry: xanax,
+            itemType: .drug,
+            marketPrice: 838_000,
+            marketPriceSource: .catalog,
+            capacity: 0,
+            flightMethod: .standard
+        )
+        XCTAssertEqual(clampedCapacityRow.capacity, ForeignStockLimits.minCapacity)
+        XCTAssertEqual(clampedCapacityRow.totalBuyCost, 750_000 * ForeignStockLimits.minCapacity)
+    }
+
+    func testTotalBuyCostIsNilForZeroNegativeAndOverflowingBuyPrices() {
+        let zeroEntry = ForeignStockEntry(
+            itemId: 1,
+            name: "Free Item",
+            country: .mexico,
+            quantity: 10,
+            buyPrice: 0,
+            updatedAt: 1_700_000_000
+        )
+        let zeroRow = ForeignStockProfitRow(
+            entry: zeroEntry,
+            itemType: .other,
+            marketPrice: 1_000,
+            marketPriceSource: .catalog,
+            capacity: 10,
+            flightMethod: .standard
+        )
+        XCTAssertNil(zeroRow.totalBuyCost)
+        XCTAssertNil(zeroRow.cashShortfall(cashOnHand: 0))
+
+        let negativeEntry = ForeignStockEntry(
+            itemId: 2,
+            name: "Negative Item",
+            country: .mexico,
+            quantity: 10,
+            buyPrice: -500,
+            updatedAt: 1_700_000_000
+        )
+        let negativeRow = ForeignStockProfitRow(
+            entry: negativeEntry,
+            itemType: .other,
+            marketPrice: 1_000,
+            marketPriceSource: .catalog,
+            capacity: 10,
+            flightMethod: .standard
+        )
+        XCTAssertNil(negativeRow.totalBuyCost)
+        XCTAssertNil(negativeRow.cashShortfall(cashOnHand: 0))
+
+        let overflowEntry = ForeignStockEntry(
+            itemId: 3,
+            name: "Overflow Item",
+            country: .southAfrica,
+            quantity: 5,
+            buyPrice: Int.max,
+            updatedAt: 1_700_000_000
+        )
+        let overflowRow = ForeignStockProfitRow(
+            entry: overflowEntry,
+            itemType: .other,
+            marketPrice: nil,
+            marketPriceSource: .unavailable,
+            capacity: 2,
+            flightMethod: .airstrip
+        )
+        XCTAssertNil(overflowRow.totalBuyCost)
+        XCTAssertNil(overflowRow.cashShortfall(cashOnHand: 1_000))
+    }
+
+    func testCashShortfallBoundaryCases() {
+        let xanax = ForeignStockEntry(
+            itemId: 206,
+            name: "Xanax",
+            country: .southAfrica,
+            quantity: 18,
+            buyPrice: 750_000,
+            updatedAt: 1_700_000_000
+        )
+        let row = ForeignStockProfitRow(
+            entry: xanax,
+            itemType: .drug,
+            marketPrice: 838_000,
+            marketPriceSource: .catalog,
+            capacity: 19,
+            flightMethod: .airstrip
+        )
+        XCTAssertEqual(row.totalBuyCost, 14_250_000)
+
+        // Unknown cash (before first poll) must never be treated as $0.
+        XCTAssertNil(row.cashShortfall(cashOnHand: nil))
+        // Exact match and surplus have no shortfall.
+        XCTAssertNil(row.cashShortfall(cashOnHand: 14_250_000))
+        XCTAssertNil(row.cashShortfall(cashOnHand: 20_000_000))
+        // One dollar short.
+        XCTAssertEqual(row.cashShortfall(cashOnHand: 14_249_999), 1)
+        // Realistic partial cash.
+        XCTAssertEqual(row.cashShortfall(cashOnHand: 420_000), 13_830_000)
+        // Zero and negative cash clamp available cash to 0 without overflowing.
+        XCTAssertEqual(row.cashShortfall(cashOnHand: 0), 14_250_000)
+        XCTAssertEqual(row.cashShortfall(cashOnHand: -1_000), 14_250_000)
+        XCTAssertEqual(row.cashShortfall(cashOnHand: Int.min), 14_250_000)
+    }
+
+    func testForeignStockPanelPriceLineAndShortfallFormatting() {
+        XCTAssertEqual(
+            ForeignStockPanel.priceLineText(buyPrice: 750_000, totalBuyCost: 14_250_000, marketPrice: 838_000),
+            "Buy $750,000 · Load $14,250,000 · Mkt $838,000"
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.priceLineText(buyPrice: 750_000, totalBuyCost: 14_250_000, marketPrice: nil),
+            "Buy $750,000 · Load $14,250,000 · Mkt —"
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.priceLineText(buyPrice: 0, totalBuyCost: nil, marketPrice: 838_000),
+            "Buy $0 · Mkt $838,000"
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.cashShortfallText(shortfall: 13_830_000, capacity: 19),
+            "Short $13,830,000 for 19 items"
+        )
+        XCTAssertEqual(
+            ForeignStockPanel.cashShortfallText(shortfall: 50_000, capacity: 1),
+            "Short $50,000 for 1 item"
+        )
+    }
+
+    func testAccessibilitySummaryIncludesLoadCostAndShortfallWhenPresent() {
+        let xanax = ForeignStockEntry(
+            itemId: 206,
+            name: "Xanax",
+            country: .southAfrica,
+            quantity: 18,
+            buyPrice: 750_000,
+            updatedAt: 1_700_000_000
+        )
+        let row = ForeignStockProfitRow(
+            entry: xanax,
+            itemType: .drug,
+            marketPrice: 838_000,
+            marketPriceSource: .catalog,
+            capacity: 19,
+            flightMethod: .airstrip
+        )
+
+        let withShortfall = ForeignStockPanel.accessibilitySummary(
+            for: row,
+            ageText: "2m",
+            watchRule: nil,
+            conflict: nil,
+            cashShortfall: 13_830_000
+        )
+        XCTAssertTrue(withShortfall.contains("buy $750,000, load cost $14,250,000, market $838,000"))
+        XCTAssertTrue(withShortfall.contains("short $13,830,000 for 19 items"))
+
+        let withoutShortfall = ForeignStockPanel.accessibilitySummary(
+            for: row,
+            ageText: "2m",
+            watchRule: nil,
+            conflict: nil,
+            cashShortfall: nil
+        )
+        XCTAssertTrue(withoutShortfall.contains("load cost $14,250,000"))
+        XCTAssertFalse(withoutShortfall.contains("short $"))
+
+        let singularRow = ForeignStockProfitRow(
+            entry: xanax,
+            itemType: .drug,
+            marketPrice: 838_000,
+            marketPriceSource: .catalog,
+            capacity: 1,
+            flightMethod: .airstrip
+        )
+        let singularSummary = ForeignStockPanel.accessibilitySummary(
+            for: singularRow,
+            ageText: "2m",
+            watchRule: nil,
+            conflict: nil,
+            cashShortfall: 330_000
+        )
+        XCTAssertTrue(singularSummary.contains("short $330,000 for 1 item"))
+        XCTAssertFalse(singularSummary.contains("1 items"))
+
+        let zeroBuyRow = ForeignStockProfitRow(
+            entry: ForeignStockEntry(
+                itemId: 1,
+                name: "Free Item",
+                country: .mexico,
+                quantity: 10,
+                buyPrice: 0,
+                updatedAt: 1_700_000_000
+            ),
+            itemType: .other,
+            marketPrice: nil,
+            marketPriceSource: .unavailable,
+            capacity: 10,
+            flightMethod: .standard
+        )
+        let zeroBuySummary = ForeignStockPanel.accessibilitySummary(
+            for: zeroBuyRow,
+            ageText: "1m",
+            watchRule: nil,
+            conflict: nil,
+            cashShortfall: nil
+        )
+        XCTAssertFalse(zeroBuySummary.contains("load cost"))
+        XCTAssertFalse(zeroBuySummary.contains("short $"))
+    }
 }
 
 private actor ComputationRecorder {
