@@ -2636,7 +2636,7 @@ final class SettingsBackupTests: XCTestCase {
         sourceState.notifications.alertPreferences.propertyRentLeadDays = 7
         sourceState.notifications.alertPreferences.propertyRentIncludeTenants = true
 
-        var snapshot = SettingsBackupService.export(from: sourceState)
+        var snapshot = await SettingsBackupService.captureSnapshot(from: sourceState)
         snapshot.companion = CompanionBackup(
             enabledFeatures: ["stocks", "properties"],
             alertFeatures: ["stocks", "properties"],

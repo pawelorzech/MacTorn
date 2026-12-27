@@ -161,15 +161,13 @@ private struct SettingsShellView: View {
                 }
             }
 
-            if isFirstRun {
-                // No rail on first run, so this is the only way to quit.
-                Button("Quit MacTorn") {
-                    NSApplication.shared.terminate(nil)
-                }
-                .buttonStyle(.boardInline)
-                .padding(.horizontal, Board.gutter)
-                .padding(.vertical, Board.Space.m)
+            Button("Quit MacTorn") {
+                NSApplication.shared.terminate(nil)
             }
+            .buttonStyle(.boardInline)
+            .padding(.horizontal, Board.gutter)
+            .padding(.vertical, Board.Space.m)
+            .uiTestID("uitest.quitApp")
         }
         // Fill whatever width and height the host gives, rather than a number tuned against
         // an older one.

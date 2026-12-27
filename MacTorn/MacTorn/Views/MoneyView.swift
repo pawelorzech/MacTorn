@@ -233,6 +233,7 @@ struct MoneyView: View {
         return CollapsibleBoardSection(
             title: "Properties",
             summary: Self.propertiesSummary(for: properties),
+            expandedSummary: Self.propertiesSummary(for: properties),
             isExpanded: $isPropertiesExpanded,
             toggleTestID: "uitest.money.properties.toggle"
         ) {

@@ -262,6 +262,12 @@ final class MacTornUITests: XCTestCase {
         XCTAssertEqual(win.buttons["uitest.saveKey"].label, "Save & Connect")
         XCTAssertEqual(win.buttons["uitest.testConnection"].label, "Re-test Key")
 
+        let quitButton = win.buttons["uitest.quitApp"]
+        XCTAssertTrue(quitButton.waitForExistence(timeout: 10),
+                      "Quit MacTorn should remain visible in Settings after onboarding")
+        XCTAssertTrue(quitButton.isHittable, "Quit MacTorn footer button must be hittable")
+        XCTAssertEqual(quitButton.label, "Quit MacTorn")
+
         let settingsSections: [(id: String, title: String)] = [
             ("account", "Account"),
             ("notifications", "Alerts"),
@@ -830,10 +836,30 @@ final class MacTornUITests: XCTestCase {
         XCTAssertTrue(alertsTab.waitForExistence(timeout: 10))
         alertsTab.click()
         assertBecomesSelected(alertsTab)
+        XCTAssertTrue(
+            win.descendants(matching: .any)["uitest.settingsContent.notifications"]
+                .waitForExistence(timeout: 10)
+        )
 
+        XCTAssertFalse(
+            win.buttons["uitest.alerts.quickMute.thirtyMinutes"].exists,
+            "Pause alerts quick-mute chips should not appear in Settings Alerts"
+        )
+
+        let settingsScroll = win.scrollViews.firstMatch
+        let lifeToggle = scrollToHittable(
+            { self.toggleControl("uitest.alerts.bar.life_low.toggle", in: win) },
+            in: settingsScroll
+        )
+        XCTAssertTrue(lifeToggle.exists, "Life low alert toggle should exist")
         let lifePreset40 = win.buttons["uitest.alerts.bar.life_low.preset.40"]
+        XCTAssertFalse(lifePreset40.exists,
+                       "Life low presets should stay hidden while Life low is off")
+        lifeToggle.click()
+        assertToggleValue(lifeToggle, equals: true)
+
         XCTAssertTrue(lifePreset40.waitForExistence(timeout: 10),
-                      "Life low should offer a 40% preset chip")
+                      "Life low should offer a 40% preset chip once enabled")
         lifePreset40.click()
         assertBecomesSelected(lifePreset40)
 
@@ -843,11 +869,17 @@ final class MacTornUITests: XCTestCase {
         enableLiveStocks.click()
         assertDisappears(enableLiveStocks)
 
+        let npcLootLevel4 = win.descendants(matching: .any)["uitest.alerts.npcLootLevel4"].firstMatch
+        XCTAssertFalse(npcLootLevel4.exists,
+                       "NPC loot alert switches should stay hidden while NPC loot timers are off")
+
         let enableNPCLoot = win.buttons["uitest.alerts.enableNPCLootTimers"]
         XCTAssertTrue(enableNPCLoot.waitForExistence(timeout: 10),
                       "NPC loot card should show an inline Enable NPC loot timers button when off")
         enableNPCLoot.click()
         assertDisappears(enableNPCLoot)
+        XCTAssertTrue(npcLootLevel4.waitForExistence(timeout: 10),
+                      "NPC loot alert switches should appear once NPC loot timers are enabled")
 
         let enableTrades = win.buttons["uitest.alerts.enableCompanion.trades"]
         XCTAssertTrue(enableTrades.waitForExistence(timeout: 10),
@@ -959,18 +991,27 @@ final class MacTornUITests: XCTestCase {
         "Status", "Travel", "Attacks", "Money", "Stocks", "Company", "Faction", "Watchlist", "Forums",
     ]
 
-    /// All nine modules and Settings are on screen, hittable, inside the window and
-    /// stacked without overlapping.
+    /// All module buttons, Command Palette, and Settings are on screen, hittable, inside
+    /// the window, and stacked without overlapping, with no rail overflow Commands button.
     private func assertRailFits(in window: XCUIElement,
                                 file: StaticString = #filePath,
                                 line: UInt = #line) {
         let rail = Self.allModules.map { window.buttons["uitest.tab.\($0)"] }
-            + [window.buttons["uitest.openSettings"]]
+            + [
+                window.buttons["uitest.openCommandPalette"],
+                window.buttons["uitest.openSettings"],
+            ]
         for button in rail {
             XCTAssertTrue(button.waitForExistence(timeout: 10), file: file, line: line)
             XCTAssertTrue(button.isHittable, "\(button.identifier) must be hittable", file: file, line: line)
             assertContained(button, in: window, file: file, line: line)
         }
+        XCTAssertFalse(window.buttons["Commands"].exists,
+                       "Rail overflow Commands button should not exist",
+                       file: file, line: line)
+        XCTAssertFalse(window.menuButtons["Commands"].exists,
+                       "Rail overflow Commands menu should not exist",
+                       file: file, line: line)
         let ordered = rail.sorted { $0.frame.minY < $1.frame.minY }
         for (upper, lower) in zip(ordered, ordered.dropFirst()) {
             XCTAssertLessThanOrEqual(upper.frame.maxY, lower.frame.minY + 1,

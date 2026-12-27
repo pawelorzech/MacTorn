@@ -76,7 +76,7 @@ enum MoneySection: Hashable, Sendable {
 }
 
 /// The keyboard contract for MacTorn itself, shared by the macOS command menu and the
-/// popover's Commands menu. Torn website shortcuts are separate and user-customisable.
+/// popover's hidden shortcut buttons. Torn website shortcuts are separate and user-customisable.
 enum MacTornCommand: Hashable, Identifiable {
     case commandPalette
     case refresh
