@@ -71,6 +71,45 @@ enum AlertSuppressionState: Equatable, Sendable {
 /// Pure, calendar-aware evaluator for temporary alert mutes, daily local-time quiet hours,
 /// and critical-alert bypass rules.
 enum AlertSuppressionEvaluator {
+    private final class ShortTimeFormatterCache: @unchecked Sendable {
+        private struct Key: Hashable {
+            let locale: Locale
+            let timeZone: TimeZone
+        }
+
+        private let lock = NSLock()
+        private let maxEntries: Int
+        private var formatters: [Key: DateFormatter] = [:]
+
+        init(maxEntries: Int = 16) {
+            self.maxEntries = maxEntries
+        }
+
+        func string(from date: Date, locale: Locale, timeZone: TimeZone) -> String {
+            let key = Key(locale: locale, timeZone: timeZone)
+            return lock.withLock {
+                let formatter: DateFormatter
+                if let cached = formatters[key] {
+                    formatter = cached
+                } else {
+                    if formatters.count >= maxEntries {
+                        formatters.removeAll(keepingCapacity: true)
+                    }
+                    let created = DateFormatter()
+                    created.locale = locale
+                    created.timeZone = timeZone
+                    created.dateStyle = .none
+                    created.timeStyle = .short
+                    formatters[key] = created
+                    formatter = created
+                }
+                return formatter.string(from: date)
+            }
+        }
+    }
+
+    private static let shortTimeFormatterCache = ShortTimeFormatterCache()
+
     /// Formats a local alert suppression timestamp (such as a mute expiry, quiet-hours end,
     /// or 8:00 AM preset) using the user's locale short clock style (12-hour or 24-hour).
     static func formattedTime(
@@ -78,12 +117,7 @@ enum AlertSuppressionEvaluator {
         locale: Locale = .autoupdatingCurrent,
         timeZone: TimeZone = .autoupdatingCurrent
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.timeZone = timeZone
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
+        shortTimeFormatterCache.string(from: date, locale: locale, timeZone: timeZone)
     }
     /// Urgent faction, travel, and bounty alerts that can bypass quiet hours and temporary
     /// mutes when `AlertPreferences.allowCriticalAlertsDuringQuietHours` is enabled.
@@ -163,6 +197,34 @@ enum AlertSuppressionEvaluator {
             return .quietHours(until: quietEnd)
         }
         return .active
+    }
+
+    /// Returns the next timestamp after `date` where `suppressionState(preferences:at:calendar:)`
+    /// can change, or `nil` when no time-based transition is pending.
+    static func nextTransitionDate(
+        for preferences: AlertPreferences,
+        after date: Date,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> Date? {
+        guard preferences.masterEnabled else { return nil }
+        if let mutedUntil = preferences.mutedUntil, mutedUntil > date {
+            return mutedUntil
+        }
+        guard preferences.quietHoursEnabled else { return nil }
+        let start = AlertPreferences.normalizedMinutesOfDay(preferences.quietHoursStartMinutes)
+        let end = AlertPreferences.normalizedMinutesOfDay(preferences.quietHoursEndMinutes)
+        guard start != end else { return nil }
+
+        if isInQuietHours(preferences, at: date, calendar: calendar) {
+            return quietHoursEndDate(for: preferences, at: date, calendar: calendar)
+        }
+
+        let startComponents = DateComponents(hour: start / 60, minute: start % 60, second: 0)
+        return calendar.nextDate(
+            after: date,
+            matching: startComponents,
+            matchingPolicy: .nextTime
+        )
     }
 
     /// Returns `true` when `type` must not be delivered or scheduled at `date`.
