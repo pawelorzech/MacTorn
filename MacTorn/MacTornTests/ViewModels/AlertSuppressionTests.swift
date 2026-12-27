@@ -567,6 +567,170 @@ final class AlertSuppressionTests: XCTestCase {
         )
     }
 
+    func testPrePollLandingAlertsCancelAndRescheduleOnQuickMuteQuietHoursAndSoundChange() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let defaults = UserDefaults.createMockDefaults()
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: clock,
+            calendar: utc
+        )
+
+        let arrival = start.addingTimeInterval(15 * 60)
+        let expectedFireDate = arrival.addingTimeInterval(-300)
+        let travel = makeTravel(
+            destination: "Japan",
+            timestamp: Int(arrival.timeIntervalSince1970),
+            departed: Int(start.timeIntervalSince1970),
+            timeLeft: 15 * 60
+        )
+
+        store.travelNotificationSettings = [
+            TravelNotificationSetting(id: "5min", secondsBefore: 300, enabled: true),
+        ]
+        store.syncScheduledTravelNotifications(travel: travel, serverClock: .synchronized)
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), ["5min_alert"])
+        XCTAssertNotNil(defaults.data(forKey: "travelScheduledFlight"))
+
+        // Simulate pre-poll state where travel is nil.
+        store.onTravelNotificationSettingsChanged = { [weak store] in
+            store?.syncScheduledTravelNotifications(travel: nil, serverClock: .synchronized)
+        }
+
+        // 1. Quick Mute (with critical bypass off) cancels the tracked landing alert while keeping ScheduledFlight.
+        store.alertPreferences.allowCriticalAlertsDuringQuietHours = false
+        let cancelledBeforeMute = notifier.cancelled.count
+        let scheduledBeforeMute = notifier.scheduledEntries.count
+        store.muteAlerts(for: .thirtyMinutes)
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeMute).contains { $0.contains("5min_alert") },
+            "Quick Mute must cancel tracked pre-poll landing alerts"
+        )
+        XCTAssertEqual(notifier.scheduledEntries.count, scheduledBeforeMute)
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+        XCTAssertNotNil(defaults.data(forKey: "travelScheduledFlight"))
+
+        // 2. Resuming alerts reschedules the landing alert against the persisted flight.
+        let scheduledBeforeResume = notifier.scheduledEntries.count
+        store.resumeAlerts()
+
+        let resumedEntries = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeResume))
+        XCTAssertEqual(resumedEntries.map(\.identifier), ["5min_alert"])
+        XCTAssertEqual(resumedEntries.last?.date, expectedFireDate)
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), ["5min_alert"])
+
+        // 3. Enabling Quiet Hours covering 12:10 UTC cancels the tracked landing alert.
+        store.alertPreferences.quietHoursStartMinutes = 12 * 60
+        store.alertPreferences.quietHoursEndMinutes = 13 * 60
+        let cancelledBeforeQuiet = notifier.cancelled.count
+        let scheduledBeforeQuiet = notifier.scheduledEntries.count
+        store.alertPreferences.quietHoursEnabled = true
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeQuiet).contains { $0.contains("5min_alert") },
+            "Enabling Quiet Hours must cancel tracked pre-poll landing alerts"
+        )
+        XCTAssertEqual(notifier.scheduledEntries.count, scheduledBeforeQuiet)
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+
+        // 4. Disabling Quiet Hours reschedules the landing alert.
+        let scheduledBeforeQuietOff = notifier.scheduledEntries.count
+        store.alertPreferences.quietHoursEnabled = false
+
+        let quietOffEntries = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeQuietOff))
+        XCTAssertEqual(quietOffEntries.map(\.identifier), ["5min_alert"])
+        XCTAssertEqual(quietOffEntries.last?.date, expectedFireDate)
+        XCTAssertEqual(quietOffEntries.last?.sound, .default)
+
+        // 5. Changing sound to .none cancels the stale tracked alert and reschedules it silently.
+        let cancelledBeforeSound = notifier.cancelled.count
+        let scheduledBeforeSound = notifier.scheduledEntries.count
+        store.alertPreferences.sound = .none
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeSound).contains { $0.contains("5min_alert") },
+            "Changing alert sound must cancel stale pre-poll landing alerts"
+        )
+        let silentEntries = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeSound))
+        XCTAssertEqual(silentEntries.map(\.identifier), ["5min_alert"])
+        XCTAssertEqual(silentEntries.last?.date, expectedFireDate)
+        XCTAssertEqual(silentEntries.last?.sound, .none)
+    }
+
+    func testPrePollLandingAlertsReconcileOnSystemTimeZoneDidChange() {
+        let center = NotificationCenter()
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let defaults = UserDefaults.createMockDefaults()
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: clock,
+            calendar: utc,
+            notificationCenter: center
+        )
+
+        let arrival = start.addingTimeInterval(15 * 60)
+        let expectedFireDate = arrival.addingTimeInterval(-300)
+        let travel = makeTravel(
+            destination: "Japan",
+            timestamp: Int(arrival.timeIntervalSince1970),
+            departed: Int(start.timeIntervalSince1970),
+            timeLeft: 15 * 60
+        )
+
+        store.travelNotificationSettings = [
+            TravelNotificationSetting(id: "5min", secondsBefore: 300, enabled: true),
+        ]
+        store.syncScheduledTravelNotifications(travel: travel, serverClock: .synchronized)
+
+        // Simulate pre-poll state where travel is nil.
+        store.onTravelNotificationSettingsChanged = { [weak store] in
+            store?.syncScheduledTravelNotifications(travel: nil, serverClock: .synchronized)
+        }
+
+        let cancelledBeforeTZ = notifier.cancelled.count
+        let scheduledBeforeTZ = notifier.scheduledEntries.count
+
+        center.post(name: .NSSystemTimeZoneDidChange, object: nil)
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeTZ).contains { $0.contains("5min_alert") },
+            "Time zone change must cancel tracked pre-poll landing alerts before resyncing"
+        )
+        let rebuiltEntries = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeTZ))
+        XCTAssertEqual(rebuiltEntries.map(\.identifier), ["5min_alert"])
+        XCTAssertEqual(rebuiltEntries.last?.date, expectedFireDate)
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), ["5min_alert"])
+    }
+
+    func testNotificationManagerScheduledTriggerIncludesTimeZone() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let ny = makeCalendar(timeZoneID: "America/New_York")
+        let fireDate = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 10, second: 30, calendar: utc)
+
+        let trigger = NotificationManager.scheduledTrigger(for: fireDate, calendar: utc)
+
+        XCTAssertFalse(trigger.repeats)
+        XCTAssertEqual(trigger.dateComponents.timeZone, utc.timeZone)
+        XCTAssertEqual(trigger.dateComponents.year, 2026)
+        XCTAssertEqual(trigger.dateComponents.month, 6)
+        XCTAssertEqual(trigger.dateComponents.day, 10)
+        XCTAssertEqual(trigger.dateComponents.hour, 12)
+        XCTAssertEqual(trigger.dateComponents.minute, 10)
+        XCTAssertEqual(trigger.dateComponents.second, 30)
+        // Evaluating the trigger's components in a different local timezone must resolve
+        // to the exact same absolute instant with zero drift.
+        XCTAssertEqual(ny.date(from: trigger.dateComponents), fireDate)
+    }
+
     // MARK: - Snooze Suppression & Pending Snooze Reconciliation
 
     func testAlreadySnoozedRoutineAlertIsCancelledWhenQuickMuteOrQuietHoursBegins() throws {
