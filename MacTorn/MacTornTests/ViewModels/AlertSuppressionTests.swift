@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import UserNotifications
 import XCTest
 @testable import MacTorn
@@ -1900,6 +1901,376 @@ final class AlertSuppressionTests: XCTestCase {
             expectedIDs.isSubset(of: cancelled),
             "backup restore before first poll must cancel persisted cooldown, release, and NPC loot advance alerts"
         )
+    }
+
+    // MARK: - AlertSuppressionEvaluator.nextTransitionDate & AlertSuppressionSchedule
+
+    func testNextTransitionDateAndSchedule_idleAndInactiveCasesEmitZeroFutureTicks() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let now = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+
+        // Active alerts: no mute, quiet hours disabled.
+        let active = AlertPreferences()
+        XCTAssertNil(AlertSuppressionEvaluator.nextTransitionDate(for: active, after: now, calendar: utc))
+        XCTAssertEqual(
+            Array(AlertSuppressionSchedule(preferences: active, calendar: utc).entries(from: now, mode: .normal)),
+            [now]
+        )
+
+        // Master disabled suppresses all transitions even if mute and quiet hours are configured.
+        var masterDisabled = AlertPreferences()
+        masterDisabled.masterEnabled = false
+        masterDisabled.mutedUntil = now.addingTimeInterval(3600)
+        masterDisabled.quietHoursEnabled = true
+        masterDisabled.quietHoursStartMinutes = 23 * 60
+        masterDisabled.quietHoursEndMinutes = 7 * 60
+        XCTAssertNil(AlertSuppressionEvaluator.nextTransitionDate(for: masterDisabled, after: now, calendar: utc))
+        XCTAssertEqual(
+            Array(AlertSuppressionSchedule(preferences: masterDisabled, calendar: utc).entries(from: now, mode: .normal)),
+            [now]
+        )
+
+        // Equal quiet-hours bounds are inactive and emit zero future ticks.
+        var equalBounds = AlertPreferences()
+        equalBounds.quietHoursEnabled = true
+        equalBounds.quietHoursStartMinutes = 10 * 60
+        equalBounds.quietHoursEndMinutes = 10 * 60
+        XCTAssertNil(AlertSuppressionEvaluator.nextTransitionDate(for: equalBounds, after: now, calendar: utc))
+        XCTAssertEqual(
+            Array(AlertSuppressionSchedule(preferences: equalBounds, calendar: utc).entries(from: now, mode: .normal)),
+            [now]
+        )
+
+        // Already-expired mute without quiet hours emits zero future ticks.
+        var expiredMute = AlertPreferences()
+        expiredMute.mutedUntil = now.addingTimeInterval(-60)
+        XCTAssertNil(AlertSuppressionEvaluator.nextTransitionDate(for: expiredMute, after: now, calendar: utc))
+        XCTAssertEqual(
+            Array(AlertSuppressionSchedule(preferences: expiredMute, calendar: utc).entries(from: now, mode: .normal)),
+            [now]
+        )
+    }
+
+    func testNextTransitionDateAndSchedule_temporaryMuteExpiry() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let now = makeDate(year: 2026, month: 6, day: 10, hour: 14, minute: 0, calendar: utc)
+        let mutedUntil = now.addingTimeInterval(30 * 60)
+
+        // Temporary mute alone emits exactly one future tick at mutedUntil and then stops.
+        var muteOnly = AlertPreferences()
+        muteOnly.mutedUntil = mutedUntil
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.nextTransitionDate(for: muteOnly, after: now, calendar: utc),
+            mutedUntil
+        )
+        XCTAssertNil(
+            AlertSuppressionEvaluator.nextTransitionDate(for: muteOnly, after: mutedUntil, calendar: utc)
+        )
+        XCTAssertEqual(
+            Array(AlertSuppressionSchedule(preferences: muteOnly, calendar: utc).entries(from: now, mode: .normal)),
+            [now, mutedUntil]
+        )
+
+        // Temporary mute expiring inside quiet hours skips the quiet-hours start while muted,
+        // then transitions to quiet-hours end and subsequent daily quiet-hours start.
+        var muteIntoQuiet = AlertPreferences()
+        muteIntoQuiet.quietHoursEnabled = true
+        muteIntoQuiet.quietHoursStartMinutes = 23 * 60
+        muteIntoQuiet.quietHoursEndMinutes = 7 * 60
+        let beforeQuiet = makeDate(year: 2026, month: 6, day: 10, hour: 22, minute: 30, calendar: utc)
+        let muteEndsInsideQuiet = makeDate(year: 2026, month: 6, day: 10, hour: 23, minute: 30, calendar: utc)
+        let quietEnd = makeDate(year: 2026, month: 6, day: 11, hour: 7, minute: 0, calendar: utc)
+        let nextQuietStart = makeDate(year: 2026, month: 6, day: 11, hour: 23, minute: 0, calendar: utc)
+        muteIntoQuiet.mutedUntil = muteEndsInsideQuiet
+
+        let entries = Array(
+            AlertSuppressionSchedule(preferences: muteIntoQuiet, calendar: utc)
+                .entries(from: beforeQuiet, mode: .normal)
+                .prefix(4)
+        )
+        XCTAssertEqual(entries, [beforeQuiet, muteEndsInsideQuiet, quietEnd, nextQuietStart])
+    }
+
+    func testNextTransitionDateAndSchedule_sameDayAndMidnightWrappingQuietHours() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+
+        // Same-day quiet hours: 09:00-17:00
+        var sameDay = AlertPreferences()
+        sameDay.quietHoursEnabled = true
+        sameDay.quietHoursStartMinutes = 9 * 60
+        sameDay.quietHoursEndMinutes = 17 * 60
+
+        let morning = makeDate(year: 2026, month: 6, day: 10, hour: 8, minute: 0, calendar: utc)
+        let dayStart = makeDate(year: 2026, month: 6, day: 10, hour: 9, minute: 0, calendar: utc)
+        let dayEnd = makeDate(year: 2026, month: 6, day: 10, hour: 17, minute: 0, calendar: utc)
+        let nextDayStart = makeDate(year: 2026, month: 6, day: 11, hour: 9, minute: 0, calendar: utc)
+
+        let sameDayEntries = Array(
+            AlertSuppressionSchedule(preferences: sameDay, calendar: utc)
+                .entries(from: morning, mode: .normal)
+                .prefix(4)
+        )
+        XCTAssertEqual(sameDayEntries, [morning, dayStart, dayEnd, nextDayStart])
+
+        // Midnight-wrapping quiet hours: 23:00-07:00
+        var overnight = AlertPreferences()
+        overnight.quietHoursEnabled = true
+        overnight.quietHoursStartMinutes = 23 * 60
+        overnight.quietHoursEndMinutes = 7 * 60
+
+        let noon = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let nightStart = makeDate(year: 2026, month: 6, day: 10, hour: 23, minute: 0, calendar: utc)
+        let morningEnd = makeDate(year: 2026, month: 6, day: 11, hour: 7, minute: 0, calendar: utc)
+        let nextNightStart = makeDate(year: 2026, month: 6, day: 11, hour: 23, minute: 0, calendar: utc)
+
+        let overnightEntries = Array(
+            AlertSuppressionSchedule(preferences: overnight, calendar: utc)
+                .entries(from: noon, mode: .normal)
+                .prefix(4)
+        )
+        XCTAssertEqual(overnightEntries, [noon, nightStart, morningEnd, nextNightStart])
+
+        // Starting exactly on the quiet-hours start boundary advances to the end boundary.
+        let atStartEntries = Array(
+            AlertSuppressionSchedule(preferences: overnight, calendar: utc)
+                .entries(from: nightStart, mode: .normal)
+                .prefix(3)
+        )
+        XCTAssertEqual(atStartEntries, [nightStart, morningEnd, nextNightStart])
+
+        // Starting exactly on the quiet-hours end boundary advances to the next start boundary.
+        let atEndEntries = Array(
+            AlertSuppressionSchedule(preferences: overnight, calendar: utc)
+                .entries(from: morningEnd, mode: .normal)
+                .prefix(2)
+        )
+        XCTAssertEqual(atEndEntries, [morningEnd, nextNightStart])
+    }
+
+    func testAlertSuppressionSchedule_handlesDSTSpringForwardAndFallBack() {
+        let ny = makeCalendar(timeZoneID: "America/New_York")
+        var prefs = AlertPreferences()
+        prefs.quietHoursEnabled = true
+        prefs.quietHoursStartMinutes = 23 * 60
+        prefs.quietHoursEndMinutes = 7 * 60
+
+        // Spring-forward: 2026-03-07 23:00 EST -> 2026-03-08 07:00 EDT (7 real hours).
+        let springAnchor = makeDate(year: 2026, month: 3, day: 7, hour: 20, minute: 0, calendar: ny)
+        let springStart = makeDate(year: 2026, month: 3, day: 7, hour: 23, minute: 0, calendar: ny)
+        let springEnd = makeDate(year: 2026, month: 3, day: 8, hour: 7, minute: 0, calendar: ny)
+        let springNextStart = makeDate(year: 2026, month: 3, day: 8, hour: 23, minute: 0, calendar: ny)
+
+        let springEntries = Array(
+            AlertSuppressionSchedule(preferences: prefs, calendar: ny)
+                .entries(from: springAnchor, mode: .normal)
+                .prefix(4)
+        )
+        XCTAssertEqual(springEntries, [springAnchor, springStart, springEnd, springNextStart])
+        XCTAssertEqual(springEnd.timeIntervalSince(springStart), 7 * 3600, accuracy: 1)
+
+        // Fall-back: 2026-10-31 23:00 EDT -> 2026-11-01 07:00 EST (9 real hours).
+        let fallAnchor = makeDate(year: 2026, month: 10, day: 31, hour: 20, minute: 0, calendar: ny)
+        let fallStart = makeDate(year: 2026, month: 10, day: 31, hour: 23, minute: 0, calendar: ny)
+        let fallEnd = makeDate(year: 2026, month: 11, day: 1, hour: 7, minute: 0, calendar: ny)
+        let fallNextStart = makeDate(year: 2026, month: 11, day: 1, hour: 23, minute: 0, calendar: ny)
+
+        let fallEntries = Array(
+            AlertSuppressionSchedule(preferences: prefs, calendar: ny)
+                .entries(from: fallAnchor, mode: .normal)
+                .prefix(4)
+        )
+        XCTAssertEqual(fallEntries, [fallAnchor, fallStart, fallEnd, fallNextStart])
+        XCTAssertEqual(fallEnd.timeIntervalSince(fallStart), 9 * 3600, accuracy: 1)
+
+        // Incrementing clockRevision changes schedule equality so SwiftUI rebuilds entries
+        // on time-zone changes, wall-clock adjustments, and system wake/resume.
+        let rev0 = AlertSuppressionSchedule(preferences: prefs, calendar: ny, clockRevision: 0)
+        let rev1 = AlertSuppressionSchedule(preferences: prefs, calendar: ny, clockRevision: 1)
+        XCTAssertNotEqual(rev0, rev1)
+    }
+
+    func testAlertSuppressionSchedule_handlesDSTFallBackRepeatedHour() {
+        let ny = makeCalendar(timeZoneID: "America/New_York")
+        let utc = makeCalendar(timeZoneID: "UTC")
+
+        // Quiet hours 00:30–01:30 across America/New_York fall-back on 2026-11-01
+        // (02:00 EDT rolls back to 01:00 EST at 06:00 UTC).
+        var endsInRepeatedHour = AlertPreferences()
+        endsInRepeatedHour.quietHoursEnabled = true
+        endsInRepeatedHour.quietHoursStartMinutes = 30
+        endsInRepeatedHour.quietHoursEndMinutes = 90
+
+        let anchor = makeDate(year: 2026, month: 11, day: 1, hour: 4, minute: 0, calendar: utc) // 00:00 EDT
+        let firstStart = makeDate(year: 2026, month: 11, day: 1, hour: 4, minute: 30, calendar: utc) // 00:30 EDT
+        let firstEnd = makeDate(year: 2026, month: 11, day: 1, hour: 5, minute: 30, calendar: utc) // 01:30 EDT
+        let fallBackRollback = makeDate(year: 2026, month: 11, day: 1, hour: 6, minute: 0, calendar: utc) // 01:00 EST
+        let secondEnd = makeDate(year: 2026, month: 11, day: 1, hour: 6, minute: 30, calendar: utc) // 01:30 EST
+        let nextDayStart = makeDate(year: 2026, month: 11, day: 2, hour: 5, minute: 30, calendar: utc) // 2026-11-02 00:30 EST
+
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.suppressionState(preferences: endsInRepeatedHour, at: firstStart, calendar: ny),
+            .quietHours(until: firstEnd)
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.nextTransitionDate(for: endsInRepeatedHour, after: firstStart, calendar: ny),
+            firstEnd
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.suppressionState(preferences: endsInRepeatedHour, at: firstEnd, calendar: ny),
+            .active
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.nextTransitionDate(for: endsInRepeatedHour, after: firstEnd, calendar: ny),
+            fallBackRollback
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.suppressionState(preferences: endsInRepeatedHour, at: fallBackRollback, calendar: ny),
+            .quietHours(until: secondEnd)
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.nextTransitionDate(for: endsInRepeatedHour, after: fallBackRollback, calendar: ny),
+            secondEnd
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.suppressionState(preferences: endsInRepeatedHour, at: secondEnd, calendar: ny),
+            .active
+        )
+        XCTAssertEqual(
+            AlertSuppressionEvaluator.nextTransitionDate(for: endsInRepeatedHour, after: secondEnd, calendar: ny),
+            nextDayStart
+        )
+
+        let repeatedEndEntries = Array(
+            AlertSuppressionSchedule(preferences: endsInRepeatedHour, calendar: ny)
+                .entries(from: anchor, mode: .normal)
+                .prefix(6)
+        )
+        XCTAssertEqual(
+            repeatedEndEntries,
+            [anchor, firstStart, firstEnd, fallBackRollback, secondEnd, nextDayStart]
+        )
+
+        // Quiet hours 01:30–03:00 start inside the repeated hour: active at 01:30 EDT, exits
+        // when clocks roll back to 01:00 EST, re-enters at 01:30 EST, and ends at 03:00 EST.
+        var startsInRepeatedHour = AlertPreferences()
+        startsInRepeatedHour.quietHoursEnabled = true
+        startsInRepeatedHour.quietHoursStartMinutes = 90
+        startsInRepeatedHour.quietHoursEndMinutes = 180
+
+        let firstRepeatedStart = makeDate(year: 2026, month: 11, day: 1, hour: 5, minute: 30, calendar: utc) // 01:30 EDT
+        let secondRepeatedStart = makeDate(year: 2026, month: 11, day: 1, hour: 6, minute: 30, calendar: utc) // 01:30 EST
+        let finalEnd = makeDate(year: 2026, month: 11, day: 1, hour: 8, minute: 0, calendar: utc) // 03:00 EST
+
+        let repeatedStartEntries = Array(
+            AlertSuppressionSchedule(preferences: startsInRepeatedHour, calendar: ny)
+                .entries(from: firstRepeatedStart, mode: .normal)
+                .prefix(4)
+        )
+        XCTAssertEqual(
+            repeatedStartEntries,
+            [firstRepeatedStart, fallBackRollback, secondRepeatedStart, finalEnd]
+        )
+    }
+
+    func testAlertSuppressionSchedule_wakeupBudgetRegression() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let endOfDay = start.addingTimeInterval(24 * 3600)
+
+        // Idle: 0 future ticks (down from 240/hr across two 30s header timers, 360/hr with Settings open).
+        let idlePrefs = AlertPreferences()
+        let idleFutureTicks = Array(
+            AlertSuppressionSchedule(preferences: idlePrefs, calendar: utc)
+                .entries(from: start, mode: .normal)
+                .dropFirst()
+        )
+        XCTAssertEqual(idleFutureTicks.count, 0)
+
+        // Daily quiet hours: at most 2 future ticks per 24 hours (start and end).
+        var quietPrefs = AlertPreferences()
+        quietPrefs.quietHoursEnabled = true
+        quietPrefs.quietHoursStartMinutes = 23 * 60
+        quietPrefs.quietHoursEndMinutes = 7 * 60
+
+        var futureTicksIn24Hours: [Date] = []
+        for date in AlertSuppressionSchedule(preferences: quietPrefs, calendar: utc)
+            .entries(from: start, mode: .normal)
+            .dropFirst()
+        {
+            if date > endOfDay { break }
+            futureTicksIn24Hours.append(date)
+        }
+        XCTAssertLessThanOrEqual(futureTicksIn24Hours.count, 2)
+        XCTAssertEqual(futureTicksIn24Hours.count, 2)
+    }
+
+    func testFormattedTimeCache_concurrentAccessAndLocaleConsistency() async {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let morning = makeDate(year: 2026, month: 6, day: 10, hour: 8, minute: 0, calendar: utc)
+        let evening = makeDate(year: 2026, month: 6, day: 10, hour: 22, minute: 30, calendar: utc)
+
+        let usLocale = Locale(identifier: "en_US")
+        let gbLocale = Locale(identifier: "en_GB")
+        let deLocale = Locale(identifier: "de_DE")
+        let autoLocale = Locale.autoupdatingCurrent
+        let autoTimeZone = TimeZone.autoupdatingCurrent
+
+        let expectedAutoMorning = AlertSuppressionEvaluator.formattedTime(
+            morning,
+            locale: autoLocale,
+            timeZone: autoTimeZone
+        )
+        let expectedAutoEvening = AlertSuppressionEvaluator.formattedTime(
+            evening,
+            locale: autoLocale,
+            timeZone: autoTimeZone
+        )
+
+        let cases: [(Date, Locale, TimeZone, String)] = [
+            (morning, usLocale, utc.timeZone, "8:00 AM"),
+            (evening, usLocale, utc.timeZone, "10:30 PM"),
+            (morning, gbLocale, utc.timeZone, "08:00"),
+            (evening, gbLocale, utc.timeZone, "22:30"),
+            (morning, deLocale, utc.timeZone, "08:00"),
+            (evening, deLocale, utc.timeZone, "22:30"),
+        ]
+
+        let allMatched = await withTaskGroup(of: Bool.self) { group in
+            for iteration in 0..<64 {
+                group.addTask {
+                    let (date, locale, timeZone, expected) = cases[iteration % cases.count]
+                    let formatted = AlertSuppressionEvaluator.formattedTime(
+                        date,
+                        locale: locale,
+                        timeZone: timeZone
+                    )
+                    let normalized = formatted
+                        .replacingOccurrences(of: "\u{202F}", with: " ")
+                        .replacingOccurrences(of: "\u{00A0}", with: " ")
+                    let autoMorning = AlertSuppressionEvaluator.formattedTime(
+                        morning,
+                        locale: autoLocale,
+                        timeZone: autoTimeZone
+                    )
+                    let autoEvening = AlertSuppressionEvaluator.formattedTime(
+                        evening,
+                        locale: autoLocale,
+                        timeZone: autoTimeZone
+                    )
+                    return normalized == expected
+                        && autoMorning == expectedAutoMorning
+                        && autoEvening == expectedAutoEvening
+                }
+            }
+
+            var ok = true
+            for await matched in group {
+                ok = ok && matched
+            }
+            return ok
+        }
+
+        XCTAssertTrue(allMatched)
     }
 }
 
