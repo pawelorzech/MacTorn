@@ -147,69 +147,25 @@ enum TravelConflictEvaluator {
         }
     }
 
-    /// Round-trip duration in seconds for `destination` under `method`, optionally padded by
-    /// `TornDestination.estimateVariancePercent` (+3%) as a conservative safety margin.
+    /// Base round-trip duration in seconds for `destination` under `method`.
     static func roundTripSeconds(
         for destination: TornDestination,
-        method: TornDestination.FlightMethod,
-        includeVarianceMargin: Bool = false
+        method: TornDestination.FlightMethod
     ) -> Int {
-        let baseSeconds = destination.flightTimeMinutes(method: method) * 2 * 60
-        guard includeVarianceMargin else { return baseSeconds }
-        let factor = 1.0 + (Double(TornDestination.estimateVariancePercent) / 100.0)
-        return Int((Double(baseSeconds) * factor).rounded(.up))
-    }
-
-    /// All active tracked timers that fire on or before the round-trip return for `destination`.
-    static func conflicts(
-        for destination: TornDestination,
-        method: TornDestination.FlightMethod,
-        snapshot: NextActionSnapshot,
-        hidden: Set<NextActionCategory> = [],
-        includeVarianceMargin: Bool = false
-    ) -> [TravelTimerConflict] {
-        let windowSeconds = roundTripSeconds(
-            for: destination,
-            method: method,
-            includeVarianceMargin: includeVarianceMargin
-        )
-        return activeDeadlines(in: snapshot, hidden: hidden).filter { $0.eta <= windowSeconds }
-    }
-
-    static func summary(
-        for destination: TornDestination,
-        method: TornDestination.FlightMethod,
-        snapshot: NextActionSnapshot,
-        hidden: Set<NextActionCategory> = [],
-        includeVarianceMargin: Bool = false
-    ) -> TravelConflictSummary? {
-        TravelConflictSummary(
-            conflicts: conflicts(
-                for: destination,
-                method: method,
-                snapshot: snapshot,
-                hidden: hidden,
-                includeVarianceMargin: includeVarianceMargin
-            )
-        )
+        destination.flightTimeMinutes(method: method) * 2 * 60
     }
 
     /// Evaluates conflicts across all 11 destinations in a single pass over precomputed
     /// `activeDeadlines` (expected sorted soonest-first). Conflict-free destinations are omitted.
     static func summariesByDestination(
         method: TornDestination.FlightMethod,
-        activeDeadlines deadlines: [TravelTimerConflict],
-        includeVarianceMargin: Bool = false
+        activeDeadlines deadlines: [TravelTimerConflict]
     ) -> [TornDestination: TravelConflictSummary] {
         guard !deadlines.isEmpty else { return [:] }
 
         var summaries: [TornDestination: TravelConflictSummary] = [:]
         for destination in TornDestination.allCases {
-            let windowSeconds = roundTripSeconds(
-                for: destination,
-                method: method,
-                includeVarianceMargin: includeVarianceMargin
-            )
+            let windowSeconds = roundTripSeconds(for: destination, method: method)
             let overlapping = deadlines.filter { $0.eta <= windowSeconds }
             if let summary = TravelConflictSummary(conflicts: overlapping) {
                 summaries[destination] = summary
@@ -223,39 +179,10 @@ enum TravelConflictEvaluator {
     static func summariesByDestination(
         method: TornDestination.FlightMethod,
         snapshot: NextActionSnapshot,
-        hidden: Set<NextActionCategory> = [],
-        includeVarianceMargin: Bool = false
+        hidden: Set<NextActionCategory> = []
     ) -> [TornDestination: TravelConflictSummary] {
         let deadlines = activeDeadlines(in: snapshot, hidden: hidden)
-        return summariesByDestination(
-            method: method,
-            activeDeadlines: deadlines,
-            includeVarianceMargin: includeVarianceMargin
-        )
-    }
-
-    /// Set of destinations whose round-trip flight overlaps at least one active deadline.
-    static func conflictingDestinations(
-        method: TornDestination.FlightMethod,
-        snapshot: NextActionSnapshot,
-        hidden: Set<NextActionCategory> = [],
-        includeVarianceMargin: Bool = false
-    ) -> Set<TornDestination> {
-        guard let earliestETA = activeDeadlines(in: snapshot, hidden: hidden).first?.eta else {
-            return []
-        }
-        var conflicting = Set<TornDestination>()
-        for destination in TornDestination.allCases {
-            let windowSeconds = roundTripSeconds(
-                for: destination,
-                method: method,
-                includeVarianceMargin: includeVarianceMargin
-            )
-            if earliestETA <= windowSeconds {
-                conflicting.insert(destination)
-            }
-        }
-        return conflicting
+        return summariesByDestination(method: method, activeDeadlines: deadlines)
     }
 
     /// Compact duration for inline conflict labels: `"<1m"`, `"48m"`, `"2h"`, `"2h 10m"`, `"1d 2h"`.
