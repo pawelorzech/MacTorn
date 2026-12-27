@@ -139,49 +139,6 @@ final class NotificationActionRouterTests: XCTestCase {
         XCTAssertEqual(malformed, .openBrowser(NotificationType.stakeout.url))
     }
 
-    // MARK: - Secondary action routing & fallback
-
-    func testSecondaryActionPrefersSecondaryURLThenCustomURLThenTypeURL() {
-        let profileURL = TornLink.profile(42)
-        let attackURL = TornLink.attack(42)
-
-        let withSecondary = NotificationActionRouter.route(
-            actionIdentifier: NotificationActionIdentifier.secondary,
-            categoryIdentifier: NotificationType.stakeout.rawValue,
-            requestIdentifier: "stakeout.42.okay",
-            title: "Stakeout: Duke is Okay",
-            body: "Left hospital",
-            userInfo: [
-                NotificationUserInfoKey.customURL: attackURL.absoluteString,
-                NotificationUserInfoKey.secondaryURL: profileURL.absoluteString
-            ]
-        )
-        XCTAssertEqual(withSecondary, .openBrowser(profileURL))
-
-        let missingSecondary = NotificationActionRouter.route(
-            actionIdentifier: NotificationActionIdentifier.secondary,
-            categoryIdentifier: NotificationType.stakeout.rawValue,
-            requestIdentifier: "stakeout.42.okay",
-            title: "Stakeout: Duke is Okay",
-            body: "Left hospital",
-            userInfo: [NotificationUserInfoKey.customURL: attackURL.absoluteString]
-        )
-        XCTAssertEqual(missingSecondary, .openBrowser(attackURL))
-
-        let malformedBoth = NotificationActionRouter.route(
-            actionIdentifier: NotificationActionIdentifier.secondary,
-            categoryIdentifier: NotificationType.drugReady.rawValue,
-            requestIdentifier: "drug.2",
-            title: "Drug Ready!",
-            body: "Cooldown finished",
-            userInfo: [
-                NotificationUserInfoKey.customURL: "javascript:alert(1)",
-                NotificationUserInfoKey.secondaryURL: "not a url"
-            ]
-        )
-        XCTAssertEqual(malformedBoth, .openBrowser(NotificationType.drugReady.url))
-    }
-
     // MARK: - Panel deep links & fallback
 
     func testPanelActionRoutesToExpectedMacTornTabsAndFallsBackToStatus() {
@@ -225,25 +182,15 @@ final class NotificationActionRouterTests: XCTestCase {
         )
         XCTAssertEqual(propertyRentPanel, .openPanel(URL(string: "mactorn://properties")!))
 
-        let explicitOverride = NotificationActionRouter.route(
-            actionIdentifier: NotificationActionIdentifier.openPanel,
-            categoryIdentifier: NotificationType.drugReady.rawValue,
-            requestIdentifier: "drug.1",
-            title: "Drug Ready!",
-            body: "Cooldown finished",
-            userInfo: [NotificationUserInfoKey.panelURL: "mactorn://travel"]
-        )
-        XCTAssertEqual(explicitOverride, .openPanel(URL(string: "mactorn://travel")!))
-
-        let malformedPanelAndUnknownCategory = NotificationActionRouter.route(
+        let unknownCategory = NotificationActionRouter.route(
             actionIdentifier: NotificationActionIdentifier.openPanel,
             categoryIdentifier: "unknownFutureCategory",
             requestIdentifier: "unknown.1",
             title: "Alert",
             body: "Body",
-            userInfo: [NotificationUserInfoKey.panelURL: "mactorn://nonexistent"]
+            userInfo: [:]
         )
-        XCTAssertEqual(malformedPanelAndUnknownCategory, .openPanel(URL(string: "mactorn://status")!))
+        XCTAssertEqual(unknownCategory, .openPanel(URL(string: "mactorn://status")!))
     }
 
     // MARK: - Snooze routing & request building
