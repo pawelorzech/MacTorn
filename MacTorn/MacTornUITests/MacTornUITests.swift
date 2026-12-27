@@ -262,6 +262,12 @@ final class MacTornUITests: XCTestCase {
         XCTAssertEqual(win.buttons["uitest.saveKey"].label, "Save & Connect")
         XCTAssertEqual(win.buttons["uitest.testConnection"].label, "Re-test Key")
 
+        let quitButton = win.buttons["uitest.quitApp"]
+        XCTAssertTrue(quitButton.waitForExistence(timeout: 10),
+                      "Quit MacTorn should remain visible in Settings after onboarding")
+        XCTAssertTrue(quitButton.isHittable, "Quit MacTorn footer button must be hittable")
+        XCTAssertEqual(quitButton.label, "Quit MacTorn")
+
         let settingsSections: [(id: String, title: String)] = [
             ("account", "Account"),
             ("notifications", "Alerts"),
@@ -975,18 +981,28 @@ final class MacTornUITests: XCTestCase {
         "Status", "Travel", "Attacks", "Money", "Properties", "Stocks", "Faction", "Watchlist", "Forums",
     ]
 
-    /// All nine modules and Settings are on screen, hittable, inside the window and
-    /// stacked without overlapping.
+    /// All module buttons, Command Palette, and Settings are on screen, hittable, inside
+    /// the window, and stacked without overlapping, with no rail overflow Commands button.
     private func assertRailFits(in window: XCUIElement,
                                 file: StaticString = #filePath,
                                 line: UInt = #line) {
         let rail = Self.allModules.map { window.buttons["uitest.tab.\($0)"] }
-            + [window.buttons["uitest.openSettings"]]
+            + [
+                window.buttons["uitest.tab.Company"],
+                window.buttons["uitest.openCommandPalette"],
+                window.buttons["uitest.openSettings"],
+            ]
         for button in rail {
             XCTAssertTrue(button.waitForExistence(timeout: 10), file: file, line: line)
             XCTAssertTrue(button.isHittable, "\(button.identifier) must be hittable", file: file, line: line)
             assertContained(button, in: window, file: file, line: line)
         }
+        XCTAssertFalse(window.buttons["Commands"].exists,
+                       "Rail overflow Commands button should not exist",
+                       file: file, line: line)
+        XCTAssertFalse(window.menuButtons["Commands"].exists,
+                       "Rail overflow Commands menu should not exist",
+                       file: file, line: line)
         let ordered = rail.sorted { $0.frame.minY < $1.frame.minY }
         for (upper, lower) in zip(ordered, ordered.dropFirst()) {
             XCTAssertLessThanOrEqual(upper.frame.maxY, lower.frame.minY + 1,

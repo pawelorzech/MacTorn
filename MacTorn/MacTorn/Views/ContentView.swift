@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The whole panel: the module rail on the left, and beside it either a module under its
@@ -87,16 +88,7 @@ struct ContentView: View {
             }
         }
         .background {
-            // On first run, ModuleRail is hidden; keep Cmd+K active inside the popover.
-            if appState.apiKey.isEmpty {
-                Button("") {
-                    navigation.toggleCommandPalette()
-                }
-                .optionalCommandShortcut(MacTornCommand.commandPalette.keyEquivalent)
-                .opacity(0)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-            }
+            popoverShortcuts
         }
         .frame(width: Board.panelWidth)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -122,6 +114,51 @@ struct ContentView: View {
             await appState.hydrateCredentialsIfNeeded()
             checkSentryOptInPrompt()
         }
+    }
+
+    // MARK: - Popover Keyboard Shortcuts
+
+    /// Registers popover keyboard shortcuts (⌘K, ⌘R, ⌘,, ⌘1–⌘9/⌘0, and ⌘Q) without visible
+    /// rail chrome. Keeps ⌘K active while the Command Palette is open so it can toggle closed,
+    /// while gating navigation, refresh, and Settings behind `!isShowingModalPrompt`.
+    private var popoverShortcuts: some View {
+        ZStack {
+            Button(MacTornCommand.commandPalette.title) {
+                navigation.toggleCommandPalette()
+            }
+            .optionalCommandShortcut(MacTornCommand.commandPalette.keyEquivalent)
+            .disabled(showSentryOptIn || appState.showFeedbackPrompt)
+
+            Button(MacTornCommand.refresh.title) {
+                appState.refreshNow()
+            }
+            .optionalCommandShortcut(MacTornCommand.refresh.keyEquivalent)
+            .disabled(appState.apiKey.isEmpty || isShowingModalPrompt)
+
+            Button(MacTornCommand.settings.title) {
+                navigation.showSettings()
+            }
+            .optionalCommandShortcut(MacTornCommand.settings.keyEquivalent)
+            .disabled(isShowingModalPrompt)
+
+            ForEach(MacTornCommand.navigation) { command in
+                Button(command.title) {
+                    if let tab = command.tab {
+                        navigation.select(tab)
+                    }
+                }
+                .optionalCommandShortcut(command.keyEquivalent)
+                .disabled(appState.apiKey.isEmpty || isShowingModalPrompt)
+            }
+
+            Button("Quit MacTorn") {
+                NSApplication.shared.terminate(nil)
+            }
+            .keyboardShortcut("q", modifiers: .command)
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
     }
 
     // MARK: - Panel

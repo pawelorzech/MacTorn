@@ -175,14 +175,16 @@ including live menu bar state, progress values, financial rows, attacks, events,
 and status badges. Every colour is opaque, so Reduce Transparency only affects the backdrop
 behind a prompt. Long modules remain scrollable in the fixed-size panel.
 
-Keyboard commands are available from the **…** menu at the bottom of the rail and from the
+Keyboard commands are available from the **Command Palette** (`⌘K`) and from the
 app's **Commands** menu:
 
 | Shortcut | Action |
 | --- | --- |
+| `⌘K` | Command Palette |
 | `⌘R` | Refresh |
 | `⌘,` | Settings |
 | `⌘1` … `⌘9`, `⌘0` | Status, Travel, Attacks, Money, Properties, Stocks, Company, Faction, Watchlist, Forums |
+| `⌘Q` | Quit MacTorn |
 | `Esc` | Leave Settings / return to the current module |
 
 Automated accessibility and compact-window regressions run in CI. Manual validation
