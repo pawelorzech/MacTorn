@@ -177,7 +177,10 @@ struct ChoiceChip: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            // Pressing the chosen option again changes nothing, so nothing is rewritten.
+            if !isSelected { action() }
+        } label: {
             Text(title)
                 .font(.boardCaption.weight(isSelected ? .semibold : .regular))
                 .lineLimit(1)
@@ -192,6 +195,7 @@ struct ChoiceChip: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityValue(isSelected ? "On" : "Off")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

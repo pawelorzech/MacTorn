@@ -11,10 +11,6 @@ struct CompetitionPanel: View {
     @Environment(AppState.self) private var app
 
     var body: some View {
-        let now = app.time.now
-        let (active, upcoming) = CalendarEntry.select(app.companion.calendarEntries, now: now)
-        let hasCalendar = !active.isEmpty || !upcoming.isEmpty
-
         if app.companion.enabled.contains(.competition) {
             if let competition = app.companion.competition {
                 BoardSection(title: competition.name, trailing: { ModuleFreshness(feature: .competition) }) {
@@ -29,26 +25,132 @@ struct CompetitionPanel: View {
             }
         }
 
-        if hasCalendar {
-            BoardSection(title: "Torn calendar", trailing: {
-                Text("TCT")
-                    .font(.boardCaption)
-                    .foregroundStyle(Board.inkSecondary)
-            }) {
-                ForEach(Array(active.enumerated()), id: \.offset) { _, entry in
-                    CalendarEventRow(
-                        entry: entry,
-                        countdown: "ends in \(TornFormatter.coarseDuration(Int(entry.end.timeIntervalSince(now))))",
-                        isActive: true
-                    )
+        if !app.companion.calendarEntries.isEmpty {
+            TornCalendarSection(
+                entries: app.companion.calendarEntries,
+                serverClock: app.player.serverClock
+            )
+        }
+    }
+
+    /// Formats an active calendar event's remaining duration, using `"ends in < 1m"` during
+    /// the final 59 seconds so active rows never display `"ends in 0m"` before expiry.
+    static func activeCountdownText(remainingSeconds: Int) -> String {
+        let clamped = max(0, remainingSeconds)
+        if clamped >= 60 {
+            return "ends in \(TornFormatter.coarseDuration(clamped))"
+        }
+        if clamped > 0 {
+            return "ends in < 1m"
+        }
+        return "ends in 0m"
+    }
+
+    /// Bounded, lazy `TimelineSchedule` for the Torn calendar section anchored to `ServerClock`.
+    ///
+    /// Wakes on exact `entry.start` and `entry.end` transitions plus coarse countdown boundaries
+    /// (hourly while `>= 86_400s`, per-minute below `86_400s`, jumping from `< 60s` straight to
+    /// the transition timestamp), matching `CountdownSchedule(.perMinute)`. Emits only the anchor
+    /// date (zero future ticks) when `entries` is empty or all events have ended.
+    struct CalendarSchedule: TimelineSchedule, Equatable {
+        let entries: [CalendarEntry]
+        let serverClock: ServerClock
+        let limit: Int
+
+        init(
+            entries: [CalendarEntry],
+            serverClock: ServerClock = .synchronized,
+            limit: Int = 3
+        ) {
+            self.entries = entries
+            self.serverClock = serverClock
+            self.limit = limit
+        }
+
+        /// Returns the earliest next server Unix timestamp (`> currentUnix`) at which any active
+        /// or visible upcoming calendar row changes its countdown bucket or transitions state,
+        /// or `nil` when no active or upcoming calendar events remain.
+        static func nextTickServerUnix(
+            after currentUnix: Int,
+            entries: [CalendarEntry],
+            limit: Int = 3
+        ) -> Int? {
+            guard !entries.isEmpty else { return nil }
+            let serverNow = Date(timeIntervalSince1970: TimeInterval(currentUnix))
+            let (active, upcoming) = CalendarEntry.select(entries, now: serverNow, limit: limit)
+            guard !active.isEmpty || !upcoming.isEmpty else { return nil }
+
+            var earliest: Int?
+            for entry in active {
+                let endUnix = Int(entry.end.timeIntervalSince1970)
+                if let candidate = CountdownSchedule.nextTickServerUnix(
+                    after: currentUnix,
+                    targetTimestamp: endUnix,
+                    precision: .perMinute
+                ) {
+                    earliest = earliest.map { min($0, candidate) } ?? candidate
                 }
-                ForEach(Array(upcoming.enumerated()), id: \.offset) { _, entry in
-                    CalendarEventRow(
-                        entry: entry,
-                        countdown: TornFormatter.relativeDate(entry.start, relativeTo: now),
-                        isActive: false
-                    )
+            }
+            for entry in upcoming {
+                let startUnix = Int(entry.start.timeIntervalSince1970)
+                if let candidate = CountdownSchedule.nextTickServerUnix(
+                    after: currentUnix,
+                    targetTimestamp: startUnix,
+                    precision: .perMinute
+                ) {
+                    earliest = earliest.map { min($0, candidate) } ?? candidate
                 }
+            }
+            return earliest
+        }
+
+        func entries(from startDate: Date, mode: TimelineScheduleMode) -> Entries {
+            Entries(
+                startDate: startDate,
+                entries: entries,
+                serverClock: serverClock,
+                limit: limit
+            )
+        }
+
+        struct Entries: Sequence, IteratorProtocol {
+            private let startDate: Date
+            private let entries: [CalendarEntry]
+            private let serverClock: ServerClock
+            private let limit: Int
+
+            private var emittedAnchor = false
+            private var currentUnix: Int
+
+            init(
+                startDate: Date,
+                entries: [CalendarEntry],
+                serverClock: ServerClock,
+                limit: Int
+            ) {
+                self.startDate = startDate
+                self.entries = entries
+                self.serverClock = serverClock
+                self.limit = limit
+                self.currentUnix = serverClock.serverUnix(startDate)
+            }
+
+            mutating func next() -> Date? {
+                if !emittedAnchor {
+                    emittedAnchor = true
+                    return startDate
+                }
+
+                guard let nextUnix = CalendarSchedule.nextTickServerUnix(
+                    after: currentUnix,
+                    entries: entries,
+                    limit: limit
+                ), nextUnix > currentUnix else {
+                    return nil
+                }
+
+                currentUnix = nextUnix
+                return serverClock.localDate(forServerTimestamp: nextUnix)
             }
         }
     }
@@ -105,6 +207,51 @@ struct CompetitionPanel: View {
                 .font(.boardDetail)
                 .foregroundStyle(Board.inkSecondary)
                 .padding(.top, 6)
+        }
+    }
+}
+
+private struct TornCalendarSection: View {
+    let entries: [CalendarEntry]
+    let serverClock: ServerClock
+
+    var body: some View {
+        TimelineView(
+            CompetitionPanel.CalendarSchedule(
+                entries: entries,
+                serverClock: serverClock
+            )
+        ) { context in
+            let serverNow = serverClock.serverNow(context.date)
+            let serverUnix = serverClock.serverUnix(context.date)
+            let (active, upcoming) = CalendarEntry.select(entries, now: serverNow)
+
+            if !active.isEmpty || !upcoming.isEmpty {
+                BoardSection(title: "Torn calendar", trailing: {
+                    Text("TCT")
+                        .font(.boardCaption)
+                        .foregroundStyle(Board.inkSecondary)
+                }) {
+                    ForEach(Array(active.enumerated()), id: \.offset) { _, entry in
+                        let remainingSeconds = NumericSafety.remaining(
+                            until: Int(entry.end.timeIntervalSince1970),
+                            now: serverUnix
+                        ) ?? 0
+                        CalendarEventRow(
+                            entry: entry,
+                            countdown: CompetitionPanel.activeCountdownText(remainingSeconds: remainingSeconds),
+                            isActive: true
+                        )
+                    }
+                    ForEach(Array(upcoming.enumerated()), id: \.offset) { _, entry in
+                        CalendarEventRow(
+                            entry: entry,
+                            countdown: TornFormatter.relativeDate(entry.start, relativeTo: serverNow),
+                            isActive: false
+                        )
+                    }
+                }
+            }
         }
     }
 }
