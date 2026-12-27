@@ -1,4 +1,5 @@
 import Observation
+import SwiftUI
 import XCTest
 @testable import MacTorn
 
@@ -2733,6 +2734,164 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertFalse(store.restoreStockPriceAlert(StockPriceAlertRule(stockId: 9, priceFalls: nil, priceReaches: nil, isWatched: false)))
         XCTAssertNil(store.stockPriceAlertRule(for: 9))
         XCTAssertFalse(store.hasConfiguredStockPriceTargets)
+    }
+
+    // MARK: - CompetitionPanel Torn calendar timeline & formatting
+
+    private func makeCalendarEntry(_ title: String, start: Int, end: Int) -> CalendarEntry {
+        CalendarEntry(
+            CalendarActivity(title: title, description: "", start: start, end: end, fixedStartTime: true),
+            isCompetition: false,
+            personalOffset: nil
+        )
+    }
+
+    func testCompetitionPanelActiveCountdownText_formatsSubMinuteAndBoundaries() {
+        XCTAssertEqual(CompetitionPanel.activeCountdownText(remainingSeconds: 90_000), "ends in 1d 1h")
+        XCTAssertEqual(CompetitionPanel.activeCountdownText(remainingSeconds: 3_660), "ends in 1h 1m")
+        XCTAssertEqual(CompetitionPanel.activeCountdownText(remainingSeconds: 60), "ends in 1m")
+        XCTAssertEqual(CompetitionPanel.activeCountdownText(remainingSeconds: 59), "ends in < 1m")
+        XCTAssertEqual(CompetitionPanel.activeCountdownText(remainingSeconds: 45), "ends in < 1m")
+        XCTAssertEqual(CompetitionPanel.activeCountdownText(remainingSeconds: 1), "ends in < 1m")
+        XCTAssertEqual(CompetitionPanel.activeCountdownText(remainingSeconds: 0), "ends in 0m")
+        XCTAssertEqual(CompetitionPanel.activeCountdownText(remainingSeconds: -15), "ends in 0m")
+        // TornFormatter.coarseDuration remains unchanged for existing callers.
+        XCTAssertEqual(TornFormatter.coarseDuration(59), "0m")
+    }
+
+    func testCompetitionPanelCalendarSchedule_emptyAndExpiredEmitOnlyAnchorDate() {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+
+        let emptySchedule = CompetitionPanel.CalendarSchedule(entries: [], serverClock: .synchronized)
+        XCTAssertEqual(Array(emptySchedule.entries(from: now, mode: .normal)), [now])
+
+        let expiredEntries = [
+            makeCalendarEntry("Ended Earlier", start: nowUnix - 7_200, end: nowUnix - 3_600),
+            makeCalendarEntry("Ended Just Now", start: nowUnix - 3_600, end: nowUnix),
+        ]
+        let expiredSchedule = CompetitionPanel.CalendarSchedule(entries: expiredEntries, serverClock: .synchronized)
+        XCTAssertEqual(Array(expiredSchedule.entries(from: now, mode: .normal)), [now])
+    }
+
+    func testCompetitionPanelCalendarSchedule_activeEventTicksBoundariesAndStopsAtExpiry() {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        // Active event with 120s remaining: 120s ("2m") -> +1s (119s, "1m") -> +61s (59s, "< 1m") -> +120s (0s, expired).
+        let entry = makeCalendarEntry("CaffeineCon", start: nowUnix - 300, end: nowUnix + 120)
+        let schedule = CompetitionPanel.CalendarSchedule(entries: [entry], serverClock: .synchronized)
+
+        let ticks = Array(schedule.entries(from: now, mode: .normal))
+        XCTAssertEqual(ticks, [
+            now,
+            now.addingTimeInterval(1),
+            now.addingTimeInterval(61),
+            now.addingTimeInterval(120),
+        ])
+
+        XCTAssertEqual(
+            CompetitionPanel.activeCountdownText(remainingSeconds: (nowUnix + 120) - Int(ticks[0].timeIntervalSince1970)),
+            "ends in 2m"
+        )
+        XCTAssertEqual(
+            CompetitionPanel.activeCountdownText(remainingSeconds: (nowUnix + 120) - Int(ticks[1].timeIntervalSince1970)),
+            "ends in 1m"
+        )
+        XCTAssertEqual(
+            CompetitionPanel.activeCountdownText(remainingSeconds: (nowUnix + 120) - Int(ticks[2].timeIntervalSince1970)),
+            "ends in < 1m"
+        )
+
+        // At the expiry tick, CalendarEntry.select drops the ended event so the calendar section hides.
+        let atExpiry = CalendarEntry.select([entry], now: ticks[3])
+        XCTAssertTrue(atExpiry.active.isEmpty)
+        XCTAssertTrue(atExpiry.upcoming.isEmpty)
+    }
+
+    func testCompetitionPanelCalendarSchedule_upcomingEventTransitionsToActiveThenExpires() {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        // Starts in 90s, runs for 90s (ends at +180s).
+        let entry = makeCalendarEntry("Slash Wednesday", start: nowUnix + 90, end: nowUnix + 180)
+        let schedule = CompetitionPanel.CalendarSchedule(entries: [entry], serverClock: .synchronized)
+
+        let ticks = Array(schedule.entries(from: now, mode: .normal))
+        // Upcoming: +31s (59s before start), +90s (exact start -> becomes active with 90s left).
+        // Active: +121s (59s before end -> "< 1m"), +180s (exact end -> expires and stops).
+        XCTAssertEqual(ticks, [
+            now,
+            now.addingTimeInterval(31),
+            now.addingTimeInterval(90),
+            now.addingTimeInterval(121),
+            now.addingTimeInterval(180),
+        ])
+
+        let beforeStart = CalendarEntry.select([entry], now: ticks[1])
+        XCTAssertTrue(beforeStart.active.isEmpty)
+        XCTAssertEqual(beforeStart.upcoming.map(\.title), ["Slash Wednesday"])
+
+        let atStart = CalendarEntry.select([entry], now: ticks[2])
+        XCTAssertEqual(atStart.active.map(\.title), ["Slash Wednesday"])
+        XCTAssertTrue(atStart.upcoming.isEmpty)
+
+        let atEnd = CalendarEntry.select([entry], now: ticks[4])
+        XCTAssertTrue(atEnd.active.isEmpty)
+        XCTAssertTrue(atEnd.upcoming.isEmpty)
+    }
+
+    func testCompetitionPanelCalendarSchedule_alignsWithServerClockSkewAndCalendarSelect() {
+        let localNow = Date(timeIntervalSince1970: 1_780_000_000)
+        // Mac clock is 900s (15 min) behind Torn server.
+        let skewedClock = ServerClock(offset: 900)
+        let serverNow = skewedClock.serverNow(localNow)
+        let serverNowUnix = skewedClock.serverUnix(localNow)
+
+        // Event started 300s ago on server time (still 600s in the future on raw local clock!),
+        // and ends in 45s on server time.
+        let entry = makeCalendarEntry("Tourism Day", start: serverNowUnix - 300, end: serverNowUnix + 45)
+
+        // Raw local clock would wrongly classify this event as upcoming; ServerClock aligns with LiveNextActionStore.
+        let localSelection = CalendarEntry.select([entry], now: localNow)
+        XCTAssertTrue(localSelection.active.isEmpty)
+        XCTAssertEqual(localSelection.upcoming.map(\.title), ["Tourism Day"])
+
+        let panelSelection = CalendarEntry.select([entry], now: serverNow)
+        let storeSelection = CalendarEntry.select([entry], now: Date(timeIntervalSince1970: TimeInterval(serverNowUnix)))
+        XCTAssertEqual(panelSelection.active, storeSelection.active)
+        XCTAssertEqual(panelSelection.upcoming, storeSelection.upcoming)
+        XCTAssertEqual(panelSelection.active.map(\.title), ["Tourism Day"])
+
+        let schedule = CompetitionPanel.CalendarSchedule(entries: [entry], serverClock: skewedClock)
+        let ticks = Array(schedule.entries(from: localNow, mode: .normal))
+        // 45s remaining -> only anchor + exact expiry at localNow + 45s.
+        XCTAssertEqual(ticks, [
+            localNow,
+            localNow.addingTimeInterval(45),
+        ])
+        XCTAssertEqual(skewedClock.serverNow(ticks[1]), entry.end)
+
+        let afterExpiry = CalendarEntry.select([entry], now: skewedClock.serverNow(ticks[1]))
+        XCTAssertTrue(afterExpiry.active.isEmpty)
+        XCTAssertTrue(afterExpiry.upcoming.isEmpty)
+    }
+
+    func testCompetitionPanelCalendarSchedule_promotesFourthUpcomingEntryWhenEarlierStarts() {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        let entries = [
+            makeCalendarEntry("Event 1", start: nowUnix + 30, end: nowUnix + 60),
+            makeCalendarEntry("Event 2", start: nowUnix + 100, end: nowUnix + 130),
+            makeCalendarEntry("Event 3", start: nowUnix + 200, end: nowUnix + 230),
+            makeCalendarEntry("Event 4", start: nowUnix + 300, end: nowUnix + 330),
+        ]
+
+        let schedule = CompetitionPanel.CalendarSchedule(entries: entries, serverClock: .synchronized, limit: 3)
+        let ticks = Array(schedule.entries(from: now, mode: .normal))
+
+        // Must reach Event 4's start (+300s) and end (+330s) after earlier events start and promote it.
+        XCTAssertTrue(ticks.contains(now.addingTimeInterval(30)))
+        XCTAssertTrue(ticks.contains(now.addingTimeInterval(300)))
+        XCTAssertEqual(ticks.last, now.addingTimeInterval(330))
     }
 }
 
