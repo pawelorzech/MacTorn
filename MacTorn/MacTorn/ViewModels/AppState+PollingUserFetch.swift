@@ -202,6 +202,9 @@ extension AppState {
         let mergedClock = player.serverClock.merged(with: derivedClock)
         if player.serverClock != mergedClock {
             player.serverClock = mergedClock
+            if !faction.wars.isEmpty {
+                syncScheduledRankedWarNotifications()
+            }
         }
 
         let nextCooldownEnds: CooldownEnds?

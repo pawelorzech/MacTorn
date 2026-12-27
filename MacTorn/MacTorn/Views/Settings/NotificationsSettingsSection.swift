@@ -985,7 +985,7 @@ struct NotificationsSettingsSection: View {
                     .accessibilityLabel("Ranked war alert sound")
                     .uiTestID("uitest.alerts.rankedWarSound")
 
-                    let previewSound = appState.alertPreferences.effectiveRankedWarSound
+                    let previewSound = appState.alertPreferences.effectiveRankedWarSound ?? appState.alertPreferences.sound
                     IconButton(systemImage: "speaker.wave.2", label: "Preview Ranked War alert sound") {
                         appState.notifier.play(previewSound)
                     }

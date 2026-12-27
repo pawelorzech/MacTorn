@@ -272,6 +272,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     private struct ScheduledRankedWarAlert: Codable, Equatable {
         let alertKey: String
         let fireAtUnix: Int
+        let soundRawValue: String?
     }
     private static var scheduledRankedWarKey: String { "rankedWarScheduledAlerts" }
     /// Pending Ranked War pre-start and kickoff notifications (identifier to dedup key and
@@ -1923,7 +1924,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         let now = time.now
         let nowUnix = Int(now.timeIntervalSince1970)
         let serverNowUnix = serverClock.serverUnix(now)
-        let sound = alertPreferences.effectiveRankedWarSound
+        let sound = alertPreferences.effectiveRankedWarSound ?? alertPreferences.sound
         let leadMinutesList = alertPreferences.effectiveRankedWarLeadMinutes
         let startAlertEnabled = alertPreferences.rankedWarStartAlertEnabled
         let previouslyScheduled = scheduledRankedWarAlerts
@@ -1955,14 +1956,31 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                         leadMinutes: leadMinutes
                     )
                     let alertKey = AlertKey.rankedWarStarting(warID: war.id, leadMinutes: leadMinutes)
-                    let epoch = "\(war.start):\(leadMinutes):\(sound.rawValue)"
+                    let fireAtUnix = Int(fireDate.timeIntervalSince1970)
+                    let epoch = "\(war.start):\(leadMinutes)"
+
+                    let shouldSchedule: Bool
+                    if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                        shouldSchedule = true
+                    } else if let previous = previouslyScheduled[identifier], previous.fireAtUnix > nowUnix {
+                        // Still pending: reconcile if corrected serverClock shifted the projected
+                        // local fire time or the resolved alert sound changed.
+                        shouldSchedule = previous.fireAtUnix != fireAtUnix
+                            || previous.soundRawValue != sound.rawValue
+                    } else {
+                        // Already fired: never refire even if a later serverClock correction moves
+                        // the projected fireDate back into the future.
+                        continue
+                    }
+
                     desiredIdentifiers.insert(identifier)
                     desiredAlerts[identifier] = ScheduledRankedWarAlert(
                         alertKey: alertKey,
-                        fireAtUnix: Int(fireDate.timeIntervalSince1970)
+                        fireAtUnix: fireAtUnix,
+                        soundRawValue: sound.rawValue
                     )
 
-                    if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                    if shouldSchedule {
                         let shortLead = AlertPreferences.rankedWarLeadShortLabel(leadMinutes)
                         let spokenLead = AlertPreferences.rankedWarLeadSpokenLabel(leadMinutes)
                         let body: String
@@ -1996,31 +2014,46 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                        ) {
                         let identifier = Self.rankedWarStartedNotificationIdentifier(warID: war.id)
                         let alertKey = AlertKey.rankedWarStarted(warID: war.id)
-                        let epoch = "\(war.start):start:\(sound.rawValue)"
-                        desiredIdentifiers.insert(identifier)
-                        desiredAlerts[identifier] = ScheduledRankedWarAlert(
-                            alertKey: alertKey,
-                            fireAtUnix: Int(fireDate.timeIntervalSince1970)
-                        )
+                        let fireAtUnix = Int(fireDate.timeIntervalSince1970)
+                        let epoch = "\(war.start):start"
 
+                        let shouldSchedule: Bool?
                         if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
-                            let body: String
-                            if let opponentName, !opponentName.isEmpty {
-                                body = "Ranked War against \(opponentName) has started."
-                            } else if let matchup, !matchup.isEmpty {
-                                body = "Ranked War (\(matchup)) has started."
-                            } else {
-                                body = "Your Ranked War has started."
-                            }
-                            notifier.schedule(
-                                title: "Ranked War Started",
-                                body: body,
-                                type: .rankedWarStarted,
-                                at: fireDate,
-                                identifier: identifier,
-                                url: TornLink.factionWars,
-                                sound: sound
+                            shouldSchedule = true
+                        } else if let previous = previouslyScheduled[identifier], previous.fireAtUnix > nowUnix {
+                            shouldSchedule = previous.fireAtUnix != fireAtUnix
+                                || previous.soundRawValue != sound.rawValue
+                        } else {
+                            shouldSchedule = nil
+                        }
+
+                        if let shouldSchedule {
+                            desiredIdentifiers.insert(identifier)
+                            desiredAlerts[identifier] = ScheduledRankedWarAlert(
+                                alertKey: alertKey,
+                                fireAtUnix: fireAtUnix,
+                                soundRawValue: sound.rawValue
                             )
+
+                            if shouldSchedule {
+                                let body: String
+                                if let opponentName, !opponentName.isEmpty {
+                                    body = "Ranked War against \(opponentName) has started."
+                                } else if let matchup, !matchup.isEmpty {
+                                    body = "Ranked War (\(matchup)) has started."
+                                } else {
+                                    body = "Your Ranked War has started."
+                                }
+                                notifier.schedule(
+                                    title: "Ranked War Started",
+                                    body: body,
+                                    type: .rankedWarStarted,
+                                    at: fireDate,
+                                    identifier: identifier,
+                                    url: TornLink.factionWars,
+                                    sound: sound
+                                )
+                            }
                         }
                     }
                 }
@@ -2028,7 +2061,12 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
 
             let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
             if !staleIdentifiers.isEmpty {
-                notifier.cancelPending(identifiers: Array(staleIdentifiers))
+                let pendingStale = staleIdentifiers.filter {
+                    (previouslyScheduled[$0]?.fireAtUnix ?? 0) > nowUnix
+                }
+                if !pendingStale.isEmpty {
+                    notifier.cancelPending(identifiers: Array(pendingStale))
+                }
                 for staleID in staleIdentifiers {
                     if let entry = previouslyScheduled[staleID], entry.fireAtUnix > nowUnix {
                         coordinator.forgetEpoch(forKey: entry.alertKey)
