@@ -3,10 +3,8 @@ import SwiftUI
 
 struct NotificationsSettingsSection: View {
     @Environment(AppState.self) private var appState
-    @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var coordinator: SettingsCoordinator
-    @State private var clockRevision: UInt = 0
 
     var body: some View {
         @Bindable var appState = appState
@@ -21,8 +19,8 @@ struct NotificationsSettingsSection: View {
             .uiTestID("uitest.alerts.master")
 
             VStack(alignment: .leading, spacing: 0) {
-                alertGroupHeading("Quiet hours & pause")
-                quietHoursAndPauseGroup(
+                alertGroupHeading("Quiet hours")
+                quietHoursGroup(
                     quietHoursEnabled: $appState.alertPreferences.quietHoursEnabled,
                     quietHoursStartMinutes: $appState.alertPreferences.quietHoursStartMinutes,
                     quietHoursEndMinutes: $appState.alertPreferences.quietHoursEndMinutes,
@@ -154,13 +152,6 @@ struct NotificationsSettingsSection: View {
                     leadMinutes: $appState.alertPreferences.companyResetLeadMinutes
                 )
 
-                SettingChoiceRow(
-                    title: "Before landing",
-                    detail: "Scheduled reminders while flying."
-                ) {
-                    LandingAlertChips()
-                }
-
                 alertGroupHeading("Torn calendar")
                 calendarEventsGroup(
                     calendarEventEnabled: $appState.alertPreferences.calendarEventEnabled,
@@ -168,28 +159,6 @@ struct NotificationsSettingsSection: View {
                 )
 
                 alertGroupHeading("Watchers & modules")
-                BoardRow {
-                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Forum category watch")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                            Text("Configure category monitoring and paste Torn forum URLs in the Forums tab.")
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if let navigation {
-                            Spacer(minLength: Board.Space.s)
-                            Button("Forums") {
-                                navigation.select(.forums)
-                            }
-                            .buttonStyle(.boardInline)
-                            .accessibilityLabel("Open Forums tab to configure category watch")
-                        }
-                    }
-                }
-
                 ForEach(CompanionStore.Feature.allCases.filter(\.canAlert), id: \.self) { feature in
                     companionAlertRow(for: feature)
                 }
@@ -241,7 +210,7 @@ struct NotificationsSettingsSection: View {
         }
     }
 
-    private func quietHoursAndPauseGroup(
+    private func quietHoursGroup(
         quietHoursEnabled: Binding<Bool>,
         quietHoursStartMinutes: Binding<Int>,
         quietHoursEndMinutes: Binding<Int>,
@@ -279,86 +248,6 @@ struct NotificationsSettingsSection: View {
         )
 
         return VStack(alignment: .leading, spacing: 0) {
-            BoardRow {
-                TimelineView(
-                    AlertSuppressionSchedule(
-                        preferences: appState.notifications.alertPreferences,
-                        calendar: appState.notifications.calendar,
-                        clockRevision: clockRevision
-                    )
-                ) { context in
-                    let state = appState.notifications.suppressionState(at: context.date)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: Board.Space.s) {
-                            Text("Pause alerts")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-
-                            Spacer(minLength: Board.Space.s)
-
-                            switch state {
-                            case .temporaryMute:
-                                if let statusText = state.statusText() {
-                                    Text(statusText)
-                                        .font(.boardDetail.weight(.medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(Board.Tone.counting.ink)
-                                        .accessibilityLabel(state.accessibilityStatusLabel())
-                                }
-
-                                Button("Resume") {
-                                    appState.resumeAlerts()
-                                }
-                                .buttonStyle(.boardInline)
-                                .accessibilityLabel("Resume alerts")
-                                .accessibilityHint("End temporary mute immediately")
-                                .uiTestID("uitest.alerts.resumeMute")
-                            case .quietHours:
-                                if let statusText = state.statusText() {
-                                    Text(statusText)
-                                        .font(.boardDetail.weight(.medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(Board.Tone.counting.ink)
-                                        .accessibilityLabel(state.accessibilityStatusLabel())
-                                }
-                            case .active, .masterDisabled:
-                                EmptyView()
-                            }
-                        }
-
-                        HStack(spacing: 4) {
-                            ForEach(QuickMutePreset.allCases) { preset in
-                                Button {
-                                    appState.muteAlerts(for: preset)
-                                } label: {
-                                    Text(preset.chipTitle)
-                                        .font(.boardCaption.weight(.medium))
-                                        .lineLimit(1)
-                                        .foregroundStyle(Board.inkSecondary)
-                                        .padding(.horizontal, 9)
-                                        .frame(minHeight: 28)
-                                        .background(Color.clear, in: RoundedRectangle(cornerRadius: Board.Radius.control))
-                                        .overlay {
-                                            RoundedRectangle(cornerRadius: Board.Radius.control)
-                                                .strokeBorder(Board.outline, lineWidth: 1)
-                                        }
-                                        .contentShape(RoundedRectangle(cornerRadius: Board.Radius.control))
-                                }
-                                .buttonStyle(.plain)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityLabel(preset.accessibilityLabel)
-                                .accessibilityHint("Temporarily pause notifications")
-                                .uiTestID("uitest.alerts.quickMute.\(preset.rawValue)")
-                            }
-                        }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("Quick mute durations")
-                    }
-                }
-                .refreshAlertSuppressionScheduleOnClockChanges($clockRevision)
-            }
-
             SwitchRow(
                 title: "Quiet hours",
                 detail: "Daily schedule in local time (same-day or overnight)",
@@ -366,52 +255,51 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.quietHours")
 
-            BoardRow {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: Board.Space.s) {
-                        DatePicker(
-                            "Start time",
-                            selection: startTimeBinding,
-                            displayedComponents: .hourAndMinute
-                        )
-                        .datePickerStyle(.field)
-                        .labelsHidden()
-                        .fixedSize()
-                        .accessibilityLabel("Quiet hours start time")
-                        .accessibilityHint("Local time when daily quiet hours begin")
-                        .uiTestID("uitest.alerts.quietHoursStart")
+            if quietHoursEnabled.wrappedValue {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: Board.Space.s) {
+                            DatePicker(
+                                "Start time",
+                                selection: startTimeBinding,
+                                displayedComponents: .hourAndMinute
+                            )
+                            .datePickerStyle(.field)
+                            .labelsHidden()
+                            .fixedSize()
+                            .accessibilityLabel("Quiet hours start time")
+                            .accessibilityHint("Local time when daily quiet hours begin")
+                            .uiTestID("uitest.alerts.quietHoursStart")
 
-                        Text("to")
-                            .font(.boardCaption)
-                            .foregroundStyle(Board.inkSecondary)
+                            Text("to")
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.inkSecondary)
 
-                        DatePicker(
-                            "End time",
-                            selection: endTimeBinding,
-                            displayedComponents: .hourAndMinute
-                        )
-                        .datePickerStyle(.field)
-                        .labelsHidden()
-                        .fixedSize()
-                        .accessibilityLabel("Quiet hours end time")
-                        .accessibilityHint("Local time when daily quiet hours end")
-                        .uiTestID("uitest.alerts.quietHoursEnd")
+                            DatePicker(
+                                "End time",
+                                selection: endTimeBinding,
+                                displayedComponents: .hourAndMinute
+                            )
+                            .datePickerStyle(.field)
+                            .labelsHidden()
+                            .fixedSize()
+                            .accessibilityLabel("Quiet hours end time")
+                            .accessibilityHint("Local time when daily quiet hours end")
+                            .uiTestID("uitest.alerts.quietHoursEnd")
 
-                        Spacer(minLength: 0)
-                    }
+                            Spacer(minLength: 0)
+                        }
 
-                    if quietHoursEnabled.wrappedValue
-                        && AlertPreferences.normalizedMinutesOfDay(quietHoursStartMinutes.wrappedValue)
+                        if AlertPreferences.normalizedMinutesOfDay(quietHoursStartMinutes.wrappedValue)
                             == AlertPreferences.normalizedMinutesOfDay(quietHoursEndMinutes.wrappedValue) {
-                        BoardNotice(
-                            tone: .counting,
-                            message: "Start and end times match; quiet hours are inactive."
-                        )
+                            BoardNotice(
+                                tone: .counting,
+                                message: "Start and end times match; quiet hours are inactive."
+                            )
+                        }
                     }
                 }
             }
-            .disabled(!quietHoursEnabled.wrappedValue)
-            .opacity(quietHoursEnabled.wrappedValue ? 1 : 0.55)
 
             SwitchRow(
                 title: "Allow critical alerts",
@@ -420,6 +308,7 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.allowCriticalAlerts")
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: quietHoursEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -549,38 +438,39 @@ struct NotificationsSettingsSection: View {
             .controlSize(.small)
             .uiTestID(uiTestID)
 
-            HStack(spacing: Board.Space.s) {
-                Text("Warn before")
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.inkSecondary)
-                    .fixedSize(horizontal: true, vertical: false)
+            if isOn.wrappedValue {
+                HStack(spacing: Board.Space.s) {
+                    Text("Warn before")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: true, vertical: false)
 
-                HStack(spacing: 4) {
-                    ForEach(options, id: \.self) { seconds in
-                        ToggleChip(
-                            title: AlertPreferences.leadTimeShortLabel(seconds),
-                            isOn: Binding(
-                                get: { selectedLeadSeconds == seconds },
-                                set: { isSelected in
-                                    if isSelected {
-                                        leadSeconds.wrappedValue = seconds
+                    HStack(spacing: 4) {
+                        ForEach(options, id: \.self) { seconds in
+                            ToggleChip(
+                                title: AlertPreferences.leadTimeShortLabel(seconds),
+                                isOn: Binding(
+                                    get: { selectedLeadSeconds == seconds },
+                                    set: { isSelected in
+                                        if isSelected {
+                                            leadSeconds.wrappedValue = seconds
+                                        }
                                     }
-                                }
+                                )
                             )
-                        )
-                        .accessibilityLabel(
-                            seconds == 0
-                                ? "\(title) advance warning off"
-                                : "Warn \(AlertPreferences.leadTimeSpokenLabel(seconds)) before \(title.lowercased())"
-                        )
+                            .accessibilityLabel(
+                                seconds == 0
+                                    ? "\(title) advance warning off"
+                                    : "Warn \(AlertPreferences.leadTimeSpokenLabel(seconds)) before \(title.lowercased())"
+                            )
+                        }
                     }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("\(title) advance warning lead time")
                 }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("\(title) advance warning lead time")
             }
-            .disabled(!isOn.wrappedValue)
-            .opacity(isOn.wrappedValue ? 1 : 0.55)
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: isOn.wrappedValue)
     }
 
     private func propertyRentGroup(
@@ -651,47 +541,47 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.missionExpiring")
 
-            VStack(alignment: .leading, spacing: Board.Space.xs) {
-                SettingChoiceRow(
-                    title: "Warn before expiry",
-                    detail: "Select one or more countdown checkpoints."
-                ) {
-                    HStack(spacing: Board.Space.xs) {
-                        ForEach(AlertPreferences.missionExpiringLeadHourOptions, id: \.self) { hours in
-                            ToggleChip(
-                                title: "\(hours)h",
-                                isOn: Binding(
-                                    get: { selectedHours.contains(hours) },
-                                    set: { isSelected in
-                                        var updated = Set(selectedHours)
-                                        if isSelected {
-                                            updated.insert(hours)
-                                        } else {
-                                            updated.remove(hours)
+            if missionExpiringEnabled.wrappedValue {
+                VStack(alignment: .leading, spacing: Board.Space.xs) {
+                    SettingChoiceRow(
+                        title: "Warn before expiry",
+                        detail: "Select one or more countdown checkpoints."
+                    ) {
+                        HStack(spacing: Board.Space.xs) {
+                            ForEach(AlertPreferences.missionExpiringLeadHourOptions, id: \.self) { hours in
+                                ToggleChip(
+                                    title: "\(hours)h",
+                                    isOn: Binding(
+                                        get: { selectedHours.contains(hours) },
+                                        set: { isSelected in
+                                            var updated = Set(selectedHours)
+                                            if isSelected {
+                                                updated.insert(hours)
+                                            } else {
+                                                updated.remove(hours)
+                                            }
+                                            missionExpiringLeadHours.wrappedValue =
+                                                AlertPreferences.validatedMissionExpiringLeadHours(Array(updated))
                                         }
-                                        missionExpiringLeadHours.wrappedValue =
-                                            AlertPreferences.validatedMissionExpiringLeadHours(Array(updated))
-                                    }
+                                    )
                                 )
-                            )
-                            .accessibilityLabel("Warn \(hours) \(hours == 1 ? "hour" : "hours") before mission expiry")
-                            .uiTestID("uitest.alerts.missionExpiringLeadHours.\(hours)")
+                                .accessibilityLabel("Warn \(hours) \(hours == 1 ? "hour" : "hours") before mission expiry")
+                                .uiTestID("uitest.alerts.missionExpiringLeadHours.\(hours)")
+                            }
                         }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Mission expiry warning checkpoints")
                     }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Mission expiry warning checkpoints")
-                }
 
-                if missionExpiringEnabled.wrappedValue && selectedHours.isEmpty {
-                    BoardNotice(
-                        tone: .counting,
-                        message: "Select at least one checkpoint, mission expiry alerts are inactive."
-                    )
-                    .padding(.bottom, Board.Space.xs)
+                    if selectedHours.isEmpty {
+                        BoardNotice(
+                            tone: .counting,
+                            message: "Select at least one checkpoint, mission expiry alerts are inactive."
+                        )
+                        .padding(.bottom, Board.Space.xs)
+                    }
                 }
             }
-            .disabled(!missionExpiringEnabled.wrappedValue)
-            .opacity(missionExpiringEnabled.wrappedValue ? 1 : 0.55)
 
             SwitchRow(
                 title: "Contract limit reached",
@@ -707,6 +597,7 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.missionRewardExpiring")
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: missionExpiringEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -754,61 +645,61 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.refillReminder")
 
-            VStack(alignment: .leading, spacing: 0) {
-                BoardRow {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Track refills")
-                            .font(.boardBody)
-                            .foregroundStyle(Board.ink)
+            if refillReminderEnabled.wrappedValue {
+                VStack(alignment: .leading, spacing: 0) {
+                    BoardRow {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Track refills")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
 
-                        HStack(spacing: 4) {
-                            ToggleChip(title: "Energy", isOn: refillEnergyEnabled)
-                                .accessibilityLabel("Track Energy refill")
-                            ToggleChip(title: "Nerve", isOn: refillNerveEnabled)
-                                .accessibilityLabel("Track Nerve refill")
-                            ToggleChip(title: "Token", isOn: refillTokenEnabled)
-                                .accessibilityLabel("Track Token refill")
-                        }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("Refills to track")
+                            HStack(spacing: 4) {
+                                ToggleChip(title: "Energy", isOn: refillEnergyEnabled)
+                                    .accessibilityLabel("Track Energy refill")
+                                ToggleChip(title: "Nerve", isOn: refillNerveEnabled)
+                                    .accessibilityLabel("Track Nerve refill")
+                                ToggleChip(title: "Token", isOn: refillTokenEnabled)
+                                    .accessibilityLabel("Track Token refill")
+                            }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel("Refills to track")
 
-                        if appState.alertPreferences.refillReminderEnabled
-                            && !appState.alertPreferences.hasSelectedRefillReminders {
-                            BoardNotice(
-                                tone: .counting,
-                                message: "Select at least one refill, daily refill reminders are inactive."
-                            )
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: Board.Space.s) {
-                        Text("Remind after")
-                            .font(.boardBody)
-                            .foregroundStyle(Board.ink)
-                        Spacer(minLength: Board.Space.s)
-                        Picker("Remind after", selection: refillReminderHourTCT) {
-                            ForEach(Array(AlertPreferences.refillReminderHourRange), id: \.self) { hour in
-                                Text("\(hour):00 TCT").tag(hour)
+                            if !appState.alertPreferences.hasSelectedRefillReminders {
+                                BoardNotice(
+                                    tone: .counting,
+                                    message: "Select at least one refill, daily refill reminders are inactive."
+                                )
                             }
                         }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .fixedSize()
-                        .accessibilityLabel("Remind after")
                     }
 
-                    Text("Fires once per TCT day and opens the Points Building.")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: Board.Space.s) {
+                            Text("Remind after")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                            Spacer(minLength: Board.Space.s)
+                            Picker("Remind after", selection: refillReminderHourTCT) {
+                                ForEach(Array(AlertPreferences.refillReminderHourRange), id: \.self) { hour in
+                                    Text("\(hour):00 TCT").tag(hour)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .fixedSize()
+                            .accessibilityLabel("Remind after")
+                        }
+
+                        Text("Fires once per TCT day and opens the Points Building.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 8)
                 }
-                .padding(.vertical, 8)
             }
-            .disabled(!appState.alertPreferences.refillReminderEnabled)
-            .opacity(appState.alertPreferences.refillReminderEnabled ? 1 : 0.55)
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: refillReminderEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -830,77 +721,77 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.chainExpiring")
 
-            VStack(alignment: .leading, spacing: 0) {
-                BoardRow {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Warn at")
+            if chainExpiringEnabled.wrappedValue {
+                VStack(alignment: .leading, spacing: 0) {
+                    BoardRow {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Warn at")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+
+                            HStack(spacing: 4) {
+                                ForEach(appState.alertPreferences.chainThresholds) { setting in
+                                    ToggleChip(
+                                        title: setting.shortDisplayName,
+                                        isOn: Binding(
+                                            get: {
+                                                appState.alertPreferences.chainThresholds
+                                                    .first { $0.id == setting.id }?.enabled ?? setting.enabled
+                                            },
+                                            set: { newValue in
+                                                appState.updateChainThreshold(id: setting.id, enabled: newValue)
+                                            }
+                                        )
+                                    )
+                                    .accessibilityLabel("Warn at \(setting.displayName)")
+                                }
+                            }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel("Chain warning thresholds")
+
+                            // Without at least one enabled threshold, `hasActiveChainWatch` stays
+                            // false while the switch reads as armed. Say so.
+                            if appState.alertPreferences.enabledChainThresholds.isEmpty {
+                                BoardNotice(
+                                    tone: .counting,
+                                    message: "Select at least one threshold, chain alerts are inactive."
+                                )
+                            }
+
+                            Text("Stepped alerts fire once per drop and re-arm after a hit.")
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    HStack(spacing: Board.Space.s) {
+                        Text("Chain alert sound")
                             .font(.boardBody)
                             .foregroundStyle(Board.ink)
-
-                        HStack(spacing: 4) {
-                            ForEach(appState.alertPreferences.chainThresholds) { setting in
-                                ToggleChip(
-                                    title: setting.shortDisplayName,
-                                    isOn: Binding(
-                                        get: {
-                                            appState.alertPreferences.chainThresholds
-                                                .first { $0.id == setting.id }?.enabled ?? setting.enabled
-                                        },
-                                        set: { newValue in
-                                            appState.updateChainThreshold(id: setting.id, enabled: newValue)
-                                        }
-                                    )
-                                )
-                                .accessibilityLabel("Warn at \(setting.displayName)")
+                        Spacer(minLength: Board.Space.s)
+                        Picker("Chain alert sound", selection: chainSound) {
+                            Text("Use Global Sound").tag(Optional<NotificationSound>.none)
+                            ForEach(NotificationSound.allCases, id: \.self) { sound in
+                                Text(sound.displayName).tag(Optional(sound))
                             }
                         }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("Chain warning thresholds")
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel("Chain alert sound")
 
-                        // Without at least one enabled threshold, `hasActiveChainWatch` stays
-                        // false while the switch reads as armed. Say so.
-                        if appState.alertPreferences.chainExpiringEnabled
-                            && appState.alertPreferences.enabledChainThresholds.isEmpty {
-                            BoardNotice(
-                                tone: .counting,
-                                message: "Select at least one threshold, chain alerts are inactive."
-                            )
+                        let previewSound = appState.alertPreferences.effectiveChainSound ?? appState.alertPreferences.sound
+                        IconButton(systemImage: "speaker.wave.2", label: "Preview chain alert sound") {
+                            appState.notifier.play(previewSound)
                         }
-
-                        Text("Stepped alerts fire once per drop and re-arm after a hit.")
-                            .font(.boardDetail)
-                            .foregroundStyle(Board.inkSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        .disabled(previewSound == .none)
                     }
+                    .padding(.vertical, 8)
                 }
-
-                HStack(spacing: Board.Space.s) {
-                    Text("Chain alert sound")
-                        .font(.boardBody)
-                        .foregroundStyle(Board.ink)
-                    Spacer(minLength: Board.Space.s)
-                    Picker("Chain alert sound", selection: chainSound) {
-                        Text("Use Global Sound").tag(Optional<NotificationSound>.none)
-                        ForEach(NotificationSound.allCases, id: \.self) { sound in
-                            Text(sound.displayName).tag(Optional(sound))
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
-                    .accessibilityLabel("Chain alert sound")
-
-                    let previewSound = appState.alertPreferences.effectiveChainSound ?? appState.alertPreferences.sound
-                    IconButton(systemImage: "speaker.wave.2", label: "Preview chain alert sound") {
-                        appState.notifier.play(previewSound)
-                    }
-                    .disabled(previewSound == .none)
-                }
-                .padding(.vertical, 8)
             }
-            .disabled(!appState.alertPreferences.chainExpiringEnabled)
-            .opacity(appState.alertPreferences.chainExpiringEnabled ? 1 : 0.55)
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: chainExpiringEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -926,90 +817,90 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.rankedWarAlerts")
 
-            VStack(alignment: .leading, spacing: 0) {
-                BoardRow {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Alert before start")
-                            .font(.boardBody)
-                            .foregroundStyle(Board.ink)
+            if rankedWarAlertsEnabled.wrappedValue {
+                VStack(alignment: .leading, spacing: 0) {
+                    BoardRow {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Alert before start")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
 
-                        LazyVGrid(columns: chipColumns, spacing: 4) {
-                            ForEach(AlertPreferences.rankedWarLeadMinuteOptions, id: \.self) { minutes in
-                                ToggleChip(
-                                    title: AlertPreferences.rankedWarLeadShortLabel(minutes),
-                                    isOn: Binding(
-                                        get: {
-                                            appState.alertPreferences.effectiveRankedWarLeadMinutes.contains(minutes)
-                                        },
-                                        set: { isOn in
-                                            var updated = Set(appState.alertPreferences.effectiveRankedWarLeadMinutes)
-                                            if isOn {
-                                                updated.insert(minutes)
-                                            } else {
-                                                updated.remove(minutes)
+                            LazyVGrid(columns: chipColumns, spacing: 4) {
+                                ForEach(AlertPreferences.rankedWarLeadMinuteOptions, id: \.self) { minutes in
+                                    ToggleChip(
+                                        title: AlertPreferences.rankedWarLeadShortLabel(minutes),
+                                        isOn: Binding(
+                                            get: {
+                                                appState.alertPreferences.effectiveRankedWarLeadMinutes.contains(minutes)
+                                            },
+                                            set: { isOn in
+                                                var updated = Set(appState.alertPreferences.effectiveRankedWarLeadMinutes)
+                                                if isOn {
+                                                    updated.insert(minutes)
+                                                } else {
+                                                    updated.remove(minutes)
+                                                }
+                                                rankedWarLeadMinutes.wrappedValue =
+                                                    AlertPreferences.validatedRankedWarLeadMinutes(Array(updated))
                                             }
-                                            rankedWarLeadMinutes.wrappedValue =
-                                                AlertPreferences.validatedRankedWarLeadMinutes(Array(updated))
-                                        }
+                                        )
                                     )
+                                    .accessibilityLabel(
+                                        "Alert \(AlertPreferences.rankedWarLeadSpokenLabel(minutes)) before Ranked War starts"
+                                    )
+                                }
+
+                                ToggleChip(
+                                    title: "At start",
+                                    isOn: rankedWarStartAlertEnabled
                                 )
-                                .accessibilityLabel(
-                                    "Alert \(AlertPreferences.rankedWarLeadSpokenLabel(minutes)) before Ranked War starts"
+                                .accessibilityLabel("Alert when Ranked War starts")
+                            }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel("Ranked War pre-start alert times")
+
+                            if !appState.alertPreferences.hasAnyRankedWarAlertSelected {
+                                BoardNotice(
+                                    tone: .counting,
+                                    message: "Select at least one reminder, Ranked War alerts are inactive."
                                 )
                             }
 
-                            ToggleChip(
-                                title: "At start",
-                                isOn: rankedWarStartAlertEnabled
-                            )
-                            .accessibilityLabel("Alert when Ranked War starts")
+                            Text("Scheduled locally before war kickoff using Torn server time.")
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("Ranked War pre-start alert times")
-
-                        if appState.alertPreferences.rankedWarAlertsEnabled
-                            && !appState.alertPreferences.hasAnyRankedWarAlertSelected {
-                            BoardNotice(
-                                tone: .counting,
-                                message: "Select at least one reminder, Ranked War alerts are inactive."
-                            )
-                        }
-
-                        Text("Scheduled locally before war kickoff using Torn server time.")
-                            .font(.boardDetail)
-                            .foregroundStyle(Board.inkSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
+
+                    HStack(spacing: Board.Space.s) {
+                        Text("Alert sound")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+                        Spacer(minLength: Board.Space.s)
+                        Picker("Ranked war alert sound", selection: rankedWarSound) {
+                            Text("Use Global Sound").tag(Optional<NotificationSound>.none)
+                            ForEach(NotificationSound.allCases, id: \.self) { sound in
+                                Text(sound.displayName).tag(Optional(sound))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel("Ranked war alert sound")
+                        .uiTestID("uitest.alerts.rankedWarSound")
+
+                        let previewSound = appState.alertPreferences.effectiveRankedWarSound ?? appState.alertPreferences.sound
+                        IconButton(systemImage: "speaker.wave.2", label: "Preview Ranked War alert sound") {
+                            appState.notifier.play(previewSound)
+                        }
+                        .disabled(previewSound == .none)
+                    }
+                    .padding(.vertical, 8)
                 }
-
-                HStack(spacing: Board.Space.s) {
-                    Text("Alert sound")
-                        .font(.boardBody)
-                        .foregroundStyle(Board.ink)
-                    Spacer(minLength: Board.Space.s)
-                    Picker("Ranked war alert sound", selection: rankedWarSound) {
-                        Text("Use Global Sound").tag(Optional<NotificationSound>.none)
-                        ForEach(NotificationSound.allCases, id: \.self) { sound in
-                            Text(sound.displayName).tag(Optional(sound))
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
-                    .accessibilityLabel("Ranked war alert sound")
-                    .uiTestID("uitest.alerts.rankedWarSound")
-
-                    let previewSound = appState.alertPreferences.effectiveRankedWarSound ?? appState.alertPreferences.sound
-                    IconButton(systemImage: "speaker.wave.2", label: "Preview Ranked War alert sound") {
-                        appState.notifier.play(previewSound)
-                    }
-                    .disabled(previewSound == .none)
-                }
-                .padding(.vertical, 8)
             }
-            .disabled(!appState.alertPreferences.rankedWarAlertsEnabled)
-            .opacity(appState.alertPreferences.rankedWarAlertsEnabled ? 1 : 0.55)
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: rankedWarAlertsEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -1054,53 +945,53 @@ struct NotificationsSettingsSection: View {
                         .uiTestID("uitest.alerts.enableNPCLootTimers")
                     }
                 }
-            }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    SwitchRow(
+                        title: "Loot Level IV",
+                        detail: "Schedule an alert before an NPC reaches Loot Level IV.",
+                        isOn: level4Enabled
+                    )
+                    .uiTestID("uitest.alerts.npcLootLevel4")
 
-            VStack(alignment: .leading, spacing: 0) {
-                SwitchRow(
-                    title: "Loot Level IV",
-                    detail: "Schedule an alert before an NPC reaches Loot Level IV.",
-                    isOn: level4Enabled
-                )
-                .uiTestID("uitest.alerts.npcLootLevel4")
+                    SwitchRow(
+                        title: "Loot Level V",
+                        detail: "Schedule an alert before an NPC reaches Loot Level V.",
+                        isOn: level5Enabled
+                    )
+                    .uiTestID("uitest.alerts.npcLootLevel5")
 
-                SwitchRow(
-                    title: "Loot Level V",
-                    detail: "Schedule an alert before an NPC reaches Loot Level V.",
-                    isOn: level5Enabled
-                )
-                .uiTestID("uitest.alerts.npcLootLevel5")
+                    SwitchRow(
+                        title: "Loot Rangers attacks",
+                        detail: "Schedule an alert before a planned Loot Rangers attack.",
+                        isOn: lootRangersEnabled
+                    )
+                    .uiTestID("uitest.alerts.lootRangers")
 
-                SwitchRow(
-                    title: "Loot Rangers attacks",
-                    detail: "Schedule an alert before a planned Loot Rangers attack.",
-                    isOn: lootRangersEnabled
-                )
-                .uiTestID("uitest.alerts.lootRangers")
-
-                SettingChoiceRow(
-                    title: "Alert before",
-                    detail: "Clicking a delivered banner opens the target NPC's attack page in Torn."
-                ) {
-                    Picker("Alert before", selection: leadMinutesSelection) {
-                        ForEach(NPCLootLimits.leadTimeOptions, id: \.self) { minutes in
-                            Text("\(minutes)m")
-                                .accessibilityLabel("Alert \(minutes) \(minutes == 1 ? "minute" : "minutes") before NPC loot")
-                                .tag(minutes)
+                    if hasAnyAlert {
+                        SettingChoiceRow(
+                            title: "Alert before",
+                            detail: "Clicking a delivered banner opens the target NPC's attack page in Torn."
+                        ) {
+                            Picker("Alert before", selection: leadMinutesSelection) {
+                                ForEach(NPCLootLimits.leadTimeOptions, id: \.self) { minutes in
+                                    Text("\(minutes)m")
+                                        .accessibilityLabel("Alert \(minutes) \(minutes == 1 ? "minute" : "minutes") before NPC loot")
+                                        .tag(minutes)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(maxWidth: .infinity)
+                            .accessibilityLabel("NPC loot alert lead time")
+                            .uiTestID("uitest.alerts.npcLootLeadMinutes")
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel("NPC loot alert lead time")
-                    .uiTestID("uitest.alerts.npcLootLeadMinutes")
                 }
-                .disabled(!hasAnyAlert)
-                .opacity(hasAnyAlert ? 1 : 0.55)
             }
-            .disabled(!isFeedEnabled)
-            .opacity(isFeedEnabled ? 1 : 0.55)
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: isFeedEnabled)
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: hasAnyAlert)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -1146,104 +1037,106 @@ struct NotificationsSettingsSection: View {
                         .uiTestID("uitest.alerts.enableCompany")
                     }
                 }
-            }
-
-            VStack(alignment: .leading, spacing: 0) {
-                SwitchRow(
-                    title: "Employee addiction warning",
-                    detail: "Directors only. Alert before 18:00 TCT when staff exceed the addiction threshold.",
-                    isOn: addictionEnabled
-                )
-                .uiTestID("uitest.alerts.companyAddiction")
-
-                if addictionEnabled.wrappedValue {
-                    let addiction = appState.alertPreferences.clampedCompanyAddictionThreshold
-                    ThresholdStepperRow(
-                        title: "Warn at -\(addiction)+ addiction",
-                        value: addictionThreshold,
-                        range: AlertPreferences.companyAddictionThresholdRange,
-                        accessibilityLabel: "Employee addiction warning threshold",
-                        accessibilityValue: "Minus \(addiction) or worse addiction",
-                        testID: "uitest.alerts.companyAddiction.stepper"
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    SwitchRow(
+                        title: "Employee addiction warning",
+                        detail: "Directors only. Alert before 18:00 TCT when staff exceed the addiction threshold.",
+                        isOn: addictionEnabled
                     )
-                }
+                    .uiTestID("uitest.alerts.companyAddiction")
 
-                SwitchRow(
-                    title: "Inactive employees",
-                    detail: "Directors only. Alert before 18:00 TCT when staff have been inactive too long.",
-                    isOn: inactiveEnabled
-                )
-                .uiTestID("uitest.alerts.companyInactive")
-
-                if inactiveEnabled.wrappedValue {
-                    let days = appState.alertPreferences.clampedCompanyInactiveDaysThreshold
-                    let unit = days == 1 ? "day" : "days"
-                    ThresholdStepperRow(
-                        title: "Warn at \(days)+ \(unit) inactive",
-                        value: inactiveDaysThreshold,
-                        range: AlertPreferences.companyInactiveDaysThresholdRange,
-                        accessibilityLabel: "Inactive employees threshold",
-                        accessibilityValue: "\(days) or more \(unit) inactive",
-                        testID: "uitest.alerts.companyInactive.stepper"
-                    )
-                }
-
-                SwitchRow(
-                    title: "Low company stock",
-                    detail: "Directors only. Alert before 18:00 TCT when inventory drops below target coverage.",
-                    isOn: lowStockEnabled
-                )
-                .uiTestID("uitest.alerts.companyLowStock")
-
-                if lowStockEnabled.wrappedValue {
-                    let days = appState.alertPreferences.clampedCompanyLowStockDaysThreshold
-                    let unit = days == 1 ? "day" : "days"
-                    ThresholdStepperRow(
-                        title: "Warn below \(days) \(unit) of stock",
-                        value: lowStockDaysThreshold,
-                        range: AlertPreferences.companyLowStockDaysThresholdRange,
-                        accessibilityLabel: "Low company stock threshold",
-                        accessibilityValue: "Below \(days) \(unit) of stock",
-                        testID: "uitest.alerts.companyLowStock.stepper"
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Warn before 18:00 TCT")
-                        .font(.boardBody)
-                        .foregroundStyle(Board.ink)
-
-                    HStack(spacing: 4) {
-                        ForEach(AlertPreferences.companyResetLeadOptions, id: \.self) { minutes in
-                            ToggleChip(
-                                title: "\(minutes)m",
-                                isOn: Binding(
-                                    get: { selectedLead == minutes },
-                                    set: { isSelected in
-                                        if isSelected {
-                                            leadMinutes.wrappedValue = minutes
-                                        }
-                                    }
-                                )
-                            )
-                            .accessibilityLabel("Warn \(minutes) minutes before 18:00 TCT reset")
-                        }
+                    if addictionEnabled.wrappedValue {
+                        let addiction = appState.alertPreferences.clampedCompanyAddictionThreshold
+                        ThresholdStepperRow(
+                            title: "Warn at -\(addiction)+ addiction",
+                            value: addictionThreshold,
+                            range: AlertPreferences.companyAddictionThresholdRange,
+                            accessibilityLabel: "Employee addiction warning threshold",
+                            accessibilityValue: "Minus \(addiction) or worse addiction",
+                            testID: "uitest.alerts.companyAddiction.stepper"
+                        )
                     }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Company reset alert lead time")
 
-                    Text("Fires at most once per 18:00 TCT daily cycle and opens Companies in Torn.")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    SwitchRow(
+                        title: "Inactive employees",
+                        detail: "Directors only. Alert before 18:00 TCT when staff have been inactive too long.",
+                        isOn: inactiveEnabled
+                    )
+                    .uiTestID("uitest.alerts.companyInactive")
+
+                    if inactiveEnabled.wrappedValue {
+                        let days = appState.alertPreferences.clampedCompanyInactiveDaysThreshold
+                        let unit = days == 1 ? "day" : "days"
+                        ThresholdStepperRow(
+                            title: "Warn at \(days)+ \(unit) inactive",
+                            value: inactiveDaysThreshold,
+                            range: AlertPreferences.companyInactiveDaysThresholdRange,
+                            accessibilityLabel: "Inactive employees threshold",
+                            accessibilityValue: "\(days) or more \(unit) inactive",
+                            testID: "uitest.alerts.companyInactive.stepper"
+                        )
+                    }
+
+                    SwitchRow(
+                        title: "Low company stock",
+                        detail: "Directors only. Alert before 18:00 TCT when inventory drops below target coverage.",
+                        isOn: lowStockEnabled
+                    )
+                    .uiTestID("uitest.alerts.companyLowStock")
+
+                    if lowStockEnabled.wrappedValue {
+                        let days = appState.alertPreferences.clampedCompanyLowStockDaysThreshold
+                        let unit = days == 1 ? "day" : "days"
+                        ThresholdStepperRow(
+                            title: "Warn below \(days) \(unit) of stock",
+                            value: lowStockDaysThreshold,
+                            range: AlertPreferences.companyLowStockDaysThresholdRange,
+                            accessibilityLabel: "Low company stock threshold",
+                            accessibilityValue: "Below \(days) \(unit) of stock",
+                            testID: "uitest.alerts.companyLowStock.stepper"
+                        )
+                    }
+
+                    if hasAnyAlert {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Warn before 18:00 TCT")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+
+                            HStack(spacing: 4) {
+                                ForEach(AlertPreferences.companyResetLeadOptions, id: \.self) { minutes in
+                                    ToggleChip(
+                                        title: "\(minutes)m",
+                                        isOn: Binding(
+                                            get: { selectedLead == minutes },
+                                            set: { isSelected in
+                                                if isSelected {
+                                                    leadMinutes.wrappedValue = minutes
+                                                }
+                                            }
+                                        )
+                                    )
+                                    .accessibilityLabel("Warn \(minutes) minutes before 18:00 TCT reset")
+                                }
+                            }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel("Company reset alert lead time")
+
+                            Text("Fires at most once per 18:00 TCT daily cycle and opens Companies in Torn.")
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 8)
+                    }
                 }
-                .padding(.vertical, 8)
-                .disabled(!hasAnyAlert)
-                .opacity(hasAnyAlert ? 1 : 0.55)
             }
-            .disabled(!isModuleEnabled)
-            .opacity(isModuleEnabled ? 1 : 0.55)
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: isModuleEnabled)
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: addictionEnabled.wrappedValue)
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: inactiveEnabled.wrappedValue)
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: lowStockEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -1373,78 +1266,79 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.calendarEvents")
 
-            VStack(alignment: .leading, spacing: Board.Space.s) {
-                BoardRow {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Lead time")
-                            .font(.boardDetail)
-                            .foregroundStyle(Board.inkSecondary)
-
-                        HStack(spacing: 4) {
-                            ForEach(AlertPreferences.calendarEventLeadMinutesOptions, id: \.self) { minutes in
-                                ToggleChip(
-                                    title: AlertPreferences.calendarEventLeadShortLabel(minutes),
-                                    isOn: Binding(
-                                        get: { selectedLeadMinutes == minutes },
-                                        set: { isSelected in
-                                            if isSelected {
-                                                calendarEventLeadMinutes.wrappedValue = minutes
-                                            }
-                                        }
-                                    )
-                                )
-                                .accessibilityLabel(
-                                    "Notify \(AlertPreferences.calendarEventLeadSpokenLabel(minutes))"
-                                )
-                                .uiTestID("uitest.alerts.calendarEventLead.\(minutes)")
-                            }
-                        }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("Calendar event alert lead time")
-                    }
-                }
-
-                HStack(spacing: Board.Space.s) {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Board.Tone.counting.ink)
-                        .frame(width: 26, height: 26)
-                        .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: Board.Radius.control)
-                                .strokeBorder(Board.hairline, lineWidth: 1)
-                        }
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text("MacTorn")
-                                .font(.boardCaption.weight(.semibold))
-                                .foregroundStyle(Board.ink)
-                            Spacer(minLength: Board.Space.s)
-                            Text("now")
-                                .font(.boardCaption)
+            if calendarEventEnabled.wrappedValue {
+                VStack(alignment: .leading, spacing: Board.Space.s) {
+                    BoardRow {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Lead time")
+                                .font(.boardDetail)
                                 .foregroundStyle(Board.inkSecondary)
+
+                            HStack(spacing: 4) {
+                                ForEach(AlertPreferences.calendarEventLeadMinutesOptions, id: \.self) { minutes in
+                                    ToggleChip(
+                                        title: AlertPreferences.calendarEventLeadShortLabel(minutes),
+                                        isOn: Binding(
+                                            get: { selectedLeadMinutes == minutes },
+                                            set: { isSelected in
+                                                if isSelected {
+                                                    calendarEventLeadMinutes.wrappedValue = minutes
+                                                }
+                                            }
+                                        )
+                                    )
+                                    .accessibilityLabel(
+                                        "Notify \(AlertPreferences.calendarEventLeadSpokenLabel(minutes))"
+                                    )
+                                    .uiTestID("uitest.alerts.calendarEventLead.\(minutes)")
+                                }
+                            }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel("Calendar event alert lead time")
                         }
-                        Text(previewText)
-                            .font(.boardDetail)
-                            .foregroundStyle(Board.inkSecondary)
-                            .lineLimit(1)
                     }
+
+                    HStack(spacing: Board.Space.s) {
+                        Image(systemName: "calendar")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Board.Tone.counting.ink)
+                            .frame(width: 26, height: 26)
+                            .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: Board.Radius.control)
+                                    .strokeBorder(Board.hairline, lineWidth: 1)
+                            }
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text("MacTorn")
+                                    .font(.boardCaption.weight(.semibold))
+                                    .foregroundStyle(Board.ink)
+                                Spacer(minLength: Board.Space.s)
+                                Text("now")
+                                    .font(.boardCaption)
+                                    .foregroundStyle(Board.inkSecondary)
+                            }
+                            Text(previewText)
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(Board.Space.s)
+                    .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: Board.Radius.control)
+                            .strokeBorder(Board.hairline, lineWidth: 1)
+                    }
+                    .padding(.vertical, Board.Space.xs)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Notification preview: \(previewText)")
                 }
-                .padding(Board.Space.s)
-                .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
-                .overlay {
-                    RoundedRectangle(cornerRadius: Board.Radius.control)
-                        .strokeBorder(Board.hairline, lineWidth: 1)
-                }
-                .padding(.vertical, Board.Space.xs)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Notification preview: \(previewText)")
             }
-            .disabled(!calendarEventEnabled.wrappedValue)
-            .opacity(calendarEventEnabled.wrappedValue ? 1 : 0.55)
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: calendarEventEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -1481,15 +1375,17 @@ struct NotificationsSettingsSection: View {
                         .font(.figureValue)
                         .foregroundStyle(Board.inkSecondary)
 
-                    Stepper("", value: Binding(
-                        get: { appState.notificationRules.first { $0.id == rule.id }?.threshold ?? rule.threshold },
-                        set: { appState.updateNotificationRule(id: rule.id, threshold: $0) }
-                    ), in: 1...100)
-                        .labelsHidden()
-                        .controlSize(.small)
-                        .accessibilityLabel("\(rule.displayTitle) threshold")
-                        .accessibilityValue("\(currentThreshold) percent")
-                        .uiTestID("uitest.alerts.bar.\(rule.id).stepper")
+                    if currentEnabled {
+                        Stepper("", value: Binding(
+                            get: { appState.notificationRules.first { $0.id == rule.id }?.threshold ?? rule.threshold },
+                            set: { appState.updateNotificationRule(id: rule.id, threshold: $0) }
+                        ), in: 1...100)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .accessibilityLabel("\(rule.displayTitle) threshold")
+                            .accessibilityValue("\(currentThreshold) percent")
+                            .uiTestID("uitest.alerts.bar.\(rule.id).stepper")
+                    }
 
                     Toggle("", isOn: Binding(
                         get: { currentEnabled },
@@ -1502,26 +1398,29 @@ struct NotificationsSettingsSection: View {
                         .uiTestID("uitest.alerts.bar.\(rule.id).toggle")
                 }
 
-                HStack(spacing: 4) {
-                    ForEach(rule.thresholdPresets, id: \.self) { preset in
-                        ToggleChip(
-                            title: "\(preset)%",
-                            isOn: Binding(
-                                get: { currentThreshold == preset },
-                                set: { isSelected in
-                                    if isSelected {
-                                        appState.updateNotificationRule(id: rule.id, threshold: preset)
+                if currentEnabled {
+                    HStack(spacing: 4) {
+                        ForEach(rule.thresholdPresets, id: \.self) { preset in
+                            ToggleChip(
+                                title: "\(preset)%",
+                                isOn: Binding(
+                                    get: { currentThreshold == preset },
+                                    set: { isSelected in
+                                        if isSelected {
+                                            appState.updateNotificationRule(id: rule.id, threshold: preset)
+                                        }
                                     }
-                                }
+                                )
                             )
-                        )
-                        .accessibilityLabel("Set \(rule.displayTitle) threshold to \(preset) percent")
-                        .uiTestID("uitest.alerts.bar.\(rule.id).preset.\(preset)")
+                            .accessibilityLabel("Set \(rule.displayTitle) threshold to \(preset) percent")
+                            .uiTestID("uitest.alerts.bar.\(rule.id).preset.\(preset)")
+                        }
                     }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("\(rule.displayTitle) threshold presets")
                 }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("\(rule.displayTitle) threshold presets")
             }
+            .animation(reduceMotion ? nil : Board.Motion.disclosure, value: currentEnabled)
         }
     }
 }

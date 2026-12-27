@@ -826,10 +826,30 @@ final class MacTornUITests: XCTestCase {
         XCTAssertTrue(alertsTab.waitForExistence(timeout: 10))
         alertsTab.click()
         assertBecomesSelected(alertsTab)
+        XCTAssertTrue(
+            win.descendants(matching: .any)["uitest.settingsContent.notifications"]
+                .waitForExistence(timeout: 10)
+        )
 
+        XCTAssertFalse(
+            win.buttons["uitest.alerts.quickMute.thirtyMinutes"].exists,
+            "Pause alerts quick-mute chips should not appear in Settings Alerts"
+        )
+
+        let settingsScroll = win.scrollViews.firstMatch
+        let lifeToggle = scrollToHittable(
+            { self.toggleControl("uitest.alerts.bar.life_low.toggle", in: win) },
+            in: settingsScroll
+        )
+        XCTAssertTrue(lifeToggle.exists, "Life low alert toggle should exist")
         let lifePreset40 = win.buttons["uitest.alerts.bar.life_low.preset.40"]
+        XCTAssertFalse(lifePreset40.exists,
+                       "Life low presets should stay hidden while Life low is off")
+        lifeToggle.click()
+        assertToggleValue(lifeToggle, equals: true)
+
         XCTAssertTrue(lifePreset40.waitForExistence(timeout: 10),
-                      "Life low should offer a 40% preset chip")
+                      "Life low should offer a 40% preset chip once enabled")
         lifePreset40.click()
         assertBecomesSelected(lifePreset40)
 
@@ -839,11 +859,17 @@ final class MacTornUITests: XCTestCase {
         enableLiveStocks.click()
         assertDisappears(enableLiveStocks)
 
+        let npcLootLevel4 = win.descendants(matching: .any)["uitest.alerts.npcLootLevel4"].firstMatch
+        XCTAssertFalse(npcLootLevel4.exists,
+                       "NPC loot alert switches should stay hidden while NPC loot timers are off")
+
         let enableNPCLoot = win.buttons["uitest.alerts.enableNPCLootTimers"]
         XCTAssertTrue(enableNPCLoot.waitForExistence(timeout: 10),
                       "NPC loot card should show an inline Enable NPC loot timers button when off")
         enableNPCLoot.click()
         assertDisappears(enableNPCLoot)
+        XCTAssertTrue(npcLootLevel4.waitForExistence(timeout: 10),
+                      "NPC loot alert switches should appear once NPC loot timers are enabled")
 
         let enableTrades = win.buttons["uitest.alerts.enableCompanion.trades"]
         XCTAssertTrue(enableTrades.waitForExistence(timeout: 10),
