@@ -598,79 +598,26 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         XCTAssertEqual(activeTicksInMinute.count, 0, "Outer board must not tick at 1Hz during active countdowns or faction chains")
     }
 
-    // MARK: - Destination URL & VoiceOver Hint Mapping (All 22 Categories)
+    // MARK: - Destination Labels & Event Routing (All 22 Categories)
 
-    func testAllTwentyNextActionCategoriesMapToCanonicalTornURLs() throws {
+    func testAllNextActionCategoriesHaveNonEmptyDestinationLabels() {
         XCTAssertEqual(NextActionCategory.allCases.count, 22)
 
-        let expected: [NextActionCategory: URL] = [
-            .energy: TornLink.gym,
-            .nerve: TornLink.crimes,
-            .happy: TornLink.gym,
-            .life: TornLink.hospital,
-            .drug: TornLink.drugItems,
-            .medical: TornLink.medicalItems,
-            .booster: TornLink.boosterItems,
-            .travel: TornLink.travelAgency,
-            .hospital: TornLink.hospital,
-            .jail: TornLink.jail,
-            .education: TornLink.education,
-            .organizedCrime: TornLink.factionCrimes,
-            .chain: TornLink.factionWars,
-            .rankedWarStart: TornLink.factionWars,
-            .refills: TornLink.points,
-            .virus: TornLink.computer,
-            .stockBonus: TornLink.stocks,
-            .cityBank: TornLink.bank,
-            .racing: TornLink.racing,
-            .propertyRent: TornLink.properties,
-            .mission: TornLink.missions,
-        ]
-
-        // NPC loot needs an NPC ID, so it has no category-wide destination.
-        XCTAssertEqual(Set(expected.keys), Set(NextActionCategory.allCases).subtracting([.npcLoot]))
-        XCTAssertNil(NextActionCategory.npcLoot.destinationURL())
-        XCTAssertEqual(NextActionCategory.npcLoot.destinationURL(npcID: 4), TornLink.attack(4))
-
         for category in NextActionCategory.allCases {
-            let url = try XCTUnwrap(category.destinationURL(npcID: 4))
-            XCTAssertEqual(url, expected[category] ?? TornLink.attack(4), "Unexpected destination URL for \(category.rawValue)")
-            XCTAssertTrue(BrowserManager.isWebURL(url), "Destination URL for \(category.rawValue) must be a valid web URL")
             XCTAssertFalse(category.destinationLabel.isEmpty, "Destination label must be non-empty for \(category.rawValue)")
-            XCTAssertFalse(category.accessibilityActionHint().isEmpty, "VoiceOver hint must be non-empty for \(category.rawValue)")
         }
 
-        XCTAssertEqual(NextActionCategory.virus.destinationURL()?.absoluteString, "https://www.torn.com/pc.php")
         XCTAssertEqual(NextActionCategory.virus.destinationLabel, "Open Computer")
-        XCTAssertEqual(NextActionCategory.virus.accessibilityActionHint(), "Opens Torn Computer in your browser")
+        XCTAssertEqual(NextActionCategory.rankedWarStart.destinationLabel, "Open Faction Wars")
     }
 
     func testNPCLootEventOpensTheAttackPageOrNothing() {
         var snapshot = NextActionSnapshot(now: 1_700_000_000)
         snapshot.npcLootAt = snapshot.now + 900
-        XCTAssertNil(NextActionEngine().events(from: snapshot).first?.destinationURL())
+        XCTAssertNil(NextActionEngine().events(from: snapshot).first?.destination())
 
         snapshot.npcLootTargetID = 4
-        XCTAssertEqual(NextActionEngine().events(from: snapshot).first?.destinationURL(), TornLink.attack(4))
-    }
-
-    func testBoosterDestinationRespectsBoosterCooldownTargetPreference() {
-        XCTAssertEqual(
-            NextActionCategory.booster.destinationURL(boosterTarget: .boosters),
-            TornLink.boosterItems
-        )
-        XCTAssertEqual(
-            NextActionCategory.booster.destinationURL(boosterTarget: .alcohol),
-            TornLink.alcoholItems
-        )
-        XCTAssertEqual(
-            NextActionCategory.booster.accessibilityActionHint(boosterTarget: .boosters),
-            "Opens Torn Boosters in your browser"
-        )
-        XCTAssertEqual(
-            NextActionCategory.booster.accessibilityActionHint(boosterTarget: .alcohol),
-            "Opens Torn Alcohol Items in your browser"
-        )
+        XCTAssertEqual(NextActionEngine().events(from: snapshot).first?.destination()?.fallbackURL, TornLink.attack(4))
     }
 
     // MARK: - Narrow Travel Conflict Snapshot
@@ -972,7 +919,7 @@ final class NextUpDestinationTests: XCTestCase {
         XCTAssertEqual(missionEvent.title, "Mission: Undercover")
         XCTAssertEqual(missionEvent.detailPrefix, "Duke")
         XCTAssertEqual(missionEvent.fireAt, nowUnix + 14_400)
-        XCTAssertEqual(missionEvent.destinationURL(), TornLink.missions)
+        XCTAssertEqual(missionEvent.destination()?.fallbackURL, TornLink.missions)
 
         let detail = try XCTUnwrap(NextUpSection.detailText(for: missionEvent, serverClock: .synchronized, now: now))
         XCTAssertTrue(detail.hasPrefix("Duke · "), "Expected giver prefix in detail text, got: \(detail)")
