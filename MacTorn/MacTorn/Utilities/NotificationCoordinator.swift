@@ -483,6 +483,12 @@ enum AlertKey {
     static let companyLowStock = "company.preReset.lowStock"
 
     static func chainExpiring(seconds: Int) -> String { "\(chainExpiring).\(seconds)" }
+    static func rankedWarStarting(warID: Int, leadMinutes: Int) -> String {
+        "rankedWar.starting.\(warID).\(leadMinutes)m"
+    }
+    static func rankedWarStarted(warID: Int) -> String {
+        "rankedWar.started.\(warID)"
+    }
     static func cooldownReady(_ kind: CooldownKind) -> String { cooldownPrefix + kind.displayName }
     static func cooldownAdvance(_ kind: CooldownKind) -> String { "cooldown.advance.\(kind.displayName)" }
     static let releaseAdvance = "status.releaseAdvance"

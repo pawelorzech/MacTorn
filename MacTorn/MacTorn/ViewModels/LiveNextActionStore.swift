@@ -254,6 +254,7 @@ final class LiveNextActionStore: AccountResettable {
             playerID: ObjectIdentifier(player),
             playerInputsVersion: player.nextActionInputsVersion,
             factionInputsVersion: faction.chainInputsVersion,
+            factionWarsVersion: faction.warsInputsVersion,
             hiddenCategoriesVersion: hiddenNextActionCategoriesVersion,
             npcLootVersion: npcLootVersionProvider(),
             calendarVersion: calendarVersionProvider(),
@@ -284,9 +285,9 @@ final class LiveNextActionStore: AccountResettable {
         onHiddenCategoriesChanged?()
     }
 
-    /// Builds a minimal `NextActionSnapshot` containing only the 6 timer fields consumed by
+    /// Builds a minimal `NextActionSnapshot` containing only the 7 timer fields consumed by
     /// `TravelConflictEvaluator` (`energyFullAt`, `nerveFullAt`, `drugReadyAt`, `medicalReadyAt`,
-    /// `boosterReadyAt`, `ocReadyAt`) so travel views avoid observing unrelated store properties.
+    /// `boosterReadyAt`, `ocReadyAt`, `rankedWarStartAt`) so travel views avoid observing unrelated store properties.
     func makeTravelConflictSnapshot(now: Date? = nil) -> NextActionSnapshot {
         let player = playerProvider()
         let now = now ?? time.now
@@ -305,6 +306,7 @@ final class LiveNextActionStore: AccountResettable {
         if let ready = player.organizedCrime?.readyAt, ready > 0 {
             snapshot.ocReadyAt = ready
         }
+        snapshot.rankedWarStartAt = upcomingRankedWarStartAt(nowUnix: nowUnix)
         return snapshot
     }
 
@@ -346,6 +348,7 @@ final class LiveNextActionStore: AccountResettable {
         if let chain = faction.liveChain, chain.isActive, let timeout = chain.timeout, timeout > 0 {
             snapshot.chainTimeoutAt = timeout
         }
+        snapshot.rankedWarStartAt = upcomingRankedWarStartAt(nowUnix: nowUnix)
         if stockBonusReadyProvider(time.now) {
             snapshot.stockBonusReady = true
         }
@@ -440,6 +443,10 @@ final class LiveNextActionStore: AccountResettable {
               let timeLeft = money.cityBankTimeLeft,
               timeLeft > 0 else { return nil }
         return player.serverClock.serverTimestamp(fetchedAt: player.lastFetchTime, plus: timeLeft)
+    }
+
+    private func upcomingRankedWarStartAt(nowUnix: Int) -> Int? {
+        RankedWar.soonestUpcoming(in: faction.wars, atServerUnix: nowUnix)?.start
     }
 
     private func barFullAt(_ bar: Bar, player: PlayerState) -> Int? {

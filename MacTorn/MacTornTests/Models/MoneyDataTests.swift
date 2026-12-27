@@ -425,4 +425,36 @@ final class MoneyDataTests: XCTestCase {
         XCTAssertEqual(appState.player.dailyNetworthBaseline?.baselineTotal, 80_000_000)
         XCTAssertEqual(appState.player.dailyNetworthBaseline?.delta(currentTotal: 80_000_000)?.amount, 0)
     }
+
+    // MARK: - MoneyView Copy Formatting
+
+    @MainActor
+    func testMoneyViewDeltaLineIsConciseWhileDetailPreservesFullBaselineContext() {
+        let gain = NetworthDelta(amount: 42_180_000, percent: 0.88)
+        XCTAssertEqual(MoneyView.formatDeltaLine(gain), "+$42,180,000 (+0.88%) today (TCT)")
+        XCTAssertEqual(
+            MoneyView.formatDeltaDetail(gain),
+            "+$42,180,000 (+0.88%) since the first reading today (TCT)"
+        )
+
+        let loss = NetworthDelta(amount: -5_000_000, percent: -1.25)
+        XCTAssertEqual(MoneyView.formatDeltaLine(loss), "-$5,000,000 (-1.25%) today (TCT)")
+        XCTAssertEqual(
+            MoneyView.formatDeltaDetail(loss),
+            "-$5,000,000 (-1.25%) since the first reading today (TCT)"
+        )
+
+        let zeroBaseline = NetworthDelta(amount: 500_000, percent: nil)
+        XCTAssertEqual(MoneyView.formatDeltaLine(zeroBaseline), "+$500,000 today (TCT)")
+        XCTAssertEqual(
+            MoneyView.formatDeltaDetail(zeroBaseline),
+            "+$500,000 since the first reading today (TCT)"
+        )
+    }
+
+    @MainActor
+    func testMoneyViewBreakdownSummaryUsesCategoryTerminology() {
+        XCTAssertEqual(MoneyView.breakdownSummary(count: 1), "1 category")
+        XCTAssertEqual(MoneyView.breakdownSummary(count: 6), "6 categories")
+    }
 }

@@ -1170,6 +1170,39 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertEqual(laterUserCount, 2)
     }
 
+    func testCalendarEntriesWaitForThePersonalStartTimeWhenTornCalendarAnswersFirst() async {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let start = Int(now.timeIntervalSince1970) + 7_200
+        let session = CompanionConcurrencySession(
+            payloads: [
+                "/v2/torn/calendar": Data("""
+                {"calendar":{"competitions":[],"events":[{"title":"CaffeineCon","description":"","start":\(start),"end":\(start + 86_400),"fixed_start_time":false}]}}
+                """.utf8),
+                "/v2/user/calendar": Data(#"{"calendar":{"start_time":"11:00 TCT"}}"#.utf8),
+            ],
+            suspendedPaths: ["/v2/user/calendar"]
+        )
+        let app = makeApp(session, time: MutableTimeSource(now))
+
+        let refresh = Task { await app.companion.refreshCalendar() }
+        await session.waitForSuspended("/v2/user/calendar")
+        let deadline = Date().addingTimeInterval(5)
+        while app.companion.fetchedAt["torn.calendar"] == nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertNotNil(app.companion.fetchedAt["torn.calendar"])
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(app.companion.calendarEntries.isEmpty, "entries must not be published with the 00:00 TCT fallback")
+
+        await session.resumeAll()
+        await refresh.value
+        XCTAssertEqual(app.companion.calendarVersion, 1)
+        XCTAssertEqual(
+            app.companion.calendarEntries.first?.start,
+            Date(timeIntervalSince1970: TimeInterval(start + 11 * 3_600))
+        )
+    }
+
     func testCalendarEventNotificationsScheduleCancelAndHonorSuppression() throws {
         let now = Date(timeIntervalSince1970: 1_780_000_000)
         let clock = MutableTimeSource(now)

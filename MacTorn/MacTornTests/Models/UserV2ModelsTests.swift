@@ -319,4 +319,73 @@ final class UserV2ModelsTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: json)
         XCTAssertNil(UserSnapshotService.decodeMissions(data, json))
     }
+
+    func testUserMissions_readyReasonsEvaluatesContractLimitsExpiringRewardsAndCombinedState() {
+        let now = 1_780_000_000
+
+        let idleMissions = UserMissions(
+            credits: 50,
+            givers: [
+                MissionGiver(id: 1, name: "Duke", contracts: [
+                    MissionContract(title: "One", status: "Accepted", expiresAt: now + 3_600),
+                    MissionContract(title: "Two", status: "Available"),
+                    MissionContract(title: "Done", status: "Complete"),
+                ]),
+            ],
+            rewards: [
+                MissionReward(
+                    type: "Item",
+                    details: MissionRewardDetails(id: 10, name: "Far Reward"),
+                    expiresAt: now + UserMissions.rewardExpiryWindowSeconds + 1
+                ),
+                MissionReward(
+                    type: "Item",
+                    details: MissionRewardDetails(id: 11, name: "Already Expired"),
+                    expiresAt: now
+                ),
+                MissionReward(type: "Item", details: MissionRewardDetails(id: 12, name: "No Expiry")),
+            ]
+        )
+        let idleReasons = idleMissions.readyReasons(at: now)
+        XCTAssertTrue(idleReasons.isEmpty)
+        XCTAssertFalse(idleMissions.isReadyForAction(at: now))
+
+        let fullGiver = MissionGiver(id: 1, name: "Duke", contracts: [
+            MissionContract(title: "One", status: "Accepted", expiresAt: now + 3_600),
+            MissionContract(title: "Two", status: "Available"),
+            MissionContract(title: "Three", status: "Available"),
+        ])
+        let giverOnly = UserMissions(givers: [fullGiver])
+        let giverReasons = giverOnly.readyReasons(at: now)
+        XCTAssertEqual(giverReasons.giversAtContractLimit.map(\.name), ["Duke"])
+        XCTAssertTrue(giverReasons.expiringRewards.isEmpty)
+        XCTAssertTrue(giverOnly.isReadyForAction(at: now))
+
+        let boundaryReward = MissionReward(
+            type: "Item",
+            details: MissionRewardDetails(id: 20, name: "Boundary Reward"),
+            expiresAt: now + UserMissions.rewardExpiryWindowSeconds
+        )
+        let soonerReward = MissionReward(
+            type: "Item",
+            details: MissionRewardDetails(id: 21, name: "Book : Ugly Energy"),
+            expiresAt: now + 7_200
+        )
+        let combined = UserMissions(
+            givers: [fullGiver],
+            rewards: [boundaryReward, soonerReward]
+        )
+        let combinedReasons = combined.readyReasons(at: now)
+        XCTAssertFalse(combinedReasons.isEmpty)
+        XCTAssertEqual(combinedReasons.giversAtContractLimit.map(\.name), ["Duke"])
+        XCTAssertEqual(
+            combinedReasons.expiringRewards.map(\.reward.displayName),
+            ["Book : Ugly Energy", "Boundary Reward"]
+        )
+        XCTAssertEqual(
+            combinedReasons.expiringRewards.map(\.expiresAt),
+            [now + 7_200, now + UserMissions.rewardExpiryWindowSeconds]
+        )
+        XCTAssertTrue(combined.isReadyForAction(at: now))
+    }
 }

@@ -354,6 +354,8 @@ struct ShopPricesPanel: View {
 
 struct TradesPanel: View {
     @Environment(AppState.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expandedTradeIDs: Set<Int> = []
     @State private var copiedTradeID: Int?
     @State private var copyResetTask: Task<Void, Never>?
 
@@ -366,6 +368,7 @@ struct TradesPanel: View {
                 }
                 ForEach(app.companion.trades) { trade in
                     let details = app.companion.tradeDetails[trade.id]
+                    let isExpanded = details != nil && expandedTradeIDs.contains(trade.id)
                     let valuation: TradeValuation? = details.flatMap { items in
                         guard !items.isEmpty else { return nil }
                         return TradeValuation(
@@ -378,51 +381,67 @@ struct TradesPanel: View {
                         )
                     }
                     BoardRow {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(trade.trader.name ?? "Player \(trade.trader.id)")
-                                    .font(.boardStrong)
-                                    .foregroundStyle(Board.ink)
-                                Spacer(minLength: Board.Space.s)
-                                if let expires = trade.expiresAt {
-                                    (Text("expires in ") + Text(Date(timeIntervalSince1970: Double(expires)), style: .relative))
-                                        .font(.boardDetail)
+                        VStack(alignment: .leading, spacing: 0) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(trade.trader.name ?? "Player \(trade.trader.id)")
+                                        .font(.boardStrong)
+                                        .foregroundStyle(Board.ink)
+                                    Spacer(minLength: Board.Space.s)
+                                    if let expires = trade.expiresAt {
+                                        (Text("expires in ") + Text(Date(timeIntervalSince1970: Double(expires)), style: .relative))
+                                            .font(.boardDetail)
+                                            .foregroundStyle(Board.inkSecondary)
+                                            .monospacedDigit()
+                                    }
+                                }
+                                let description = trade.description.strippedHTMLAndDecodedEntities
+                                if !description.isEmpty {
+                                    Text(description)
+                                        .font(.boardCaption)
                                         .foregroundStyle(Board.inkSecondary)
-                                        .monospacedDigit()
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
-                            }
-                            let description = trade.description.strippedHTMLAndDecodedEntities
-                            if !description.isEmpty {
-                                Text(description)
-                                    .font(.boardCaption)
-                                    .foregroundStyle(Board.inkSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            if let valuation {
-                                valuationBreakdown(valuation)
-                            } else if details != nil {
-                                Text("No items offered.")
-                                    .font(.boardDetail)
-                                    .foregroundStyle(Board.inkSecondary)
-                            }
-                            HStack(spacing: 6) {
-                                Button(details == nil ? "Show offered items" : "Refresh items") {
-                                    if app.referenceCatalog.itemCatalogLookups.prices.isEmpty {
-                                        app.referenceCatalog.ensureItemCatalogCacheHydratedIfNeeded()
-                                        app.referenceCatalog.triggerItemCatalogFetchIfNeeded()
-                                    }
-                                    Task { await app.companion.loadTrade(trade.id) }
-                                }
-                                .buttonStyle(.boardFill)
-                                .disabled(app.requester.isInFlight("user.trade"))
-                                if let valuation {
-                                    Button(copiedTradeID == trade.id ? "Copied" : "Copy receipt") {
-                                        copyReceipt(valuation.receiptText, for: trade.id)
+                                HStack(spacing: 6) {
+                                    Button(primaryToggleLabel(hasDetails: details != nil, isExpanded: isExpanded)) {
+                                        if details == nil {
+                                            fetchTrade(trade.id, expandOnLoad: true)
+                                        } else if isExpanded {
+                                            expandedTradeIDs.remove(trade.id)
+                                        } else {
+                                            expandedTradeIDs.insert(trade.id)
+                                        }
                                     }
                                     .buttonStyle(.boardFill)
+                                    .disabled(details == nil && app.requester.isInFlight("user.trade"))
+
+                                    Button("Review in Torn") { BrowserManager.shared.open(TornLink.trade(trade.id)) }
+                                        .buttonStyle(.boardFill)
                                 }
-                                Button("Review in Torn") { BrowserManager.shared.open(TornLink.trade(trade.id)) }
-                                    .buttonStyle(.boardFill)
+                            }
+
+                            BoardDisclosure(isPresented: isExpanded) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    if let valuation {
+                                        valuationBreakdown(valuation)
+                                    } else if details != nil {
+                                        Text("No items offered.")
+                                            .font(.boardDetail)
+                                            .foregroundStyle(Board.inkSecondary)
+                                    }
+                                    HStack(spacing: 6) {
+                                        Button("Refresh items") {
+                                            fetchTrade(trade.id, expandOnLoad: false)
+                                        }
+                                        .buttonStyle(.boardFill)
+                                        .disabled(app.requester.isInFlight("user.trade"))
+
+                                        if let valuation {
+                                            copyReceiptButton(for: trade.id, receiptText: valuation.receiptText)
+                                        }
+                                    }
+                                }
+                                .padding(.top, 6)
                             }
                         }
                     }
@@ -431,8 +450,47 @@ struct TradesPanel: View {
             .onDisappear {
                 copyResetTask?.cancel()
                 copyResetTask = nil
+                copiedTradeID = nil
             }
         }
+    }
+
+    private func primaryToggleLabel(hasDetails: Bool, isExpanded: Bool) -> String {
+        guard hasDetails else { return "Show offered items" }
+        return isExpanded ? "Hide items" : "Show items"
+    }
+
+    private func fetchTrade(_ tradeID: Int, expandOnLoad: Bool) {
+        if app.referenceCatalog.itemCatalogLookups.prices.isEmpty {
+            app.referenceCatalog.ensureItemCatalogCacheHydratedIfNeeded()
+            app.referenceCatalog.triggerItemCatalogFetchIfNeeded()
+        }
+        Task { @MainActor in
+            await app.companion.loadTrade(tradeID)
+            if expandOnLoad, app.companion.tradeDetails[tradeID] != nil {
+                expandedTradeIDs.insert(tradeID)
+            }
+        }
+    }
+
+    private func copyReceiptButton(for tradeID: Int, receiptText: String) -> some View {
+        let isCopied = copiedTradeID == tradeID
+        let style: BoardButtonStyle = isCopied ? .board(.ready) : .boardFill
+        return Button {
+            copyReceipt(receiptText, for: tradeID)
+        } label: {
+            Group {
+                if isCopied {
+                    Label("Copied", systemImage: "checkmark")
+                        .transition(.opacity)
+                } else {
+                    Text("Copy receipt")
+                        .transition(.opacity)
+                }
+            }
+        }
+        .buttonStyle(style)
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isCopied)
     }
 
     private func valuationBreakdown(_ valuation: TradeValuation) -> some View {
@@ -524,6 +582,7 @@ struct TradesPanel: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         copiedTradeID = tradeID
+        AccessibilityNotification.Announcement("Trade receipt copied to clipboard.").post()
         copyResetTask?.cancel()
         copyResetTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(2))

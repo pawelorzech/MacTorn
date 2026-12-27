@@ -60,9 +60,14 @@ struct FactionView: View {
                 .uiTestID("uitest.faction.ocIdle")
             }
 
-            // Active ranked war (score vs target)
+            // Active or upcoming ranked war
             if let war = appState.faction.wars.first(where: { $0.isActive }) {
-                RankedWarView(war: war, myFactionId: appState.factionData?.factionId, appState: appState)
+                RankedWarView(
+                    war: war,
+                    myFactionId: appState.factionData?.factionId,
+                    serverClock: appState.player.serverClock,
+                    appState: appState
+                )
             }
 
             if !appState.faction.news.isEmpty {
@@ -287,62 +292,184 @@ struct OC2StatusView: View {
 struct RankedWarView: View {
     let war: RankedWar
     let myFactionId: Int?
+    var serverClock: ServerClock? = nil
     var appState: AppState? = nil
 
+    @State private var timeZoneRevision = 0
+
+    static func formattedLocalStart(
+        forServerTimestamp timestamp: Int,
+        serverClock: ServerClock = .synchronized,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        let startDate = serverClock.localDate(forServerTimestamp: timestamp)
+
+        let timeFormatter = DateFormatter()
+        timeFormatter.locale = locale
+        timeFormatter.timeZone = calendar.timeZone
+        timeFormatter.dateStyle = .none
+        timeFormatter.timeStyle = .short
+        let timeString = timeFormatter.string(from: startDate)
+
+        let dayLabel: String
+        if calendar.isDate(startDate, inSameDayAs: now) {
+            dayLabel = "Today"
+        } else if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+                  calendar.isDate(startDate, inSameDayAs: tomorrow) {
+            dayLabel = "Tomorrow"
+        } else {
+            let dayFormatter = DateFormatter()
+            dayFormatter.locale = locale
+            dayFormatter.timeZone = calendar.timeZone
+            dayFormatter.setLocalizedDateFormatFromTemplate("EEEMMMd")
+            dayLabel = dayFormatter.string(from: startDate)
+        }
+
+        return "Starts \(dayLabel), \(timeString) local"
+    }
+
+    private func upcomingAccessibilityLabel(
+        remaining: Int,
+        mine: RankedWarFaction?,
+        opponent: RankedWarFaction?,
+        localStartText: String
+    ) -> String {
+        var parts = ["Ranked War starts in \(TornFormatter.spokenDuration(remaining))"]
+        if let mine, let opponent {
+            parts.append("\(mine.name) against \(opponent.name)")
+        } else if war.factions.count >= 2 {
+            parts.append("\(war.factions[0].name) against \(war.factions[1].name)")
+        }
+        parts.append(localStartText)
+        return parts.joined(separator: ", ")
+    }
+
     var body: some View {
+        let effectiveClock = serverClock ?? appState?.player.serverClock ?? .synchronized
         let mine = myFactionId.flatMap { war.faction(id: $0) }
         let opp = myFactionId.flatMap { war.opponent(of: $0) }
+        let scheduleTarget: Int? = (war.end == 0 && war.start > 0) ? war.start : nil
 
         BoardSection("Ranked war", note: "Target \(TornFormatter.formatNumber(war.target))") {
-            if let mine, let opp,
-               let lead = NumericSafety.scoreLead(mine: mine.score, opponent: opp.score) {
-                let progressValue = min(max(lead, 0), max(0, war.target))
-                let progressTotal = max(war.target, 1)
-                let tone: Board.Tone = lead >= 0 ? .ready : .alert
+            TimelineView(
+                CountdownSchedule(
+                    targetTimestamp: scheduleTarget,
+                    serverClock: effectiveClock,
+                    precision: .coarseThenPerSecond,
+                    includeLocalMidnight: true
+                )
+            ) { context in
+                let _ = timeZoneRevision
+                let serverNowUnix = effectiveClock.serverUnix(context.date)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
-                        Text(verbatim: "\(TornFormatter.formatNumber(mine.score)) to \(TornFormatter.formatNumber(opp.score))")
-                            .font(.figureRow)
-                            .foregroundStyle(Board.ink)
+                if war.phase(atServerUnix: serverNowUnix) == .upcoming {
+                    let remaining = war.secondsUntilStart(atServerUnix: serverNowUnix) ?? 0
+                    let countdownText = remaining >= CountdownSchedule.coarseThresholdSeconds
+                        ? TornFormatter.coarseDuration(remaining)
+                        : TornFormatter.clock(remaining)
+                    let tone: Board.Tone = remaining < CountdownSchedule.coarseThresholdSeconds ? .counting : .idle
+                    let localStartText = Self.formattedLocalStart(
+                        forServerTimestamp: war.start,
+                        serverClock: effectiveClock,
+                        now: context.date
+                    )
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                            Text("Starts in")
+                                .font(.boardCaption.weight(.medium))
+                                .foregroundStyle(tone.ink)
+                                .lineLimit(1)
+                            Spacer(minLength: Board.Space.s)
+                            Text(countdownText)
+                                .font(.figureRow)
+                                .foregroundStyle(tone.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .uiTestID("uitest.faction.warCountdown")
+                        }
+                        if let mine, let opp {
+                            Text(verbatim: "\(mine.name) against \(opp.name)")
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.inkSecondary)
+                                .lineLimit(2)
+                        } else if war.factions.count >= 2 {
+                            Text(verbatim: "\(war.factions[0].name) against \(war.factions[1].name)")
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.inkSecondary)
+                                .lineLimit(2)
+                        }
+                        Text(localStartText)
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        Spacer(minLength: Board.Space.s)
-                        Text(lead >= 0 ? "Leading by \(TornFormatter.formatNumber(lead))" : "Behind by \(TornFormatter.formatNumber(-lead))")
-                            .font(.boardCaption.weight(.medium))
-                            .foregroundStyle(tone.ink)
-                            .lineLimit(1)
+                            .uiTestID("uitest.faction.warStartLocal")
                     }
-                    Text(verbatim: "\(mine.name) against \(opp.name)")
-                        .font(.boardCaption)
-                        .foregroundStyle(Board.inkSecondary)
-                        .lineLimit(2)
-
-                    // War is won when a faction's *lead* reaches `target`.
-                    ProgressLine(progress: Double(progressValue) / Double(progressTotal), color: tone.fill)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Ranked War lead progress")
-                        .accessibilityValue("\(TornFormatter.formatNumber(progressValue)) of \(TornFormatter.formatNumber(progressTotal))")
-                        .uiTestID("uitest.faction.warProgress")
-                }
-                .padding(.vertical, 8)
-            } else {
-                BoardNotice(tone: .idle, message: "Lead unavailable")
                     .padding(.vertical, 8)
-                ForEach(war.factions) { f in
-                    BoardRow {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(f.name)
-                                .font(.boardBody)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(
+                        upcomingAccessibilityLabel(
+                            remaining: remaining,
+                            mine: mine,
+                            opponent: opp,
+                            localStartText: localStartText
+                        )
+                    )
+                } else if let mine, let opp,
+                          let lead = NumericSafety.scoreLead(mine: mine.score, opponent: opp.score) {
+                    let progressValue = min(max(lead, 0), max(0, war.target))
+                    let progressTotal = max(war.target, 1)
+                    let tone: Board.Tone = lead >= 0 ? .ready : .alert
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                            Text(verbatim: "\(TornFormatter.formatNumber(mine.score)) to \(TornFormatter.formatNumber(opp.score))")
+                                .font(.figureRow)
                                 .foregroundStyle(Board.ink)
                                 .lineLimit(1)
-                            Spacer()
-                            Text(TornFormatter.formatNumber(f.score))
-                                .font(.figureValue)
-                                .foregroundStyle(Board.ink)
+                                .minimumScaleFactor(0.7)
+                            Spacer(minLength: Board.Space.s)
+                            Text(lead >= 0 ? "Leading by \(TornFormatter.formatNumber(lead))" : "Behind by \(TornFormatter.formatNumber(-lead))")
+                                .font(.boardCaption.weight(.medium))
+                                .foregroundStyle(tone.ink)
+                                .lineLimit(1)
+                        }
+                        Text(verbatim: "\(mine.name) against \(opp.name)")
+                            .font(.boardCaption)
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(2)
+
+                        // War is won when a faction's *lead* reaches `target`.
+                        ProgressLine(progress: Double(progressValue) / Double(progressTotal), color: tone.fill)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Ranked War lead progress")
+                            .accessibilityValue("\(TornFormatter.formatNumber(progressValue)) of \(TornFormatter.formatNumber(progressTotal))")
+                            .uiTestID("uitest.faction.warProgress")
+                    }
+                    .padding(.vertical, 8)
+                } else {
+                    BoardNotice(tone: .idle, message: "Lead unavailable")
+                        .padding(.vertical, 8)
+                    ForEach(war.factions) { f in
+                        BoardRow {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(f.name)
+                                    .font(.boardBody)
+                                    .foregroundStyle(Board.ink)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(TornFormatter.formatNumber(f.score))
+                                    .font(.figureValue)
+                                    .foregroundStyle(Board.ink)
+                            }
                         }
                     }
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                timeZoneRevision &+= 1
             }
 
             if let opp, let appState {
@@ -358,7 +485,10 @@ private struct EnemyRosterSection: View {
     let opponent: RankedWarFaction
     let appState: AppState
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var stakeoutNotice: String?
+    @State private var isHeaderHovered = false
+    @FocusState private var isHeaderFocused: Bool
 
     private var isExpanded: Bool { appState.faction.isEnemyRosterExpanded }
     private var selectedFilter: EnemyRosterFilter { appState.faction.enemyRosterFilter }
@@ -384,45 +514,48 @@ private struct EnemyRosterSection: View {
             headerRow
                 .padding(.top, Board.Space.s)
                 .padding(.bottom, isExpanded ? Board.Space.s : 4)
+                .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isExpanded)
 
-            if isExpanded {
-                VStack(alignment: .leading, spacing: Board.Space.xs) {
-                    filterChipsRow
+            BoardDisclosure(isPresented: isExpanded) {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: Board.Space.xs) {
+                        filterChipsRow
 
-                    HStack(alignment: .center, spacing: Board.Space.xs) {
-                        if let updatedAt {
-                            freshnessLabel(updatedAt: updatedAt)
+                        HStack(alignment: .center, spacing: Board.Space.xs) {
+                            if let updatedAt {
+                                freshnessLabel(updatedAt: updatedAt)
+                            }
+                            Spacer(minLength: Board.Space.xs)
+                            sortMenu
                         }
-                        Spacer(minLength: Board.Space.xs)
-                        sortMenu
-                    }
-                }
-                .padding(.bottom, Board.Space.s)
-
-                if let stakeoutNotice {
-                    BoardNotice(tone: .alert, message: stakeoutNotice)
-                        .padding(.bottom, Board.Space.s)
-                        .uiTestID("uitest.faction.enemyRoster.stakeoutNotice")
-                }
-
-                if let error = appState.faction.enemyMembersError {
-                    BoardNotice(tone: .alert, message: error) {
-                        Button("Retry") {
-                            stakeoutNotice = nil
-                            appState.refreshEnemyRoster(opponentFactionId: opponent.id)
-                        }
-                        .buttonStyle(.boardInline)
-                        .disabled(appState.faction.isLoadingEnemyMembers || !appState.canTalkToTorn)
-                        .uiTestID("uitest.faction.enemyRoster.retry")
                     }
                     .padding(.bottom, Board.Space.s)
-                    .uiTestID("uitest.faction.enemyRoster.error")
-                }
 
-                if !members.isEmpty || appState.faction.isLoadingEnemyMembers || appState.faction.enemyMembersError == nil {
-                    Board.hairline.frame(height: 1)
+                    BoardDisclosure(item: stakeoutNotice) { notice in
+                        BoardNotice(tone: .alert, message: notice)
+                            .padding(.bottom, Board.Space.s)
+                            .uiTestID("uitest.faction.enemyRoster.stakeoutNotice")
+                    }
 
-                    rosterBody
+                    BoardDisclosure(item: appState.faction.enemyMembersError) { error in
+                        BoardNotice(tone: .alert, message: error) {
+                            Button("Retry") {
+                                stakeoutNotice = nil
+                                appState.refreshEnemyRoster(opponentFactionId: opponent.id)
+                            }
+                            .buttonStyle(.boardInline)
+                            .disabled(appState.faction.isLoadingEnemyMembers || !appState.canTalkToTorn)
+                            .uiTestID("uitest.faction.enemyRoster.retry")
+                        }
+                        .padding(.bottom, Board.Space.s)
+                        .uiTestID("uitest.faction.enemyRoster.error")
+                    }
+
+                    if !members.isEmpty || appState.faction.isLoadingEnemyMembers || appState.faction.enemyMembersError == nil {
+                        Board.hairline.frame(height: 1)
+
+                        rosterBody
+                    }
                 }
             }
         }
@@ -496,9 +629,31 @@ private struct EnemyRosterSection: View {
                             .lineLimit(1)
                     }
                 }
+                .padding(.horizontal, Board.Space.xs)
+                .padding(.vertical, 2)
+                .background(
+                    isHeaderHovered ? Board.well : Color.clear,
+                    in: RoundedRectangle(cornerRadius: Board.Radius.small)
+                )
+                .overlay {
+                    if isHeaderFocused {
+                        RoundedRectangle(cornerRadius: Board.Radius.small)
+                            .strokeBorder(Board.accent, lineWidth: 1)
+                    }
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focused($isHeaderFocused)
+            .onHover { hovering in
+                if reduceMotion {
+                    isHeaderHovered = hovering
+                } else {
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        isHeaderHovered = hovering
+                    }
+                }
+            }
             .accessibilityLabel(
                 members.isEmpty
                     ? "Enemy roster for \(opponent.name)"
@@ -523,8 +678,10 @@ private struct EnemyRosterSection: View {
                     .disabled(appState.faction.isLoadingEnemyMembers || !appState.canTalkToTorn)
                     .uiTestID("uitest.faction.enemyRoster.refresh")
                 }
+                .transition(.opacity)
             }
         }
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isExpanded)
     }
 
     private var cadenceMenu: some View {
@@ -575,7 +732,9 @@ private struct EnemyRosterSection: View {
                 let isSelected = selectedFilter == filter
 
                 Button {
-                    appState.faction.enemyRosterFilter = filter
+                    withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                        appState.faction.enemyRosterFilter = filter
+                    }
                 } label: {
                     Text("\(filter.label) \(count)")
                         .font(.boardDetail.weight(isSelected ? .semibold : .medium))
@@ -598,6 +757,7 @@ private struct EnemyRosterSection: View {
             }
             Spacer(minLength: 0)
         }
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: selectedFilter)
     }
 
     private var sortMenu: some View {
@@ -641,8 +801,15 @@ private struct EnemyRosterSection: View {
         } else if members.isEmpty && appState.faction.enemyMembersError == nil {
             BoardEmptyState(
                 title: "No opposing members loaded",
-                detail: "Tap refresh to load \(opponent.name)'s roster."
-            )
+                detail: "Click Refresh to load \(opponent.name)'s roster."
+            ) {
+                Button("Refresh") {
+                    stakeoutNotice = nil
+                    appState.refreshEnemyRoster(opponentFactionId: opponent.id)
+                }
+                .buttonStyle(.boardInline)
+                .disabled(appState.faction.isLoadingEnemyMembers || !appState.canTalkToTorn)
+            }
         } else if !members.isEmpty {
             let serverClock = appState.player.serverClock
             let anchorNow = appState.time.now

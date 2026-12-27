@@ -17,7 +17,7 @@ struct TravelTimerConflict: Identifiable, Equatable, Sendable {
 
     var severity: Severity {
         switch category {
-        case .drug, .medical, .booster, .organizedCrime:
+        case .drug, .medical, .booster, .organizedCrime, .rankedWarStart:
             return .urgent
         default:
             return .bar
@@ -32,6 +32,7 @@ struct TravelTimerConflict: Identifiable, Equatable, Sendable {
         case .medical: return "Medical"
         case .booster: return "Booster"
         case .organizedCrime: return "OC"
+        case .rankedWarStart: return "Ranked War"
         default: return category.label
         }
     }
@@ -44,6 +45,7 @@ struct TravelTimerConflict: Identifiable, Equatable, Sendable {
         case .medical: return "Medical ready"
         case .booster: return "Booster ready"
         case .organizedCrime: return "Organized crime ready"
+        case .rankedWarStart: return "Ranked war starts"
         default: return category.label
         }
     }
@@ -119,7 +121,7 @@ enum TravelConflictEvaluator {
         hidden: Set<NextActionCategory> = []
     ) -> [TravelTimerConflict] {
         var result: [TravelTimerConflict] = []
-        result.reserveCapacity(6)
+        result.reserveCapacity(7)
 
         func appendIfActive(_ category: NextActionCategory, _ fireAt: Int?) {
             guard !hidden.contains(category),
@@ -138,6 +140,7 @@ enum TravelConflictEvaluator {
         appendIfActive(.medical, snapshot.medicalReadyAt)
         appendIfActive(.booster, snapshot.boosterReadyAt)
         appendIfActive(.organizedCrime, snapshot.ocReadyAt)
+        appendIfActive(.rankedWarStart, snapshot.rankedWarStartAt)
 
         return result.sorted {
             $0.fireAt != $1.fireAt ? $0.fireAt < $1.fireAt : $0.category.order < $1.category.order

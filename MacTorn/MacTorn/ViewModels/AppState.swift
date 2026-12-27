@@ -582,6 +582,9 @@ class AppState {
                 self.manageLiveTimer()
             }
         }
+        notificationStore.onRankedWarAlertPreferencesChanged = { [weak self] in
+            self?.syncScheduledRankedWarNotifications()
+        }
         notificationStore.onForeignStockAlertPreferencesChanged = { [weak self] in
             self?.syncForeignStockPolling()
         }

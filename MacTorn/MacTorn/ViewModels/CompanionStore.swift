@@ -1361,19 +1361,27 @@ final class CompanionStore: AccountResettable {
     private func refreshCompetition(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
         async let statusAndElimination: Void = refreshCompetitionStatusAndElimination(token: token, resetToken: resetToken)
-        async let tornCalendar: Void = refreshTornCalendar(resetToken: resetToken)
-        async let userCalendar: Void = refreshUserCalendar(resetToken: resetToken)
-        _ = await (statusAndElimination, tornCalendar, userCalendar)
+        async let calendar: Void = refreshCalendars(resetToken: resetToken)
+        _ = await (statusAndElimination, calendar)
     }
 
     /// Refreshes `torn.calendar` and `user.calendar` on their 6-hour cadence independently of
     /// the opt-in `.competition` module so every account gets calendar alerts and Next Up timers.
     func refreshCalendar() async {
         guard environment.canTalkToTorn else { return }
-        let resetToken = resetGeneration
-        async let tornCalendar: Void = refreshTornCalendar(resetToken: resetToken)
-        async let userCalendar: Void = refreshUserCalendar(resetToken: resetToken)
-        _ = await (tornCalendar, userCalendar)
+        await refreshCalendars(resetToken: resetGeneration)
+    }
+
+    /// Requests both calendars together but always applies the personal start time first, so an
+    /// event is never published (and its alerts never scheduled) with the 00:00 TCT fallback
+    /// just because `torn.calendar` answered sooner.
+    private func refreshCalendars(resetToken: UInt) async {
+        async let tornCalendar = fetchTornCalendar(resetToken: resetToken)
+        async let userCalendar = fetchUserCalendar(resetToken: resetToken)
+        let (torn, user) = await (tornCalendar, userCalendar)
+        guard !Task.isCancelled, resetGeneration == resetToken else { return }
+        if let user { applyUserCalendar(user) }
+        if let torn { applyTornCalendar(torn) }
     }
 
     private func refreshCompetitionStatusAndElimination(token: UInt, resetToken: UInt) async {
@@ -1443,14 +1451,15 @@ final class CompanionStore: AccountResettable {
         }
     }
 
-    private func refreshTornCalendar(resetToken: UInt) async {
+    private func fetchTornCalendar(resetToken: UInt) async -> TornCalendarResponse? {
         guard !Task.isCancelled,
               resetGeneration == resetToken,
               environment.canTalkToTorn,
-              environment.requester.isDue("torn.calendar"),
-              let value: TornCalendarResponse = await request("torn.calendar"),
-              !Task.isCancelled,
-              resetGeneration == resetToken else { return }
+              environment.requester.isDue("torn.calendar") else { return nil }
+        return await request("torn.calendar")
+    }
+
+    private func applyTornCalendar(_ value: TornCalendarResponse) {
         let becameLoaded = !hasLoadedCalendar
         hasLoadedCalendar = true
         let updated = value.calendar.competitions.map { (activity: $0, isCompetition: true) }
@@ -1462,15 +1471,16 @@ final class CompanionStore: AccountResettable {
         }
     }
 
-    private func refreshUserCalendar(resetToken: UInt) async {
+    private func fetchUserCalendar(resetToken: UInt) async -> UserCalendarResponse? {
         // Optional: without it non-fixed events just keep the 00:00 TCT start.
         guard !Task.isCancelled,
               resetGeneration == resetToken,
               environment.canTalkToTorn,
-              environment.requester.isDue("user.calendar"),
-              let value: UserCalendarResponse = await request("user.calendar"),
-              !Task.isCancelled,
-              resetGeneration == resetToken else { return }
+              environment.requester.isDue("user.calendar") else { return nil }
+        return await request("user.calendar")
+    }
+
+    private func applyUserCalendar(_ value: UserCalendarResponse) {
         if calendarStartTime != value.calendar.startTime {
             calendarStartTime = value.calendar.startTime
         }

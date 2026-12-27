@@ -214,6 +214,122 @@ extension BoardSection where Trailing == Text {
     }
 }
 
+/// A collapsible section whose full-width header row toggles an animated `BoardDisclosure` body.
+///
+/// The 1px `Board.ink` section rule renders only while expanded so collapsed sections do not
+/// leave an orphaned divider above empty space. Hover (`Board.well`), keyboard focus
+/// (`Board.accent`), and disclosure/chevron motion honor `@Environment(\.accessibilityReduceMotion)`.
+struct CollapsibleBoardSection<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
+
+    private let title: String
+    private let summary: String
+    private let expandedSummary: String
+    @Binding private var isExpanded: Bool
+    private let accessibilityLabel: String?
+    private let toggleTestID: String?
+    @ViewBuilder private let content: () -> Content
+
+    init(
+        title: String,
+        summary: String,
+        expandedSummary: String = "Hide",
+        isExpanded: Binding<Bool>,
+        accessibilityLabel: String? = nil,
+        toggleTestID: String? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.summary = summary
+        self.expandedSummary = expandedSummary
+        self._isExpanded = isExpanded
+        self.accessibilityLabel = accessibilityLabel
+        self.toggleTestID = toggleTestID
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            headerButton
+
+            BoardDisclosure(isPresented: isExpanded) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Board.ink.frame(height: 1)
+                    content()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var headerButton: some View {
+        let button = Button {
+            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                isExpanded.toggle()
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                Text(title)
+                    .font(.boardSection)
+                    .foregroundStyle(Board.ink)
+                Spacer(minLength: Board.Space.s)
+                HStack(spacing: Board.Space.xs) {
+                    Text(isExpanded ? expandedSummary : summary)
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Board.inkSecondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: isExpanded)
+                        .transaction { transaction in
+                            if reduceMotion {
+                                transaction.animation = nil
+                            }
+                        }
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isHovered ? Board.well : Color.clear,
+                in: RoundedRectangle(cornerRadius: Board.Radius.small)
+            )
+            .overlay {
+                if isFocused {
+                    RoundedRectangle(cornerRadius: Board.Radius.small)
+                        .strokeBorder(Board.accent, lineWidth: 1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($isFocused)
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
+            }
+        }
+        .accessibilityLabel(accessibilityLabel ?? "\(title), \(summary)")
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+        .accessibilityHint(isExpanded ? "Collapse section" : "Expand section")
+        .accessibilityAddTraits(.isHeader)
+
+        if let toggleTestID {
+            button.uiTestID(toggleTestID)
+        } else {
+            button
+        }
+    }
+}
+
 // MARK: - Rows
 
 /// Anything laid out as a line in a section, closed by a hairline.

@@ -598,10 +598,11 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         XCTAssertEqual(activeTicksInMinute.count, 0, "Outer board must not tick at 1Hz during active countdowns or faction chains")
     }
 
-    // MARK: - Destination Labels & Event Routing (All 22 Categories)
+    // MARK: - Destination Labels & Event Routing (All 23 Categories)
 
     func testAllNextActionCategoriesHaveNonEmptyDestinationLabels() {
-        XCTAssertEqual(NextActionCategory.allCases.count, 22)
+        XCTAssertEqual(NextActionCategory.allCases.count, 23)
+
         for category in NextActionCategory.allCases {
             XCTAssertFalse(category.destinationLabel.isEmpty, "Destination label must be non-empty for \(category.rawValue)")
         }
@@ -725,6 +726,55 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         }
         appState.player.organizedCrime = OrganizedCrime2(id: 9, name: "OC", readyAt: nowUnix + 3_600)
         XCTAssertEqual(ocChanges.count, 1)
+
+        // Verify Ranked War changes also invalidate the travel conflict snapshot observer.
+        let warChanges = NextActionObservationCounter()
+        withObservationTracking {
+            _ = appState.makeTravelConflictSnapshot(now: now)
+        } onChange: {
+            warChanges.increment()
+        }
+        appState.faction.wars = [
+            RankedWar(id: 77, start: nowUnix + 5_400, end: 0, target: 1_250, winner: nil, factions: [])
+        ]
+        XCTAssertEqual(warChanges.count, 1)
+        XCTAssertEqual(appState.makeTravelConflictSnapshot(now: now).rankedWarStartAt, nowUnix + 5_400)
+    }
+
+    @MainActor
+    func testUpcomingRankedWarAppearsInNextEventsAndClearsOnceStarted() throws {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        let appState = AppState(
+            session: MockNetworkSession(),
+            defaults: .createMockDefaults(),
+            time: MutableTimeSource(now),
+            hydratePersistedStateSynchronously: true
+        )
+        defer { appState.stopPolling() }
+
+        let upcomingWar = RankedWar(
+            id: 501,
+            start: nowUnix + 7_200,
+            end: 0,
+            target: 1_250,
+            winner: nil,
+            factions: [
+                RankedWarFaction(id: 1, name: "Monarch", score: 0, chain: 0),
+                RankedWarFaction(id: 2, name: "Natural Selection", score: 0, chain: 0),
+            ]
+        )
+        appState.faction.wars = [upcomingWar]
+
+        let events = appState.nextEvents(now: now)
+        let warEvent = try XCTUnwrap(events.first { $0.category == .rankedWarStart })
+        XCTAssertEqual(warEvent.fireAt, nowUnix + 7_200)
+        XCTAssertEqual(warEvent.eta, 7_200)
+        XCTAssertEqual(warEvent.title, "Ranked war starts")
+
+        // Once kickoff time is reached, the event drops out of Next Up.
+        let atKickoff = Date(timeIntervalSince1970: TimeInterval(nowUnix + 7_200))
+        XCTAssertNil(appState.nextEvents(now: atKickoff).first { $0.category == .rankedWarStart })
     }
 }
 
@@ -742,6 +792,12 @@ private final class NextActionObservationCounter: @unchecked Sendable {
 }
 
 final class NextUpDestinationTests: XCTestCase {
+    private func utcCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
     func testModuleBackedCategories_routeToExpectedTabsWithVerifiedWebFallbacks() throws {
         let expected: [(NextActionCategory, AppTab, URL, String)] = [
             (.travel, .travel, TornLink.travelAgency, "Torn Travel Agency"),
@@ -750,6 +806,7 @@ final class NextUpDestinationTests: XCTestCase {
             (.stockBonus, .stocks, TornLink.stocks, "Torn Stocks"),
             (.propertyRent, .properties, TornLink.properties, "Torn Properties"),
             (.chain, .faction, TornLink.factionWars, "Torn Faction"),
+            (.rankedWarStart, .faction, TornLink.factionWars, "Torn Faction Wars"),
         ]
 
         for (category, expectedTab, expectedFallback, expectedPage) in expected {
@@ -798,7 +855,6 @@ final class NextUpDestinationTests: XCTestCase {
             (.refills, TornLink.points, "Torn Points"),
             (.npcLoot, TornLink.attack(4), "Torn Attack"),
             (.mission, TornLink.missions, "Torn Missions"),
-            (.calendarEvent, TornLink.calendar, "Torn Calendar"),
         ]
 
         for (category, expectedURL, expectedPage) in expected {
@@ -830,7 +886,7 @@ final class NextUpDestinationTests: XCTestCase {
     }
 
     func testAllNextActionCategories_haveValidDestinationsAndNonEmptyHints() throws {
-        XCTAssertEqual(NextActionCategory.allCases.count, 22)
+        XCTAssertEqual(NextActionCategory.allCases.count, 23)
         XCTAssertNil(NextUpDestination.resolve(for: .npcLoot))
         for category in NextActionCategory.allCases {
             let destination = try XCTUnwrap(NextUpDestination.resolve(for: category, npcID: 4))
@@ -895,6 +951,207 @@ final class NextUpDestinationTests: XCTestCase {
     }
 
     @MainActor
+    func testMissionReadyDetailText_formatsContractLimitsExpiringRewardsAndCombined() {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let serverClock = ServerClock(offset: 120)
+        let nowUnix = serverClock.serverUnix(now)
+
+        XCTAssertNil(NextUpSection.missionReadyDetailText(missions: nil, serverClock: serverClock, now: now))
+        XCTAssertNil(NextUpSection.missionReadyDetailText(missions: UserMissions(), serverClock: serverClock, now: now))
+
+        let dukeFull = MissionGiver(id: 1, name: "Duke", contracts: [
+            MissionContract(title: "One", status: "Accepted", expiresAt: nowUnix + 10_000),
+            MissionContract(title: "Two", status: "Available"),
+            MissionContract(title: "Three", status: "Available"),
+        ])
+        let georgeFull = MissionGiver(id: 2, name: "George", contracts: [
+            MissionContract(title: "A", status: "Available"),
+            MissionContract(title: "B", status: "Available"),
+            MissionContract(title: "C", status: "Available"),
+        ])
+
+        XCTAssertEqual(
+            NextUpSection.missionReadyDetailText(
+                missions: UserMissions(givers: [dukeFull]),
+                serverClock: serverClock,
+                now: now
+            ),
+            "Duke at 3/3 contracts"
+        )
+        XCTAssertEqual(
+            NextUpSection.missionReadyDetailText(
+                missions: UserMissions(givers: [dukeFull, georgeFull]),
+                serverClock: serverClock,
+                now: now
+            ),
+            "Duke, George at 3/3 contracts"
+        )
+
+        let reward1ExpiresAt = nowUnix + 14_400
+        let reward2ExpiresAt = nowUnix + 28_800
+        let reward1 = MissionReward(
+            type: "Item",
+            details: MissionRewardDetails(id: 367, name: "Book : Ugly Energy"),
+            expiresAt: reward1ExpiresAt
+        )
+        let reward2 = MissionReward(
+            type: "Ammo",
+            details: MissionRewardDetails(id: 999, name: "Hollow Point"),
+            expiresAt: reward2ExpiresAt
+        )
+        let expectedWhen = NextUpSection.when(
+            serverClock.localDate(forServerTimestamp: reward1ExpiresAt),
+            from: now
+        )
+
+        XCTAssertEqual(
+            NextUpSection.missionReadyDetailText(
+                missions: UserMissions(rewards: [reward1]),
+                serverClock: serverClock,
+                now: now
+            ),
+            "Reward Book : Ugly Energy expires \(expectedWhen)"
+        )
+        XCTAssertEqual(
+            NextUpSection.missionReadyDetailText(
+                missions: UserMissions(rewards: [reward2, reward1]),
+                serverClock: serverClock,
+                now: now
+            ),
+            "Reward Book : Ugly Energy expires \(expectedWhen) (+1 more)"
+        )
+        XCTAssertEqual(
+            NextUpSection.missionReadyDetailText(
+                missions: UserMissions(givers: [dukeFull], rewards: [reward1]),
+                serverClock: serverClock,
+                now: now
+            ),
+            "Duke at 3/3 contracts · Reward Book : Ugly Energy expires \(expectedWhen)"
+        )
+    }
+
+    @MainActor
+    func testMissionReadyActions_spokenLabelIncludesReasonAndFallback() throws {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        let player = PlayerState()
+
+        let dukeFull = MissionGiver(id: 1, name: "Duke", contracts: [
+            MissionContract(title: "One", status: "Available"),
+            MissionContract(title: "Two", status: "Available"),
+            MissionContract(title: "Three", status: "Available"),
+        ])
+        let rewardExpiresAt = nowUnix + 14_400
+        let reward = MissionReward(
+            type: "Item",
+            details: MissionRewardDetails(id: 367, name: "Book : Ugly Energy"),
+            expiresAt: rewardExpiresAt
+        )
+        let expectedWhen = NextUpSection.when(
+            player.serverClock.localDate(forServerTimestamp: rewardExpiresAt),
+            from: now
+        )
+
+        // Giver at contract limit.
+        player.missions = UserMissions(givers: [dukeFull])
+        let giverAction = try XCTUnwrap(
+            NextUpSection.readyActions(events: [], player: player, hiddenCategories: [], now: now)
+                .first { $0.id == "mission" }
+        )
+        XCTAssertEqual(giverAction.spoken, "Open Torn Missions: Duke at 3/3 contracts")
+
+        // Expiring reward only.
+        player.missions = UserMissions(rewards: [reward])
+        let rewardAction = try XCTUnwrap(
+            NextUpSection.readyActions(events: [], player: player, hiddenCategories: [], now: now)
+                .first { $0.id == "mission" }
+        )
+        XCTAssertEqual(
+            rewardAction.spoken,
+            "Open Torn Missions: Reward Book : Ugly Energy expires \(expectedWhen)"
+        )
+
+        // Both contract limit and expiring reward active.
+        player.missions = UserMissions(givers: [dukeFull], rewards: [reward])
+        let combinedAction = try XCTUnwrap(
+            NextUpSection.readyActions(events: [], player: player, hiddenCategories: [], now: now)
+                .first { $0.id == "mission" }
+        )
+        XCTAssertEqual(
+            combinedAction.spoken,
+            "Open Torn Missions: Duke at 3/3 contracts · Reward Book : Ugly Energy expires \(expectedWhen)"
+        )
+
+        // Fallback when ready mission event exists without populated UserMissions details.
+        player.missions = nil
+        let syntheticReady = [NextEvent(category: .mission, title: "Missions", fireAt: nowUnix, eta: 0)]
+        let fallbackAction = try XCTUnwrap(
+            NextUpSection.readyActions(events: syntheticReady, player: player, hiddenCategories: [], now: now)
+                .first { $0.id == "mission" }
+        )
+        XCTAssertEqual(fallbackAction.spoken, "Open Torn Missions")
+    }
+
+    func testBoardTransitionDates_schedulesMissionRewardWindowEntryAndExpiryBoundaries() {
+        let calendar = utcCalendar()
+        let now = calendar.date(from: DateComponents(year: 2026, month: 5, day: 20, hour: 12, minute: 0, second: 0))!
+        let serverClock = ServerClock(offset: 120)
+        let nowUnix = serverClock.serverUnix(now)
+
+        // Far reward (> 24h away): should schedule both window entry (expiresAt - 86_400) and expiry.
+        let farExpiry = nowUnix + 120_000
+        let farWindowEntry = farExpiry - UserMissions.rewardExpiryWindowSeconds
+        // Near reward (already inside 24h window): should omit past window entry and include expiry.
+        let nearExpiry = nowUnix + 10_800
+        // Duplicate of nearExpiry to verify deduplication.
+        // Past and nil rewards should be ignored.
+        let missions = UserMissions(rewards: [
+            MissionReward(type: "Item", details: MissionRewardDetails(id: 1, name: "Far"), expiresAt: farExpiry),
+            MissionReward(type: "Item", details: MissionRewardDetails(id: 2, name: "Near"), expiresAt: nearExpiry),
+            MissionReward(type: "Item", details: MissionRewardDetails(id: 3, name: "Near Dup"), expiresAt: nearExpiry),
+            MissionReward(type: "Item", details: MissionRewardDetails(id: 4, name: "Expired"), expiresAt: nowUnix - 60),
+            MissionReward(type: "Item", details: MissionRewardDetails(id: 5, name: "At Now"), expiresAt: nowUnix),
+            MissionReward(type: "Item", details: MissionRewardDetails(id: 6, name: "No Expiry"), expiresAt: nil),
+        ])
+
+        let dates = NextUpSchedule.boardTransitionDates(
+            events: [],
+            cooldownEnds: nil,
+            serverClock: serverClock,
+            stockBonusCheckedAt: nil,
+            missions: missions,
+            now: now,
+            calendar: calendar
+        )
+
+        let expectedNearExpiry = serverClock.localDate(forServerTimestamp: nearExpiry)
+        let expectedFarWindowEntry = serverClock.localDate(forServerTimestamp: farWindowEntry)
+        let expectedMidnight = calendar.date(from: DateComponents(year: 2026, month: 5, day: 21, hour: 0, minute: 0, second: 0))!
+        let expectedFarExpiry = serverClock.localDate(forServerTimestamp: farExpiry)
+
+        XCTAssertEqual(
+            dates,
+            [
+                expectedNearExpiry,
+                expectedFarWindowEntry,
+                expectedMidnight,
+                expectedFarExpiry,
+            ]
+        )
+
+        let scheduleDates = NextUpSchedule.boardScheduleDates(
+            events: [],
+            cooldownEnds: nil,
+            serverClock: serverClock,
+            stockBonusCheckedAt: nil,
+            missions: missions,
+            now: now,
+            calendar: calendar
+        )
+        XCTAssertEqual(scheduleDates, [now] + dates)
+    }
+
+    @MainActor
     func testCalendarEventNextActionSnapshotAndWidgetSnapshot() throws {
         let now = Date(timeIntervalSince1970: 1_780_000_000)
         let nowUnix = Int(now.timeIntervalSince1970)
@@ -927,9 +1184,10 @@ final class NextUpDestinationTests: XCTestCase {
         XCTAssertEqual(upcomingEvent.fireAt, nowUnix + 3_600)
         XCTAssertEqual(upcomingEvent.destination()?.fallbackURL, TornLink.calendar)
 
-        let upcomingSnapshot = appState.makeWidgetSnapshot()
-        XCTAssertEqual(upcomingSnapshot.nextActionTitle, "CaffeineCon")
-        XCTAssertEqual(upcomingSnapshot.nextActionTargetDate, upcomingStart)
+        appState.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+        let upcomingSnapshot = try XCTUnwrap(appState.makeWidgetSnapshot())
+        let widgetEvent = try XCTUnwrap(upcomingSnapshot.events.first { $0.title == "CaffeineCon" })
+        XCTAssertEqual(widgetEvent.date, upcomingStart)
 
         // Active calendar event takes precedence and counts down to its end.
         let activeStart = now.addingTimeInterval(-1_800)
