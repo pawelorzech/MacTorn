@@ -15,7 +15,6 @@ enum NotificationCategoryGroup: String, CaseIterable, Sendable {
 /// Stable action identifiers registered on every `UNNotificationCategory`.
 enum NotificationActionIdentifier {
     static let primary = "com.mactorn.action.primary"
-    static let secondary = "com.mactorn.action.secondary"
     static let openPanel = "com.mactorn.action.openPanel"
     static let snooze = "com.mactorn.action.snooze"
 }
@@ -23,8 +22,6 @@ enum NotificationActionIdentifier {
 /// Keys stored in `UNNotificationContent.userInfo` for banner action routing.
 enum NotificationUserInfoKey {
     static let customURL = "customURL"
-    static let secondaryURL = "secondaryURL"
-    static let panelURL = "panelURL"
     /// Set on banners whose sound setting is not "None". Named sounds play through
     /// `NSSound` and leave `content.sound` nil, which a snoozed reminder cannot replay.
     static let audible = "audible"
@@ -204,19 +201,8 @@ enum NotificationActionRouter {
             }
             return .ignore
 
-        case NotificationActionIdentifier.secondary:
-            if let url = validWebURL(from: userInfo[NotificationUserInfoKey.secondaryURL])
-                ?? validWebURL(from: userInfo[NotificationUserInfoKey.customURL])
-                ?? type?.url {
-                return .openBrowser(url)
-            }
-            return .ignore
-
         case NotificationActionIdentifier.openPanel:
-            let panelURL = validPanelURL(from: userInfo[NotificationUserInfoKey.panelURL])
-                ?? type?.panelURL
-                ?? fallbackPanelURL
-            return .openPanel(panelURL)
+            return .openPanel(type?.panelURL ?? fallbackPanelURL)
 
         case NotificationActionIdentifier.snooze:
             let payload = NotificationSnoozePayload(
@@ -371,16 +357,5 @@ enum NotificationActionRouter {
             return nil
         }
         return url
-    }
-
-    private static func validPanelURL(from raw: Any?) -> URL? {
-        guard let string = raw as? String,
-              let url = URL(string: string),
-              url.scheme?.lowercased() == "mactorn",
-              let host = url.host,
-              let tab = AppTab(route: host) else {
-            return nil
-        }
-        return panelURL(for: tab)
     }
 }

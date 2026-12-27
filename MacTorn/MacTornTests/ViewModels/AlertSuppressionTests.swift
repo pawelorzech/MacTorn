@@ -568,6 +568,170 @@ final class AlertSuppressionTests: XCTestCase {
         )
     }
 
+    func testPrePollLandingAlertsCancelAndRescheduleOnQuickMuteQuietHoursAndSoundChange() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let defaults = UserDefaults.createMockDefaults()
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: clock,
+            calendar: utc
+        )
+
+        let arrival = start.addingTimeInterval(15 * 60)
+        let expectedFireDate = arrival.addingTimeInterval(-300)
+        let travel = makeTravel(
+            destination: "Japan",
+            timestamp: Int(arrival.timeIntervalSince1970),
+            departed: Int(start.timeIntervalSince1970),
+            timeLeft: 15 * 60
+        )
+
+        store.travelNotificationSettings = [
+            TravelNotificationSetting(id: "5min", secondsBefore: 300, enabled: true),
+        ]
+        store.syncScheduledTravelNotifications(travel: travel, serverClock: .synchronized)
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), ["5min_alert"])
+        XCTAssertNotNil(defaults.data(forKey: "travelScheduledFlight"))
+
+        // Simulate pre-poll state where travel is nil.
+        store.onTravelNotificationSettingsChanged = { [weak store] in
+            store?.syncScheduledTravelNotifications(travel: nil, serverClock: .synchronized)
+        }
+
+        // 1. Quick Mute (with critical bypass off) cancels the tracked landing alert while keeping ScheduledFlight.
+        store.alertPreferences.allowCriticalAlertsDuringQuietHours = false
+        let cancelledBeforeMute = notifier.cancelled.count
+        let scheduledBeforeMute = notifier.scheduledEntries.count
+        store.muteAlerts(for: .thirtyMinutes)
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeMute).contains { $0.contains("5min_alert") },
+            "Quick Mute must cancel tracked pre-poll landing alerts"
+        )
+        XCTAssertEqual(notifier.scheduledEntries.count, scheduledBeforeMute)
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+        XCTAssertNotNil(defaults.data(forKey: "travelScheduledFlight"))
+
+        // 2. Resuming alerts reschedules the landing alert against the persisted flight.
+        let scheduledBeforeResume = notifier.scheduledEntries.count
+        store.resumeAlerts()
+
+        let resumedEntries = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeResume))
+        XCTAssertEqual(resumedEntries.map(\.identifier), ["5min_alert"])
+        XCTAssertEqual(resumedEntries.last?.date, expectedFireDate)
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), ["5min_alert"])
+
+        // 3. Enabling Quiet Hours covering 12:10 UTC cancels the tracked landing alert.
+        store.alertPreferences.quietHoursStartMinutes = 12 * 60
+        store.alertPreferences.quietHoursEndMinutes = 13 * 60
+        let cancelledBeforeQuiet = notifier.cancelled.count
+        let scheduledBeforeQuiet = notifier.scheduledEntries.count
+        store.alertPreferences.quietHoursEnabled = true
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeQuiet).contains { $0.contains("5min_alert") },
+            "Enabling Quiet Hours must cancel tracked pre-poll landing alerts"
+        )
+        XCTAssertEqual(notifier.scheduledEntries.count, scheduledBeforeQuiet)
+        XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
+
+        // 4. Disabling Quiet Hours reschedules the landing alert.
+        let scheduledBeforeQuietOff = notifier.scheduledEntries.count
+        store.alertPreferences.quietHoursEnabled = false
+
+        let quietOffEntries = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeQuietOff))
+        XCTAssertEqual(quietOffEntries.map(\.identifier), ["5min_alert"])
+        XCTAssertEqual(quietOffEntries.last?.date, expectedFireDate)
+        XCTAssertEqual(quietOffEntries.last?.sound, .default)
+
+        // 5. Changing sound to .none cancels the stale tracked alert and reschedules it silently.
+        let cancelledBeforeSound = notifier.cancelled.count
+        let scheduledBeforeSound = notifier.scheduledEntries.count
+        store.alertPreferences.sound = .none
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeSound).contains { $0.contains("5min_alert") },
+            "Changing alert sound must cancel stale pre-poll landing alerts"
+        )
+        let silentEntries = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeSound))
+        XCTAssertEqual(silentEntries.map(\.identifier), ["5min_alert"])
+        XCTAssertEqual(silentEntries.last?.date, expectedFireDate)
+        XCTAssertEqual(silentEntries.last?.sound, NotificationSound.none)
+    }
+
+    func testPrePollLandingAlertsReconcileOnSystemTimeZoneDidChange() {
+        let center = NotificationCenter()
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let defaults = UserDefaults.createMockDefaults()
+        let notifier = RecordingNotifier()
+        let store = NotificationSettingsStore(
+            defaults: defaults,
+            notifier: notifier,
+            time: clock,
+            calendar: utc,
+            notificationCenter: center
+        )
+
+        let arrival = start.addingTimeInterval(15 * 60)
+        let expectedFireDate = arrival.addingTimeInterval(-300)
+        let travel = makeTravel(
+            destination: "Japan",
+            timestamp: Int(arrival.timeIntervalSince1970),
+            departed: Int(start.timeIntervalSince1970),
+            timeLeft: 15 * 60
+        )
+
+        store.travelNotificationSettings = [
+            TravelNotificationSetting(id: "5min", secondsBefore: 300, enabled: true),
+        ]
+        store.syncScheduledTravelNotifications(travel: travel, serverClock: .synchronized)
+
+        // Simulate pre-poll state where travel is nil.
+        store.onTravelNotificationSettingsChanged = { [weak store] in
+            store?.syncScheduledTravelNotifications(travel: nil, serverClock: .synchronized)
+        }
+
+        let cancelledBeforeTZ = notifier.cancelled.count
+        let scheduledBeforeTZ = notifier.scheduledEntries.count
+
+        center.post(name: .NSSystemTimeZoneDidChange, object: nil)
+
+        XCTAssertTrue(
+            notifier.cancelled.dropFirst(cancelledBeforeTZ).contains { $0.contains("5min_alert") },
+            "Time zone change must cancel tracked pre-poll landing alerts before resyncing"
+        )
+        let rebuiltEntries = Array(notifier.scheduledEntries.dropFirst(scheduledBeforeTZ))
+        XCTAssertEqual(rebuiltEntries.map(\.identifier), ["5min_alert"])
+        XCTAssertEqual(rebuiltEntries.last?.date, expectedFireDate)
+        XCTAssertEqual(defaults.stringArray(forKey: "travelScheduledAlerts"), ["5min_alert"])
+    }
+
+    func testNotificationManagerScheduledTriggerIncludesTimeZone() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let ny = makeCalendar(timeZoneID: "America/New_York")
+        let fireDate = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 10, second: 30, calendar: utc)
+
+        let trigger = NotificationManager.scheduledTrigger(for: fireDate, calendar: utc)
+
+        XCTAssertFalse(trigger.repeats)
+        XCTAssertEqual(trigger.dateComponents.timeZone, utc.timeZone)
+        XCTAssertEqual(trigger.dateComponents.year, 2026)
+        XCTAssertEqual(trigger.dateComponents.month, 6)
+        XCTAssertEqual(trigger.dateComponents.day, 10)
+        XCTAssertEqual(trigger.dateComponents.hour, 12)
+        XCTAssertEqual(trigger.dateComponents.minute, 10)
+        XCTAssertEqual(trigger.dateComponents.second, 30)
+        // Evaluating the trigger's components in a different local timezone must resolve
+        // to the exact same absolute instant with zero drift.
+        XCTAssertEqual(ny.date(from: trigger.dateComponents), fireDate)
+    }
+
     // MARK: - Snooze Suppression & Pending Snooze Reconciliation
 
     func testAlreadySnoozedRoutineAlertIsCancelledWhenQuickMuteOrQuietHoursBegins() throws {
@@ -1471,6 +1635,272 @@ final class AlertSuppressionTests: XCTestCase {
         XCTAssertEqual(notifier.sent.first?.body, "SYMP Reached $700")
         XCTAssertEqual(notifier.sent.first?.type, .stockPriceAlert)
         XCTAssertTrue(relaunched.notifications.suppressedAlerts.isEmpty)
+    }
+
+    // MARK: - Pre-Poll Advance Alert Cancellation
+
+    func testPrePollSuppressionToggleAndSoundChangesCancelPersistedCooldownAndReleaseAlerts() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let baseUnix = Int(start.timeIntervalSince1970)
+        let ends = CooldownEnds(
+            drugEndsAt: baseUnix + 20 * 60,
+            boosterEndsAt: baseUnix + 25 * 60,
+            medicalEndsAt: baseUnix + 15 * 60
+        )
+        let status = Status(
+            description: "In hospital",
+            details: nil,
+            state: "Hospital",
+            until: baseUnix + 18 * 60
+        )
+        let allIdentifiers: Set<String> = [
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug),
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.medical),
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.booster),
+            NotificationSettingsStore.releaseAdvanceNotificationIdentifier,
+        ]
+
+        func seedAndRelaunch() -> (store: NotificationSettingsStore, notifier: RecordingNotifier) {
+            let defaults = UserDefaults.createMockDefaults()
+            let clock = MutableTimeSource(start)
+            let seedNotifier = RecordingNotifier()
+            let seedStore = makeDigestStore(defaults: defaults, notifier: seedNotifier, clock: clock)
+            seedStore.alertPreferences.drugReadyLeadSeconds = 60
+            seedStore.alertPreferences.medicalReadyLeadSeconds = 60
+            seedStore.alertPreferences.boosterReadyLeadSeconds = 60
+            seedStore.alertPreferences.releasedLeadSeconds = 60
+            seedStore.syncScheduledCooldownAndReleaseNotifications(
+                cooldownEnds: ends,
+                status: status,
+                serverClock: .synchronized
+            )
+            XCTAssertEqual(Set(seedNotifier.scheduled), allIdentifiers)
+
+            let relaunchedNotifier = RecordingNotifier()
+            let relaunched = makeDigestStore(defaults: defaults, notifier: relaunchedNotifier, clock: clock)
+            relaunched.onCooldownReleaseAlertPreferencesChanged = { [weak relaunched] in
+                relaunched?.syncScheduledCooldownAndReleaseNotifications(
+                    cooldownEnds: nil,
+                    status: nil,
+                    serverClock: .synchronized
+                )
+            }
+            return (relaunched, relaunchedNotifier)
+        }
+
+        // 1. Quick Mute before first poll cancels all persisted advance alerts; resuming + polling reschedules them.
+        do {
+            let (store, notifier) = seedAndRelaunch()
+            store.muteAlerts(for: .thirtyMinutes)
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+
+            store.resumeAlerts()
+            store.syncScheduledCooldownAndReleaseNotifications(
+                cooldownEnds: ends,
+                status: status,
+                serverClock: .synchronized
+            )
+            XCTAssertEqual(Set(notifier.scheduled), allIdentifiers)
+        }
+
+        // 2. Quiet Hours before first poll cancels all persisted advance alerts.
+        do {
+            let (store, notifier) = seedAndRelaunch()
+            store.alertPreferences.quietHoursStartMinutes = 11 * 60
+            store.alertPreferences.quietHoursEndMinutes = 14 * 60
+            store.alertPreferences.quietHoursEnabled = true
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+        }
+
+        // 3. Disabling one alert toggle before first poll fails closed, and the next poll reschedules only eligible alerts.
+        do {
+            let (store, notifier) = seedAndRelaunch()
+            store.alertPreferences.drugReadyEnabled = false
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+
+            store.syncScheduledCooldownAndReleaseNotifications(
+                cooldownEnds: ends,
+                status: status,
+                serverClock: .synchronized
+            )
+            let expectedRemaining = allIdentifiers.subtracting([
+                NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug),
+            ])
+            XCTAssertEqual(Set(notifier.scheduled), expectedRemaining)
+        }
+
+        // 4. Silencing notification sound before first poll cancels armed alerts; next poll reschedules with .none sound.
+        do {
+            let (store, notifier) = seedAndRelaunch()
+            store.alertPreferences.sound = .none
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+
+            store.syncScheduledCooldownAndReleaseNotifications(
+                cooldownEnds: ends,
+                status: status,
+                serverClock: .synchronized
+            )
+            XCTAssertEqual(Set(notifier.scheduled), allIdentifiers)
+            XCTAssertTrue(notifier.scheduledEntries.allSatisfy { $0.sound == .none })
+        }
+    }
+
+    func testAsyncStartupHydrationPreservesPersistedCooldownAndReleaseAlertsBeforeFirstPoll() async {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let defaults = UserDefaults.createMockDefaults()
+        let baseUnix = Int(start.timeIntervalSince1970)
+        let ends = CooldownEnds(
+            drugEndsAt: baseUnix + 20 * 60,
+            boosterEndsAt: 0,
+            medicalEndsAt: 0
+        )
+        let status = Status(
+            description: "In hospital",
+            details: nil,
+            state: "Hospital",
+            until: baseUnix + 18 * 60
+        )
+
+        let seedNotifier = RecordingNotifier()
+        let seedApp = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            notifier: seedNotifier,
+            hydratePersistedStateSynchronously: true
+        )
+        seedApp.alertPreferences.drugReadyLeadSeconds = 60
+        seedApp.alertPreferences.releasedLeadSeconds = 60
+        seedApp.alertPreferences.sound = .ping
+        seedApp.notifications.syncScheduledCooldownAndReleaseNotifications(
+            cooldownEnds: ends,
+            status: status,
+            serverClock: .synchronized
+        )
+        let expectedIDs: Set<String> = [
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug),
+            NotificationSettingsStore.releaseAdvanceNotificationIdentifier,
+        ]
+        XCTAssertEqual(Set(seedNotifier.scheduled), expectedIDs)
+
+        let relaunchedNotifier = RecordingNotifier()
+        let relaunched = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            notifier: relaunchedNotifier,
+            hydratePersistedStateSynchronously: false
+        )
+        await relaunched.waitForHydration()
+
+        XCTAssertEqual(relaunched.alertPreferences.drugReadyLeadSeconds, 60)
+        XCTAssertEqual(relaunched.alertPreferences.sound, .ping)
+        XCTAssertTrue(
+            relaunchedNotifier.cancelled.isEmpty,
+            "async startup hydration must not cancel persisted cooldown and release alerts before the first poll"
+        )
+
+        // When the same live state arrives, persisted dedup epochs prevent duplicate scheduling.
+        relaunched.notifications.syncScheduledCooldownAndReleaseNotifications(
+            cooldownEnds: ends,
+            status: status,
+            serverClock: .synchronized
+        )
+        XCTAssertTrue(relaunchedNotifier.scheduled.isEmpty)
+    }
+
+    func testBackupRestoreBeforeFirstPollCancelsPersistedAdvanceAlerts() async throws {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let defaults = UserDefaults.createMockDefaults()
+        let baseUnix = Int(start.timeIntervalSince1970)
+        let ends = CooldownEnds(
+            drugEndsAt: baseUnix + 20 * 60,
+            boosterEndsAt: 0,
+            medicalEndsAt: 0
+        )
+        let status = Status(
+            description: "In hospital",
+            details: nil,
+            state: "Hospital",
+            until: baseUnix + 18 * 60
+        )
+        let npcSnapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: start,
+            feedTimestamp: baseUnix,
+            npcs: [
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_760, inNextAttack: true),
+            ],
+            lootRangers: nil
+        )
+
+        let seedNotifier = RecordingNotifier()
+        let seedApp = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            notifier: seedNotifier,
+            hydratePersistedStateSynchronously: true
+        )
+        seedApp.npcLoot.setEnabled(true)
+        seedApp.alertPreferences.npcLootLevel4Enabled = true
+        seedApp.alertPreferences.npcLootLeadMinutes = 6
+        seedApp.alertPreferences.drugReadyLeadSeconds = 60
+        seedApp.alertPreferences.releasedLeadSeconds = 60
+        seedApp.npcLoot.adoptSnapshotForTesting(npcSnapshot)
+        seedApp.notifications.syncScheduledCooldownAndReleaseNotifications(
+            cooldownEnds: ends,
+            status: status,
+            serverClock: .synchronized
+        )
+        let expectedIDs: Set<String> = [
+            NotificationSettingsStore.npcLootNotificationIdentifier(npcID: 15, level: .level4),
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug),
+            NotificationSettingsStore.releaseAdvanceNotificationIdentifier,
+        ]
+        XCTAssertEqual(Set(seedNotifier.scheduled), expectedIDs)
+
+        // Capture a backup where advance alerts stay enabled but sound is silenced.
+        let backupSource = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: .createMockDefaults(),
+            time: clock,
+            notifier: RecordingNotifier(),
+            hydratePersistedStateSynchronously: true
+        )
+        backupSource.npcLoot.setEnabled(true)
+        backupSource.alertPreferences.npcLootLevel4Enabled = true
+        backupSource.alertPreferences.npcLootLeadMinutes = 6
+        backupSource.alertPreferences.drugReadyLeadSeconds = 60
+        backupSource.alertPreferences.releasedLeadSeconds = 60
+        backupSource.alertPreferences.sound = .none
+        let backup = await SettingsBackupService.captureSnapshot(from: backupSource, now: start)
+
+        let relaunchedNotifier = RecordingNotifier()
+        let relaunched = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            notifier: relaunchedNotifier,
+            hydratePersistedStateSynchronously: true
+        )
+        try await SettingsBackupService.apply(backup, to: relaunched)
+
+        let cancelled = Set(relaunchedNotifier.cancelled.flatMap { $0 })
+        XCTAssertTrue(
+            expectedIDs.isSubset(of: cancelled),
+            "backup restore before first poll must cancel persisted cooldown, release, and NPC loot advance alerts"
+        )
     }
 
     // MARK: - AlertSuppressionEvaluator.nextTransitionDate & AlertSuppressionSchedule
