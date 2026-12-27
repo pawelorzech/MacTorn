@@ -1471,6 +1471,272 @@ final class AlertSuppressionTests: XCTestCase {
         XCTAssertEqual(notifier.sent.first?.type, .stockPriceAlert)
         XCTAssertTrue(relaunched.notifications.suppressedAlerts.isEmpty)
     }
+
+    // MARK: - Pre-Poll Advance Alert Cancellation
+
+    func testPrePollSuppressionToggleAndSoundChangesCancelPersistedCooldownAndReleaseAlerts() {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let baseUnix = Int(start.timeIntervalSince1970)
+        let ends = CooldownEnds(
+            drugEndsAt: baseUnix + 20 * 60,
+            boosterEndsAt: baseUnix + 25 * 60,
+            medicalEndsAt: baseUnix + 15 * 60
+        )
+        let status = Status(
+            description: "In hospital",
+            details: nil,
+            state: "Hospital",
+            until: baseUnix + 18 * 60
+        )
+        let allIdentifiers: Set<String> = [
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug),
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.medical),
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.booster),
+            NotificationSettingsStore.releaseAdvanceNotificationIdentifier,
+        ]
+
+        func seedAndRelaunch() -> (store: NotificationSettingsStore, notifier: RecordingNotifier) {
+            let defaults = UserDefaults.createMockDefaults()
+            let clock = MutableTimeSource(start)
+            let seedNotifier = RecordingNotifier()
+            let seedStore = makeDigestStore(defaults: defaults, notifier: seedNotifier, clock: clock)
+            seedStore.alertPreferences.drugReadyLeadSeconds = 60
+            seedStore.alertPreferences.medicalReadyLeadSeconds = 60
+            seedStore.alertPreferences.boosterReadyLeadSeconds = 60
+            seedStore.alertPreferences.releasedLeadSeconds = 60
+            seedStore.syncScheduledCooldownAndReleaseNotifications(
+                cooldownEnds: ends,
+                status: status,
+                serverClock: .synchronized
+            )
+            XCTAssertEqual(Set(seedNotifier.scheduled), allIdentifiers)
+
+            let relaunchedNotifier = RecordingNotifier()
+            let relaunched = makeDigestStore(defaults: defaults, notifier: relaunchedNotifier, clock: clock)
+            relaunched.onCooldownReleaseAlertPreferencesChanged = { [weak relaunched] in
+                relaunched?.syncScheduledCooldownAndReleaseNotifications(
+                    cooldownEnds: nil,
+                    status: nil,
+                    serverClock: .synchronized
+                )
+            }
+            return (relaunched, relaunchedNotifier)
+        }
+
+        // 1. Quick Mute before first poll cancels all persisted advance alerts; resuming + polling reschedules them.
+        do {
+            let (store, notifier) = seedAndRelaunch()
+            store.muteAlerts(for: .thirtyMinutes)
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+
+            store.resumeAlerts()
+            store.syncScheduledCooldownAndReleaseNotifications(
+                cooldownEnds: ends,
+                status: status,
+                serverClock: .synchronized
+            )
+            XCTAssertEqual(Set(notifier.scheduled), allIdentifiers)
+        }
+
+        // 2. Quiet Hours before first poll cancels all persisted advance alerts.
+        do {
+            let (store, notifier) = seedAndRelaunch()
+            store.alertPreferences.quietHoursStartMinutes = 11 * 60
+            store.alertPreferences.quietHoursEndMinutes = 14 * 60
+            store.alertPreferences.quietHoursEnabled = true
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+        }
+
+        // 3. Disabling one alert toggle before first poll fails closed, and the next poll reschedules only eligible alerts.
+        do {
+            let (store, notifier) = seedAndRelaunch()
+            store.alertPreferences.drugReadyEnabled = false
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+
+            store.syncScheduledCooldownAndReleaseNotifications(
+                cooldownEnds: ends,
+                status: status,
+                serverClock: .synchronized
+            )
+            let expectedRemaining = allIdentifiers.subtracting([
+                NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug),
+            ])
+            XCTAssertEqual(Set(notifier.scheduled), expectedRemaining)
+        }
+
+        // 4. Silencing notification sound before first poll cancels armed alerts; next poll reschedules with .none sound.
+        do {
+            let (store, notifier) = seedAndRelaunch()
+            store.alertPreferences.sound = .none
+            XCTAssertEqual(Set(notifier.cancelled.flatMap { $0 }), allIdentifiers)
+
+            store.syncScheduledCooldownAndReleaseNotifications(
+                cooldownEnds: ends,
+                status: status,
+                serverClock: .synchronized
+            )
+            XCTAssertEqual(Set(notifier.scheduled), allIdentifiers)
+            XCTAssertTrue(notifier.scheduledEntries.allSatisfy { $0.sound == .none })
+        }
+    }
+
+    func testAsyncStartupHydrationPreservesPersistedCooldownAndReleaseAlertsBeforeFirstPoll() async {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let defaults = UserDefaults.createMockDefaults()
+        let baseUnix = Int(start.timeIntervalSince1970)
+        let ends = CooldownEnds(
+            drugEndsAt: baseUnix + 20 * 60,
+            boosterEndsAt: 0,
+            medicalEndsAt: 0
+        )
+        let status = Status(
+            description: "In hospital",
+            details: nil,
+            state: "Hospital",
+            until: baseUnix + 18 * 60
+        )
+
+        let seedNotifier = RecordingNotifier()
+        let seedApp = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            notifier: seedNotifier,
+            hydratePersistedStateSynchronously: true
+        )
+        seedApp.alertPreferences.drugReadyLeadSeconds = 60
+        seedApp.alertPreferences.releasedLeadSeconds = 60
+        seedApp.alertPreferences.sound = .ping
+        seedApp.notifications.syncScheduledCooldownAndReleaseNotifications(
+            cooldownEnds: ends,
+            status: status,
+            serverClock: .synchronized
+        )
+        let expectedIDs: Set<String> = [
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug),
+            NotificationSettingsStore.releaseAdvanceNotificationIdentifier,
+        ]
+        XCTAssertEqual(Set(seedNotifier.scheduled), expectedIDs)
+
+        let relaunchedNotifier = RecordingNotifier()
+        let relaunched = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            notifier: relaunchedNotifier,
+            hydratePersistedStateSynchronously: false
+        )
+        await relaunched.waitForHydration()
+
+        XCTAssertEqual(relaunched.alertPreferences.drugReadyLeadSeconds, 60)
+        XCTAssertEqual(relaunched.alertPreferences.sound, .ping)
+        XCTAssertTrue(
+            relaunchedNotifier.cancelled.isEmpty,
+            "async startup hydration must not cancel persisted cooldown and release alerts before the first poll"
+        )
+
+        // When the same live state arrives, persisted dedup epochs prevent duplicate scheduling.
+        relaunched.notifications.syncScheduledCooldownAndReleaseNotifications(
+            cooldownEnds: ends,
+            status: status,
+            serverClock: .synchronized
+        )
+        XCTAssertTrue(relaunchedNotifier.scheduled.isEmpty)
+    }
+
+    func testBackupRestoreBeforeFirstPollCancelsPersistedAdvanceAlerts() async throws {
+        let utc = makeCalendar(timeZoneID: "UTC")
+        let start = makeDate(year: 2026, month: 6, day: 10, hour: 12, minute: 0, calendar: utc)
+        let clock = MutableTimeSource(start)
+        let defaults = UserDefaults.createMockDefaults()
+        let baseUnix = Int(start.timeIntervalSince1970)
+        let ends = CooldownEnds(
+            drugEndsAt: baseUnix + 20 * 60,
+            boosterEndsAt: 0,
+            medicalEndsAt: 0
+        )
+        let status = Status(
+            description: "In hospital",
+            details: nil,
+            state: "Hospital",
+            until: baseUnix + 18 * 60
+        )
+        let npcSnapshot = NPCLootSnapshot(
+            provider: .lootRangers,
+            fetchedAt: start,
+            feedTimestamp: baseUnix,
+            npcs: [
+                NPCLootEntry(id: 15, name: "Leslie", hospOut: baseUnix - 11_760, inNextAttack: true),
+            ],
+            lootRangers: nil
+        )
+
+        let seedNotifier = RecordingNotifier()
+        let seedApp = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            notifier: seedNotifier,
+            hydratePersistedStateSynchronously: true
+        )
+        seedApp.npcLoot.setEnabled(true)
+        seedApp.alertPreferences.npcLootLevel4Enabled = true
+        seedApp.alertPreferences.npcLootLeadMinutes = 6
+        seedApp.alertPreferences.drugReadyLeadSeconds = 60
+        seedApp.alertPreferences.releasedLeadSeconds = 60
+        seedApp.npcLoot.adoptSnapshotForTesting(npcSnapshot)
+        seedApp.notifications.syncScheduledCooldownAndReleaseNotifications(
+            cooldownEnds: ends,
+            status: status,
+            serverClock: .synchronized
+        )
+        let expectedIDs: Set<String> = [
+            NotificationSettingsStore.npcLootNotificationIdentifier(npcID: 15, level: .level4),
+            NotificationSettingsStore.cooldownAdvanceNotificationIdentifier(.drug),
+            NotificationSettingsStore.releaseAdvanceNotificationIdentifier,
+        ]
+        XCTAssertEqual(Set(seedNotifier.scheduled), expectedIDs)
+
+        // Capture a backup where advance alerts stay enabled but sound is silenced.
+        let backupSource = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: .createMockDefaults(),
+            time: clock,
+            notifier: RecordingNotifier(),
+            hydratePersistedStateSynchronously: true
+        )
+        backupSource.npcLoot.setEnabled(true)
+        backupSource.alertPreferences.npcLootLevel4Enabled = true
+        backupSource.alertPreferences.npcLootLeadMinutes = 6
+        backupSource.alertPreferences.drugReadyLeadSeconds = 60
+        backupSource.alertPreferences.releasedLeadSeconds = 60
+        backupSource.alertPreferences.sound = .none
+        let backup = await SettingsBackupService.captureSnapshot(from: backupSource, now: start)
+
+        let relaunchedNotifier = RecordingNotifier()
+        let relaunched = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: defaults,
+            time: clock,
+            notifier: relaunchedNotifier,
+            hydratePersistedStateSynchronously: true
+        )
+        try await SettingsBackupService.apply(backup, to: relaunched)
+
+        let cancelled = Set(relaunchedNotifier.cancelled.flatMap { $0 })
+        XCTAssertTrue(
+            expectedIDs.isSubset(of: cancelled),
+            "backup restore before first poll must cancel persisted cooldown, release, and NPC loot advance alerts"
+        )
+    }
 }
 
 private final class HeldAPIKeyStore: APIKeyStoring, @unchecked Sendable {
