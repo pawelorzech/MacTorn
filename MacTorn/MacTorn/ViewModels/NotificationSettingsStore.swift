@@ -100,9 +100,13 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.quietHoursStartMinutes != oldValue.quietHoursStartMinutes
                 || alertPreferences.quietHoursEndMinutes != oldValue.quietHoursEndMinutes
                 || alertPreferences.allowCriticalAlertsDuringQuietHours != oldValue.allowCriticalAlertsDuringQuietHours
+            let travelSoundOrSuppressionChanged = alertPreferences.sound != oldValue.sound
+                || suppressionChanged
+            if travelSoundOrSuppressionChanged {
+                invalidatedTravelAlertIdentifiers.formUnion(scheduledTravelAlertIdentifiers)
+            }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
-                || alertPreferences.sound != oldValue.sound
-                || suppressionChanged {
+                || travelSoundOrSuppressionChanged {
                 onTravelNotificationSettingsChanged?()
             }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
@@ -418,6 +422,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// system time zone changes so local-time quiet hours and calendar triggers stay accurate.
     func handleSystemTimeZoneDidChange() {
         expireMuteIfNeeded()
+        invalidatedTravelAlertIdentifiers.formUnion(scheduledTravelAlertIdentifiers)
         onTravelNotificationSettingsChanged?()
         if let resyncNPCLoot = onNPCLootAlertPreferencesChanged {
             cancelNPCLootAlerts()
@@ -1447,28 +1452,6 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         let restoredTravel = defaults.restoreBackupEntry(state.travelEntry)
         let restoredAlerts = defaults.restoreBackupEntry(state.alertsEntry)
         return restoredRules && restoredTravel && restoredAlerts
-    }
-
-    @discardableResult
-    func replaceSettings(
-        rules: [NotificationRule],
-        travelSettings: [TravelNotificationSetting],
-        alertPreferences newAlertPreferences: AlertPreferences
-    ) -> Bool {
-        let encoder = JSONEncoder()
-        guard let rulesData = try? encoder.encode(rules),
-              let travelData = try? encoder.encode(travelSettings),
-              let alertsData = try? encoder.encode(newAlertPreferences) else {
-            return false
-        }
-        return applyPreEncodedSettings(
-            rules: rules,
-            rulesData: rulesData,
-            travelSettings: travelSettings,
-            travelData: travelData,
-            alertPreferences: newAlertPreferences,
-            alertPreferencesData: alertsData
-        )
     }
 
     /// Brings the notifier, pending snoozes and suppression timer up to date after a backup
