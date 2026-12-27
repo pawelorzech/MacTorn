@@ -1827,7 +1827,7 @@ final class SettingsBackupTests: XCTestCase {
         )
         XCTAssertNil(defaults.stringArray(forKey: "travelScheduledAlerts"))
 
-        // 3. Direct replaceSettings with absent registry seeds legacy ID so subsequent mute/sign-out cancels it.
+        // 3. Direct applyPreEncodedSettings with absent registry seeds legacy ID so subsequent mute/sign-out cancels it.
         let directDefaults = UserDefaults.createMockDefaults()
         directDefaults.set(encodedLegacy, forKey: "travelNotificationSettings")
         XCTAssertNil(directDefaults.object(forKey: "travelScheduledAlerts"))
@@ -1837,11 +1837,18 @@ final class SettingsBackupTests: XCTestCase {
             notifier: directNotifier,
             time: clock
         )
+        let encoder = JSONEncoder()
+        let encodedRules = try encoder.encode(NotificationRule.defaults)
+        let encodedTravel = try encoder.encode(TravelNotificationSetting.defaults)
+        let encodedAlertPrefs = try encoder.encode(alertPrefs)
         XCTAssertTrue(
-            directStore.replaceSettings(
+            directStore.applyPreEncodedSettings(
                 rules: NotificationRule.defaults,
+                rulesData: encodedRules,
                 travelSettings: TravelNotificationSetting.defaults,
-                alertPreferences: alertPrefs
+                travelData: encodedTravel,
+                alertPreferences: alertPrefs,
+                alertPreferencesData: encodedAlertPrefs
             )
         )
         XCTAssertEqual(directDefaults.stringArray(forKey: "travelScheduledAlerts"), [legacyID])
