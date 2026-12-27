@@ -50,6 +50,8 @@ final class LiveNextActionStore: AccountResettable {
     @ObservationIgnored var stockBonusReadyProvider: @MainActor (Date) -> Bool
     @ObservationIgnored var npcLootVersionProvider: @MainActor () -> UInt
     @ObservationIgnored var npcLootNextActionProvider: @MainActor (Int) -> NPCLootNextAction?
+    @ObservationIgnored var calendarVersionProvider: @MainActor () -> UInt
+    @ObservationIgnored var calendarEntriesProvider: @MainActor () -> [CalendarEntry]
     @ObservationIgnored var onHiddenCategoriesChanged: (() -> Void)?
 
     init(
@@ -60,7 +62,9 @@ final class LiveNextActionStore: AccountResettable {
         playerProvider: @escaping @MainActor () -> PlayerState,
         stockBonusReadyProvider: @escaping @MainActor (Date) -> Bool = { _ in false },
         npcLootVersionProvider: @escaping @MainActor () -> UInt = { 0 },
-        npcLootNextActionProvider: @escaping @MainActor (Int) -> NPCLootNextAction? = { _ in nil }
+        npcLootNextActionProvider: @escaping @MainActor (Int) -> NPCLootNextAction? = { _ in nil },
+        calendarVersionProvider: @escaping @MainActor () -> UInt = { 0 },
+        calendarEntriesProvider: @escaping @MainActor () -> [CalendarEntry] = { [] }
     ) {
         self.preferences = preferences
         self.time = time
@@ -70,6 +74,8 @@ final class LiveNextActionStore: AccountResettable {
         self.stockBonusReadyProvider = stockBonusReadyProvider
         self.npcLootVersionProvider = npcLootVersionProvider
         self.npcLootNextActionProvider = npcLootNextActionProvider
+        self.calendarVersionProvider = calendarVersionProvider
+        self.calendarEntriesProvider = calendarEntriesProvider
         loadHiddenNextActionCategories()
     }
 
@@ -248,8 +254,10 @@ final class LiveNextActionStore: AccountResettable {
             playerID: ObjectIdentifier(player),
             playerInputsVersion: player.nextActionInputsVersion,
             factionInputsVersion: faction.chainInputsVersion,
+            factionWarsVersion: faction.warsInputsVersion,
             hiddenCategoriesVersion: hiddenNextActionCategoriesVersion,
             npcLootVersion: npcLootVersionProvider(),
+            calendarVersion: calendarVersionProvider(),
             propertyRentLeadDays: notifications.alertPreferences.effectivePropertyRentLeadDays,
             propertyRentIncludeTenants: notifications.alertPreferences.propertyRentIncludeTenants
         )
@@ -277,9 +285,9 @@ final class LiveNextActionStore: AccountResettable {
         onHiddenCategoriesChanged?()
     }
 
-    /// Builds a minimal `NextActionSnapshot` containing only the 6 timer fields consumed by
+    /// Builds a minimal `NextActionSnapshot` containing only the 7 timer fields consumed by
     /// `TravelConflictEvaluator` (`energyFullAt`, `nerveFullAt`, `drugReadyAt`, `medicalReadyAt`,
-    /// `boosterReadyAt`, `ocReadyAt`) so travel views avoid observing unrelated store properties.
+    /// `boosterReadyAt`, `ocReadyAt`, `rankedWarStartAt`) so travel views avoid observing unrelated store properties.
     func makeTravelConflictSnapshot(now: Date? = nil) -> NextActionSnapshot {
         let player = playerProvider()
         let now = now ?? time.now
@@ -298,6 +306,7 @@ final class LiveNextActionStore: AccountResettable {
         if let ready = player.organizedCrime?.readyAt, ready > 0 {
             snapshot.ocReadyAt = ready
         }
+        snapshot.rankedWarStartAt = upcomingRankedWarStartAt(nowUnix: nowUnix)
         return snapshot
     }
 
@@ -339,6 +348,7 @@ final class LiveNextActionStore: AccountResettable {
         if let chain = faction.liveChain, chain.isActive, let timeout = chain.timeout, timeout > 0 {
             snapshot.chainTimeoutAt = timeout
         }
+        snapshot.rankedWarStartAt = upcomingRankedWarStartAt(nowUnix: nowUnix)
         if stockBonusReadyProvider(time.now) {
             snapshot.stockBonusReady = true
         }
@@ -391,6 +401,21 @@ final class LiveNextActionStore: AccountResettable {
                 snapshot.missionReady = true
             }
         }
+        let serverNowDate = Date(timeIntervalSince1970: TimeInterval(nowUnix))
+        let calendarSelection = CalendarEntry.select(calendarEntriesProvider(), now: serverNowDate, limit: 1)
+        if let activeEvent = calendarSelection.active.first {
+            let endsAt = Int(activeEvent.end.timeIntervalSince1970)
+            if endsAt > nowUnix {
+                snapshot.calendarEventAt = endsAt
+                snapshot.calendarEventTitle = "\(activeEvent.title) ends"
+            }
+        } else if let upcomingEvent = calendarSelection.upcoming.first {
+            let startsAt = Int(upcomingEvent.start.timeIntervalSince1970)
+            if startsAt > nowUnix {
+                snapshot.calendarEventAt = startsAt
+                snapshot.calendarEventTitle = upcomingEvent.title
+            }
+        }
         return snapshot
     }
 
@@ -418,6 +443,10 @@ final class LiveNextActionStore: AccountResettable {
               let timeLeft = money.cityBankTimeLeft,
               timeLeft > 0 else { return nil }
         return player.serverClock.serverTimestamp(fetchedAt: player.lastFetchTime, plus: timeLeft)
+    }
+
+    private func upcomingRankedWarStartAt(nowUnix: Int) -> Int? {
+        RankedWar.soonestUpcoming(in: faction.wars, atServerUnix: nowUnix)?.start
     }
 
     private func barFullAt(_ bar: Bar, player: PlayerState) -> Int? {

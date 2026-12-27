@@ -235,6 +235,7 @@ struct CalendarActivity: Decodable, Equatable {
 /// `start + duration`.
 struct CalendarEntry: Equatable {
     let title: String
+    let description: String
     let isCompetition: Bool
     let start: Date
     let end: Date
@@ -256,7 +257,43 @@ struct CalendarEntry: Equatable {
         if raw.fixedStartTime == false, let personalOffset {
             start.addTimeInterval(personalOffset); end.addTimeInterval(personalOffset)
         }
-        self.title = raw.title; self.isCompetition = isCompetition; self.start = start; self.end = end
+        self.title = raw.title
+        self.description = raw.description
+        self.isCompetition = isCompetition
+        self.start = start
+        self.end = end
+    }
+
+    var trimmedDescription: String {
+        description.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Formats `start` and `end` as a compact TCT clock window (e.g. `"14:00–14:00"`).
+    var personalTCTWindow: String {
+        "\(Self.tctClock(start))–\(Self.tctClock(end))"
+    }
+
+    /// Formats `end` in TCT for notifications (e.g. `"14:00 TCT"`).
+    var personalTCTEndLabel: String {
+        "\(Self.tctClock(end)) TCT"
+    }
+
+    /// Stable identifier key combining sanitized title and start Unix timestamp.
+    var stableIdentifierKey: String {
+        let slug = title
+            .lowercased()
+            .unicodeScalars
+            .map { CharacterSet.alphanumerics.contains($0) ? Character($0) : "-" }
+        let collapsed = String(slug)
+            .split(separator: "-")
+            .joined(separator: "-")
+        let namePart = collapsed.isEmpty ? "event" : collapsed
+        return "\(namePart).\(Int(start.timeIntervalSince1970))"
+    }
+
+    private static func tctClock(_ date: Date) -> String {
+        let comps = utcCalendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
     }
 
     /// "HH:MM TCT" -> seconds after midnight; anything else -> nil (no shift).

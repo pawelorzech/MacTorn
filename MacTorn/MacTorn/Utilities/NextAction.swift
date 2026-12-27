@@ -8,7 +8,7 @@ import Foundation
 enum NextActionCategory: String, CaseIterable, Codable, Sendable {
     case energy, nerve, happy, life
     case drug, medical, booster
-    case travel, hospital, jail, education, organizedCrime, chain, refills, virus, stockBonus, cityBank, racing, npcLoot, propertyRent, mission
+    case travel, hospital, jail, education, organizedCrime, chain, rankedWarStart, refills, virus, stockBonus, cityBank, racing, npcLoot, propertyRent, mission, calendarEvent
 
     var label: String {
         switch self {
@@ -25,6 +25,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .education: return "Course complete"
         case .organizedCrime: return "OC ready"
         case .chain: return "Chain timeout"
+        case .rankedWarStart: return "Ranked war starts"
         case .refills: return "Refills available"
         case .stockBonus: return "Stock bonus ready"
         case .virus: return "Virus ready"
@@ -33,6 +34,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .npcLoot: return "NPC loot"
         case .propertyRent: return "Property rent"
         case .mission: return "Mission expires"
+        case .calendarEvent: return "Calendar event"
         }
     }
 
@@ -51,6 +53,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .education: return "graduationcap.fill"
         case .organizedCrime: return "person.3.sequence.fill"
         case .chain: return "link"
+        case .rankedWarStart: return "shield.lefthalf.filled"
         case .refills: return "arrow.clockwise.circle.fill"
         case .stockBonus: return "gift.fill"
         case .virus: return "externaldrive.badge.checkmark"
@@ -59,6 +62,7 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .npcLoot: return "target"
         case .propertyRent: return "house.fill"
         case .mission: return "list.bullet.clipboard.fill"
+        case .calendarEvent: return "calendar"
         }
     }
 
@@ -75,13 +79,14 @@ enum NextActionCategory: String, CaseIterable, Codable, Sendable {
         case .jail: return "Open Jail"
         case .education: return "Open Education"
         case .organizedCrime: return "Open Faction Crimes"
-        case .chain: return "Open Faction Wars"
+        case .chain, .rankedWarStart: return "Open Faction Wars"
         case .refills: return "Open Points"
         case .stockBonus: return "Open Stocks"
         case .cityBank: return "Open City Bank"
         case .racing: return "Open Racing"
         case .propertyRent: return "Open Properties"
         case .mission: return "Open Missions"
+        case .calendarEvent: return "Open Calendar"
         }
     }
 
@@ -154,6 +159,8 @@ enum NextUpDestination: Equatable, Sendable {
             return .tab(.properties, fallbackURL: TornLink.properties, pageName: "Torn Properties")
         case .chain:
             return .tab(.faction, fallbackURL: TornLink.factionWars, pageName: "Torn Faction")
+        case .rankedWarStart:
+            return .tab(.faction, fallbackURL: TornLink.factionWars, pageName: "Torn Faction Wars")
         case .energy, .happy:
             return .web(TornLink.gym, pageName: "Torn Gym")
         case .nerve:
@@ -179,6 +186,8 @@ enum NextUpDestination: Equatable, Sendable {
             return .web(TornLink.points, pageName: "Torn Points")
         case .mission:
             return .web(TornLink.missions, pageName: "Torn Missions")
+        case .calendarEvent:
+            return .web(TornLink.calendar, pageName: "Torn Calendar")
         }
     }
 
@@ -238,6 +247,7 @@ struct NextActionSnapshot: Equatable {
     var educationEndsAt: Int?
     var ocReadyAt: Int?
     var chainTimeoutAt: Int?
+    var rankedWarStartAt: Int?
     var virusFinishesAt: Int?
     var cityBankMaturesAt: Int?
     var cityBankReady = false
@@ -252,6 +262,9 @@ struct NextActionSnapshot: Equatable {
     var missionTitle: String?
     var missionGiverName: String?
     var missionReady = false
+    var calendarEventAt: Int?
+    var calendarEventTitle: String?
+    var calendarEventDetailPrefix: String?
     var stockBonusReady = false
     var refillsAvailable: Bool
 
@@ -285,6 +298,7 @@ struct NextActionEngine {
         addFuture(.education, s.educationEndsAt)
         addFuture(.organizedCrime, s.ocReadyAt)
         addFuture(.chain, s.chainTimeoutAt)
+        addFuture(.rankedWarStart, s.rankedWarStartAt)
         addFuture(.virus, s.virusFinishesAt)
         addFuture(.cityBank, s.cityBankMaturesAt)
         addFuture(.racing, s.raceFinishesAt)
@@ -312,6 +326,15 @@ struct NextActionEngine {
                 fireAt: at,
                 eta: at - s.now,
                 detailPrefix: s.missionGiverName
+            ))
+        }
+        if let at = s.calendarEventAt, at > s.now, !hidden.contains(.calendarEvent) {
+            out.append(NextEvent(
+                category: .calendarEvent,
+                title: s.calendarEventTitle ?? NextActionCategory.calendarEvent.label,
+                fireAt: at,
+                eta: at - s.now,
+                detailPrefix: s.calendarEventDetailPrefix
             ))
         }
 

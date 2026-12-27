@@ -533,6 +533,12 @@ class AppState {
         companionStore.onCompanyEnabledChanged = { [weak self] in
             self?.syncCompanyPreResetAlertSchedule()
         }
+        companionStore.onCalendarEntriesUpdated = { [weak self] in
+            guard let self else { return }
+            self.syncScheduledCalendarNotifications()
+            self.scheduleLiveTimerUpdate()
+            self.publishWidgets()
+        }
         liveNextActionStore.playerProvider = { [weak self] in
             self?.player ?? PlayerState()
         }
@@ -552,6 +558,12 @@ class AppState {
             guard let self, self.npcLoot.isEnabled else { return nil }
             return self.npcLoot.snapshot?.soonestNextAction(at: nowUnix)
         }
+        liveNextActionStore.calendarVersionProvider = { [weak self] in
+            self?.companion.calendarVersion ?? 0
+        }
+        liveNextActionStore.calendarEntriesProvider = { [weak self] in
+            self?.companion.calendarEntries ?? []
+        }
         liveNextActionStore.onHiddenCategoriesChanged = { [weak self] in
             self?.publishWidgets()
         }
@@ -569,6 +581,9 @@ class AppState {
             if self.liveChain?.isActive == true || self.liveTimer.isRunning {
                 self.manageLiveTimer()
             }
+        }
+        notificationStore.onRankedWarAlertPreferencesChanged = { [weak self] in
+            self?.syncScheduledRankedWarNotifications()
         }
         notificationStore.onForeignStockAlertPreferencesChanged = { [weak self] in
             self?.syncForeignStockPolling()
@@ -588,6 +603,9 @@ class AppState {
         }
         notificationStore.onCooldownReleaseAlertPreferencesChanged = { [weak self] in
             self?.syncScheduledCooldownAndReleaseNotifications()
+        }
+        notificationStore.onCalendarAlertPreferencesChanged = { [weak self] in
+            self?.syncScheduledCalendarNotifications()
         }
         notificationStore.externalAlertTypeEnabledProvider = { [weak self] type in
             guard let self else { return true }

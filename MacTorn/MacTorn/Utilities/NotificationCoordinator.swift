@@ -483,6 +483,12 @@ enum AlertKey {
     static let companyLowStock = "company.preReset.lowStock"
 
     static func chainExpiring(seconds: Int) -> String { "\(chainExpiring).\(seconds)" }
+    static func rankedWarStarting(warID: Int, leadMinutes: Int) -> String {
+        "rankedWar.starting.\(warID).\(leadMinutes)m"
+    }
+    static func rankedWarStarted(warID: Int) -> String {
+        "rankedWar.started.\(warID)"
+    }
     static func cooldownReady(_ kind: CooldownKind) -> String { cooldownPrefix + kind.displayName }
     static func cooldownAdvance(_ kind: CooldownKind) -> String { "cooldown.advance.\(kind.displayName)" }
     static let releaseAdvance = "status.releaseAdvance"
@@ -500,6 +506,7 @@ enum AlertKey {
     static func missionExpiring(giverID: Int, title: String) -> String { "mission.expiring.\(giverID).\(title)" }
     static func missionContractLimit(giverID: Int) -> String { "mission.contractLimit.\(giverID)" }
     static func missionRewardExpiring(_ rewardID: String) -> String { "mission.rewardExpiring.\(rewardID)" }
+    static func calendarEvent(_ eventKey: String) -> String { "calendar.event.\(eventKey)" }
 
     /// Cooldowns run for many hours, so a ready edge stays news far longer than a bar's.
     static func isCooldown(_ key: String) -> Bool { key.hasPrefix(cooldownPrefix) }

@@ -127,6 +127,14 @@ struct NotificationsSettingsSection: View {
                     chainSound: $appState.alertPreferences.chainSound
                 )
 
+                alertGroupHeading("Ranked war")
+                rankedWarGroup(
+                    rankedWarAlertsEnabled: $appState.alertPreferences.rankedWarAlertsEnabled,
+                    rankedWarLeadMinutes: $appState.alertPreferences.rankedWarLeadMinutes,
+                    rankedWarStartAlertEnabled: $appState.alertPreferences.rankedWarStartAlertEnabled,
+                    rankedWarSound: $appState.alertPreferences.rankedWarSound
+                )
+
                 alertGroupHeading("NPC loot")
                 npcLootGroup(
                     level4Enabled: $appState.alertPreferences.npcLootLevel4Enabled,
@@ -152,6 +160,12 @@ struct NotificationsSettingsSection: View {
                 ) {
                     LandingAlertChips()
                 }
+
+                alertGroupHeading("Torn calendar")
+                calendarEventsGroup(
+                    calendarEventEnabled: $appState.alertPreferences.calendarEventEnabled,
+                    calendarEventLeadMinutes: $appState.alertPreferences.calendarEventLeadMinutes
+                )
 
                 alertGroupHeading("Watchers & modules")
                 BoardRow {
@@ -896,6 +910,115 @@ struct NotificationsSettingsSection: View {
         .padding(.bottom, Board.Space.xs)
     }
 
+    private func rankedWarGroup(
+        rankedWarAlertsEnabled: Binding<Bool>,
+        rankedWarLeadMinutes: Binding<[Int]>,
+        rankedWarStartAlertEnabled: Binding<Bool>,
+        rankedWarSound: Binding<NotificationSound?>
+    ) -> some View {
+        let chipColumns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            SwitchRow(
+                title: "Ranked war alerts",
+                detail: "Notify before a scheduled Ranked War begins.",
+                isOn: rankedWarAlertsEnabled
+            )
+            .uiTestID("uitest.alerts.rankedWarAlerts")
+
+            VStack(alignment: .leading, spacing: 0) {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Alert before start")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+
+                        LazyVGrid(columns: chipColumns, spacing: 4) {
+                            ForEach(AlertPreferences.rankedWarLeadMinuteOptions, id: \.self) { minutes in
+                                ToggleChip(
+                                    title: AlertPreferences.rankedWarLeadShortLabel(minutes),
+                                    isOn: Binding(
+                                        get: {
+                                            appState.alertPreferences.effectiveRankedWarLeadMinutes.contains(minutes)
+                                        },
+                                        set: { isOn in
+                                            var updated = Set(appState.alertPreferences.effectiveRankedWarLeadMinutes)
+                                            if isOn {
+                                                updated.insert(minutes)
+                                            } else {
+                                                updated.remove(minutes)
+                                            }
+                                            rankedWarLeadMinutes.wrappedValue =
+                                                AlertPreferences.validatedRankedWarLeadMinutes(Array(updated))
+                                        }
+                                    )
+                                )
+                                .accessibilityLabel(
+                                    "Alert \(AlertPreferences.rankedWarLeadSpokenLabel(minutes)) before Ranked War starts"
+                                )
+                            }
+
+                            ToggleChip(
+                                title: "At start",
+                                isOn: rankedWarStartAlertEnabled
+                            )
+                            .accessibilityLabel("Alert when Ranked War starts")
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Ranked War pre-start alert times")
+
+                        if appState.alertPreferences.rankedWarAlertsEnabled
+                            && !appState.alertPreferences.hasAnyRankedWarAlertSelected {
+                            BoardNotice(
+                                tone: .counting,
+                                message: "Select at least one reminder, Ranked War alerts are inactive."
+                            )
+                        }
+
+                        Text("Scheduled locally before war kickoff using Torn server time.")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                HStack(spacing: Board.Space.s) {
+                    Text("Alert sound")
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+                    Spacer(minLength: Board.Space.s)
+                    Picker("Ranked war alert sound", selection: rankedWarSound) {
+                        Text("Use Global Sound").tag(Optional<NotificationSound>.none)
+                        ForEach(NotificationSound.allCases, id: \.self) { sound in
+                            Text(sound.displayName).tag(Optional(sound))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Ranked war alert sound")
+                    .uiTestID("uitest.alerts.rankedWarSound")
+
+                    let previewSound = appState.alertPreferences.effectiveRankedWarSound ?? appState.alertPreferences.sound
+                    IconButton(systemImage: "speaker.wave.2", label: "Preview Ranked War alert sound") {
+                        appState.notifier.play(previewSound)
+                    }
+                    .disabled(previewSound == .none)
+                }
+                .padding(.vertical, 8)
+            }
+            .disabled(!appState.alertPreferences.rankedWarAlertsEnabled)
+            .opacity(appState.alertPreferences.rankedWarAlertsEnabled ? 1 : 0.55)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
+    }
+
     private func npcLootGroup(
         level4Enabled: Binding<Bool>,
         level5Enabled: Binding<Bool>,
@@ -1231,6 +1354,104 @@ struct NotificationsSettingsSection: View {
             }
             .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
         }
+    }
+
+    private func calendarEventsGroup(
+        calendarEventEnabled: Binding<Bool>,
+        calendarEventLeadMinutes: Binding<Int>
+    ) -> some View {
+        let selectedLeadMinutes = appState.alertPreferences.effectiveCalendarEventLeadMinutes
+        let previewText = selectedLeadMinutes == 0
+            ? "CaffeineCon has started"
+            : "CaffeineCon starts in \(AlertPreferences.calendarEventLeadShortLabel(selectedLeadMinutes))"
+
+        return VStack(alignment: .leading, spacing: 0) {
+            SwitchRow(
+                title: "Calendar events",
+                detail: "Notify before Torn events start",
+                isOn: calendarEventEnabled
+            )
+            .uiTestID("uitest.alerts.calendarEvents")
+
+            VStack(alignment: .leading, spacing: Board.Space.s) {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Lead time")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+
+                        HStack(spacing: 4) {
+                            ForEach(AlertPreferences.calendarEventLeadMinutesOptions, id: \.self) { minutes in
+                                ToggleChip(
+                                    title: AlertPreferences.calendarEventLeadShortLabel(minutes),
+                                    isOn: Binding(
+                                        get: { selectedLeadMinutes == minutes },
+                                        set: { isSelected in
+                                            if isSelected {
+                                                calendarEventLeadMinutes.wrappedValue = minutes
+                                            }
+                                        }
+                                    )
+                                )
+                                .accessibilityLabel(
+                                    "Notify \(AlertPreferences.calendarEventLeadSpokenLabel(minutes))"
+                                )
+                                .uiTestID("uitest.alerts.calendarEventLead.\(minutes)")
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Calendar event alert lead time")
+                    }
+                }
+
+                HStack(spacing: Board.Space.s) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Board.Tone.counting.ink)
+                        .frame(width: 26, height: 26)
+                        .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Board.Radius.control)
+                                .strokeBorder(Board.hairline, lineWidth: 1)
+                        }
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text("MacTorn")
+                                .font(.boardCaption.weight(.semibold))
+                                .foregroundStyle(Board.ink)
+                            Spacer(minLength: Board.Space.s)
+                            Text("now")
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.inkSecondary)
+                        }
+                        Text(previewText)
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(Board.Space.s)
+                .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Board.Radius.control)
+                        .strokeBorder(Board.hairline, lineWidth: 1)
+                }
+                .padding(.vertical, Board.Space.xs)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Notification preview: \(previewText)")
+            }
+            .disabled(!calendarEventEnabled.wrappedValue)
+            .opacity(calendarEventEnabled.wrappedValue ? 1 : 0.55)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
     }
 
     private func alertGroupHeading(_ title: String) -> some View {

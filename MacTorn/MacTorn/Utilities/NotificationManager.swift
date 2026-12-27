@@ -11,6 +11,8 @@ enum NotificationType: String, CaseIterable, Sendable {
     case boosterReady
     case landed
     case chainExpiring
+    case rankedWarStarting
+    case rankedWarStarted
     case released
     case energy
     case nerve
@@ -44,6 +46,7 @@ enum NotificationType: String, CaseIterable, Sendable {
     case missionExpiring
     case missionContractLimit
     case missionRewardExpiring
+    case calendarEvent
 
     var url: URL {
         switch self {
@@ -51,7 +54,7 @@ enum NotificationType: String, CaseIterable, Sendable {
             return TornLink.items
         case .landed, .travelApproaching:
             return TornLink.itemMarket
-        case .chainExpiring:
+        case .chainExpiring, .rankedWarStarting, .rankedWarStarted:
             return TornLink.factionWars
         case .released:
             return TornLink.home
@@ -99,6 +102,8 @@ enum NotificationType: String, CaseIterable, Sendable {
             return TornLink.properties
         case .missionExpiring, .missionContractLimit, .missionRewardExpiring:
             return TornLink.missions
+        case .calendarEvent:
+            return TornLink.calendar
         }
     }
 }

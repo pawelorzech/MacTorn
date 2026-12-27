@@ -194,6 +194,13 @@ extension AppState {
         )
     }
 
+    func syncScheduledCalendarNotifications() {
+        notifications.syncScheduledCalendarNotifications(
+            entries: companion.loadedCalendarEntries,
+            serverClock: player.serverClock
+        )
+    }
+
     func loadNotificationRules() {
         notifications.loadNotificationRules()
     }
@@ -362,6 +369,14 @@ extension AppState {
         }
         notifications.syncScheduledNPCLootNotifications(
             snapshot: npcLoot.snapshot,
+            serverClock: player.serverClock
+        )
+    }
+
+    func syncScheduledRankedWarNotifications() {
+        notifications.syncScheduledRankedWarNotifications(
+            wars: faction.wars,
+            myFactionId: faction.basic?.factionId,
             serverClock: player.serverClock
         )
     }

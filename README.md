@@ -277,8 +277,8 @@ in an `Authorization` header instead of the URL.
 | Stock prices and benefits | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | metadata | no | Stock names, prices and benefit requirements. |
 | Current competition | v2 | — | point-in-time | Opt-in; at least 60s between background reads | — | core | no | Current event and your team, score and attacks. |
 | Elimination teams | v2 | — | point-in-time | Opt-in; at least 60s between background reads | — | core | no | Team standings and attacks in the last completed minute; only during Elimination. |
-| Torn calendar | v2 | — | point-in-time | Opt-in; at least 21600s between background reads | — | metadata | no | Upcoming and running competitions and events. |
-| Your calendar start time | v2 | — | point-in-time | Opt-in; at least 21600s between background reads | — | core | no | Your personal start time for non-fixed events; optional. |
+| Torn calendar | v2 | — | point-in-time | At least 21600s between background reads | — | metadata | no | Upcoming and running competitions and events. |
+| Your calendar start time | v2 | — | point-in-time | At least 21600s between background reads | — | core | no | Your personal start time for non-fixed events; optional. |
 | Active trades | v2 | — | point-in-time | Opt-in; at least 120s between background reads | — | core | no | Ongoing exchanges and change alerts. |
 | Trade details | v2 | — | point-in-time | Opt-in; at least 30s between background reads | — | core | no | Items offered by each participant in a trade; loaded on demand. |
 | Job points | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Current job points across your company and city jobs. |

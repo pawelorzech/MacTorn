@@ -185,7 +185,8 @@ extension AppState {
             async let virusRead: Void = self.fetchVirusIfNeeded()
             async let racingRead: Void = self.fetchRacingIfNeeded()
             async let missionsRead: Void = self.fetchMissionsIfNeeded()
-            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead, missionsRead)
+            async let calendarRead: Void = self.companion.refreshCalendar()
+            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead, missionsRead, calendarRead)
         }
         return true
     }
@@ -202,6 +203,12 @@ extension AppState {
         let mergedClock = player.serverClock.merged(with: derivedClock)
         if player.serverClock != mergedClock {
             player.serverClock = mergedClock
+            if !faction.wars.isEmpty {
+                syncScheduledRankedWarNotifications()
+            }
+            if let entries = companion.loadedCalendarEntries, !entries.isEmpty {
+                syncScheduledCalendarNotifications()
+            }
         }
 
         let nextCooldownEnds: CooldownEnds?

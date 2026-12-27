@@ -351,6 +351,10 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var chainExpiringEnabled: Bool = true
     var chainThresholds: [ChainAlertSetting] = ChainAlertSetting.defaults
     var chainSound: NotificationSound? = nil
+    var rankedWarAlertsEnabled: Bool = true
+    var rankedWarLeadMinutes: [Int] = AlertPreferences.defaultRankedWarLeadMinutes
+    var rankedWarStartAlertEnabled: Bool = false
+    var rankedWarSound: NotificationSound? = nil
     var ocReadyEnabled: Bool = true
     var ocMissingItemEnabled: Bool = true
     var ocIdleEnabled: Bool = false
@@ -376,6 +380,10 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     static let defaultPropertyRentLeadDays: Int = 3
     static let missionExpiringLeadHourOptions: [Int] = [24, 6, 1]
     static let defaultMissionExpiringLeadHours: [Int] = [24, 6, 1]
+    static let rankedWarLeadMinuteOptions: [Int] = [360, 60, 30, 10, 1]
+    static let defaultRankedWarLeadMinutes: [Int] = [360, 60, 30, 10]
+    static let calendarEventLeadMinutesOptions: [Int] = [0, 15, 60, 1440]
+    static let defaultCalendarEventLeadMinutes: Int = 60
     static let cooldownLeadSecondOptions: [Int] = [0, 60, 120, 300, 600]
     static let releaseLeadSecondOptions: [Int] = [0, 30, 60, 120, 300]
     static let defaultCooldownReleaseLeadSeconds: Int = 0
@@ -467,6 +475,42 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     var missionContractLimitEnabled: Bool = true
     var missionRewardExpiringEnabled: Bool = true
 
+    var calendarEventEnabled: Bool = true
+    var calendarEventLeadMinutes: Int = AlertPreferences.defaultCalendarEventLeadMinutes
+
+    /// Validated calendar event alert lead time in minutes (`0` = at start, `15`, `60`, or `1440`).
+    var effectiveCalendarEventLeadMinutes: Int {
+        Self.validatedCalendarEventLeadMinutes(calendarEventLeadMinutes)
+    }
+
+    static func validatedCalendarEventLeadMinutes(_ minutes: Int) -> Int {
+        calendarEventLeadMinutesOptions.contains(minutes) ? minutes : defaultCalendarEventLeadMinutes
+    }
+
+    static func calendarEventLeadShortLabel(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: return "At start"
+        case 15: return "15m"
+        case 60: return "1h"
+        case 1440: return "24h"
+        default:
+            if minutes >= 60 && minutes % 60 == 0 {
+                return "\(minutes / 60)h"
+            }
+            return "\(minutes)m"
+        }
+    }
+
+    static func calendarEventLeadSpokenLabel(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: return "at event start"
+        case 15: return "15 minutes before"
+        case 60: return "1 hour before"
+        case 1440: return "24 hours before"
+        default: return "\(minutes) minutes before"
+        }
+    }
+
     /// Validated mission expiry warning checkpoints in hours, deduplicated and sorted descending.
     var effectiveMissionExpiringLeadHours: [Int] {
         Self.validatedMissionExpiringLeadHours(missionExpiringLeadHours)
@@ -519,6 +563,41 @@ struct AlertPreferences: Codable, Equatable, Sendable {
     /// `.default` explicitly selects the macOS system notification chime.
     var effectiveChainSound: NotificationSound? {
         chainSound
+    }
+
+    /// Validated Ranked War pre-start lead times in minutes, deduplicated and sorted descending.
+    var effectiveRankedWarLeadMinutes: [Int] {
+        Self.validatedRankedWarLeadMinutes(rankedWarLeadMinutes)
+    }
+
+    /// Whether at least one Ranked War pre-start lead time or the kickoff alert is selected.
+    var hasAnyRankedWarAlertSelected: Bool {
+        !effectiveRankedWarLeadMinutes.isEmpty || rankedWarStartAlertEnabled
+    }
+
+    /// The Ranked War sound override, or `nil` to inherit the global alert sound.
+    var effectiveRankedWarSound: NotificationSound? {
+        rankedWarSound
+    }
+
+    static func validatedRankedWarLeadMinutes(_ minutes: [Int]) -> [Int] {
+        let allowed = Set(rankedWarLeadMinuteOptions)
+        return Set(minutes.filter { allowed.contains($0) }).sorted(by: >)
+    }
+
+    static func rankedWarLeadShortLabel(_ minutes: Int) -> String {
+        if minutes >= 60, minutes % 60 == 0 {
+            return "\(minutes / 60)h"
+        }
+        return "\(minutes)m"
+    }
+
+    static func rankedWarLeadSpokenLabel(_ minutes: Int) -> String {
+        if minutes >= 60, minutes % 60 == 0 {
+            let hours = minutes / 60
+            return "\(hours) \(hours == 1 ? "hour" : "hours")"
+        }
+        return "\(minutes) \(minutes == 1 ? "minute" : "minutes")"
     }
 
     var hasSelectedRefillReminders: Bool {
@@ -619,6 +698,13 @@ extension AlertPreferences {
             ?? ChainAlertSetting.defaults
         let rawChainSound = try container.decodeIfPresent(String.self, forKey: .chainSound)
         chainSound = rawChainSound.flatMap(NotificationSound.init(rawValue:))
+        rankedWarAlertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .rankedWarAlertsEnabled) ?? true
+        let rawRankedWarLeadMinutes = try container.decodeIfPresent([Int].self, forKey: .rankedWarLeadMinutes)
+            ?? Self.defaultRankedWarLeadMinutes
+        rankedWarLeadMinutes = Self.validatedRankedWarLeadMinutes(rawRankedWarLeadMinutes)
+        rankedWarStartAlertEnabled = try container.decodeIfPresent(Bool.self, forKey: .rankedWarStartAlertEnabled) ?? false
+        let rawRankedWarSound = try container.decodeIfPresent(String.self, forKey: .rankedWarSound)
+        rankedWarSound = rawRankedWarSound.flatMap(NotificationSound.init(rawValue:))
         ocReadyEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocReadyEnabled) ?? true
         ocMissingItemEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocMissingItemEnabled) ?? true
         ocIdleEnabled = try container.decodeIfPresent(Bool.self, forKey: .ocIdleEnabled) ?? false
@@ -672,6 +758,10 @@ extension AlertPreferences {
         missionExpiringLeadHours = Self.validatedMissionExpiringLeadHours(rawMissionExpiringLeadHours)
         missionContractLimitEnabled = try container.decodeIfPresent(Bool.self, forKey: .missionContractLimitEnabled) ?? true
         missionRewardExpiringEnabled = try container.decodeIfPresent(Bool.self, forKey: .missionRewardExpiringEnabled) ?? true
+        calendarEventEnabled = try container.decodeIfPresent(Bool.self, forKey: .calendarEventEnabled) ?? true
+        let rawCalendarEventLeadMinutes = try container.decodeIfPresent(Int.self, forKey: .calendarEventLeadMinutes)
+            ?? Self.defaultCalendarEventLeadMinutes
+        calendarEventLeadMinutes = Self.validatedCalendarEventLeadMinutes(rawCalendarEventLeadMinutes)
     }
 }
 

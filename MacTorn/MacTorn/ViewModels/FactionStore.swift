@@ -12,7 +12,13 @@ final class FactionStore: AccountResettable {
             }
         }
     }
-    var wars: [RankedWar] = []
+    var wars: [RankedWar] = [] {
+        didSet {
+            if wars != oldValue {
+                warsInputsVersion &+= 1
+            }
+        }
+    }
     var news: [FactionNews] = []
     /// Opposing Ranked War faction members currently loaded for the inline enemy roster.
     var enemyFactionId: Int?
@@ -34,6 +40,8 @@ final class FactionStore: AccountResettable {
     private(set) var enemyRosterFilterCounts: EnemyRosterFilterCounts = .empty
     /// Monotonic counter bumped whenever `basic` (and its live chain) changes.
     @ObservationIgnored private(set) var chainInputsVersion: UInt = 0
+    /// Monotonic counter bumped whenever `wars` changes.
+    @ObservationIgnored private(set) var warsInputsVersion: UInt = 0
     /// Monotonic counter bumped whenever `enemyMembers` changes.
     @ObservationIgnored private(set) var enemyMembersVersion: UInt = 0
     /// Deterministic name tie-break ranks precomputed once per `enemyMembers` update.

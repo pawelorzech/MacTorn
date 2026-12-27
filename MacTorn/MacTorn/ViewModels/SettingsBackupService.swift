@@ -708,8 +708,10 @@ enum SettingsBackupService {
         appState.companion.start()
         appState.syncScheduledTravelNotifications()
         appState.syncScheduledNPCLootNotifications()
+        appState.syncScheduledRankedWarNotifications()
         appState.notifications.resyncAfterSettingsReplaced()
         appState.syncScheduledCooldownAndReleaseNotifications()
+        appState.syncScheduledCalendarNotifications()
         appState.manageLiveTimer()
         appState.publishWidgets()
     }
