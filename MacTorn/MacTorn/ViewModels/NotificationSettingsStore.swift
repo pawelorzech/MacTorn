@@ -100,9 +100,13 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 || alertPreferences.quietHoursStartMinutes != oldValue.quietHoursStartMinutes
                 || alertPreferences.quietHoursEndMinutes != oldValue.quietHoursEndMinutes
                 || alertPreferences.allowCriticalAlertsDuringQuietHours != oldValue.allowCriticalAlertsDuringQuietHours
+            let travelSoundOrSuppressionChanged = alertPreferences.sound != oldValue.sound
+                || suppressionChanged
+            if travelSoundOrSuppressionChanged {
+                invalidatedTravelAlertIdentifiers.formUnion(scheduledTravelAlertIdentifiers)
+            }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
-                || alertPreferences.sound != oldValue.sound
-                || suppressionChanged {
+                || travelSoundOrSuppressionChanged {
                 onTravelNotificationSettingsChanged?()
             }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
@@ -418,6 +422,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// system time zone changes so local-time quiet hours and calendar triggers stay accurate.
     func handleSystemTimeZoneDidChange() {
         expireMuteIfNeeded()
+        invalidatedTravelAlertIdentifiers.formUnion(scheduledTravelAlertIdentifiers)
         onTravelNotificationSettingsChanged?()
         if let resyncNPCLoot = onNPCLootAlertPreferencesChanged {
             cancelNPCLootAlerts()
