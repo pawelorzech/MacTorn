@@ -270,7 +270,7 @@ final class CompanionStore: AccountResettable {
             switch self {
             case .recruiting: return ["user.recruiting"]
             case .stocks: return ["user.stocksv2", "torn.stocksv2"]
-            case .competition: return ["user.competition", "torn.elimination", "torn.calendar", "user.calendar"]
+            case .competition: return ["user.competition", "torn.elimination"]
             case .trades: return ["user.trades"]
             case .shops: return ["torn.items"]
             case .company: return ["user.jobpoints", "user.workstats", "company.profile", "company.employees", "company.stock"]
@@ -340,6 +340,16 @@ final class CompanionStore: AccountResettable {
     /// Calendar activities with trustworthy dates and the user's personal start applied.
     /// Cached and rebuilt only when activities or start time change, not on every view render.
     private(set) var calendarEntries: [CalendarEntry] = []
+    /// Tracks whether `torn.calendar` has completed at least one authoritative fetch for the
+    /// current account session so an empty calendar can be distinguished from pre-fetch state.
+    @ObservationIgnored private(set) var hasLoadedCalendar = false
+    /// Authoritative calendar entries once `torn.calendar` has loaded (including an authoritative
+    /// empty list), or `nil` before the first fetch completes.
+    var loadedCalendarEntries: [CalendarEntry]? {
+        (hasLoadedCalendar || !calendarEntries.isEmpty) ? calendarEntries : nil
+    }
+    @ObservationIgnored private(set) var calendarVersion: UInt = 0
+    @ObservationIgnored var onCalendarEntriesUpdated: (() -> Void)?
     /// Torn code 32/33 per endpoint: healthy but nothing to serve right now. Not an error.
     var notAvailable: [String: Int] = [:]
     var trades: [TradeV2] = []
@@ -626,6 +636,7 @@ final class CompanionStore: AccountResettable {
         for task in running {
             task.cancel()
         }
+        hasLoadedCalendar = false
         shopsLoadedAt = nil
         recruiting = []; stocks = []; stockReferences = []; competition = nil
         calendarActivities = []; calendarStartTime = nil; notAvailable = [:]
@@ -1350,9 +1361,27 @@ final class CompanionStore: AccountResettable {
     private func refreshCompetition(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
         async let statusAndElimination: Void = refreshCompetitionStatusAndElimination(token: token, resetToken: resetToken)
-        async let tornCalendar: Void = refreshTornCalendar(token: token, resetToken: resetToken)
-        async let userCalendar: Void = refreshUserCalendar(token: token, resetToken: resetToken)
-        _ = await (statusAndElimination, tornCalendar, userCalendar)
+        async let calendar: Void = refreshCalendars(resetToken: resetToken)
+        _ = await (statusAndElimination, calendar)
+    }
+
+    /// Refreshes `torn.calendar` and `user.calendar` on their 6-hour cadence independently of
+    /// the opt-in `.competition` module so every account gets calendar alerts and Next Up timers.
+    func refreshCalendar() async {
+        guard environment.canTalkToTorn else { return }
+        await refreshCalendars(resetToken: resetGeneration)
+    }
+
+    /// Requests both calendars together but always applies the personal start time first, so an
+    /// event is never published (and its alerts never scheduled) with the 00:00 TCT fallback
+    /// just because `torn.calendar` answered sooner.
+    private func refreshCalendars(resetToken: UInt) async {
+        async let tornCalendar = fetchTornCalendar(resetToken: resetToken)
+        async let userCalendar = fetchUserCalendar(resetToken: resetToken)
+        let (torn, user) = await (tornCalendar, userCalendar)
+        guard !Task.isCancelled, resetGeneration == resetToken else { return }
+        if let user { applyUserCalendar(user) }
+        if let torn { applyTornCalendar(torn) }
     }
 
     private func refreshCompetitionStatusAndElimination(token: UInt, resetToken: UInt) async {
@@ -1422,24 +1451,36 @@ final class CompanionStore: AccountResettable {
         }
     }
 
-    private func refreshTornCalendar(token: UInt, resetToken: UInt) async {
-        guard isFeatureActive(.competition, token: token, resetToken: resetToken),
-              environment.requester.isDue("torn.calendar"),
-              let value: TornCalendarResponse = await request("torn.calendar", feature: .competition),
-              isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
+    private func fetchTornCalendar(resetToken: UInt) async -> TornCalendarResponse? {
+        guard !Task.isCancelled,
+              resetGeneration == resetToken,
+              environment.canTalkToTorn,
+              environment.requester.isDue("torn.calendar") else { return nil }
+        return await request("torn.calendar")
+    }
+
+    private func applyTornCalendar(_ value: TornCalendarResponse) {
+        let becameLoaded = !hasLoadedCalendar
+        hasLoadedCalendar = true
         let updated = value.calendar.competitions.map { (activity: $0, isCompetition: true) }
             + value.calendar.events.map { (activity: $0, isCompetition: false) }
         if !calendarActivities.elementsEqual(updated, by: { $0.activity == $1.activity && $0.isCompetition == $1.isCompetition }) {
             calendarActivities = updated
+        } else if becameLoaded {
+            onCalendarEntriesUpdated?()
         }
     }
 
-    private func refreshUserCalendar(token: UInt, resetToken: UInt) async {
+    private func fetchUserCalendar(resetToken: UInt) async -> UserCalendarResponse? {
         // Optional: without it non-fixed events just keep the 00:00 TCT start.
-        guard isFeatureActive(.competition, token: token, resetToken: resetToken),
-              environment.requester.isDue("user.calendar"),
-              let value: UserCalendarResponse = await request("user.calendar", feature: .competition),
-              isFeatureActive(.competition, token: token, resetToken: resetToken) else { return }
+        guard !Task.isCancelled,
+              resetGeneration == resetToken,
+              environment.canTalkToTorn,
+              environment.requester.isDue("user.calendar") else { return nil }
+        return await request("user.calendar")
+    }
+
+    private func applyUserCalendar(_ value: UserCalendarResponse) {
         if calendarStartTime != value.calendar.startTime {
             calendarStartTime = value.calendar.startTime
         }
@@ -1620,14 +1661,19 @@ final class CompanionStore: AccountResettable {
     }
 
     private func rebuildCalendarEntries() {
-        guard !calendarActivities.isEmpty else {
-            if !calendarEntries.isEmpty { calendarEntries = [] }
-            return
+        let updated: [CalendarEntry]
+        if calendarActivities.isEmpty {
+            updated = []
+        } else {
+            let offset = CalendarEntry.offset(from: calendarStartTime)
+            updated = calendarActivities.map {
+                CalendarEntry($0.activity, isCompetition: $0.isCompetition, personalOffset: offset)
+            }
         }
-        let offset = CalendarEntry.offset(from: calendarStartTime)
-        calendarEntries = calendarActivities.map {
-            CalendarEntry($0.activity, isCompetition: $0.isCompetition, personalOffset: offset)
-        }
+        guard calendarEntries != updated else { return }
+        calendarEntries = updated
+        calendarVersion &+= 1
+        onCalendarEntriesUpdated?()
     }
 
     func request<Value: Decodable>(_ id: String, feature: Feature? = nil) async -> Value? {

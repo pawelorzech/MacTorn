@@ -161,6 +161,12 @@ struct NotificationsSettingsSection: View {
                     LandingAlertChips()
                 }
 
+                alertGroupHeading("Torn calendar")
+                calendarEventsGroup(
+                    calendarEventEnabled: $appState.alertPreferences.calendarEventEnabled,
+                    calendarEventLeadMinutes: $appState.alertPreferences.calendarEventLeadMinutes
+                )
+
                 alertGroupHeading("Watchers & modules")
                 BoardRow {
                     HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
@@ -1348,6 +1354,104 @@ struct NotificationsSettingsSection: View {
             }
             .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
         }
+    }
+
+    private func calendarEventsGroup(
+        calendarEventEnabled: Binding<Bool>,
+        calendarEventLeadMinutes: Binding<Int>
+    ) -> some View {
+        let selectedLeadMinutes = appState.alertPreferences.effectiveCalendarEventLeadMinutes
+        let previewText = selectedLeadMinutes == 0
+            ? "CaffeineCon has started"
+            : "CaffeineCon starts in \(AlertPreferences.calendarEventLeadShortLabel(selectedLeadMinutes))"
+
+        return VStack(alignment: .leading, spacing: 0) {
+            SwitchRow(
+                title: "Calendar events",
+                detail: "Notify before Torn events start",
+                isOn: calendarEventEnabled
+            )
+            .uiTestID("uitest.alerts.calendarEvents")
+
+            VStack(alignment: .leading, spacing: Board.Space.s) {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Lead time")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+
+                        HStack(spacing: 4) {
+                            ForEach(AlertPreferences.calendarEventLeadMinutesOptions, id: \.self) { minutes in
+                                ToggleChip(
+                                    title: AlertPreferences.calendarEventLeadShortLabel(minutes),
+                                    isOn: Binding(
+                                        get: { selectedLeadMinutes == minutes },
+                                        set: { isSelected in
+                                            if isSelected {
+                                                calendarEventLeadMinutes.wrappedValue = minutes
+                                            }
+                                        }
+                                    )
+                                )
+                                .accessibilityLabel(
+                                    "Notify \(AlertPreferences.calendarEventLeadSpokenLabel(minutes))"
+                                )
+                                .uiTestID("uitest.alerts.calendarEventLead.\(minutes)")
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Calendar event alert lead time")
+                    }
+                }
+
+                HStack(spacing: Board.Space.s) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Board.Tone.counting.ink)
+                        .frame(width: 26, height: 26)
+                        .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: Board.Radius.control)
+                                .strokeBorder(Board.hairline, lineWidth: 1)
+                        }
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text("MacTorn")
+                                .font(.boardCaption.weight(.semibold))
+                                .foregroundStyle(Board.ink)
+                            Spacer(minLength: Board.Space.s)
+                            Text("now")
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.inkSecondary)
+                        }
+                        Text(previewText)
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(Board.Space.s)
+                .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Board.Radius.control)
+                        .strokeBorder(Board.hairline, lineWidth: 1)
+                }
+                .padding(.vertical, Board.Space.xs)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Notification preview: \(previewText)")
+            }
+            .disabled(!calendarEventEnabled.wrappedValue)
+            .opacity(calendarEventEnabled.wrappedValue ? 1 : 0.55)
+        }
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.hairline, lineWidth: 1)
+        }
+        .padding(.bottom, Board.Space.xs)
     }
 
     private func alertGroupHeading(_ title: String) -> some View {

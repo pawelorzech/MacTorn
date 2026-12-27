@@ -598,10 +598,10 @@ final class NextUpTimelineScheduleTests: XCTestCase {
         XCTAssertEqual(activeTicksInMinute.count, 0, "Outer board must not tick at 1Hz during active countdowns or faction chains")
     }
 
-    // MARK: - Destination Labels & Event Routing (All 22 Categories)
+    // MARK: - Destination Labels & Event Routing (All 23 Categories)
 
     func testAllNextActionCategoriesHaveNonEmptyDestinationLabels() {
-        XCTAssertEqual(NextActionCategory.allCases.count, 22)
+        XCTAssertEqual(NextActionCategory.allCases.count, 23)
 
         for category in NextActionCategory.allCases {
             XCTAssertFalse(category.destinationLabel.isEmpty, "Destination label must be non-empty for \(category.rawValue)")
@@ -886,7 +886,7 @@ final class NextUpDestinationTests: XCTestCase {
     }
 
     func testAllNextActionCategories_haveValidDestinationsAndNonEmptyHints() throws {
-        XCTAssertEqual(NextActionCategory.allCases.count, 22)
+        XCTAssertEqual(NextActionCategory.allCases.count, 23)
         XCTAssertNil(NextUpDestination.resolve(for: .npcLoot))
         for category in NextActionCategory.allCases {
             let destination = try XCTUnwrap(NextUpDestination.resolve(for: category, npcID: 4))
@@ -1149,5 +1149,79 @@ final class NextUpDestinationTests: XCTestCase {
             calendar: calendar
         )
         XCTAssertEqual(scheduleDates, [now] + dates)
+    }
+
+    @MainActor
+    func testCalendarEventNextActionSnapshotAndWidgetSnapshot() throws {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        let nowUnix = Int(now.timeIntervalSince1970)
+        let clock = MutableTimeSource(now)
+        let appState = AppState(
+            defaults: UserDefaults.createMockDefaults(),
+            time: clock,
+            hydratePersistedStateSynchronously: true
+        )
+
+        // Upcoming calendar event surfaces with its title and start timestamp.
+        let upcomingStart = now.addingTimeInterval(3_600)
+        let upcomingEnd = upcomingStart.addingTimeInterval(86_400)
+        appState.companion.calendarActivities = [
+            (
+                CalendarActivity(
+                    title: "CaffeineCon",
+                    description: "Double energy drink effect.",
+                    start: Int(upcomingStart.timeIntervalSince1970),
+                    end: Int(upcomingEnd.timeIntervalSince1970),
+                    fixedStartTime: false
+                ),
+                false
+            ),
+        ]
+
+        let upcomingEvents = appState.nextEvents(now: now)
+        let upcomingEvent = try XCTUnwrap(upcomingEvents.first { $0.category == .calendarEvent })
+        XCTAssertEqual(upcomingEvent.title, "CaffeineCon")
+        XCTAssertEqual(upcomingEvent.fireAt, nowUnix + 3_600)
+        XCTAssertEqual(upcomingEvent.destination()?.fallbackURL, TornLink.calendar)
+
+        appState.player.data = try JSONDecoder().decode(TornResponse.self, from: Data("{}".utf8))
+        let upcomingSnapshot = try XCTUnwrap(appState.makeWidgetSnapshot())
+        let widgetEvent = try XCTUnwrap(upcomingSnapshot.events.first { $0.title == "CaffeineCon" })
+        XCTAssertEqual(widgetEvent.date, upcomingStart)
+
+        // Active calendar event takes precedence and counts down to its end.
+        let activeStart = now.addingTimeInterval(-1_800)
+        let activeEnd = now.addingTimeInterval(7_200)
+        appState.companion.calendarActivities = [
+            (
+                CalendarActivity(
+                    title: "Awareness Week",
+                    description: "Increased city find rate.",
+                    start: Int(activeStart.timeIntervalSince1970),
+                    end: Int(activeEnd.timeIntervalSince1970),
+                    fixedStartTime: false
+                ),
+                false
+            ),
+            (
+                CalendarActivity(
+                    title: "CaffeineCon",
+                    description: "Double energy drink effect.",
+                    start: Int(upcomingStart.timeIntervalSince1970),
+                    end: Int(upcomingEnd.timeIntervalSince1970),
+                    fixedStartTime: false
+                ),
+                false
+            ),
+        ]
+
+        let activeEvents = appState.nextEvents(now: now)
+        let activeEvent = try XCTUnwrap(activeEvents.first { $0.category == .calendarEvent })
+        XCTAssertEqual(activeEvent.title, "Awareness Week ends")
+        XCTAssertEqual(activeEvent.fireAt, nowUnix + 7_200)
+
+        // Hiding .calendarEvent removes it from Next Up.
+        appState.hiddenNextActionCategories.insert(.calendarEvent)
+        XCTAssertFalse(appState.nextEvents(now: now).contains { $0.category == .calendarEvent })
     }
 }

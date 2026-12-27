@@ -76,7 +76,8 @@ extension NotificationType {
             return .inbox
         case .ocReady, .ocMissingItem, .ocIdle, .ocOpportunity, .propertyRentExpiring,
              .companyAddiction, .companyInactiveEmployees, .companyLowStock,
-             .missionExpiring, .missionContractLimit, .missionRewardExpiring:
+             .missionExpiring, .missionContractLimit, .missionRewardExpiring,
+             .calendarEvent:
             return .general
         }
     }
@@ -107,7 +108,8 @@ extension NotificationType {
              .virusReady, .educationComplete,
              .newMessage, .newEvent,
              .raceFinished, .racingIdle, .refillReminder,
-             .missionExpiring, .missionContractLimit, .missionRewardExpiring:
+             .missionExpiring, .missionContractLimit, .missionRewardExpiring,
+             .calendarEvent:
             return .status
         }
     }

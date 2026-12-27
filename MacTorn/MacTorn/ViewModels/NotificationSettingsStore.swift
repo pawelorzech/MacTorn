@@ -154,6 +154,13 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 onCooldownReleaseAlertPreferencesChanged?()
             }
             if alertPreferences.masterEnabled != oldValue.masterEnabled
+                || alertPreferences.sound != oldValue.sound
+                || alertPreferences.calendarEventEnabled != oldValue.calendarEventEnabled
+                || alertPreferences.calendarEventLeadMinutes != oldValue.calendarEventLeadMinutes
+                || suppressionChanged {
+                onCalendarAlertPreferencesChanged?()
+            }
+            if alertPreferences.masterEnabled != oldValue.masterEnabled
                 || alertPreferences.companyAddictionAlertEnabled != oldValue.companyAddictionAlertEnabled
                 || alertPreferences.companyAddictionThreshold != oldValue.companyAddictionThreshold
                 || alertPreferences.companyInactiveEmployeesAlertEnabled != oldValue.companyInactiveEmployeesAlertEnabled
@@ -222,6 +229,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     @ObservationIgnored var onNPCLootAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onPropertyRentAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var onCooldownReleaseAlertPreferencesChanged: (() -> Void)?
+    @ObservationIgnored var onCalendarAlertPreferencesChanged: (() -> Void)?
     @ObservationIgnored var externalAlertTypeEnabledProvider: ((NotificationType) -> Bool)?
     @ObservationIgnored var isSuppressedDigestDeliveryDeferredProvider: (() -> Bool)?
     @ObservationIgnored var onCompanyAlertPreferencesChanged: (() -> Void)?
@@ -289,6 +297,26 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 defaults.removeObject(forKey: Self.scheduledRankedWarKey)
             } else if newValue != scheduledRankedWarAlerts {
                 defaults.setEncoded(newValue, forKey: Self.scheduledRankedWarKey)
+            }
+        }
+    }
+    private struct ScheduledCalendarAlert: Codable, Equatable {
+        let alertKey: String
+        let fireAtUnix: Int
+        let soundRawValue: String?
+    }
+    private static var scheduledCalendarKey: String { "calendarScheduledAlerts" }
+    /// Pending calendar event requests (identifier to dedup key, scheduled local fire timestamp,
+    /// and sound). Persisted so pending notifications remain cancellable and reconcilable across
+    /// relaunches, clock corrections, and preference edits without forgetting epochs of alerts
+    /// that already fired.
+    private var scheduledCalendarAlerts: [String: ScheduledCalendarAlert] {
+        get { defaults.decoded([String: ScheduledCalendarAlert].self, forKey: Self.scheduledCalendarKey) ?? [:] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: Self.scheduledCalendarKey)
+            } else if newValue != scheduledCalendarAlerts {
+                defaults.setEncoded(newValue, forKey: Self.scheduledCalendarKey)
             }
         }
     }
@@ -419,6 +447,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         cancelNPCLootAlerts()
         cancelCooldownAndReleaseAdvanceAlerts()
         cancelRankedWarAlerts()
+        cancelCalendarEventAlerts()
         chainThresholdDangerState.removeAll()
     }
 
@@ -465,6 +494,10 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         if let resyncRankedWar = onRankedWarAlertPreferencesChanged {
             cancelRankedWarAlerts()
             resyncRankedWar()
+        }
+        if let resyncCalendar = onCalendarAlertPreferencesChanged {
+            cancelCalendarEventAlerts()
+            resyncCalendar()
         }
         notifier.reconcilePendingSnoozes(
             preferences: alertPreferences,
@@ -666,6 +699,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 && !alertPreferences.effectiveMissionExpiringLeadHours.isEmpty
         case .missionContractLimit: return alertPreferences.missionContractLimitEnabled
         case .missionRewardExpiring: return alertPreferences.missionRewardExpiringEnabled
+        case .calendarEvent: return alertPreferences.calendarEventEnabled
         }
     }
 
@@ -2124,5 +2158,144 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             }
         }
         return scheduledIdentifiers
+    }
+
+    // MARK: - Calendar Event Scheduling
+
+    private static let maxScheduledCalendarEvents = 16
+
+    static func calendarEventNotificationIdentifier(for entry: CalendarEntry, leadMinutes: Int) -> String {
+        "calendar.event.\(entry.stableIdentifierKey).\(leadMinutes)m"
+    }
+
+    /// Cancels pending Torn calendar notifications and forgets epochs only for alerts
+    /// whose scheduled fire time is still in the future.
+    func cancelCalendarEventAlerts() {
+        let scheduled = scheduledCalendarAlerts
+        guard !scheduled.isEmpty else { return }
+        let nowUnix = Int(time.now.timeIntervalSince1970)
+        notifier.cancelPending(identifiers: Array(scheduled.keys))
+        coordinator.batched {
+            for entry in scheduled.values where entry.fireAtUnix > nowUnix {
+                coordinator.forgetEpoch(forKey: entry.alertKey)
+            }
+        }
+        scheduledCalendarAlerts = [:]
+    }
+
+    /// Reconciles scheduled `UNCalendarNotificationTrigger` notifications for upcoming Torn
+    /// calendar events against user preferences, lead time, quiet hours, and temporary mutes.
+    func syncScheduledCalendarNotifications(
+        entries: [CalendarEntry]?,
+        serverClock: ServerClock = .synchronized
+    ) {
+        guard alertPreferences.masterEnabled, alertPreferences.calendarEventEnabled else {
+            cancelCalendarEventAlerts()
+            return
+        }
+        guard let entries else {
+            // Without live calendar data we cannot re-evaluate suppression, lead time, sound,
+            // or removed events, so fail closed on non-hydration syncs and let the next
+            // calendar fetch reschedule eligible alerts.
+            if !isApplyingHydration {
+                cancelCalendarEventAlerts()
+            }
+            return
+        }
+
+        let leadMinutes = alertPreferences.effectiveCalendarEventLeadMinutes
+        let leadSeconds = TimeInterval(leadMinutes * 60)
+        let now = time.now
+        let nowUnix = Int(now.timeIntervalSince1970)
+        let serverNow = serverClock.serverNow(now)
+        let sound = alertPreferences.sound
+        let previouslyScheduled = scheduledCalendarAlerts
+        var desiredIdentifiers: Set<String> = []
+        var desiredAlerts: [String: ScheduledCalendarAlert] = [:]
+
+        let upcoming = entries
+            .filter { $0.start > serverNow }
+            .sorted { $0.start < $1.start }
+            .prefix(Self.maxScheduledCalendarEvents)
+
+        coordinator.batched {
+            for entry in upcoming {
+                let startUnix = Int(entry.start.timeIntervalSince1970)
+                let fireDate = serverClock.localDate(forServerTimestamp: startUnix)
+                    .addingTimeInterval(-leadSeconds)
+                guard fireDate > now else { continue }
+                guard !AlertSuppressionEvaluator.shouldSuppress(
+                    .calendarEvent,
+                    preferences: alertPreferences,
+                    at: fireDate,
+                    calendar: calendar
+                ) else { continue }
+
+                let identifier = Self.calendarEventNotificationIdentifier(for: entry, leadMinutes: leadMinutes)
+                let alertKey = AlertKey.calendarEvent(entry.stableIdentifierKey)
+                let fireAtUnix = Int(fireDate.timeIntervalSince1970)
+                let epoch = "\(startUnix):\(Int(entry.end.timeIntervalSince1970)):\(leadMinutes)"
+
+                let shouldSchedule: Bool
+                if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
+                    shouldSchedule = true
+                } else if let previous = previouslyScheduled[identifier], previous.fireAtUnix > nowUnix {
+                    // Still pending: reconcile if corrected serverClock shifted the projected
+                    // local fire time or the alert sound changed.
+                    shouldSchedule = previous.fireAtUnix != fireAtUnix
+                        || previous.soundRawValue != sound.rawValue
+                } else {
+                    // Already fired: never refire even if a later serverClock correction moves
+                    // the projected fireDate back into the future.
+                    continue
+                }
+
+                desiredIdentifiers.insert(identifier)
+                desiredAlerts[identifier] = ScheduledCalendarAlert(
+                    alertKey: alertKey,
+                    fireAtUnix: fireAtUnix,
+                    soundRawValue: sound.rawValue
+                )
+
+                if shouldSchedule {
+                    let title = leadMinutes == 0
+                        ? "\(entry.title) has started"
+                        : "\(entry.title) starts in \(AlertPreferences.calendarEventLeadShortLabel(leadMinutes))"
+                    let desc = entry.trimmedDescription
+                    let endClause = "Ends \(entry.personalTCTEndLabel)"
+                    let body = desc.isEmpty ? endClause : "\(desc) · \(endClause)"
+
+                    notifier.schedule(
+                        title: title,
+                        body: body,
+                        type: .calendarEvent,
+                        at: fireDate,
+                        identifier: identifier,
+                        url: TornLink.calendar,
+                        sound: sound
+                    )
+                }
+            }
+
+            let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
+            if !staleIdentifiers.isEmpty {
+                let pendingStale = staleIdentifiers.filter {
+                    (previouslyScheduled[$0]?.fireAtUnix ?? 0) > nowUnix
+                }
+                if !pendingStale.isEmpty {
+                    notifier.cancelPending(identifiers: Array(pendingStale))
+                }
+                let activeAlertKeys = Set(desiredAlerts.values.map(\.alertKey))
+                for staleID in staleIdentifiers {
+                    if let entry = previouslyScheduled[staleID],
+                       entry.fireAtUnix > nowUnix,
+                       !activeAlertKeys.contains(entry.alertKey) {
+                        coordinator.forgetEpoch(forKey: entry.alertKey)
+                    }
+                }
+            }
+        }
+
+        scheduledCalendarAlerts = desiredAlerts
     }
 }

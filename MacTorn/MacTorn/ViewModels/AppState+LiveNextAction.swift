@@ -14,6 +14,7 @@ struct NextActionScheduleCacheKey: Equatable {
     let factionWarsVersion: UInt
     let hiddenCategoriesVersion: UInt
     let npcLootVersion: UInt
+    let calendarVersion: UInt
     let propertyRentLeadDays: Int
     let propertyRentIncludeTenants: Bool
 }

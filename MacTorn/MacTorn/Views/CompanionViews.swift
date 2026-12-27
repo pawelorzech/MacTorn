@@ -11,39 +11,43 @@ struct CompetitionPanel: View {
     @Environment(AppState.self) private var app
 
     var body: some View {
-        if app.companion.enabled.contains(.competition) {
-            let now = app.time.now
-            let (active, upcoming) = CalendarEntry.select(app.companion.calendarEntries, now: now)
-            let hasCalendar = !active.isEmpty || !upcoming.isEmpty
+        let now = app.time.now
+        let (active, upcoming) = CalendarEntry.select(app.companion.calendarEntries, now: now)
+        let hasCalendar = !active.isEmpty || !upcoming.isEmpty
 
+        if app.companion.enabled.contains(.competition) {
             if let competition = app.companion.competition {
                 BoardSection(title: competition.name, trailing: { ModuleFreshness(feature: .competition) }) {
                     ModuleIssues(feature: .competition)
                     competitionRows(competition)
                 }
-            } else if !hasCalendar {
+            } else {
                 BoardSection(title: "Competition", trailing: { ModuleFreshness(feature: .competition) }) {
                     ModuleIssues(feature: .competition)
                     BoardEmptyState(title: "No active competition")
                 }
             }
+        }
 
-            if hasCalendar {
-                let standsAlone = app.companion.competition == nil
-                BoardSection(title: "Torn calendar", trailing: {
-                    if standsAlone { ModuleFreshness(feature: .competition) }
-                }) {
-                    if standsAlone { ModuleIssues(feature: .competition) }
-                    ForEach(Array(active.enumerated()), id: \.offset) { _, entry in
-                        ValueRow(label: entry.title,
-                                 value: "ends in \(TornFormatter.coarseDuration(Int(entry.end.timeIntervalSince(now))))",
-                                 tone: .counting, isFigure: false)
-                    }
-                    ForEach(Array(upcoming.enumerated()), id: \.offset) { _, entry in
-                        ValueRow(label: entry.title,
-                                 value: TornFormatter.relativeDate(entry.start, relativeTo: now),
-                                 tone: .idle, isFigure: false)
-                    }
+        if hasCalendar {
+            BoardSection(title: "Torn calendar", trailing: {
+                Text("TCT")
+                    .font(.boardCaption)
+                    .foregroundStyle(Board.inkSecondary)
+            }) {
+                ForEach(Array(active.enumerated()), id: \.offset) { _, entry in
+                    CalendarEventRow(
+                        entry: entry,
+                        countdown: "ends in \(TornFormatter.coarseDuration(Int(entry.end.timeIntervalSince(now))))",
+                        isActive: true
+                    )
+                }
+                ForEach(Array(upcoming.enumerated()), id: \.offset) { _, entry in
+                    CalendarEventRow(
+                        entry: entry,
+                        countdown: TornFormatter.relativeDate(entry.start, relativeTo: now),
+                        isActive: false
+                    )
                 }
             }
         }
@@ -101,6 +105,73 @@ struct CompetitionPanel: View {
                 .font(.boardDetail)
                 .foregroundStyle(Board.inkSecondary)
                 .padding(.top, 6)
+        }
+    }
+}
+
+private struct CalendarEventRow: View {
+    let entry: CalendarEntry
+    let countdown: String
+    let isActive: Bool
+
+    @State private var isHovered = false
+
+    private var subtitle: String {
+        let description = entry.trimmedDescription
+        let personalWindow = "Personal TCT \(entry.personalTCTWindow)"
+        return description.isEmpty ? personalWindow : "\(description) · \(personalWindow)"
+    }
+
+    private var accessibilityLabel: String {
+        let state = isActive ? "Active calendar event" : "Upcoming calendar event"
+        let description = entry.trimmedDescription
+        var parts = ["\(state): \(entry.title)", countdown]
+        if !description.isEmpty {
+            parts.append(description)
+        }
+        parts.append("Personal TCT \(entry.personalTCTWindow)")
+        return parts.joined(separator: ", ")
+    }
+
+    var body: some View {
+        BoardRow(verticalPadding: 0) {
+            Button {
+                BrowserManager.shared.open(TornLink.calendar)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                        Text(entry.title)
+                            .font(isActive ? .boardStrong : .boardBody)
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: Board.Space.s)
+                        Text(countdown)
+                            .font(.boardDetail)
+                            .monospacedDigit()
+                            .foregroundStyle(isActive ? Board.Tone.counting.ink : Board.inkSecondary)
+                            .lineLimit(1)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(isHovered ? Board.ink : Board.inkSecondary)
+                            .accessibilityHidden(true)
+                    }
+                    Text(subtitle)
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: Board.Radius.small)
+                        .fill(isHovered ? Board.well : Color.clear)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityHint("Opens Torn Calendar in your browser")
         }
     }
 }

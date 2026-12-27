@@ -46,6 +46,7 @@ enum NotificationType: String, CaseIterable, Sendable {
     case missionExpiring
     case missionContractLimit
     case missionRewardExpiring
+    case calendarEvent
 
     var url: URL {
         switch self {
@@ -101,6 +102,8 @@ enum NotificationType: String, CaseIterable, Sendable {
             return TornLink.properties
         case .missionExpiring, .missionContractLimit, .missionRewardExpiring:
             return TornLink.missions
+        case .calendarEvent:
+            return TornLink.calendar
         }
     }
 }
