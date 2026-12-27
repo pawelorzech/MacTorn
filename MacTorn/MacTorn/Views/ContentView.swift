@@ -158,7 +158,6 @@ struct ContentView: View {
         }
         .opacity(0)
         .frame(width: 0, height: 0)
-        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 

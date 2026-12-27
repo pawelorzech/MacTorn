@@ -95,8 +95,8 @@ struct MacTornApp: App {
     #endif
 }
 
-/// Native macOS command menu. The popover also exposes the same actions in its visible
-/// Commands menu, while these entries make the standard shortcuts discoverable and usable
+/// Native macOS command menu. The popover registers the same shortcuts itself
+/// (`ContentView.popoverShortcuts`), while these entries make the standard shortcuts discoverable and usable
 /// whenever MacTorn is the active application.
 struct MacTornCommands: Commands {
     let appState: AppState
