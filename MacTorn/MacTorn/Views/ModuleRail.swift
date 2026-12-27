@@ -4,7 +4,6 @@ import SwiftUI
 /// separated by a short rule rather than named — the icons carry the meaning, and the name
 /// is in the tooltip, the accessibility label and the header of the screen it opens.
 struct ModuleRail: View {
-    @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
 
     var body: some View {
@@ -26,7 +25,6 @@ struct ModuleRail: View {
             Spacer(minLength: Board.Space.s)
 
             commandPaletteButton
-            moreMenu
             settingsButton
         }
         .padding(.vertical, 10)
@@ -80,91 +78,6 @@ struct ModuleRail: View {
         .accessibilityLabel("Settings")
         .accessibilityAddTraits(navigation.isShowingSettings ? .isSelected : [])
         .uiTestID("uitest.openSettings")
-    }
-
-    /// Command Palette, Refresh, quick-mute alerts, the keyboard map and Quit. Also where ⌘K, ⌘R, ⌘,
-    /// and ⌘1–⌘9 are registered while the panel is open.
-    private var moreMenu: some View {
-        let suppressionState = appState.alertSuppressionState
-        let isMuted: Bool = {
-            if case .temporaryMute = suppressionState { return true }
-            return false
-        }()
-        let quickMuteDisabled = appState.apiKey.isEmpty || !appState.alertPreferences.masterEnabled
-
-        return Menu {
-            commandButton(.commandPalette)
-            commandButton(.refresh)
-            Divider()
-            Menu("Alerts") {
-                if !appState.alertPreferences.masterEnabled {
-                    Text("Alerts disabled in Settings")
-                    Divider()
-                    Button("Enable alerts") {
-                        appState.alertPreferences.masterEnabled = true
-                    }
-                    .disabled(appState.apiKey.isEmpty)
-                    Divider()
-                    Button("Alert Settings…") {
-                        navigation.showSettings(.notifications)
-                    }
-                } else {
-                    if let statusLine = suppressionState.menuStatusText() {
-                        Text(statusLine)
-                        Divider()
-                    }
-                    ForEach(QuickMutePreset.allCases) { preset in
-                        Button(preset.menuTitle) {
-                            appState.muteAlerts(for: preset)
-                        }
-                        .disabled(quickMuteDisabled)
-                    }
-                    Divider()
-                    if isMuted {
-                        Button("Resume alerts") {
-                            appState.resumeAlerts()
-                        }
-                        .disabled(quickMuteDisabled)
-                    }
-                    Button("Alert Settings…") {
-                        navigation.showSettings(.notifications)
-                    }
-                }
-            }
-            Divider()
-            ForEach(MacTornCommand.navigation) { command in
-                commandButton(command)
-            }
-            Divider()
-            commandButton(.settings)
-            Divider()
-            Button("Quit MacTorn") {
-                NSApplication.shared.terminate(nil)
-            }
-            .keyboardShortcut("q", modifiers: .command)
-        } label: {
-            RailGlyph(systemImage: "ellipsis", isSelected: false)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .frame(width: 36, height: 32)
-        .help("Commands and Quit")
-        .accessibilityLabel("Commands")
-        .accessibilityHint("Command palette, refresh, mute alerts, go to a module, open Settings or quit MacTorn")
-    }
-
-    private func commandButton(_ command: MacTornCommand) -> some View {
-        Button(command.title) {
-            switch command {
-            case .commandPalette: navigation.toggleCommandPalette()
-            case .refresh: appState.refreshNow()
-            case .settings: navigation.showSettings()
-            case .go(let tab): navigation.select(tab)
-            }
-        }
-        .optionalCommandShortcut(command.keyEquivalent)
-        .disabled(command != .settings && command != .commandPalette && appState.apiKey.isEmpty)
     }
 }
 
