@@ -352,6 +352,7 @@ final class UITestHarnessTests: XCTestCase {
         )
     }
 
+    @MainActor
     func testMoneyViewPropertiesScrollRequestTargetsPropertiesTopWithFreshTokens() {
         let first = MoneyView.propertiesScrollRequest()
         let second = MoneyView.propertiesScrollRequest()
@@ -388,7 +389,8 @@ final class UITestHarnessTests: XCTestCase {
         plainWindow.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
         plainWindow.orderBack(nil)
         plainHost.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        // Long enough for `onAppear` to have run; nothing observable to wait for here.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         plainWindow.close()
 
         XCTAssertTrue(plainRequests.isEmpty, "Plain tab switch to Money must not scroll to Properties")
@@ -410,7 +412,14 @@ final class UITestHarnessTests: XCTestCase {
         defer { deepLinkWindow.close() }
 
         deepLinkHost.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let waitForRequests = { (count: Int) in
+            let deadline = Date().addingTimeInterval(5)
+            while deepLinkRequests.count < count, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                deepLinkHost.layoutSubtreeIfNeeded()
+            }
+        }
+        waitForRequests(1)
 
         XCTAssertNil(deepLinkNavigation.pendingMoneySection, "MoneyView.onAppear must consume .properties")
         XCTAssertEqual(deepLinkRequests.count, 1)
@@ -418,8 +427,7 @@ final class UITestHarnessTests: XCTestCase {
         XCTAssertEqual(deepLinkRequests.first?.anchor, .top)
 
         deepLinkNavigation.selectMoneyProperties()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        deepLinkHost.layoutSubtreeIfNeeded()
+        waitForRequests(2)
 
         XCTAssertNil(deepLinkNavigation.pendingMoneySection, "MoneyView.onChange must consume repeated .properties")
         XCTAssertEqual(deepLinkRequests.count, 2)
