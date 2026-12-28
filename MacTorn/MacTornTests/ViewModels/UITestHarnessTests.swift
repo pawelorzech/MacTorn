@@ -352,6 +352,83 @@ final class UITestHarnessTests: XCTestCase {
         )
     }
 
+    func testMoneyViewPropertiesScrollRequestTargetsPropertiesTopWithFreshTokens() {
+        let first = MoneyView.propertiesScrollRequest()
+        let second = MoneyView.propertiesScrollRequest()
+
+        XCTAssertEqual(first.id, AnyHashable(MoneyView.propertiesAnchorID))
+        XCTAssertEqual(first.anchor, .top)
+        XCTAssertEqual(second.id, AnyHashable(MoneyView.propertiesAnchorID))
+        XCTAssertEqual(second.anchor, .top)
+        XCTAssertNotEqual(first, second, "Repeated Properties deep links must produce distinct scroll tokens")
+    }
+
+    @MainActor
+    func testMoneyViewDeepLinkScrollsOnMountAndRepeatedSameTabRequestsWithoutScrollingPlainTabSwitch() {
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: .createMockDefaults()
+        )
+        defer { app.stopPolling() }
+        app.player.moneyData = MoneyData(cash: 1_000_000, vault: 500_000)
+        app.player.propertiesData = [PropertyInfo(id: 1, marketprice: 750_000)]
+
+        // 1. Plain switch to Money must not issue a scroll request.
+        let plainNavigation = AppNavigationState(selectedTab: .money)
+        var plainRequests: [BoardScrollRequest] = []
+        let plainHost = NSHostingView(
+            rootView: MoneyView(onScrollRequest: { plainRequests.append($0) })
+                .macTornRoot(app, navigation: plainNavigation)
+        )
+        let frame = NSRect(x: 0, y: 0, width: Board.panelWidth, height: Board.panelHeight)
+        let plainWindow = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        plainWindow.isReleasedWhenClosed = false
+        plainWindow.contentView = plainHost
+        plainWindow.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        plainWindow.orderBack(nil)
+        plainHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        plainWindow.close()
+
+        XCTAssertTrue(plainRequests.isEmpty, "Plain tab switch to Money must not scroll to Properties")
+
+        // 2. Cross-tab deep link (pendingMoneySection == .properties before mount) scrolls on appear,
+        //    and a repeated same-tab deep link scrolls again with a fresh token.
+        let deepLinkNavigation = AppNavigationState()
+        deepLinkNavigation.selectMoneyProperties()
+        var deepLinkRequests: [BoardScrollRequest] = []
+        let deepLinkHost = NSHostingView(
+            rootView: MoneyView(onScrollRequest: { deepLinkRequests.append($0) })
+                .macTornRoot(app, navigation: deepLinkNavigation)
+        )
+        let deepLinkWindow = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        deepLinkWindow.isReleasedWhenClosed = false
+        deepLinkWindow.contentView = deepLinkHost
+        deepLinkWindow.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        deepLinkWindow.orderBack(nil)
+        defer { deepLinkWindow.close() }
+
+        deepLinkHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        XCTAssertNil(deepLinkNavigation.pendingMoneySection, "MoneyView.onAppear must consume .properties")
+        XCTAssertEqual(deepLinkRequests.count, 1)
+        XCTAssertEqual(deepLinkRequests.first?.id, AnyHashable(MoneyView.propertiesAnchorID))
+        XCTAssertEqual(deepLinkRequests.first?.anchor, .top)
+
+        deepLinkNavigation.selectMoneyProperties()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        deepLinkHost.layoutSubtreeIfNeeded()
+
+        XCTAssertNil(deepLinkNavigation.pendingMoneySection, "MoneyView.onChange must consume repeated .properties")
+        XCTAssertEqual(deepLinkRequests.count, 2)
+        guard deepLinkRequests.count == 2 else { return }
+        XCTAssertEqual(deepLinkRequests[1].id, AnyHashable(MoneyView.propertiesAnchorID))
+        XCTAssertEqual(deepLinkRequests[1].anchor, .top)
+        XCTAssertNotEqual(deepLinkRequests[0], deepLinkRequests[1])
+    }
+
     /// A module can send the player straight to its own switches, and plain "open
     /// Settings" must not throw away the section they were last on.
     func testSettingsOpenOnTheRequestedSectionAndRememberIt() {
