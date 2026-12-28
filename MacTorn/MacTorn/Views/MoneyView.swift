@@ -3,27 +3,37 @@ import SwiftUI
 /// "What am I worth right now": the total across everything MacTorn can see, then the cash
 /// and vault it is made of.
 struct MoneyView: View {
+    static let propertiesAnchorID = "money.section.properties"
+
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @Environment(\.openMacTornSettings) private var openSettings
     @State private var isBreakdownExpanded = false
     @State private var isPropertiesExpanded: Bool
+    @State private var scrollRequest: BoardScrollRequest?
 
     #if DEBUG
     private let onBodyEvaluation: (@MainActor () -> Void)?
+    private let onScrollRequest: (@MainActor (BoardScrollRequest) -> Void)?
 
     init(
         initialPropertiesExpanded: Bool = false,
-        onBodyEvaluation: (@MainActor () -> Void)? = nil
+        onBodyEvaluation: (@MainActor () -> Void)? = nil,
+        onScrollRequest: (@MainActor (BoardScrollRequest) -> Void)? = nil
     ) {
         _isPropertiesExpanded = State(initialValue: initialPropertiesExpanded)
         self.onBodyEvaluation = onBodyEvaluation
+        self.onScrollRequest = onScrollRequest
     }
     #else
     init(initialPropertiesExpanded: Bool = false) {
         _isPropertiesExpanded = State(initialValue: initialPropertiesExpanded)
     }
     #endif
+
+    static func propertiesScrollRequest() -> BoardScrollRequest {
+        BoardScrollRequest(id: propertiesAnchorID, anchor: .top)
+    }
 
     @MainActor
     private func recordBodyEvaluation() {
@@ -32,8 +42,18 @@ struct MoneyView: View {
         #endif
     }
 
+    @MainActor
+    private func expandAndScrollToProperties() {
+        isPropertiesExpanded = true
+        let request = Self.propertiesScrollRequest()
+        scrollRequest = request
+        #if DEBUG
+        onScrollRequest?(request)
+        #endif
+    }
+
     var body: some View {
-        BoardPage {
+        BoardPage(scrollRequest: scrollRequest) {
             let _ = recordBodyEvaluation()
             TabModuleStateView(
                 tab: .money,
@@ -65,6 +85,7 @@ struct MoneyView: View {
             }
 
             propertiesSection
+                .id(Self.propertiesAnchorID)
 
             // Renders nothing unless the trades module is on.
             TradesPanel()
@@ -81,12 +102,12 @@ struct MoneyView: View {
         .accessibilityIdentifier("account.money")
         .onAppear {
             if navigation?.consumePendingMoneySection() == .properties {
-                isPropertiesExpanded = true
+                expandAndScrollToProperties()
             }
         }
         .onChange(of: navigation?.pendingMoneySection) { _, newValue in
             if newValue == .properties, navigation?.consumePendingMoneySection() == .properties {
-                isPropertiesExpanded = true
+                expandAndScrollToProperties()
             }
         }
     }
@@ -233,7 +254,6 @@ struct MoneyView: View {
         return CollapsibleBoardSection(
             title: "Properties",
             summary: Self.propertiesSummary(for: properties),
-            expandedSummary: Self.propertiesSummary(for: properties),
             isExpanded: $isPropertiesExpanded,
             toggleTestID: "uitest.money.properties.toggle"
         ) {
