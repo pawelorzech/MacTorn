@@ -193,6 +193,62 @@ final class MacTornUITests: XCTestCase {
         )
     }
 
+    /// Deep-linking to Properties via Command Palette must expand the Properties section
+    /// and scroll its header into view without manual swiping, both cross-tab and same-tab.
+    func testPropertiesDeepLinkExpandsAndScrollsIntoViewWithoutManualSwiping() throws {
+        let app = launch(
+            fixture: "accessibility",
+            apiKey: "sample-properties-deeplink-user",
+            windowHeight: 480
+        )
+        let win = window(app)
+
+        func triggerPropertiesDeepLink() {
+            let openPalette = win.buttons["uitest.openCommandPalette"]
+            XCTAssertTrue(openPalette.waitForExistence(timeout: 10))
+            openPalette.click()
+
+            let search = win.textFields["uitest.commandPalette.search"]
+            XCTAssertTrue(search.waitForExistence(timeout: 10))
+            search.click()
+            search.typeText("Properties")
+
+            let propertiesRow = win.buttons["uitest.commandPalette.row.module.properties"]
+            XCTAssertTrue(propertiesRow.waitForExistence(timeout: 10))
+            propertiesRow.click()
+        }
+
+        // Cross-tab deep link from Status -> Money (exercises MoneyView.onAppear).
+        triggerPropertiesDeepLink()
+
+        let moneyScroll = win.scrollViews["uitest.tabContent.Money"]
+        XCTAssertTrue(moneyScroll.waitForExistence(timeout: 10))
+
+        let propertiesToggle = win.buttons["uitest.money.properties.toggle"]
+        XCTAssertTrue(propertiesToggle.waitForExistence(timeout: 10))
+        assertBecomesHittable(propertiesToggle)
+
+        let propertyCard = win.descendants(matching: .any)["uitest.property.9101"]
+        XCTAssertTrue(propertyCard.waitForExistence(timeout: 10),
+                      "Properties deep link must expand the Properties section")
+
+        // Collapse Properties and scroll back to the top, then repeat the deep link
+        // while MoneyView is already mounted (exercises MoneyView.onChange).
+        propertiesToggle.click()
+        assertDisappears(propertyCard)
+
+        let totalTracked = win.descendants(matching: .any)["uitest.money.totalTracked"]
+        for _ in 0..<8 where !totalTracked.isHittable {
+            moneyScroll.swipeDown()
+        }
+        XCTAssertTrue(totalTracked.isHittable, "Scrolling up should return to the top of Money")
+
+        triggerPropertiesDeepLink()
+        assertBecomesHittable(propertiesToggle)
+        XCTAssertTrue(propertyCard.waitForExistence(timeout: 10),
+                      "Repeated same-tab Properties deep link must re-expand and scroll to Properties")
+    }
+
     /// Pins the AX contract for all nine modules and Settings. Audio order and keyboard
     /// focus still require the manual system-level matrix documented in the QA report.
     func testAllModulesAndSettingsExposeStableAXContract() throws {
@@ -1031,6 +1087,22 @@ final class MacTornUITests: XCTestCase {
             XCTWaiter.wait(for: [selected], timeout: 3),
             .completed,
             "\(element.identifier) should report selected in AX",
+            file: file,
+            line: line
+        )
+    }
+
+    private func assertBecomesHittable(_ element: XCUIElement,
+                                       file: StaticString = #filePath,
+                                       line: UInt = #line) {
+        let hittable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "hittable == true"),
+            object: element
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [hittable], timeout: 5),
+            .completed,
+            "\(element.identifier) should scroll into view and become hittable",
             file: file,
             line: line
         )
