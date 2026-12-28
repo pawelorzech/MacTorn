@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import MacTorn
 
@@ -1185,6 +1186,276 @@ final class FactionServiceTests: XCTestCase {
         XCTAssertTrue(laterText.hasSuffix(" local"))
         XCTAssertFalse(laterText.contains("Today"))
         XCTAssertFalse(laterText.contains("Tomorrow"))
+    }
+
+    func testRankedWarFormattedLocalStartCacheConsistencyAcrossLocalesAndTimeZones() {
+        let now = Date(timeIntervalSince1970: 1_781_524_800) // 2026-06-15 12:00:00 UTC
+        let clock = ServerClock(anchor: 1_781_524_860, localNow: now)
+        let laterServerUnix = 1_781_524_860 + 72 * 3_600
+
+        var utcCalendar = Calendar(identifier: .gregorian)
+        utcCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let enGB = Locale(identifier: "en_GB")
+
+        var nyCalendar = Calendar(identifier: .gregorian)
+        nyCalendar.timeZone = TimeZone(identifier: "America/New_York")!
+        let enUS = Locale(identifier: "en_US")
+
+        var tokyoCalendar = Calendar(identifier: .gregorian)
+        tokyoCalendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let deDE = Locale(identifier: "de_DE")
+
+        let firstUTC = RankedWarView.formattedLocalStart(
+            forServerTimestamp: laterServerUnix,
+            serverClock: clock,
+            now: now,
+            calendar: utcCalendar,
+            locale: enGB
+        )
+        let firstNY = RankedWarView.formattedLocalStart(
+            forServerTimestamp: laterServerUnix,
+            serverClock: clock,
+            now: now,
+            calendar: nyCalendar,
+            locale: enUS
+        )
+        let firstTokyo = RankedWarView.formattedLocalStart(
+            forServerTimestamp: laterServerUnix,
+            serverClock: clock,
+            now: now,
+            calendar: tokyoCalendar,
+            locale: deDE
+        )
+
+        // Distinct (locale, timeZone) pairs must not cross-contaminate.
+        XCTAssertNotEqual(firstUTC, firstNY)
+        XCTAssertNotEqual(firstUTC, firstTokyo)
+        XCTAssertNotEqual(firstNY, firstTokyo)
+
+        // Repeated calls return identical strings.
+        for _ in 0..<5 {
+            XCTAssertEqual(
+                RankedWarView.formattedLocalStart(
+                    forServerTimestamp: laterServerUnix,
+                    serverClock: clock,
+                    now: now,
+                    calendar: utcCalendar,
+                    locale: enGB
+                ),
+                firstUTC
+            )
+            XCTAssertEqual(
+                RankedWarView.formattedLocalStart(
+                    forServerTimestamp: laterServerUnix,
+                    serverClock: clock,
+                    now: now,
+                    calendar: nyCalendar,
+                    locale: enUS
+                ),
+                firstNY
+            )
+            XCTAssertEqual(
+                RankedWarView.formattedLocalStart(
+                    forServerTimestamp: laterServerUnix,
+                    serverClock: clock,
+                    now: now,
+                    calendar: tokyoCalendar,
+                    locale: deDE
+                ),
+                firstTokyo
+            )
+        }
+
+        // Exceeding the cache bound (> 16 distinct timeZones) evicts cleanly and remains accurate.
+        for offsetHours in -10...10 {
+            var tzCalendar = Calendar(identifier: .gregorian)
+            tzCalendar.timeZone = TimeZone(secondsFromGMT: offsetHours * 3_600)!
+            let result = RankedWarView.formattedLocalStart(
+                forServerTimestamp: laterServerUnix,
+                serverClock: clock,
+                now: now,
+                calendar: tzCalendar,
+                locale: enGB
+            )
+            XCTAssertTrue(result.hasPrefix("Starts "))
+            XCTAssertTrue(result.hasSuffix(" local"))
+        }
+
+        XCTAssertEqual(
+            RankedWarView.formattedLocalStart(
+                forServerTimestamp: laterServerUnix,
+                serverClock: clock,
+                now: now,
+                calendar: utcCalendar,
+                locale: enGB
+            ),
+            firstUTC
+        )
+    }
+
+    func testRankedWarStructuralScheduleDatesCoversPhasesMidnightsToneThresholdAndHostileTimestamps() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        // 2026-06-15 12:00:00 UTC
+        let now = Date(timeIntervalSince1970: 1_781_524_800)
+        let clock = ServerClock(offset: 60)
+        let nowUnix = clock.serverUnix(now)
+
+        // Active, finished, and non-positive start wars emit only the anchor date.
+        let activeWar = RankedWar(id: 1, start: nowUnix - 300, end: 0, target: 1_000, winner: nil, factions: [])
+        XCTAssertEqual(
+            RankedWarView.structuralScheduleDates(for: activeWar, serverClock: clock, now: now, calendar: calendar),
+            [now]
+        )
+
+        let finishedWar = RankedWar(id: 2, start: nowUnix + 3_600, end: nowUnix + 7_200, target: 1_000, winner: 1, factions: [])
+        XCTAssertEqual(
+            RankedWarView.structuralScheduleDates(for: finishedWar, serverClock: clock, now: now, calendar: calendar),
+            [now]
+        )
+
+        let invalidStartWar = RankedWar(id: 3, start: 0, end: 0, target: 1_000, winner: nil, factions: [])
+        XCTAssertEqual(
+            RankedWarView.structuralScheduleDates(for: invalidStartWar, serverClock: clock, now: now, calendar: calendar),
+            [now]
+        )
+
+        // Multi-day upcoming war (starts 2026-06-18 14:00:00 UTC local -> 74 hours away):
+        // Expect anchor, midnights on Jun 16, Jun 17, Jun 18, 24h tone threshold (Jun 17 14:00:01), and start (Jun 18 14:00:00).
+        let multiDayStartUnix = nowUnix + 74 * 3_600
+        let multiDayWar = RankedWar(id: 4, start: multiDayStartUnix, end: 0, target: 1_000, winner: nil, factions: [])
+        let multiDaySchedule = RankedWarView.structuralScheduleDates(
+            for: multiDayWar,
+            serverClock: clock,
+            now: now,
+            calendar: calendar
+        )
+        let jun16Midnight = Date(timeIntervalSince1970: 1_781_568_000)
+        let jun17Midnight = Date(timeIntervalSince1970: 1_781_654_400)
+        let toneThreshold = clock.localDate(forServerTimestamp: multiDayStartUnix - 86_399)
+        let jun18Midnight = Date(timeIntervalSince1970: 1_781_740_800)
+        let multiDayStartDate = clock.localDate(forServerTimestamp: multiDayStartUnix)
+
+        XCTAssertEqual(
+            multiDaySchedule,
+            [now, jun16Midnight, jun17Midnight, toneThreshold, jun18Midnight, multiDayStartDate]
+        )
+
+        // Verify exact 24h tone transition before and at `toneThreshold`.
+        XCTAssertEqual(
+            multiDayWar.secondsUntilStart(atServerUnix: clock.serverUnix(toneThreshold.addingTimeInterval(-1))),
+            CountdownSchedule.coarseThresholdSeconds
+        )
+        XCTAssertEqual(
+            multiDayWar.secondsUntilStart(atServerUnix: clock.serverUnix(toneThreshold)),
+            CountdownSchedule.coarseThresholdSeconds - 1
+        )
+
+        // Verify exact phase transition before and at `multiDayStartDate`.
+        XCTAssertEqual(
+            multiDayWar.phase(atServerUnix: clock.serverUnix(multiDayStartDate.addingTimeInterval(-1))),
+            .upcoming
+        )
+        XCTAssertEqual(
+            multiDayWar.phase(atServerUnix: clock.serverUnix(multiDayStartDate)),
+            .active
+        )
+
+        // Deduplication when 24h tone threshold lands on a local midnight:
+        // start = Jun 17 23:59:59 UTC -> start - 86_399 = Jun 17 00:00:00 UTC (exact midnight).
+        let coincidingStartDate = jun17Midnight.addingTimeInterval(86_399)
+        let coincidingStartUnix = clock.serverUnix(coincidingStartDate)
+        let coincidingWar = RankedWar(id: 5, start: coincidingStartUnix, end: 0, target: 1_000, winner: nil, factions: [])
+        XCTAssertEqual(
+            RankedWarView.structuralScheduleDates(for: coincidingWar, serverClock: clock, now: now, calendar: calendar),
+            [now, jun16Midnight, jun17Midnight, coincidingStartDate]
+        )
+
+        // Sub-24h pre-war window: tone threshold is in the past, so outer structural schedule
+        // emits only anchor, local midnight, and war start (3 ticks vs 86,400 1 Hz ticks).
+        let twentyFourHourStartUnix = nowUnix + CountdownSchedule.coarseThresholdSeconds - 1
+        let twentyFourHourWar = RankedWar(id: 6, start: twentyFourHourStartUnix, end: 0, target: 1_000, winner: nil, factions: [])
+        let outerSchedule = RankedWarView.structuralScheduleDates(
+            for: twentyFourHourWar,
+            serverClock: clock,
+            now: now,
+            calendar: calendar
+        )
+        XCTAssertEqual(
+            outerSchedule,
+            [now, jun16Midnight, clock.localDate(forServerTimestamp: twentyFourHourStartUnix)]
+        )
+        let leafSchedule = CountdownSchedule(
+            targetTimestamp: twentyFourHourWar.start,
+            serverClock: clock,
+            precision: .coarseThenPerSecond,
+            includeLocalMidnight: false
+        )
+        let leafTickCount = Array(leafSchedule.entries(from: now, mode: .normal)).count
+        XCTAssertEqual(leafTickCount, CountdownSchedule.coarseThresholdSeconds)
+        XCTAssertLessThan(outerSchedule.count, 5)
+        XCTAssertEqual(outerSchedule.count, 3)
+
+        // Hostile far-future and extreme timestamps never trap or allocate unbounded arrays.
+        let farFutureWar = RankedWar(id: 7, start: Int.max, end: 0, target: 1_000, winner: nil, factions: [])
+        let farFutureSchedule = RankedWarView.structuralScheduleDates(
+            for: farFutureWar,
+            serverClock: clock,
+            now: now,
+            calendar: calendar,
+            maxMidnights: 31
+        )
+        XCTAssertEqual(farFutureSchedule.first, now)
+        XCTAssertLessThanOrEqual(farFutureSchedule.count, 1 + 31 + 2)
+        for index in 1..<farFutureSchedule.count {
+            XCTAssertGreaterThan(farFutureSchedule[index], farFutureSchedule[index - 1])
+        }
+
+        let minStartWar = RankedWar(id: 8, start: Int.min, end: 0, target: 1_000, winner: nil, factions: [])
+        XCTAssertEqual(
+            RankedWarView.structuralScheduleDates(for: minStartWar, serverClock: clock, now: now, calendar: calendar),
+            [now]
+        )
+
+        let earlyAnchor = Date(timeIntervalSince1970: 50)
+        let smallStartWar = RankedWar(id: 9, start: 100, end: 0, target: 1_000, winner: nil, factions: [])
+        XCTAssertEqual(
+            RankedWarView.structuralScheduleDates(for: smallStartWar, serverClock: .synchronized, now: earlyAnchor, calendar: calendar),
+            [earlyAnchor, Date(timeIntervalSince1970: 100)]
+        )
+    }
+
+    func testRankedWarFormattedLocalStartPerformance() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let locale = Locale(identifier: "en_GB")
+        let now = Date(timeIntervalSince1970: 1_781_524_800)
+        let clock = ServerClock(anchor: 1_781_524_860, localNow: now)
+        let laterServerUnix = 1_781_524_860 + 72 * 3_600
+
+        let expected = RankedWarView.formattedLocalStart(
+            forServerTimestamp: laterServerUnix,
+            serverClock: clock,
+            now: now,
+            calendar: calendar,
+            locale: locale
+        )
+        XCTAssertFalse(expected.isEmpty)
+
+        measure {
+            var lastFormatted = ""
+            for _ in 0..<10_000 {
+                lastFormatted = RankedWarView.formattedLocalStart(
+                    forServerTimestamp: laterServerUnix,
+                    serverClock: clock,
+                    now: now,
+                    calendar: calendar,
+                    locale: locale
+                )
+            }
+            XCTAssertEqual(lastFormatted, expected)
+        }
     }
 
     func testAlertPreferencesRankedWarDefaultsValidationAndLegacyDecoding() throws {

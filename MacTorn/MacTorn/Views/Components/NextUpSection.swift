@@ -557,10 +557,6 @@ private struct NextUpRow: View {
     let onSelectTab: ((AppTab) -> Void)?
     let onSelectMoneyProperties: (() -> Void)?
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-    @FocusState private var isFocused: Bool
-
     var body: some View {
         let initialRemaining = max(0, event.fireAt - serverClock.serverUnix(anchorDate))
         if NextUpSchedule.rowCadence(remainingSeconds: initialRemaining) == .perSecond {
@@ -605,36 +601,13 @@ private struct NextUpRow: View {
         to destination: NextUpDestination,
         remaining: Int
     ) -> some View {
-        Button {
-            activate(destination)
-        } label: {
+        InteractiveRowButton(
+            accessibilityLabel: accessibilityLabel(for: remaining),
+            accessibilityHint: destination.accessibilityHint(hasNavigation: onSelectTab != nil),
+            action: { activate(destination) }
+        ) {
             row
-                .background(
-                    isHovered ? Board.well : Color.clear,
-                    in: RoundedRectangle(cornerRadius: Board.Radius.small)
-                )
-                .overlay {
-                    if isFocused {
-                        RoundedRectangle(cornerRadius: Board.Radius.small)
-                            .strokeBorder(Board.accent, lineWidth: 1)
-                    }
-                }
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .focused($isFocused)
-        .onHover { hovering in
-            if reduceMotion {
-                isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.12)) {
-                    isHovered = hovering
-                }
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel(for: remaining))
-        .accessibilityHint(destination.accessibilityHint(hasNavigation: onSelectTab != nil))
     }
 
     private func activate(_ destination: NextUpDestination) {

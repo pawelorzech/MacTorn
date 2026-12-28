@@ -130,7 +130,7 @@ struct TravelView: View {
     private var alertsSection: some View {
         let isMuted = !appState.alertPreferences.masterEnabled
         return BoardSection("Alert me before landing") {
-            if isMuted {
+            BoardDisclosure(isPresented: isMuted) {
                 BoardNotice(
                     tone: .idle,
                     message: "Landing alerts are muted",
@@ -167,38 +167,36 @@ struct TravelView: View {
         }) {
             ForEach(TornDestination.allCases) { destination in
                 let conflict = conflictsByDestination[destination]
-                Button {
-                    BrowserManager.shared.open(TornLink.travelAgency)
-                } label: {
-                    BoardRow(verticalPadding: 6) {
-                        HStack(alignment: conflict == nil ? .firstTextBaseline : .center, spacing: Board.Space.s) {
-                            Text(destination.flag)
+                InteractiveBoardRow(
+                    destinationCue: .externalLink,
+                    verticalPadding: 6,
+                    accessibilityLabel: destinationAccessibilityLabel(for: destination, conflict: conflict),
+                    accessibilityHint: "Estimated with \(selectedFlightMethod.rawValue.lowercased()) travel. Opens the travel agency.",
+                    action: { BrowserManager.shared.open(TornLink.travelAgency) }
+                ) {
+                    HStack(alignment: conflict == nil ? .firstTextBaseline : .center, spacing: Board.Space.s) {
+                        Text(destination.flag)
+                            .font(.boardBody)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(destination.rawValue)
                                 .font(.boardBody)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(destination.rawValue)
-                                    .font(.boardBody)
-                                    .foregroundStyle(Board.ink)
-                                if let conflict {
-                                    Text(conflict.inlineLabel)
-                                        .font(.boardDetail)
-                                        .foregroundStyle(conflict.severity.boardTone.ink)
-                                        .monospacedDigit()
-                                        .lineLimit(1)
-                                        .help(conflict.tooltipSummary)
-                                }
-                            }
-                            Spacer(minLength: Board.Space.s)
-                            Text(destination.flightTimeFormatted(method: selectedFlightMethod))
-                                .font(.figureValue)
                                 .foregroundStyle(Board.ink)
+                            if let conflict {
+                                Text(conflict.inlineLabel)
+                                    .font(.boardDetail)
+                                    .foregroundStyle(conflict.severity.boardTone.ink)
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .help(conflict.tooltipSummary)
+                            }
                         }
-                        .contentShape(Rectangle())
+                        Spacer(minLength: Board.Space.s)
+                        Text(destination.flightTimeFormatted(method: selectedFlightMethod))
+                            .font(.figureValue)
+                            .foregroundStyle(Board.ink)
                     }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(destinationAccessibilityLabel(for: destination, conflict: conflict))
-                .accessibilityHint("Estimated with \(selectedFlightMethod.rawValue.lowercased()) travel. Opens the travel agency.")
             }
 
             Text(estimateNote)
@@ -219,10 +217,14 @@ struct TravelView: View {
     }
 
     private var estimateNote: String {
+        Self.estimateNote(for: selectedFlightMethod)
+    }
+
+    static func estimateNote(for method: TornDestination.FlightMethod) -> String {
         let base = "Torn's base times; a real flight can differ by ±\(TornDestination.estimateVariancePercent)%. "
-            + "Timer conflicts compare active bars, cooldowns, and OC against base round-trip times. "
+            + "Timer conflicts compare \(TravelConflictEvaluator.trackedConflictScopeSummary) against base round-trip times. "
             + "A flight in progress counts down from Torn's own arrival time."
-        switch selectedFlightMethod {
+        switch method {
         case .standard:
             return base
         case .airstrip:

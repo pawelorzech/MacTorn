@@ -2524,10 +2524,13 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertTrue(noDeadlines.isAvailable)
         XCTAssertFalse(noDeadlines.hasActiveDeadlines)
         XCTAssertTrue(noDeadlines.summaries.isEmpty)
-        XCTAssertEqual(noDeadlines.toggleHelpText, "No active bar, cooldown, or OC timers right now.")
+        XCTAssertEqual(
+            noDeadlines.toggleHelpText,
+            "No active bar, cooldown, OC, or Ranked War timers right now."
+        )
         XCTAssertEqual(
             noDeadlines.toggleAccessibilityHint,
-            "No active bar, cooldown, or Organized Crime timers right now"
+            "No active bar, cooldown, Organized Crime, or Ranked War timers right now"
         )
 
         let now = 1_700_000_000
@@ -2542,11 +2545,11 @@ final class ForeignStockTests: XCTestCase {
         XCTAssertEqual(active.summaries[.mexico], summary)
         XCTAssertEqual(
             active.toggleHelpText,
-            "Hide flights whose round trip overlaps an active bar, cooldown, or OC timer."
+            "Hide flights whose round trip overlaps an active bar, cooldown, OC, or Ranked War timer."
         )
         XCTAssertEqual(
             active.toggleAccessibilityHint,
-            "Hides destinations whose round-trip flight overlaps an active bar, cooldown, or Organized Crime timer"
+            "Hides destinations whose round-trip flight overlaps an active bar, cooldown, Organized Crime, or Ranked War timer"
         )
     }
 

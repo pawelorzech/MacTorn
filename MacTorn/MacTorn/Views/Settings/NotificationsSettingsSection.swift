@@ -314,6 +314,7 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.allowCriticalAlerts")
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: quietHoursEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -597,6 +598,7 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.missionRewardExpiring")
         }
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: missionExpiringEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -1130,6 +1132,9 @@ struct NotificationsSettingsSection: View {
         }
         .clipped()
         .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isModuleEnabled)
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: addictionEnabled.wrappedValue)
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: inactiveEnabled.wrappedValue)
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: lowStockEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
