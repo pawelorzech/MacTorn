@@ -369,6 +369,7 @@ final class TravelConflictEvaluatorTests: XCTestCase {
         )
     }
 
+    @MainActor
     func testSharedConflictScopeCopyCoversAllTrackedCategoriesIncludingRankedWars() {
         XCTAssertEqual(
             TravelConflictEvaluator.trackedConflictScopeSummary,
