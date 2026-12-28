@@ -49,9 +49,9 @@ struct ForeignStockPanel: View {
         var toggleHelpText: String {
             switch self {
             case .active:
-                return "Hide flights whose round trip overlaps an active bar, cooldown, or OC timer."
+                return "Hide flights whose round trip overlaps an \(TravelConflictEvaluator.trackedTimerCompactScope) timer."
             case .noActiveDeadlines:
-                return "No active bar, cooldown, or OC timers right now."
+                return "No \(TravelConflictEvaluator.trackedTimerCompactScope) timers right now."
             case .unavailable:
                 return "Timer filtering applies only while in Torn."
             }
@@ -60,9 +60,9 @@ struct ForeignStockPanel: View {
         var toggleAccessibilityHint: String {
             switch self {
             case .active:
-                return "Hides destinations whose round-trip flight overlaps an active bar, cooldown, or Organized Crime timer"
+                return "Hides destinations whose round-trip flight overlaps an \(TravelConflictEvaluator.trackedTimerSpokenScope) timer"
             case .noActiveDeadlines:
-                return "No active bar, cooldown, or Organized Crime timers right now"
+                return "No \(TravelConflictEvaluator.trackedTimerSpokenScope) timers right now"
             case .unavailable:
                 return "Timer filtering applies only while in Torn"
             }
@@ -451,7 +451,7 @@ struct ForeignStockPanel: View {
                     .accessibilityLabel("Filter foreign stock items")
 
                 Button {
-                    withAnimation(reduceMotion ? nil : .default) {
+                    withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                         showFilters.toggle()
                     }
                 } label: {
@@ -572,7 +572,7 @@ struct ForeignStockPanel: View {
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
-        .animation(reduceMotion ? nil : .default, value: chips.map(\.id))
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: chips.map(\.id))
         .padding(.top, 10)
         .padding(.bottom, Board.Space.s)
     }
@@ -581,7 +581,7 @@ struct ForeignStockPanel: View {
         WrappingChipLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(chips) { chip in
                 FilterChip(title: chip.title) {
-                    withAnimation(reduceMotion ? nil : .default) {
+                    withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                         chip.remove()
                     }
                 }
@@ -593,7 +593,7 @@ struct ForeignStockPanel: View {
 
             if chips.count >= 2 {
                 FilterChip(title: "Clear all", isRemovable: false) {
-                    withAnimation(reduceMotion ? nil : .default) {
+                    withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                         clearAllFilters()
                     }
                 }
@@ -633,7 +633,7 @@ struct ForeignStockPanel: View {
                     ) {
                         HStack(spacing: Board.Space.s) {
                             Button("Turn off timer filter") {
-                                withAnimation(reduceMotion ? nil : .default) {
+                                withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                                     preferences.foreignStockFilters.fitsTimerWindow = false
                                 }
                             }
@@ -641,7 +641,7 @@ struct ForeignStockPanel: View {
 
                             if hasNonTimerFilters {
                                 Button("Reset filters") {
-                                    withAnimation(reduceMotion ? nil : .default) {
+                                    withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                                         resetFilters()
                                     }
                                 }
@@ -655,7 +655,7 @@ struct ForeignStockPanel: View {
                         detail: "Try widening your search, type, or filter settings."
                     ) {
                         Button("Reset filters") {
-                            withAnimation(reduceMotion ? nil : .default) {
+                            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                                 resetFilters()
                             }
                         }
@@ -984,7 +984,7 @@ struct ForeignStockPanel: View {
         }
 
         return Button {
-            withAnimation(reduceMotion ? nil : .default) {
+            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                 if watchRule != nil {
                     expandedWatchRuleID = expandedWatchRuleID == entry.id ? nil : entry.id
                 } else {
@@ -1020,7 +1020,7 @@ struct ForeignStockPanel: View {
         }
 
         return Button {
-            withAnimation(reduceMotion ? nil : .default) {
+            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                 expandedWatchRuleID = expandedWatchRuleID == rule.id ? nil : rule.id
             }
         } label: {

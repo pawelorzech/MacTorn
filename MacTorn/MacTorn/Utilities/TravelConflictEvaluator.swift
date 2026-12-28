@@ -5,7 +5,7 @@ struct TravelTimerConflict: Identifiable, Equatable, Sendable {
     enum Severity: Equatable, Sendable {
         /// Bar cap (Energy, Nerve).
         case bar
-        /// Expiring cooldown or Organized Crime readiness (Drug, Medical, Booster, OC).
+        /// Expiring cooldown, Organized Crime readiness, or Ranked War start (Drug, Medical, Booster, OC, Ranked War).
         case urgent
     }
 
@@ -66,12 +66,12 @@ struct TravelConflictSummary: Equatable, Sendable {
         max(0, conflicts.count - 1)
     }
 
-    /// Escalates to `.urgent` whenever any conflicting timer is a cooldown or Organized Crime.
+    /// Escalates to `.urgent` whenever any conflicting timer is a cooldown, Organized Crime, or Ranked War start.
     var severity: TravelTimerConflict.Severity {
         conflicts.contains(where: { $0.severity == .urgent }) ? .urgent : .bar
     }
 
-    /// Soonest urgent conflict (cooldown or Organized Crime) when any overlaps, otherwise the soonest bar conflict.
+    /// Soonest urgent conflict (cooldown, Organized Crime, or Ranked War start) when any overlaps, otherwise the soonest bar conflict.
     var headline: TravelTimerConflict {
         conflicts.first(where: { $0.severity == .urgent }) ?? soonest
     }
@@ -110,12 +110,21 @@ struct TravelConflictSummary: Equatable, Sendable {
     }
 }
 
-/// Evaluates whether round-trip flights overlap upcoming player bar, cooldown, or Organized Crime
-/// deadlines using the local `NextActionSnapshot` without making any network requests.
+/// Evaluates whether round-trip flights overlap upcoming player bar, cooldown, Organized Crime,
+/// or Ranked War deadlines using the local `NextActionSnapshot` without making any network requests.
 enum TravelConflictEvaluator {
+    /// Plural summary of tracked conflict categories for visible explanatory copy.
+    static let trackedConflictScopeSummary = "active bars, cooldowns, OC, and Ranked Wars"
+
+    /// Singular compact list of tracked conflict categories for concise UI copy (tooltips/help).
+    static let trackedTimerCompactScope = "active bar, cooldown, OC, or Ranked War"
+
+    /// Singular expanded list of tracked conflict categories for VoiceOver hints.
+    static let trackedTimerSpokenScope = "active bar, cooldown, Organized Crime, or Ranked War"
+
     /// Future, non-hidden tracked deadlines (`energyFullAt`, `nerveFullAt`, `drugReadyAt`,
-    /// `medicalReadyAt`, `boosterReadyAt`, `ocReadyAt`), sorted soonest-first with stable
-    /// `NextActionCategory.order` tie-breaking.
+    /// `medicalReadyAt`, `boosterReadyAt`, `ocReadyAt`, `rankedWarStartAt`), sorted soonest-first
+    /// with stable `NextActionCategory.order` tie-breaking.
     static func activeDeadlines(
         in snapshot: NextActionSnapshot,
         hidden: Set<NextActionCategory> = []
