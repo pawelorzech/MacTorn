@@ -297,6 +297,65 @@ struct RankedWarView: View {
 
     @State private var timeZoneRevision = 0
 
+    private final class LocalStartFormatterCache: @unchecked Sendable {
+        private struct Key: Hashable {
+            let locale: Locale
+            let timeZone: TimeZone
+        }
+
+        private struct Entry {
+            let timeFormatter: DateFormatter
+            let dayFormatter: DateFormatter
+        }
+
+        private let lock = NSLock()
+        private let maxEntries: Int
+        private var entries: [Key: Entry] = [:]
+
+        init(maxEntries: Int = 16) {
+            self.maxEntries = maxEntries
+        }
+
+        func formattedStrings(
+            from date: Date,
+            includeDayLabel: Bool,
+            locale: Locale,
+            timeZone: TimeZone
+        ) -> (time: String, day: String?) {
+            let key = Key(locale: locale, timeZone: timeZone)
+            return lock.withLock {
+                let entry: Entry
+                if let cached = entries[key] {
+                    entry = cached
+                } else {
+                    if entries.count >= maxEntries {
+                        entries.removeAll(keepingCapacity: true)
+                    }
+                    let timeFormatter = DateFormatter()
+                    timeFormatter.locale = locale
+                    timeFormatter.timeZone = timeZone
+                    timeFormatter.dateStyle = .none
+                    timeFormatter.timeStyle = .short
+
+                    let dayFormatter = DateFormatter()
+                    dayFormatter.locale = locale
+                    dayFormatter.timeZone = timeZone
+                    dayFormatter.setLocalizedDateFormatFromTemplate("EEEMMMd")
+
+                    let created = Entry(timeFormatter: timeFormatter, dayFormatter: dayFormatter)
+                    entries[key] = created
+                    entry = created
+                }
+
+                let time = entry.timeFormatter.string(from: date)
+                let day = includeDayLabel ? entry.dayFormatter.string(from: date) : nil
+                return (time, day)
+            }
+        }
+    }
+
+    private static let localStartFormatterCache = LocalStartFormatterCache()
+
     static func formattedLocalStart(
         forServerTimestamp timestamp: Int,
         serverClock: ServerClock = .synchronized,
@@ -306,69 +365,103 @@ struct RankedWarView: View {
     ) -> String {
         let startDate = serverClock.localDate(forServerTimestamp: timestamp)
 
-        let timeFormatter = DateFormatter()
-        timeFormatter.locale = locale
-        timeFormatter.timeZone = calendar.timeZone
-        timeFormatter.dateStyle = .none
-        timeFormatter.timeStyle = .short
-        let timeString = timeFormatter.string(from: startDate)
-
-        let dayLabel: String
+        let relativeDayLabel: String?
         if calendar.isDate(startDate, inSameDayAs: now) {
-            dayLabel = "Today"
+            relativeDayLabel = "Today"
         } else if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
                   calendar.isDate(startDate, inSameDayAs: tomorrow) {
-            dayLabel = "Tomorrow"
+            relativeDayLabel = "Tomorrow"
         } else {
-            let dayFormatter = DateFormatter()
-            dayFormatter.locale = locale
-            dayFormatter.timeZone = calendar.timeZone
-            dayFormatter.setLocalizedDateFormatFromTemplate("EEEMMMd")
-            dayLabel = dayFormatter.string(from: startDate)
+            relativeDayLabel = nil
         }
 
-        return "Starts \(dayLabel), \(timeString) local"
+        let formatted = localStartFormatterCache.formattedStrings(
+            from: startDate,
+            includeDayLabel: relativeDayLabel == nil,
+            locale: locale,
+            timeZone: calendar.timeZone
+        )
+        let dayLabel = relativeDayLabel ?? formatted.day ?? ""
+
+        return "Starts \(dayLabel), \(formatted.time) local"
     }
 
-    private func upcomingAccessibilityLabel(
-        remaining: Int,
-        mine: RankedWarFaction?,
-        opponent: RankedWarFaction?,
-        localStartText: String
-    ) -> String {
-        var parts = ["Ranked War starts in \(TornFormatter.spokenDuration(remaining))"]
-        if let mine, let opponent {
-            parts.append("\(mine.name) against \(opponent.name)")
-        } else if war.factions.count >= 2 {
-            parts.append("\(war.factions[0].name) against \(war.factions[1].name)")
+    /// Explicit schedule dates for structural transitions of `RankedWarView` (anchor date,
+    /// upcoming local midnights before `war.start`, the 24-hour tone threshold at
+    /// `war.start - 86_399`, and `war.start`), sorted ascending and deduplicated.
+    static func structuralScheduleDates(
+        for war: RankedWar,
+        serverClock: ServerClock,
+        now: Date,
+        calendar: Calendar = .current,
+        maxMidnights: Int = 31
+    ) -> [Date] {
+        let nowUnix = serverClock.serverUnix(now)
+        guard war.end == 0,
+              war.start > 0,
+              let remaining = NumericSafety.remaining(until: war.start, now: nowUnix),
+              remaining > 0 else {
+            return [now]
         }
-        parts.append(localStartText)
-        return parts.joined(separator: ", ")
+
+        let startDate = serverClock.localDate(forServerTimestamp: war.start)
+        var transitions: [Date] = []
+
+        var cursor = now
+        var midnightCount = 0
+        while midnightCount < maxMidnights,
+              let nextMidnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: cursor)),
+              nextMidnight > cursor,
+              nextMidnight < startDate {
+            transitions.append(nextMidnight)
+            cursor = nextMidnight
+            midnightCount += 1
+        }
+
+        // Tone switches from `.idle` to `.counting` when `remaining < 86_400`,
+        // so the first server second in `.counting` is `war.start - 86_399`.
+        let (toneThresholdUnix, overflow) = war.start.subtractingReportingOverflow(
+            CountdownSchedule.coarseThresholdSeconds - 1
+        )
+        if !overflow, toneThresholdUnix > 0 {
+            let toneThresholdDate = serverClock.localDate(forServerTimestamp: toneThresholdUnix)
+            if toneThresholdDate > now, toneThresholdDate < startDate {
+                transitions.append(toneThresholdDate)
+            }
+        }
+
+        if startDate > now {
+            transitions.append(startDate)
+        }
+
+        transitions.sort()
+        var schedule: [Date] = [now]
+        schedule.reserveCapacity(1 + transitions.count)
+        for date in transitions where date > schedule.last! {
+            schedule.append(date)
+        }
+        return schedule
     }
 
     var body: some View {
+        let _ = timeZoneRevision
         let effectiveClock = serverClock ?? appState?.player.serverClock ?? .synchronized
         let mine = myFactionId.flatMap { war.faction(id: $0) }
         let opp = myFactionId.flatMap { war.opponent(of: $0) }
         let scheduleTarget: Int? = (war.end == 0 && war.start > 0) ? war.start : nil
+        let structuralSchedule = Self.structuralScheduleDates(
+            for: war,
+            serverClock: effectiveClock,
+            now: Date(),
+            calendar: .current
+        )
 
         BoardSection("Ranked war", note: "Target \(TornFormatter.formatNumber(war.target))") {
-            TimelineView(
-                CountdownSchedule(
-                    targetTimestamp: scheduleTarget,
-                    serverClock: effectiveClock,
-                    precision: .coarseThenPerSecond,
-                    includeLocalMidnight: true
-                )
-            ) { context in
-                let _ = timeZoneRevision
+            TimelineView(.explicit(structuralSchedule)) { context in
                 let serverNowUnix = effectiveClock.serverUnix(context.date)
 
                 if war.phase(atServerUnix: serverNowUnix) == .upcoming {
                     let remaining = war.secondsUntilStart(atServerUnix: serverNowUnix) ?? 0
-                    let countdownText = remaining >= CountdownSchedule.coarseThresholdSeconds
-                        ? TornFormatter.coarseDuration(remaining)
-                        : TornFormatter.clock(remaining)
                     let tone: Board.Tone = remaining < CountdownSchedule.coarseThresholdSeconds ? .counting : .idle
                     let localStartText = Self.formattedLocalStart(
                         forServerTimestamp: war.start,
@@ -382,13 +475,31 @@ struct RankedWarView: View {
                                 .font(.boardCaption.weight(.medium))
                                 .foregroundStyle(tone.ink)
                                 .lineLimit(1)
+                                .accessibilityHidden(true)
                             Spacer(minLength: Board.Space.s)
-                            Text(countdownText)
-                                .font(.figureRow)
-                                .foregroundStyle(tone.ink)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                                .uiTestID("uitest.faction.warCountdown")
+                            TimelineView(
+                                CountdownSchedule(
+                                    targetTimestamp: scheduleTarget,
+                                    serverClock: effectiveClock,
+                                    precision: .coarseThenPerSecond,
+                                    includeLocalMidnight: false
+                                )
+                            ) { tick in
+                                let tickRemaining = war.secondsUntilStart(
+                                    atServerUnix: effectiveClock.serverUnix(tick.date)
+                                ) ?? 0
+                                let countdownText = tickRemaining >= CountdownSchedule.coarseThresholdSeconds
+                                    ? TornFormatter.coarseDuration(tickRemaining)
+                                    : TornFormatter.clock(tickRemaining)
+                                Text(countdownText)
+                                    .font(.figureRow)
+                                    .foregroundStyle(tone.ink)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                    .accessibilityLabel("Ranked War starts in \(TornFormatter.spokenDuration(tickRemaining))")
+                                    .uiTestID("uitest.faction.warCountdown")
+                            }
+                            .transaction { $0.animation = nil }
                         }
                         if let mine, let opp {
                             Text(verbatim: "\(mine.name) against \(opp.name)")
@@ -409,14 +520,6 @@ struct RankedWarView: View {
                     }
                     .padding(.vertical, 8)
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel(
-                        upcomingAccessibilityLabel(
-                            remaining: remaining,
-                            mine: mine,
-                            opponent: opp,
-                            localStartText: localStartText
-                        )
-                    )
                 } else if let mine, let opp,
                           let lead = NumericSafety.scoreLead(mine: mine.score, opponent: opp.score) {
                     let progressValue = min(max(lead, 0), max(0, war.target))
