@@ -114,14 +114,19 @@ struct StatusView: View {
         let total = NumericSafety.total(bounties.map(\.reward))
         let amount = total.map { TornFormatter.formatMoney($0) } ?? "Unavailable"
         let title = bounties.count == 1 ? "Bounty on you" : "\(bounties.count) bounties on you"
-        return Button {
-            BrowserManager.shared.open(TornLink.bounties)
-        } label: {
-            CountdownRow(tone: .alert, title: title, detail: "Opens the bounty list", value: amount)
-                .contentShape(Rectangle())
+        return InteractiveRowButton(
+            accessibilityLabel: "\(title), \(amount)",
+            accessibilityHint: "Opens the bounty list in Torn",
+            action: { BrowserManager.shared.open(TornLink.bounties) }
+        ) {
+            CountdownRow(
+                tone: .alert,
+                title: title,
+                detail: "Opens the bounty list",
+                value: amount,
+                destinationCue: .externalLink
+            )
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(title), \(amount). Opens Torn.")
     }
 
     // MARK: - Missing OC Item

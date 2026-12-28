@@ -347,14 +347,68 @@ struct BoardRow<Content: View>: View {
     }
 }
 
-/// An interactive `BoardRow` wrapped in a plain button with `Board.well` hover highlight,
-/// `Board.accent` keyboard focus ring, optional trailing destination cue, and split
+/// A plain row button with `Board.well` hover highlight (`0.12s` ease-out, respecting
+/// Reduce Motion), `Board.accent` keyboard focus ring, full-row hit target, and split
 /// VoiceOver label and hint semantics.
-struct InteractiveBoardRow<Content: View>: View {
+///
+/// Use `InteractiveBoardRow` for standard `BoardRow` items. Use `InteractiveRowButton`
+/// directly when the row content (such as `CountdownRow`) already draws its own rail and hairline.
+struct InteractiveRowButton<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
     @FocusState private var isFocused: Bool
 
+    let accessibilityLabel: String
+    let accessibilityHint: String?
+    let action: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    init(
+        accessibilityLabel: String,
+        accessibilityHint: String? = nil,
+        action: @escaping () -> Void,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityHint = accessibilityHint
+        self.action = action
+        self.content = content
+    }
+
+    var body: some View {
+        Button(action: action) {
+            content()
+                .background(
+                    isHovered ? Board.well : Color.clear,
+                    in: RoundedRectangle(cornerRadius: Board.Radius.small)
+                )
+                .overlay {
+                    if isFocused {
+                        RoundedRectangle(cornerRadius: Board.Radius.small)
+                            .strokeBorder(Board.accent, lineWidth: 1)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($isFocused)
+        .onHover { hovering in
+            if reduceMotion {
+                isHovered = hovering
+            } else {
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
+            }
+        }
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(accessibilityHint ?? "")
+    }
+}
+
+/// An interactive `BoardRow` wrapped in `InteractiveRowButton` with optional trailing
+/// destination cue and split VoiceOver label and hint semantics.
+struct InteractiveBoardRow<Content: View>: View {
     let destinationCue: CountdownRow.DestinationCue?
     let verticalPadding: CGFloat
     let accessibilityLabel: String
@@ -379,7 +433,11 @@ struct InteractiveBoardRow<Content: View>: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        InteractiveRowButton(
+            accessibilityLabel: accessibilityLabel,
+            accessibilityHint: accessibilityHint,
+            action: action
+        ) {
             BoardRow(verticalPadding: verticalPadding) {
                 HStack(alignment: .center, spacing: Board.Space.s) {
                     content()
@@ -393,31 +451,7 @@ struct InteractiveBoardRow<Content: View>: View {
                     }
                 }
             }
-            .background(
-                isHovered ? Board.well : Color.clear,
-                in: RoundedRectangle(cornerRadius: Board.Radius.small)
-            )
-            .overlay {
-                if isFocused {
-                    RoundedRectangle(cornerRadius: Board.Radius.small)
-                        .strokeBorder(Board.accent, lineWidth: 1)
-                }
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .focused($isFocused)
-        .onHover { hovering in
-            if reduceMotion {
-                isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.12)) {
-                    isHovered = hovering
-                }
-            }
-        }
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityHint(accessibilityHint ?? "")
     }
 }
 

@@ -261,8 +261,6 @@ private struct CalendarEventRow: View {
     let countdown: String
     let isActive: Bool
 
-    @State private var isHovered = false
-
     private var subtitle: String {
         let description = entry.trimmedDescription
         let personalWindow = "Personal TCT \(entry.personalTCTWindow)"
@@ -281,44 +279,31 @@ private struct CalendarEventRow: View {
     }
 
     var body: some View {
-        BoardRow(verticalPadding: 0) {
-            Button {
-                BrowserManager.shared.open(TornLink.calendar)
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
-                        Text(entry.title)
-                            .font(isActive ? .boardStrong : .boardBody)
-                            .foregroundStyle(Board.ink)
-                            .lineLimit(1)
-                        Spacer(minLength: Board.Space.s)
-                        Text(countdown)
-                            .font(.boardDetail)
-                            .monospacedDigit()
-                            .foregroundStyle(isActive ? Board.Tone.counting.ink : Board.inkSecondary)
-                            .lineLimit(1)
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(isHovered ? Board.ink : Board.inkSecondary)
-                            .accessibilityHidden(true)
-                    }
-                    Text(subtitle)
+        InteractiveBoardRow(
+            destinationCue: .externalLink,
+            verticalPadding: 7,
+            accessibilityLabel: accessibilityLabel,
+            accessibilityHint: "Opens Torn Calendar in your browser",
+            action: { BrowserManager.shared.open(TornLink.calendar) }
+        ) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                    Text(entry.title)
+                        .font(isActive ? .boardStrong : .boardBody)
+                        .foregroundStyle(Board.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: Board.Space.s)
+                    Text(countdown)
                         .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .monospacedDigit()
+                        .foregroundStyle(isActive ? Board.Tone.counting.ink : Board.inkSecondary)
+                        .lineLimit(1)
                 }
-                .padding(.vertical, 7)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: Board.Radius.small)
-                        .fill(isHovered ? Board.well : Color.clear)
-                )
-                .contentShape(Rectangle())
+                Text(subtitle)
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(.plain)
-            .onHover { isHovered = $0 }
-            .accessibilityLabel(accessibilityLabel)
-            .accessibilityHint("Opens Torn Calendar in your browser")
         }
     }
 }

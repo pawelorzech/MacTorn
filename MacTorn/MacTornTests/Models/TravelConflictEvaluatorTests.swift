@@ -368,4 +368,28 @@ final class TravelConflictEvaluatorTests: XCTestCase {
             )[.hawaii]
         )
     }
+
+    func testSharedConflictScopeCopyCoversAllTrackedCategoriesIncludingRankedWars() {
+        XCTAssertEqual(
+            TravelConflictEvaluator.trackedConflictScopeSummary,
+            "active bars, cooldowns, OC, and Ranked Wars"
+        )
+        XCTAssertEqual(
+            TravelConflictEvaluator.trackedTimerCompactScope,
+            "active bar, cooldown, OC, or Ranked War"
+        )
+        XCTAssertEqual(
+            TravelConflictEvaluator.trackedTimerSpokenScope,
+            "active bar, cooldown, Organized Crime, or Ranked War"
+        )
+
+        for method in TornDestination.FlightMethod.allCases {
+            let note = TravelView.estimateNote(for: method)
+            XCTAssertTrue(
+                note.contains(TravelConflictEvaluator.trackedConflictScopeSummary),
+                "Expected estimateNote for \(method) to derive conflict scope copy from TravelConflictEvaluator"
+            )
+            XCTAssertTrue(note.contains("Ranked Wars"))
+        }
+    }
 }
