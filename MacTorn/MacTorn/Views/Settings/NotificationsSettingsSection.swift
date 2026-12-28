@@ -6,6 +6,12 @@ struct NotificationsSettingsSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var coordinator: SettingsCoordinator
 
+    private var disclosureTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .move(edge: .top).combined(with: .opacity)
+    }
+
     var body: some View {
         @Bindable var appState = appState
         VStack(alignment: .leading, spacing: 0) {
@@ -255,7 +261,7 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.quietHours")
 
-            if quietHoursEnabled.wrappedValue {
+            BoardDisclosure(isPresented: quietHoursEnabled.wrappedValue) {
                 BoardRow {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: Board.Space.s) {
@@ -419,7 +425,7 @@ struct NotificationsSettingsSection: View {
         options: [Int],
         uiTestID: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             Toggle(isOn: isOn) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -438,7 +444,7 @@ struct NotificationsSettingsSection: View {
             .controlSize(.small)
             .uiTestID(uiTestID)
 
-            if isOn.wrappedValue {
+            BoardDisclosure(isPresented: isOn.wrappedValue) {
                 HStack(spacing: Board.Space.s) {
                     Text("Warn before")
                         .font(.boardDetail)
@@ -463,9 +469,9 @@ struct NotificationsSettingsSection: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("\(title) advance warning lead time")
                 }
+                .padding(.top, 6)
             }
         }
-        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: isOn.wrappedValue)
     }
 
     private func propertyRentGroup(
@@ -536,7 +542,7 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.missionExpiring")
 
-            if missionExpiringEnabled.wrappedValue {
+            BoardDisclosure(isPresented: missionExpiringEnabled.wrappedValue) {
                 VStack(alignment: .leading, spacing: Board.Space.xs) {
                     SettingChoiceRow(
                         title: "Warn before expiry",
@@ -640,7 +646,7 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.refillReminder")
 
-            if refillReminderEnabled.wrappedValue {
+            BoardDisclosure(isPresented: refillReminderEnabled.wrappedValue) {
                 VStack(alignment: .leading, spacing: 0) {
                     BoardRow {
                         VStack(alignment: .leading, spacing: 6) {
@@ -694,7 +700,6 @@ struct NotificationsSettingsSection: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: refillReminderEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -716,7 +721,7 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.chainExpiring")
 
-            if chainExpiringEnabled.wrappedValue {
+            BoardDisclosure(isPresented: chainExpiringEnabled.wrappedValue) {
                 VStack(alignment: .leading, spacing: 0) {
                     BoardRow {
                         VStack(alignment: .leading, spacing: 6) {
@@ -786,7 +791,6 @@ struct NotificationsSettingsSection: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: chainExpiringEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -812,7 +816,7 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.rankedWarAlerts")
 
-            if rankedWarAlertsEnabled.wrappedValue {
+            BoardDisclosure(isPresented: rankedWarAlertsEnabled.wrappedValue) {
                 VStack(alignment: .leading, spacing: 0) {
                     BoardRow {
                         VStack(alignment: .leading, spacing: 6) {
@@ -895,7 +899,6 @@ struct NotificationsSettingsSection: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: rankedWarAlertsEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -929,7 +932,7 @@ struct NotificationsSettingsSection: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                         Button("Enable NPC loot timers") {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                                 coordinator.npcLootTimersEnabled = true
                             }
                         }
@@ -940,6 +943,7 @@ struct NotificationsSettingsSection: View {
                         .uiTestID("uitest.alerts.enableNPCLootTimers")
                     }
                 }
+                .transition(disclosureTransition)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     SwitchRow(
@@ -963,7 +967,7 @@ struct NotificationsSettingsSection: View {
                     )
                     .uiTestID("uitest.alerts.lootRangers")
 
-                    if hasAnyAlert {
+                    BoardDisclosure(isPresented: hasAnyAlert) {
                         SettingChoiceRow(
                             title: "Alert before",
                             detail: "Clicking a delivered banner opens the target NPC's attack page in Torn."
@@ -983,10 +987,11 @@ struct NotificationsSettingsSection: View {
                         }
                     }
                 }
+                .transition(disclosureTransition)
             }
         }
-        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: isFeedEnabled)
-        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: hasAnyAlert)
+        .clipped()
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isFeedEnabled)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -1020,7 +1025,7 @@ struct NotificationsSettingsSection: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                         Button("Enable") {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
+                            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                                 appState.companion.setEnabled(.company, true)
                                 appState.companion.start()
                             }
@@ -1032,6 +1037,7 @@ struct NotificationsSettingsSection: View {
                         .uiTestID("uitest.alerts.enableCompany")
                     }
                 }
+                .transition(disclosureTransition)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     SwitchRow(
@@ -1041,7 +1047,7 @@ struct NotificationsSettingsSection: View {
                     )
                     .uiTestID("uitest.alerts.companyAddiction")
 
-                    if addictionEnabled.wrappedValue {
+                    BoardDisclosure(isPresented: addictionEnabled.wrappedValue) {
                         let addiction = appState.alertPreferences.clampedCompanyAddictionThreshold
                         ThresholdStepperRow(
                             title: "Warn at -\(addiction)+ addiction",
@@ -1060,7 +1066,7 @@ struct NotificationsSettingsSection: View {
                     )
                     .uiTestID("uitest.alerts.companyInactive")
 
-                    if inactiveEnabled.wrappedValue {
+                    BoardDisclosure(isPresented: inactiveEnabled.wrappedValue) {
                         let days = appState.alertPreferences.clampedCompanyInactiveDaysThreshold
                         let unit = days == 1 ? "day" : "days"
                         ThresholdStepperRow(
@@ -1080,7 +1086,7 @@ struct NotificationsSettingsSection: View {
                     )
                     .uiTestID("uitest.alerts.companyLowStock")
 
-                    if lowStockEnabled.wrappedValue {
+                    BoardDisclosure(isPresented: lowStockEnabled.wrappedValue) {
                         let days = appState.alertPreferences.clampedCompanyLowStockDaysThreshold
                         let unit = days == 1 ? "day" : "days"
                         ThresholdStepperRow(
@@ -1093,7 +1099,7 @@ struct NotificationsSettingsSection: View {
                         )
                     }
 
-                    if hasAnyAlert {
+                    BoardDisclosure(isPresented: hasAnyAlert) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Warn before 18:00 TCT")
                                 .font(.boardBody)
@@ -1121,9 +1127,11 @@ struct NotificationsSettingsSection: View {
                         .padding(.vertical, 8)
                     }
                 }
+                .transition(disclosureTransition)
             }
         }
-        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: isModuleEnabled)
+        .clipped()
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isModuleEnabled)
         .animation(reduceMotion ? nil : Board.Motion.disclosure, value: addictionEnabled.wrappedValue)
         .animation(reduceMotion ? nil : Board.Motion.disclosure, value: inactiveEnabled.wrappedValue)
         .animation(reduceMotion ? nil : Board.Motion.disclosure, value: lowStockEnabled.wrappedValue)
@@ -1136,56 +1144,60 @@ struct NotificationsSettingsSection: View {
         .padding(.bottom, Board.Space.xs)
     }
 
-    @ViewBuilder
     private func foreignStockRestocksRow(isOn: Binding<Bool>) -> some View {
-        if appState.foreignStocks.isEnabled {
-            SwitchRow(
-                title: "Foreign stock restocks",
-                detail: "When a watched foreign item restocks.",
-                isOn: isOn
-            )
-            .uiTestID("uitest.alerts.foreignStockRestocks")
-        } else {
-            BoardRow {
-                VStack(alignment: .leading, spacing: Board.Space.s) {
-                    HStack(spacing: Board.Space.s) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Foreign stock restocks")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                            Text("Live foreign stocks are off. Uses public community feeds; never sends your Torn API key.")
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 0) {
+            if appState.foreignStocks.isEnabled {
+                SwitchRow(
+                    title: "Foreign stock restocks",
+                    detail: "When a watched foreign item restocks.",
+                    isOn: isOn
+                )
+                .uiTestID("uitest.alerts.foreignStockRestocks")
+                .transition(disclosureTransition)
+            } else {
+                BoardRow {
+                    VStack(alignment: .leading, spacing: Board.Space.s) {
+                        HStack(spacing: Board.Space.s) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Foreign stock restocks")
+                                    .font(.boardBody)
+                                    .foregroundStyle(Board.ink)
+                                Text("Live foreign stocks are off. Uses public community feeds; never sends your Torn API key.")
+                                    .font(.boardDetail)
+                                    .foregroundStyle(Board.inkSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            Spacer(minLength: Board.Space.s)
+
+                            Toggle("", isOn: isOn)
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                                .labelsHidden()
+                                .accessibilityLabel("Foreign stock restocks alert")
+                                .disabled(true)
+                                .opacity(0.55)
                         }
 
-                        Spacer(minLength: Board.Space.s)
-
-                        Toggle("", isOn: isOn)
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .labelsHidden()
-                            .accessibilityLabel("Foreign stock restocks alert")
-                            .disabled(true)
-                            .opacity(0.55)
-                    }
-
-                    Button("Enable live stocks") {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
-                            coordinator.liveForeignStocksEnabled = true
+                        Button("Enable live stocks") {
+                            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                                coordinator.liveForeignStocksEnabled = true
+                            }
                         }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Enable live stocks")
+                        .accessibilityHint("Enables public community foreign stock feeds without sending your Torn API key")
+                        .uiTestID("uitest.alerts.enableLiveStocks")
                     }
-                    .buttonStyle(.boardInline)
-                    .accessibilityLabel("Enable live stocks")
-                    .accessibilityHint("Enables public community foreign stock feeds without sending your Torn API key")
-                    .uiTestID("uitest.alerts.enableLiveStocks")
                 }
+                .uiTestID("uitest.alerts.foreignStockRestocks")
+                .transition(disclosureTransition)
             }
-            .uiTestID("uitest.alerts.foreignStockRestocks")
         }
+        .clipped()
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: appState.foreignStocks.isEnabled)
     }
 
-    @ViewBuilder
     private func companionAlertRow(for feature: CompanionStore.Feature) -> some View {
         let isModuleEnabled = appState.companion.enabled.contains(feature)
         let alertBinding = Binding(
@@ -1193,50 +1205,56 @@ struct NotificationsSettingsSection: View {
             set: { appState.companion.setAlerts(feature, $0) }
         )
 
-        if isModuleEnabled {
-            SwitchRow(
-                title: feature.title,
-                detail: "Notify on changes.",
-                isOn: alertBinding
-            )
-            .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
-        } else {
-            BoardRow {
-                HStack(spacing: Board.Space.s) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(feature.title)
-                            .font(.boardBody)
-                            .foregroundStyle(Board.ink)
-                        Text("Uses Torn API budget.")
-                            .font(.boardDetail)
-                            .foregroundStyle(Board.inkSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: Board.Space.s)
-
-                    Button("Enable") {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
-                            appState.companion.setEnabled(feature, true)
-                            appState.companion.start()
+        return VStack(alignment: .leading, spacing: 0) {
+            if isModuleEnabled {
+                SwitchRow(
+                    title: feature.title,
+                    detail: "Notify on changes.",
+                    isOn: alertBinding
+                )
+                .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
+                .transition(disclosureTransition)
+            } else {
+                BoardRow {
+                    HStack(spacing: Board.Space.s) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(feature.title)
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                            Text("Uses Torn API budget.")
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                    }
-                    .buttonStyle(.boardInline)
-                    .accessibilityLabel("Enable \(feature.title)")
-                    .accessibilityHint("Enables \(feature.title) using your Torn API budget and unlocks alerts")
-                    .uiTestID("uitest.alerts.enableCompanion.\(feature.rawValue)")
 
-                    Toggle("", isOn: alertBinding)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .labelsHidden()
-                        .accessibilityLabel("\(feature.title) alert")
-                        .disabled(true)
-                        .opacity(0.55)
+                        Spacer(minLength: Board.Space.s)
+
+                        Button("Enable") {
+                            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                                appState.companion.setEnabled(feature, true)
+                                appState.companion.start()
+                            }
+                        }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Enable \(feature.title)")
+                        .accessibilityHint("Enables \(feature.title) using your Torn API budget and unlocks alerts")
+                        .uiTestID("uitest.alerts.enableCompanion.\(feature.rawValue)")
+
+                        Toggle("", isOn: alertBinding)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .labelsHidden()
+                            .accessibilityLabel("\(feature.title) alert")
+                            .disabled(true)
+                            .opacity(0.55)
+                    }
                 }
+                .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
+                .transition(disclosureTransition)
             }
-            .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
         }
+        .clipped()
+        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isModuleEnabled)
     }
 
     private func calendarEventsGroup(
@@ -1256,7 +1274,7 @@ struct NotificationsSettingsSection: View {
             )
             .uiTestID("uitest.alerts.calendarEvents")
 
-            if calendarEventEnabled.wrappedValue {
+            BoardDisclosure(isPresented: calendarEventEnabled.wrappedValue) {
                 VStack(alignment: .leading, spacing: Board.Space.s) {
                     BoardRow {
                         VStack(alignment: .leading, spacing: 6) {
@@ -1323,7 +1341,6 @@ struct NotificationsSettingsSection: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: calendarEventEnabled.wrappedValue)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -1347,7 +1364,7 @@ struct NotificationsSettingsSection: View {
         let currentEnabled = appState.notificationRules.first { $0.id == rule.id }?.enabled ?? rule.enabled
 
         return BoardRow {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Board.Space.s) {
                     Text(rule.displayTitle)
                         .font(.boardBody)
@@ -1371,6 +1388,7 @@ struct NotificationsSettingsSection: View {
                             .accessibilityLabel("\(rule.displayTitle) threshold")
                             .accessibilityValue("\(currentThreshold) percent")
                             .uiTestID("uitest.alerts.bar.\(rule.id).stepper")
+                            .transition(.opacity)
                     }
 
                     Toggle("", isOn: Binding(
@@ -1383,8 +1401,9 @@ struct NotificationsSettingsSection: View {
                         .accessibilityLabel("\(rule.displayTitle) alert")
                         .uiTestID("uitest.alerts.bar.\(rule.id).toggle")
                 }
+                .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: currentEnabled)
 
-                if currentEnabled {
+                BoardDisclosure(isPresented: currentEnabled) {
                     HStack(spacing: 4) {
                         ForEach(rule.thresholdPresets, id: \.self) { preset in
                             ChoiceChip(
@@ -1397,11 +1416,11 @@ struct NotificationsSettingsSection: View {
                             .uiTestID("uitest.alerts.bar.\(rule.id).preset.\(preset)")
                         }
                     }
+                    .padding(.top, 6)
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("\(rule.displayTitle) threshold presets")
                 }
             }
-            .animation(reduceMotion ? nil : Board.Motion.disclosure, value: currentEnabled)
         }
     }
 }

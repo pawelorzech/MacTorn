@@ -8,6 +8,12 @@ struct CompanyView: View {
     @Environment(\.openMacTornSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var disclosureTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .move(edge: .top).combined(with: .opacity)
+    }
+
     private var isModuleEnabled: Bool {
         appState.companion.enabled.contains(.company)
     }
@@ -97,45 +103,53 @@ struct CompanyView: View {
                 }
             }
 
-            if !isModuleEnabled {
-                BoardNotice(
-                    tone: .idle,
-                    message: "Company & job module is off",
-                    detail: "Uses Torn API budget to load job points, work stats, and director alerts."
-                ) {
-                    Button("Enable") {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
-                            appState.companion.setEnabled(.company, true)
-                            appState.companion.start()
-                        }
-                    }
-                    .buttonStyle(.boardInline)
-                    .accessibilityLabel("Enable Company & job")
-                    .accessibilityHint("Enables Company & job using your Torn API budget and starts polling")
-                    .uiTestID("uitest.company.enableModule")
-                }
-            } else {
-                ModuleIssues(feature: .company)
-
-                if isEmployed || appState.companion.workStats != nil || appState.companion.jobPoints != nil {
-                    yourStatusSection
-                }
-
-                if hasCompanyAPIAccess {
-                    directorAlertsSection
-                    stockHealthSection
-                } else if job?.isDirector == true, let result = keyValidationResult, !result.hasCompanyAccess {
+            VStack(alignment: .leading, spacing: 0) {
+                if !isModuleEnabled {
                     BoardNotice(
                         tone: .idle,
-                        message: "Director tools require company key access",
-                        detail: "Update your API key with Company access to view employee alerts, stock health, and daily income."
+                        message: "Company & job module is off",
+                        detail: "Uses Torn API budget to load job points, work stats, and director alerts."
                     ) {
-                        Button("Settings") { openSettings(.account) }
-                            .buttonStyle(.boardInline)
-                            .uiTestID("uitest.company.openAccountSettings")
+                        Button("Enable") {
+                            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                                appState.companion.setEnabled(.company, true)
+                                appState.companion.start()
+                            }
+                        }
+                        .buttonStyle(.boardInline)
+                        .accessibilityLabel("Enable Company & job")
+                        .accessibilityHint("Enables Company & job using your Torn API budget and starts polling")
+                        .uiTestID("uitest.company.enableModule")
                     }
+                    .transition(disclosureTransition)
+                } else {
+                    VStack(alignment: .leading, spacing: 18) {
+                        ModuleIssues(feature: .company)
+
+                        if isEmployed || appState.companion.workStats != nil || appState.companion.jobPoints != nil {
+                            yourStatusSection
+                        }
+
+                        if hasCompanyAPIAccess {
+                            directorAlertsSection
+                            stockHealthSection
+                        } else if job?.isDirector == true, let result = keyValidationResult, !result.hasCompanyAccess {
+                            BoardNotice(
+                                tone: .idle,
+                                message: "Director tools require company key access",
+                                detail: "Update your API key with Company access to view employee alerts, stock health, and daily income."
+                            ) {
+                                Button("Settings") { openSettings(.account) }
+                                    .buttonStyle(.boardInline)
+                                    .uiTestID("uitest.company.openAccountSettings")
+                            }
+                        }
+                    }
+                    .transition(disclosureTransition)
                 }
             }
+            .clipped()
+            .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isModuleEnabled)
 
             BoardSection("Open in Torn") {
                 TornLinks(links: [
