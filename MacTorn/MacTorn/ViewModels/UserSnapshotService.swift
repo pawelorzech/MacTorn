@@ -266,6 +266,26 @@ final class UserSnapshotService: UserSnapshotServicing, @unchecked Sendable {
         return UserMissions(credits: credits, givers: givers, rewards: rewards)
     }
 
+    /// Decodes `/v2/user/personalstats?cat=drugs`. Returns `nil` on a missing or malformed
+    /// contract so the previous value is preserved rather than wiping cumulative rehab history.
+    static func decodePersonalDrugStats(_ data: Data, _ json: [String: Any]) -> PersonalDrugStats? {
+        guard let personalStats = json["personalstats"] as? [String: Any],
+              let drugs = personalStats["drugs"] as? [String: Any],
+              let rehabs = drugs["rehabilitations"] as? [String: Any],
+              let amount = rehabs["amount"] as? Int else {
+            return nil
+        }
+        let fees = rehabs["fees"] as? Int ?? 0
+        let xanax = drugs["xanax"] as? Int ?? 0
+        let overdoses = drugs["overdoses"] as? Int ?? 0
+        return PersonalDrugStats(
+            rehabilitations: amount,
+            rehabilitationFees: fees,
+            xanax: xanax,
+            overdoses: overdoses
+        )
+    }
+
     static func parseAttacks(_ json: [String: Any]) -> [AttackResult]? {
         guard let attacks = json["attacks"] as? [String: [String: Any]] else { return nil }
         return attacks.values.compactMap { attack in

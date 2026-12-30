@@ -1073,4 +1073,45 @@ final class CompanyFeatureTests: XCTestCase {
         XCTAssertNil(positions[9])
         XCTAssertNil(positions[10])
     }
+
+    // MARK: - Personal Addiction Fallback & Travel Annotation
+
+    @MainActor
+    func testCompanyViewFallsBackToPersonalAddictionWhenCurrentEmployeeIsNil() throws {
+        // 1. With personalDrugStats loaded, shows icon tier + safe rehab summary and fee.
+        let withStats = try XCTUnwrap(
+            RehabEstimator.estimate(
+                exactCompanyPenalty: nil,
+                addictionTier: .moderate,
+                personalDrugStats: PersonalDrugStats(rehabilitations: 42)
+            )
+        )
+        let rowWithStats = try XCTUnwrap(
+            CompanyView.addictionStatusRow(employee: nil, rehab: withStats, threshold: 5)
+        )
+        XCTAssertEqual(rowWithStats.label, "Addiction")
+        XCTAssertEqual(rowWithStats.value, "Moderate (-5% to -10%)")
+        XCTAssertEqual(rowWithStats.detail, "Take 3 · Leave 1 · $750,000 est. rehab")
+        XCTAssertEqual(rowWithStats.tone, .alert)
+
+        // 2. Without personalDrugStats (key lacks personalstats), still shows icon tier without math.
+        let iconOnly = try XCTUnwrap(
+            RehabEstimator.estimate(exactCompanyPenalty: nil, addictionTier: .mild, personalDrugStats: nil)
+        )
+        let rowIconOnly = try XCTUnwrap(
+            CompanyView.addictionStatusRow(employee: nil, rehab: iconOnly, threshold: 5)
+        )
+        XCTAssertEqual(rowIconOnly.value, "Mild (-1% to -4%)")
+        XCTAssertEqual(rowIconOnly.detail, "From active status icon · Rehab in Switzerland")
+
+        // 3. Zero addiction and no employee produces nil.
+        XCTAssertNil(CompanyView.addictionStatusRow(employee: nil, rehab: nil, threshold: 5))
+
+        // 4. TravelView annotates Switzerland only when addiction is active.
+        let swissNote = TravelView.switzerlandRehabNote(for: .switzerland, rehab: withStats)
+        XCTAssertEqual(swissNote?.text, "Rehab: Take 3 · Leave 1 ($750,000)")
+        XCTAssertEqual(swissNote?.tone, .alert)
+        XCTAssertNil(TravelView.switzerlandRehabNote(for: .japan, rehab: withStats))
+        XCTAssertNil(TravelView.switzerlandRehabNote(for: .switzerland, rehab: nil))
+    }
 }

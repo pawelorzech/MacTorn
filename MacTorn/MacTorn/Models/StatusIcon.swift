@@ -34,6 +34,79 @@ enum StatusIconCategory: String, CaseIterable, Identifiable, Codable, Hashable, 
     }
 }
 
+/// Structured drug addiction tier parsed from Torn's `icon57`–`icon61` status icons.
+enum AddictionTier: Int, Comparable, CaseIterable, Equatable, Sendable {
+    case mild = 57
+    case moderate = 58
+    case heavy = 59
+    case severe = 60
+    case extreme = 61
+
+    var iconKey: String { "icon\(rawValue)" }
+
+    /// Lower bound of the battle-stat addiction reduction range (%).
+    var minPercent: Int {
+        switch self {
+        case .mild: return 1
+        case .moderate: return 5
+        case .heavy: return 11
+        case .severe: return 21
+        case .extreme: return 30
+        }
+    }
+
+    /// Upper bound of the battle-stat addiction reduction range (%), or `nil` for 30%+.
+    var maxPercent: Int? {
+        switch self {
+        case .mild: return 4
+        case .moderate: return 10
+        case .heavy: return 20
+        case .severe: return 30
+        case .extreme: return nil
+        }
+    }
+
+    /// Midpoint/conservative percentage used for Switzerland rehab estimation when exact
+    /// company addiction penalty is unavailable.
+    var estimatedPercent: Double {
+        switch self {
+        case .mild: return 2.5
+        case .moderate: return 7.5
+        case .heavy: return 15.5
+        case .severe: return 25.5
+        case .extreme: return 35.0
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .mild: return "Mild"
+        case .moderate: return "Moderate"
+        case .heavy: return "Heavy"
+        case .severe: return "Severe"
+        case .extreme: return "Extreme"
+        }
+    }
+
+    var rangeLabel: String {
+        switch self {
+        case .mild: return "-1% to -4%"
+        case .moderate: return "-5% to -10%"
+        case .heavy: return "-11% to -20%"
+        case .severe: return "-21% to -30%"
+        case .extreme: return "-30%+"
+        }
+    }
+
+    var displayLabel: String {
+        "\(label) (\(rangeLabel))"
+    }
+
+    static func < (lhs: AddictionTier, rhs: AddictionTier) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
+}
+
 /// Static catalog metadata for a Torn status icon key (e.g. `"icon57"`).
 struct StatusIconDefinition: Equatable, Sendable {
     let systemImage: String
@@ -170,6 +243,18 @@ enum StatusIconCatalog {
     /// Torn home link for any unknown future icon key.
     static func definition(for key: String) -> StatusIconDefinition {
         definitions[key] ?? fallback
+    }
+
+    /// Extracts the active drug addiction tier (`icon57`–`icon61`) from Torn's `icons` map,
+    /// returning the highest severity tier if multiple addiction keys are ever present.
+    static func addictionTier(from icons: [String: String]?) -> AddictionTier? {
+        guard let icons, !icons.isEmpty else { return nil }
+        for tier in AddictionTier.allCases.reversed() {
+            if icons[tier.iconKey] != nil {
+                return tier
+            }
+        }
+        return nil
     }
 
     /// Resolves, filters, and sorts active Torn status icons by urgency

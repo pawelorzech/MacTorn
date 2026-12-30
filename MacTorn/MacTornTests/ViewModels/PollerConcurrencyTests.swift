@@ -786,6 +786,9 @@ private final class ControlledPollWaveSession: NetworkSession, @unchecked Sendab
         case "/v2/user/missions":
             statusCode = 200
             body = Data(#"{"missions":{"credits":0,"givers":[],"rewards":[]}}"#.utf8)
+        case "/v2/user/personalstats":
+            statusCode = 200
+            body = Data(#"{"personalstats":{"drugs":{"xanax":10,"overdoses":1,"rehabilitations":{"amount":5,"fees":1250000}}}}"#.utf8)
         case "/torn":
             statusCode = 200
             body = Data(#"{"stocks":{"1":{"name":"Torn Stock","acronym":"TSB","current_price":123.45}}}"#.utf8)

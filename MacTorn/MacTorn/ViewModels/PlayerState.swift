@@ -100,6 +100,9 @@ final class PlayerState {
         }
     }
     @ObservationIgnored var lastMissionExpiryPolledEpoch: String?
+    /// Cumulative drug usage and rehabilitation history from `/v2/user/personalstats?cat=drugs`.
+    /// Stored on `PlayerState` so account switches clear it automatically.
+    var personalDrugStats: PersonalDrugStats?
     var lastFetchTime: Date = Date() {
         didSet {
             if lastFetchTime != oldValue, hasRelativeScheduleDeadlines {

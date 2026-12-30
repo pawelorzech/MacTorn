@@ -228,4 +228,34 @@ final class StatusIconTests: XCTestCase {
         XCTAssertTrue(StatusIconCatalog.resolve(icons: nil).isEmpty)
         XCTAssertTrue(StatusIconCatalog.resolve(icons: [:]).isEmpty)
     }
+
+    // MARK: - Addiction Tier Extraction
+
+    func testAddictionTierExtractionCoversIcon57ThroughIcon61AndAbsence() {
+        XCTAssertNil(StatusIconCatalog.addictionTier(from: nil))
+        XCTAssertNil(StatusIconCatalog.addictionTier(from: [:]))
+        XCTAssertNil(StatusIconCatalog.addictionTier(from: ["icon3": "Donator", "icon68": "Reading Book"]))
+
+        let expected: [(String, AddictionTier, String)] = [
+            ("icon57", .mild, "Mild (-1% to -4%)"),
+            ("icon58", .moderate, "Moderate (-5% to -10%)"),
+            ("icon59", .heavy, "Heavy (-11% to -20%)"),
+            ("icon60", .severe, "Severe (-21% to -30%)"),
+            ("icon61", .extreme, "Extreme (-30%+)"),
+        ]
+        for (key, tier, displayLabel) in expected {
+            let extracted = StatusIconCatalog.addictionTier(from: [key: "Drug Addiction"])
+            XCTAssertEqual(extracted, tier)
+            XCTAssertEqual(extracted?.displayLabel, displayLabel)
+            XCTAssertEqual(extracted?.iconKey, key)
+        }
+
+        // Highest severity wins if multiple addiction icon keys are ever present.
+        let highest = StatusIconCatalog.addictionTier(from: [
+            "icon57": "Drug Addiction - Mild",
+            "icon60": "Drug Addiction - Severe",
+        ])
+        XCTAssertEqual(highest, .severe)
+        XCTAssertLessThan(AddictionTier.mild, AddictionTier.extreme)
+    }
 }
