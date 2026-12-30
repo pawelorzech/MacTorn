@@ -298,7 +298,6 @@ extension AppState {
 
         scheduleLiveTimerUpdate()
         publishWidgets()
-        checkFeedbackPrompt()
     }
 
     // MARK: - Slower user sources

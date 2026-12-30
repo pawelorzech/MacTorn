@@ -14,7 +14,7 @@ import SwiftUI
 //                                       (CODE_SIGN_ENTITLEMENTS=""); a bare name lands in the
 //                                       sandbox container under tmp/MacTornSnapshots/<name>
 //   -uitest-snapshot-screens a,b,c      subset: tab names, "Settings", "Settings-<section>", "Diagnostics", "Credits",
-//                                       "FeedbackPrompt", "SentryPrompt"
+//                                       "SentryPrompt"
 //   -uitest-snapshot-appearance light   "light", "dark" or both when absent
 //   -uitest-window-height 1400          taller than the panel, to see below the fold
 //   -uitest-snapshot-seed 0             only what the canned network returns (modules off)
@@ -72,7 +72,6 @@ enum SnapshotRunner {
         case settings(SettingsSection?)
         case diagnostics
         case credits
-        case feedbackPrompt
         case sentryPrompt
 
         var name: String {
@@ -81,7 +80,6 @@ enum SnapshotRunner {
             case .settings(let section): return section.map { "Settings-\($0.id)" } ?? "Settings"
             case .diagnostics: return "Diagnostics"
             case .credits: return "Credits"
-            case .feedbackPrompt: return "FeedbackPrompt"
             case .sentryPrompt: return "SentryPrompt"
             }
         }
@@ -98,7 +96,7 @@ enum SnapshotRunner {
 
         var screens: [Screen] = hasAccount ? AppTab.inNavigationOrder.map(Screen.tab) : []
         screens += hasAccount ? SettingsSection.allCases.map { .settings($0) } : [.settings(nil)]
-        screens += [.diagnostics, .credits, .feedbackPrompt, .sentryPrompt]
+        screens += [.diagnostics, .credits, .sentryPrompt]
         if let wanted = UITestConfiguration.snapshotScreens {
             screens = screens.filter { wanted.contains($0.name.lowercased()) }
         }
@@ -110,7 +108,7 @@ enum SnapshotRunner {
                 navigation.select(tab)
             case .settings(let section):
                 navigation.showSettings(section)
-            case .diagnostics, .credits, .feedbackPrompt, .sentryPrompt:
+            case .diagnostics, .credits, .sentryPrompt:
                 break
             }
             for (appearanceName, appearance) in UITestConfiguration.snapshotAppearances {
@@ -126,7 +124,7 @@ enum SnapshotRunner {
         }
     }
 
-    /// The panel for tabs and Settings; the diagnostics and credits pages and the two modal prompts
+    /// The panel for tabs and Settings; the diagnostics and credits pages and the modal prompt
     /// are drawn directly, on the surface they sit on in the app.
     private static func rootView(for screen: Screen, appState: AppState, navigation: AppNavigationState) -> AnyView {
         switch screen {
@@ -142,12 +140,6 @@ enum SnapshotRunner {
         case .credits:
             return AnyView(CreditsView(showCredits: .constant(true))
                 .frame(width: Board.panelWidth, height: Board.panelHeight)
-                .macTornRoot(appState, navigation: navigation)
-                .background(Board.surface))
-        case .feedbackPrompt:
-            return AnyView(FeedbackPromptView()
-                .padding(Board.Space.xl)
-                .frame(width: Board.panelWidth)
                 .macTornRoot(appState, navigation: navigation)
                 .background(Board.surface))
         case .sentryPrompt:

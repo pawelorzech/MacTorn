@@ -7,7 +7,7 @@ enum PersistedValueDecodeResult<Value: Sendable>: Sendable {
     case unreadable
 }
 
-/// Raw `Data` snapshot of all 12 persisted `UserDefaults` JSON blobs read in O(1) on `@MainActor`
+/// Raw `Data` snapshot of all 11 persisted `UserDefaults` JSON blobs read in O(1) on `@MainActor`
 /// before handing decoding off to a single detached background task.
 struct StartupHydrationSnapshot: Sendable {
     let watchlistData: Data?
@@ -15,7 +15,6 @@ struct StartupHydrationSnapshot: Sendable {
     let forumWatchConfigData: Data?
     let stakeoutTargetsData: Data?
     let stakeoutConfigData: Data?
-    let appFeedbackStateData: Data?
     let stocksMetadataCacheData: Data?
     let alertPreferencesData: Data?
     let notificationRulesData: Data?
@@ -29,7 +28,6 @@ struct StartupHydrationSnapshot: Sendable {
         self.forumWatchConfigData = defaults.data(forKey: "forumWatchConfig")
         self.stakeoutTargetsData = defaults.data(forKey: "stakeoutTargets")
         self.stakeoutConfigData = defaults.data(forKey: "stakeoutConfig")
-        self.appFeedbackStateData = defaults.data(forKey: "appFeedbackState")
         self.stocksMetadataCacheData = defaults.data(forKey: "stocksMetadataCache")
         self.alertPreferencesData = defaults.data(forKey: NotificationSettingsStore.alertPreferencesKey)
         self.notificationRulesData = defaults.data(forKey: "notificationRules")
@@ -44,7 +42,6 @@ struct StartupHydrationSnapshot: Sendable {
             || forumWatchConfigData != nil
             || stakeoutTargetsData != nil
             || stakeoutConfigData != nil
-            || appFeedbackStateData != nil
             || stocksMetadataCacheData != nil
             || alertPreferencesData != nil
             || notificationRulesData != nil
@@ -54,14 +51,13 @@ struct StartupHydrationSnapshot: Sendable {
     }
 }
 
-/// Decoded output of all 12 persisted `UserDefaults` JSON blobs produced off `@MainActor`.
+/// Decoded output of all 11 persisted `UserDefaults` JSON blobs produced off `@MainActor`.
 struct StartupHydrationPayload: Sendable {
     let watchlist: PersistedListDecodeResult<WatchlistItem>
     let forumWatchedThreads: PersistedListDecodeResult<WatchedThread>
     let forumWatchConfig: PersistedValueDecodeResult<ForumWatchConfig>
     let stakeoutTargets: PersistedListDecodeResult<StakeoutTarget>
     let stakeoutConfig: PersistedValueDecodeResult<StakeoutConfig>
-    let appFeedbackState: PersistedValueDecodeResult<AppFeedbackState>
     let stocksMetadataCache: PersistedValueDecodeResult<[Int: StockMetadata]>
     let alertPreferences: PersistedValueDecodeResult<AlertPreferences>
     let notificationRules: PersistedValueDecodeResult<[NotificationRule]>
@@ -70,7 +66,7 @@ struct StartupHydrationPayload: Sendable {
     let quickLinks: PersistedValueDecodeResult<[KeyboardShortcut]>
 }
 
-/// Decodes all 12 startup `UserDefaults` JSON blobs in a single `Task.detached` call off `@MainActor`,
+/// Decodes all 11 startup `UserDefaults` JSON blobs in a single `Task.detached` call off `@MainActor`,
 /// preserving every corruption, lossy-decoding, clamping, and capping contract.
 enum StartupHydrationCoordinator {
     static func decodeOffMainActor(_ snapshot: StartupHydrationSnapshot) async -> StartupHydrationPayload {
@@ -109,7 +105,6 @@ enum StartupHydrationCoordinator {
         }
 
         let stakeoutConfig = decodeValue(StakeoutConfig.self, from: snapshot.stakeoutConfigData, using: decoder)
-        let appFeedbackState = decodeValue(AppFeedbackState.self, from: snapshot.appFeedbackStateData, using: decoder)
         let stocksMetadataCache = decodeValue([Int: StockMetadata].self, from: snapshot.stocksMetadataCacheData, using: decoder)
         let alertPreferences = decodeValue(AlertPreferences.self, from: snapshot.alertPreferencesData, using: decoder)
         let notificationRules = decodeValue([NotificationRule].self, from: snapshot.notificationRulesData, using: decoder)
@@ -134,7 +129,6 @@ enum StartupHydrationCoordinator {
             forumWatchConfig: forumWatchConfig,
             stakeoutTargets: stakeoutTargets,
             stakeoutConfig: stakeoutConfig,
-            appFeedbackState: appFeedbackState,
             stocksMetadataCache: stocksMetadataCache,
             alertPreferences: alertPreferences,
             notificationRules: notificationRules,

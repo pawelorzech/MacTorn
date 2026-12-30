@@ -39,11 +39,11 @@ struct ContentView: View {
     }
 
     private var isShowingCommandPaletteOverlay: Bool {
-        navigation.isShowingCommandPalette && !showSentryOptIn && !appState.showFeedbackPrompt
+        navigation.isShowingCommandPalette && !showSentryOptIn
     }
 
     private var isShowingModalPrompt: Bool {
-        appState.showFeedbackPrompt || showSentryOptIn || isShowingCommandPaletteOverlay
+        showSentryOptIn || isShowingCommandPaletteOverlay
     }
 
     private var currentTab: AppTab {
@@ -59,15 +59,6 @@ struct ContentView: View {
                 .accessibilityHidden(isShowingModalPrompt)
                 .disabled(isShowingModalPrompt)
 
-            // Feedback Prompt Overlay — the Sentry opt-in wins when both are due, so at
-            // most one modal is on screen; feedback shows once the opt-in is dismissed.
-            if appState.showFeedbackPrompt && !showSentryOptIn {
-                BoardScrim()
-
-                FeedbackPromptView()
-                    .accessibilityAddTraits(.isModal)
-            }
-
             if showSentryOptIn {
                 BoardScrim()
 
@@ -75,8 +66,8 @@ struct ContentView: View {
                     .accessibilityAddTraits(.isModal)
             }
 
-            // Command Palette — lowest modal priority so Sentry opt-in and Feedback prompts
-            // are never blocked, and at most one modal overlay appears at a time.
+            // Command Palette — lowest modal priority so Sentry opt-in is never blocked,
+            // and at most one modal overlay appears at a time.
             if isShowingCommandPaletteOverlay {
                 BoardScrim()
                     .onTapGesture {
@@ -127,7 +118,7 @@ struct ContentView: View {
                 navigation.toggleCommandPalette()
             }
             .optionalCommandShortcut(MacTornCommand.commandPalette.keyEquivalent)
-            .disabled(showSentryOptIn || appState.showFeedbackPrompt)
+            .disabled(showSentryOptIn)
 
             Button(MacTornCommand.refresh.title) {
                 appState.refreshNow()
@@ -262,10 +253,6 @@ struct ContentView: View {
         if showSentryOptIn {
             SentryManager.recordPromptDecision(in: appState.defaults)
             showSentryOptIn = false
-            return
-        }
-        if appState.showFeedbackPrompt {
-            appState.feedbackDismissed()
             return
         }
         if navigation.dismissCommandPalette() {
