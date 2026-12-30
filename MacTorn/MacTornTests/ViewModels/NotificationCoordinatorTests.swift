@@ -1062,8 +1062,8 @@ final class NotificationRestartTests: XCTestCase {
         XCTAssertEqual(app.notificationCoordinator.refreshInterval, 120,
                        "the stored cadence must reach the dedup at launch")
 
-        app.refreshInterval = 15
-        XCTAssertEqual(app.notificationCoordinator.refreshInterval, 15,
+        app.refreshInterval = 30
+        XCTAssertEqual(app.notificationCoordinator.refreshInterval, 30,
                        "and a change made in Settings must reach it too")
     }
 

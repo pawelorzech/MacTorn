@@ -430,6 +430,18 @@ final class AppStateTests: XCTestCase {
         let app = AppState(session: MockNetworkSession(), defaults: defaults)
 
         XCTAssertEqual(app.refreshInterval, 30)
+        XCTAssertEqual(defaults.integer(forKey: "refreshInterval"), 30)
+    }
+
+    func testLegacy15SecondPersistedRefreshIntervalMigratesAndPersists30() {
+        let defaults = UserDefaults.createMockDefaults()
+        defaults.set(15, forKey: "refreshInterval")
+
+        let app = AppState(session: MockNetworkSession(), defaults: defaults)
+
+        XCTAssertEqual(app.refreshInterval, 30)
+        XCTAssertEqual(defaults.integer(forKey: "refreshInterval"), 30)
+        XCTAssertEqual(app.notificationCoordinator.refreshInterval, 30)
     }
 
     func testRuntimeRefreshIntervalRejectsUnsafeValue() {

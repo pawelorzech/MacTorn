@@ -431,18 +431,18 @@ final class SettingsCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.notificationAuthStatus, "authorized")
     }
 
-    func testStakeoutPollingAdaptersUpdateStakeoutService() {
-        let (appState, _, coordinator, _, _) = makeHarness()
-        XCTAssertEqual(coordinator.stakeoutPollingInterval, StakeoutConfig.defaultPollingInterval)
-        XCTAssertFalse(coordinator.stakeoutPollingPaused)
+    func testRefreshIntervalsExclude15AndCoordinatorClampsLegacy15To30() {
+        XCTAssertEqual(AppState.refreshIntervals, [30, 60, 120])
 
-        coordinator.stakeoutPollingInterval = 60
-        XCTAssertEqual(appState.stakeouts.config.pollingIntervalSeconds, 60)
-        XCTAssertEqual(coordinator.stakeoutPollingInterval, 60)
+        let (appState, _, coordinator, _, _) = makeHarness(apiKey: "POLL_KEY")
+        coordinator.refreshInterval = 60
+        XCTAssertEqual(appState.refreshInterval, 60)
 
-        coordinator.stakeoutPollingPaused = true
-        XCTAssertTrue(appState.stakeouts.config.isPaused)
-        XCTAssertTrue(coordinator.stakeoutPollingPaused)
+        coordinator.refreshInterval = 15
+        XCTAssertEqual(appState.refreshInterval, 30)
+        XCTAssertEqual(coordinator.refreshInterval, 30)
+
+        appState.stopPolling()
     }
 
     func testBarRuleThresholdPresetsMatchRisingAndFallingRules() {

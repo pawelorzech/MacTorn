@@ -10,7 +10,7 @@ import os.log
 final class PollingSessionCoordinator: AccountResettable {
     private static let logger = Logger(subsystem: TornConstants.logSubsystem, category: "PollingSession")
 
-    nonisolated static let refreshIntervals = [15, 30, 60, 120]
+    nonisolated static let refreshIntervals = [30, 60, 120]
     static let manualRefreshMinInterval: TimeInterval = 3
     static let keyInfoMaxAge: TimeInterval = 3_600
     static let priceAlertPollInterval: TimeInterval = 300
@@ -108,9 +108,13 @@ final class PollingSessionCoordinator: AccountResettable {
         self.stakeouts = stakeouts
         self.lastFetchTimeProvider = lastFetchTimeProvider
 
-        if let stored = defaults.object(forKey: "refreshInterval") as? Int,
-           Self.refreshIntervals.contains(stored) {
-            self.refreshInterval = stored
+        if let rawStored = defaults.object(forKey: "refreshInterval") {
+            if let stored = rawStored as? Int, Self.refreshIntervals.contains(stored) {
+                self.refreshInterval = stored
+            } else {
+                self.refreshInterval = 30
+                defaults.set(30, forKey: "refreshInterval")
+            }
         }
     }
 

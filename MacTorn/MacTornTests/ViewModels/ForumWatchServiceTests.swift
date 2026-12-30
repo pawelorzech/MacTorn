@@ -72,6 +72,34 @@ final class ForumWatchServiceTests: XCTestCase {
         XCTAssertEqual(service.config.pollingIntervalSeconds, 180)
     }
 
+    func testLoadAndHydrationNormalizeLegacyForumPollingIntervalsToDefault() throws {
+        XCTAssertEqual(ForumWatchConfig.pollingIntervals, [ForumWatchConfig.defaultPollingInterval])
+
+        for legacyInterval in [120, 300] {
+            let defaults = UserDefaults.createMockDefaults()
+            let encoded = try JSONEncoder().encode(
+                ForumWatchConfig(
+                    factionForumAutoMonitor: true,
+                    factionForumCategoryId: 42,
+                    pollingIntervalSeconds: legacyInterval
+                )
+            )
+            defaults.set(encoded, forKey: "forumWatchConfig")
+
+            let service = ForumWatchService(defaults: defaults)
+            service.load()
+            XCTAssertEqual(service.config.pollingIntervalSeconds, ForumWatchConfig.defaultPollingInterval)
+            XCTAssertTrue(service.config.factionForumAutoMonitor)
+            XCTAssertEqual(service.config.factionForumCategoryId, 42)
+
+            let hydratedService = ForumWatchService(defaults: UserDefaults.createMockDefaults())
+            let decoded = try JSONDecoder().decode(ForumWatchConfig.self, from: encoded)
+            hydratedService.applyHydratedConfig(.decoded(decoded), expectedGeneration: hydratedService.configHydrationGeneration)
+            XCTAssertEqual(hydratedService.config.pollingIntervalSeconds, ForumWatchConfig.defaultPollingInterval)
+            XCTAssertEqual(hydratedService.config.factionForumCategoryId, 42)
+        }
+    }
+
     func testRestoreToggleAndMarkReadMutateOwnedState() {
         let defaults = UserDefaults.createMockDefaults()
         let service = ForumWatchService(defaults: defaults)
