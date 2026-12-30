@@ -188,7 +188,7 @@ enum TornEndpointRegistry {
             selections: ["basic", "bars", "cooldowns", "travel", "profile", "money", "networth", "battlestats", "properties", "stocks", "icons"],
             minimumAccessLevel: .limited,
             purpose: "Live Energy/Nerve/Happy/Life bars, drug/medical/booster cooldowns, travel status, money & net worth, battle stats, properties, stock holdings and status icons.",
-            cadence: "Every refresh interval (default 30s; 15s aggressive)",
+            cadence: "Every refresh interval (default 30s)",
             budget: .core,
             critical: true,
             optionalSelections: ["icons", "networth"]

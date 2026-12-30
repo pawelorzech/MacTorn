@@ -821,9 +821,9 @@ extension WatchedThread {
 }
 
 struct ForumWatchConfig: Codable, Equatable, Sendable {
-    /// The forum poll cadences Settings offers, in seconds.
-    static let pollingIntervals = [120, 180, 300]
+    /// Supported forum poll cadences in seconds (fixed at the 3-minute default).
     static let defaultPollingInterval = 180
+    static let pollingIntervals = [defaultPollingInterval]
 
     var factionForumAutoMonitor: Bool
     var factionForumCategoryId: Int?

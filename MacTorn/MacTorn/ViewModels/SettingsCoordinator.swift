@@ -187,7 +187,7 @@ final class SettingsCoordinator {
         await appState.validateKey(typed.isEmpty ? nil : typed)
     }
 
-    // MARK: - Refresh & Forum Polling
+    // MARK: - Refresh Polling
 
     var refreshInterval: Int {
         get { appState.refreshInterval }
@@ -195,21 +195,6 @@ final class SettingsCoordinator {
             appState.refreshInterval = newValue
             appState.startPolling()
         }
-    }
-
-    var forumPollingInterval: Int {
-        get { appState.forumWatch.config.pollingIntervalSeconds }
-        set { appState.forumWatch.setPollingInterval(newValue) }
-    }
-
-    var stakeoutPollingInterval: Int {
-        get { appState.stakeouts.config.pollingIntervalSeconds }
-        set { appState.stakeouts.setPollingInterval(newValue) }
-    }
-
-    var stakeoutPollingPaused: Bool {
-        get { appState.stakeouts.config.isPaused }
-        set { appState.stakeouts.setPaused(newValue) }
     }
 
     // MARK: - Modules & Privacy

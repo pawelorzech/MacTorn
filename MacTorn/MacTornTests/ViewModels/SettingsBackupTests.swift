@@ -663,7 +663,7 @@ final class SettingsBackupTests: XCTestCase {
 
         // 7. ForumWatchService
         _ = appState.forumWatch.add(input: "16234567")
-        appState.forumWatch.setPollingInterval(300)
+        appState.forumWatch.setPollingInterval(ForumWatchConfig.defaultPollingInterval)
         appState.forumWatch.setCategory(42)
         appState.forumWatch.setCategoryMonitoring(true)
 
@@ -802,7 +802,7 @@ final class SettingsBackupTests: XCTestCase {
 
         // Forum watch
         XCTAssertEqual(destState.forumWatch.threads.map(\.id), [16234567])
-        XCTAssertEqual(destState.forumWatch.config.pollingIntervalSeconds, 300)
+        XCTAssertEqual(destState.forumWatch.config.pollingIntervalSeconds, ForumWatchConfig.defaultPollingInterval)
         XCTAssertEqual(destState.forumWatch.config.factionForumCategoryId, 42)
         XCTAssertTrue(destState.forumWatch.config.factionForumAutoMonitor)
 
@@ -934,6 +934,52 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(sanitized.companion.minimumCPR, 100)
         XCTAssertEqual(sanitized.quickLinks.map(\.id), ["good"])
         XCTAssertEqual(sanitized.quickLinks.first?.url, "https://www.torn.com/gym.php")
+    }
+
+    func testImportLegacyRefresh15AndForumIntervalsNormalizeWhilePreservingData() async throws {
+        for legacyForumInterval in [120, 300] {
+            let raw = SettingsBackupSnapshot(
+                schemaVersion: 1,
+                exportedAt: Date(),
+                appVersion: "2.4.0",
+                polling: PollingBackup(refreshInterval: 15),
+                stakeouts: StakeoutsBackup(
+                    targets: [StakeoutTarget(id: 1001, name: "TargetOne")],
+                    config: StakeoutConfig(pollingIntervalSeconds: 60, isPaused: true)
+                ),
+                forumWatch: ForumWatchBackup(
+                    threads: [WatchedThread(id: 16234567, title: "War Thread")],
+                    config: ForumWatchConfig(
+                        factionForumAutoMonitor: true,
+                        factionForumCategoryId: 42,
+                        pollingIntervalSeconds: legacyForumInterval
+                    )
+                )
+            )
+
+            let data = try SettingsBackupService.encode(raw)
+            let preview = try SettingsBackupService.validateAndDecode(data: data)
+            XCTAssertEqual(preview.snapshot.polling.refreshInterval, 30)
+            XCTAssertEqual(
+                preview.snapshot.forumWatch.config.pollingIntervalSeconds,
+                ForumWatchConfig.defaultPollingInterval
+            )
+
+            let (destState, _, _) = makeAppState(apiKey: "DEST_KEY")
+            try await SettingsBackupService.apply(preview.snapshot, to: destState)
+
+            XCTAssertEqual(destState.polling.refreshInterval, 30)
+            XCTAssertEqual(
+                destState.forumWatch.config.pollingIntervalSeconds,
+                ForumWatchConfig.defaultPollingInterval
+            )
+            XCTAssertEqual(destState.forumWatch.threads.map(\.id), [16234567])
+            XCTAssertEqual(destState.forumWatch.config.factionForumCategoryId, 42)
+            XCTAssertTrue(destState.forumWatch.config.factionForumAutoMonitor)
+            XCTAssertEqual(destState.stakeouts.targets.map(\.id), [1001])
+            XCTAssertEqual(destState.stakeouts.config.pollingIntervalSeconds, 60)
+            XCTAssertTrue(destState.stakeouts.config.isPaused)
+        }
     }
 
     func testPartialKeyForwardCompatibilityIgnoresUnknownKeysAndUsesDefaults() throws {
