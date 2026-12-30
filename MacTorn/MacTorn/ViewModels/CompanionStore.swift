@@ -253,13 +253,14 @@ private final class FeatureRefreshCell {
 @MainActor @Observable
 final class CompanionStore: AccountResettable {
     enum Feature: String, CaseIterable {
-        case recruiting, stocks, competition, trades, shops, company
+        case recruiting, stocks, competition, trades, listings, shops, company
         var title: String {
             switch self {
             case .recruiting: return "Find open OC slots"
             case .stocks: return "Stock bonuses"
             case .competition: return "Competition tracker"
             case .trades: return "Trade monitor"
+            case .listings: return "Seller listings"
             case .shops: return "Travel shop prices"
             case .company: return "Company & job"
             }
@@ -272,12 +273,13 @@ final class CompanionStore: AccountResettable {
             case .stocks: return ["user.stocksv2", "torn.stocksv2"]
             case .competition: return ["user.competition", "torn.elimination"]
             case .trades: return ["user.trades"]
+            case .listings: return ["user.itemmarket", "user.bazaar"]
             case .shops: return ["torn.items"]
             case .company: return ["user.jobpoints", "user.workstats", "company.profile", "company.employees", "company.stock"]
             }
         }
 
-        var canAlert: Bool { [.recruiting, .stocks, .trades].contains(self) }
+        var canAlert: Bool { [.recruiting, .stocks, .trades, .listings].contains(self) }
 
         /// Persistent `NotificationCoordinator` key for this feature's alert baseline.
         var alertKey: String? {
@@ -285,6 +287,7 @@ final class CompanionStore: AccountResettable {
             case .recruiting: return AlertKey.companionRecruiting
             case .stocks: return AlertKey.companionStockBonuses
             case .trades: return AlertKey.companionTrades
+            case .listings: return AlertKey.companionListings
             case .competition, .shops, .company: return nil
             }
         }
@@ -353,6 +356,10 @@ final class CompanionStore: AccountResettable {
     /// Torn code 32/33 per endpoint: healthy but nothing to serve right now. Not an error.
     var notAvailable: [String: Int] = [:]
     var trades: [TradeV2] = []
+    var itemMarketListings: [UserItemMarketListing] = []
+    var bazaarListings: [UserBazaarListing] = []
+    @ObservationIgnored private var previousItemMarketQuantities: [Int: Int]?
+    @ObservationIgnored private var previousBazaarQuantities: [Int: Int]?
     var shops: [ShopItem] = [] {
         didSet {
             var unique = Set<String>()
@@ -583,6 +590,10 @@ final class CompanionStore: AccountResettable {
     }
 
     private func forgetAlertBaseline(_ feature: Feature) {
+        if feature == .listings {
+            previousItemMarketQuantities = nil
+            previousBazaarQuantities = nil
+        }
         guard let key = feature.alertKey else { return }
         environment.alertDispatcher.forgetBaseline(forKey: key)
     }
@@ -640,7 +651,9 @@ final class CompanionStore: AccountResettable {
         shopsLoadedAt = nil
         recruiting = []; stocks = []; stockReferences = []; competition = nil
         calendarActivities = []; calendarStartTime = nil; notAvailable = [:]
-        teams = []; trades = []; tradeDetails = [:]; shops = []; warfare = [:]; nextWarPage = [:]
+        teams = []; trades = []; tradeDetails = [:]; itemMarketListings = []; bazaarListings = []
+        previousItemMarketQuantities = nil; previousBazaarQuantities = nil
+        shops = []; warfare = [:]; nextWarPage = [:]
         jobPoints = nil; workStats = nil; companyProfile = nil; companyEmployees = []; companyStock = []
         errors = [:]; fetchedAt = [:]
         reloadStockPriceAlerts()
@@ -667,6 +680,8 @@ final class CompanionStore: AccountResettable {
                 || environment.requester.isDue("user.calendar")
         case .trades:
             return environment.requester.isDue("user.trades")
+        case .listings:
+            return environment.requester.isDue("user.itemmarket") || environment.requester.isDue("user.bazaar")
         case .shops:
             return shopsLoadedAt.map({ environment.time.now.timeIntervalSince($0) >= ReferenceCatalogStore.itemCatalogMaxAge }) ?? true
         case .company:
@@ -745,6 +760,8 @@ final class CompanionStore: AccountResettable {
             await refreshCompetition(token: token, resetToken: resetToken)
         case .trades:
             await refreshTrades(token: token, resetToken: resetToken)
+        case .listings:
+            await refreshListings(token: token, resetToken: resetToken)
         case .shops:
             await refreshShopsFeature(token: token, resetToken: resetToken)
         case .company:
@@ -1515,6 +1532,82 @@ final class CompanionStore: AccountResettable {
         for (id, signature) in byID.sorted(by: { $0.key < $1.key }) {
             let entry = "\(id):\(signature.utf8.count):\(signature)\n"
             hasher.update(data: Data(entry.utf8))
+        }
+        let digest = hasher.finalize()
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func refreshListings(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.listings, token: token, resetToken: resetToken) else { return }
+        let itemMarketDue = environment.requester.isDue("user.itemmarket")
+        let bazaarDue = environment.requester.isDue("user.bazaar")
+        guard itemMarketDue || bazaarDue else { return }
+
+        async let itemMarketTask: UserItemMarketResponse? = itemMarketDue
+            ? request("user.itemmarket", feature: .listings)
+            : nil
+        async let bazaarTask: UserBazaarResponse? = bazaarDue
+            ? request("user.bazaar", feature: .listings)
+            : nil
+
+        let (itemMarketResponse, bazaarResponse) = await (itemMarketTask, bazaarTask)
+        guard isFeatureActive(.listings, token: token, resetToken: resetToken) else { return }
+
+        let nextItemMarket = itemMarketResponse?.itemmarket
+        let nextBazaar = bazaarResponse?.bazaar
+        guard nextItemMarket != nil || nextBazaar != nil else { return }
+
+        if alerts.contains(.listings) {
+            let change = SellerListingsChange.detect(
+                previousItemMarket: previousItemMarketQuantities,
+                currentItemMarket: nextItemMarket,
+                previousBazaar: previousBazaarQuantities,
+                currentBazaar: nextBazaar
+            )
+            let snapshot = Self.listingsSnapshotDigest(
+                itemMarket: nextItemMarket ?? itemMarketListings,
+                bazaar: nextBazaar ?? bazaarListings
+            )
+            let snapshotChanged = environment.alertDispatcher.hasSnapshotChanged(
+                snapshot,
+                forKey: AlertKey.companionListings
+            )
+            if let change, snapshotChanged {
+                environment.alertDispatcher.sendAlert(
+                    title: change.title,
+                    body: change.body,
+                    type: .listingSold,
+                    url: change.url
+                )
+            }
+        }
+
+        if let nextItemMarket {
+            if itemMarketListings != nextItemMarket {
+                itemMarketListings = nextItemMarket
+            }
+            previousItemMarketQuantities = SellerListingsChange.itemMarketQuantities(for: nextItemMarket)
+        }
+        if let nextBazaar {
+            if bazaarListings != nextBazaar {
+                bazaarListings = nextBazaar
+            }
+            previousBazaarQuantities = SellerListingsChange.bazaarQuantities(for: nextBazaar)
+        }
+    }
+
+    private static func listingsSnapshotDigest(
+        itemMarket: [UserItemMarketListing],
+        bazaar: [UserBazaarListing]
+    ) -> String {
+        let marketQuantities = SellerListingsChange.itemMarketQuantities(for: itemMarket)
+        let bazaarQuantities = SellerListingsChange.bazaarQuantities(for: bazaar)
+        var hasher = SHA256()
+        for (itemId, quantity) in marketQuantities.sorted(by: { $0.key < $1.key }) {
+            hasher.update(data: Data("m:\(itemId):\(quantity)\n".utf8))
+        }
+        for (itemId, quantity) in bazaarQuantities.sorted(by: { $0.key < $1.key }) {
+            hasher.update(data: Data("b:\(itemId):\(quantity)\n".utf8))
         }
         let digest = hasher.finalize()
         return digest.map { String(format: "%02x", $0) }.joined()

@@ -87,13 +87,17 @@ struct MoneyView: View {
             propertiesSection
                 .id(Self.propertiesAnchorID)
 
+            // Renders nothing unless the seller listings module is on.
+            SellerListingsPanel()
+
             // Renders nothing unless the trades module is on.
             TradesPanel()
 
             BoardSection("Open in Torn") {
                 TornLinks(links: [
                     TornLinks.Link(title: "Send money", url: TornLink.page("sendcash.php")),
-                    TornLinks.Link(title: "Bazaar", url: TornLink.page("bazaar.php")),
+                    TornLinks.Link(title: "Item Market", url: TornLink.itemMarket),
+                    TornLinks.Link(title: "Bazaar", url: TornLink.bazaar),
                     TornLinks.Link(title: "Bank", url: TornLink.bank),
                 ])
                 .padding(.top, Board.Space.s)

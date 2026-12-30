@@ -2893,6 +2893,212 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(ticks.contains(now.addingTimeInterval(300)))
         XCTAssertEqual(ticks.last, now.addingTimeInterval(330))
     }
+
+    // MARK: - Seller Listings
+
+    func testSellerListingsModelsDecodeAndComputeSummaryWithNumericSafety() throws {
+        let itemMarketJSON = Data(#"""
+        {
+          "itemmarket": [
+            {
+              "id": 9001,
+              "price": 840000,
+              "average_price": 835000,
+              "amount": 50,
+              "is_anonymous": false,
+              "available": 50,
+              "item": {"id": 206, "name": "Xanax", "type": "Drug"}
+            },
+            {
+              "id": 9002,
+              "price": 510000,
+              "amount": 2,
+              "item": {"id": 367, "name": "Feathery Hotel Coupon", "type": "Booster"}
+            }
+          ]
+        }
+        """#.utf8)
+        let bazaarJSON = Data(#"""
+        {
+          "bazaar": [
+            {
+              "ID": 258,
+              "UID": 111,
+              "name": "Jaguar Plushie",
+              "type": "Plushie",
+              "quantity": 100,
+              "price": 17500,
+              "market_price": 17400
+            },
+            {
+              "ID": 180,
+              "name": "Bottle of Beer",
+              "quantity": 1,
+              "price": 900
+            }
+          ]
+        }
+        """#.utf8)
+
+        let market = try JSONDecoder().decode(UserItemMarketResponse.self, from: itemMarketJSON)
+        let bazaar = try JSONDecoder().decode(UserBazaarResponse.self, from: bazaarJSON)
+        XCTAssertEqual(market.itemmarket.count, 2)
+        XCTAssertEqual(market.itemmarket[0].lineTotal, 42_000_000)
+        XCTAssertEqual(market.itemmarket[0].tornURL, TornLink.itemMarket(itemID: 206))
+        XCTAssertEqual(bazaar.bazaar.count, 2)
+        XCTAssertEqual(bazaar.bazaar[0].lineTotal, 1_750_000)
+        XCTAssertEqual(bazaar.bazaar[0].tornURL, TornLink.bazaar)
+
+        let summary = SellerListingsSummary(itemMarket: market.itemmarket, bazaar: bazaar.bazaar)
+        XCTAssertEqual(summary.itemMarketCount, 52)
+        XCTAssertEqual(summary.itemMarketValue, 43_020_000)
+        XCTAssertEqual(summary.bazaarCount, 101)
+        XCTAssertEqual(summary.bazaarValue, 1_750_900)
+        XCTAssertEqual(summary.totalCount, 153)
+        XCTAssertEqual(summary.totalValue, 44_770_900)
+        XCTAssertFalse(summary.isEmpty)
+        XCTAssertEqual(SellerListingsSummary.itemCountLabel(1), "1 item")
+        XCTAssertEqual(SellerListingsSummary.itemCountLabel(52), "52 items")
+        XCTAssertEqual(SellerListingsSummary.groupSummary(count: 0, value: 0, isEmpty: true), "None")
+
+        // Overflowing price * amount degrades cleanly to nil instead of trapping.
+        let huge = UserItemMarketListing(
+            id: 9999,
+            price: Int.max / 2,
+            amount: 4,
+            item: .init(id: 1, name: "Huge")
+        )
+        XCTAssertNil(huge.lineTotal)
+        let overflowSummary = SellerListingsSummary(itemMarket: [huge], bazaar: [])
+        XCTAssertNil(overflowSummary.itemMarketValue)
+        XCTAssertNil(overflowSummary.totalValue)
+
+        // Null/empty bazaar payloads decode cleanly to [].
+        let nullBazaar = try JSONDecoder().decode(UserBazaarResponse.self, from: Data(#"{"bazaar":null}"#.utf8))
+        XCTAssertTrue(nullBazaar.bazaar.isEmpty)
+    }
+
+    func testListingsDisabledSpendsZeroRequestsAndEnabledFetchesBothWithThrottle() async {
+        let clock = MutableTimeSource()
+        let marketPayload = Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}]}"#.utf8)
+        let bazaarPayload = Data(#"{"bazaar":[{"ID":258,"name":"Jaguar Plushie","quantity":20,"price":17500}]}"#.utf8)
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let session = CompanionConcurrencySession(payloads: [
+            "/v2/user/itemmarket": marketPayload,
+            bazaarPath: bazaarPayload,
+        ])
+        let (store, _) = makeIsolatedStore(session: session, time: clock)
+
+        // Disabled by default -> zero network requests.
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(await session.requestCount(for: "/v2/user/itemmarket"), 0)
+        XCTAssertEqual(await session.requestCount(for: bazaarPath), 0)
+
+        // Enabling fetches both endpoints immediately.
+        store.setEnabled(.listings, true)
+        await waitForStore(store)
+        XCTAssertEqual(await session.requestCount(for: "/v2/user/itemmarket"), 1)
+        XCTAssertEqual(await session.requestCount(for: bazaarPath), 1)
+        XCTAssertEqual(store.itemMarketListings.count, 1)
+        XCTAssertEqual(store.bazaarListings.count, 1)
+
+        // Within the 120s throttle window, tick() does not re-fetch.
+        clock.advance(60)
+        store.tick()
+        await waitForStore(store)
+        XCTAssertEqual(await session.requestCount(for: "/v2/user/itemmarket"), 1)
+        XCTAssertEqual(await session.requestCount(for: bazaarPath), 1)
+
+        // After 120s, tick() refreshes both endpoints.
+        clock.advance(61)
+        store.tick()
+        await waitForStore(store)
+        XCTAssertEqual(await session.requestCount(for: "/v2/user/itemmarket"), 2)
+        XCTAssertEqual(await session.requestCount(for: bazaarPath), 2)
+
+        // reset() clears listings and errors.
+        store.reset()
+        XCTAssertTrue(store.itemMarketListings.isEmpty)
+        XCTAssertTrue(store.bazaarListings.isEmpty)
+    }
+
+    func testListingsInsufficientKeyPermissionsSurfaceErrorWithoutNetworkCalls() async {
+        let session = MockNetworkSession()
+        let app = makeApp(session)
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 2, type: "Minimal Access", faction: false),
+            user: .init(id: 42, factionId: nil),
+            selections: .init(user: ["bars", "money"], faction: [], market: [], property: [], torn: [],
+                              racing: [], forum: [], key: ["info"], company: [])
+        )
+        app.companion.setEnabled(.listings, true)
+        await waitForCompanion(app)
+
+        XCTAssertTrue(session.requestedURLs.isEmpty)
+        XCTAssertNotNil(app.companion.errors["user.itemmarket"])
+        XCTAssertNotNil(app.companion.errors["user.bazaar"])
+    }
+
+    func testListingsAlertsFireOnQuantityDecreaseAndBazaarSellOut() async {
+        let clock = MutableTimeSource()
+        let notifier = RecordingNotifier()
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let initialMarket = Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":50,"item":{"id":206,"name":"Xanax"}}]}"#.utf8)
+        let initialBazaar = Data(#"{"bazaar":[{"ID":258,"name":"Jaguar Plushie","quantity":20,"price":17500}]}"#.utf8)
+        let session = CompanionConcurrencySession(payloads: [
+            "/v2/user/itemmarket": initialMarket,
+            bazaarPath: initialBazaar,
+        ])
+        let (store, _) = makeIsolatedStore(session: session, time: clock, notifier: notifier)
+        store.setAlerts(.listings, true)
+        store.setEnabled(.listings, true)
+        await waitForStore(store)
+        XCTAssertTrue(notifier.sent.isEmpty, "initial load seeds silently")
+
+        // Quantity increase must not alert.
+        await session.setPayload(
+            Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":60,"item":{"id":206,"name":"Xanax"}}]}"#.utf8),
+            for: "/v2/user/itemmarket"
+        )
+        clock.advance(121)
+        store.tick()
+        await waitForStore(store)
+        XCTAssertTrue(notifier.sent.isEmpty, "adding stock must not trigger a sale alert")
+
+        // Item Market quantity decrease alerts with Item Market link.
+        await session.setPayload(
+            Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":45,"item":{"id":206,"name":"Xanax"}}]}"#.utf8),
+            for: "/v2/user/itemmarket"
+        )
+        clock.advance(121)
+        store.tick()
+        await waitForStore(store)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.last?.type, .listingSold)
+        XCTAssertEqual(notifier.sent.last?.url, TornLink.itemMarket)
+
+        // Bazaar selling out alerts with Bazaar link.
+        await session.setPayload(Data(#"{"bazaar":[]}"#.utf8), for: bazaarPath)
+        clock.advance(121)
+        store.tick()
+        await waitForStore(store)
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent.last?.type, .listingSold)
+        XCTAssertEqual(notifier.sent.last?.title, "Bazaar sold out")
+        XCTAssertEqual(notifier.sent.last?.url, TornLink.bazaar)
+    }
+
+    func testSellerListingsChangeIgnoresPartialFailureSide() {
+        // If Bazaar fetch failed (currentBazaar == nil), no false "Bazaar sold out" alert is produced.
+        let change = SellerListingsChange.detect(
+            previousItemMarket: [206: 10],
+            currentItemMarket: [UserItemMarketListing(id: 1, price: 840_000, amount: 10, item: .init(id: 206, name: "Xanax"))],
+            previousBazaar: [258: 50],
+            currentBazaar: nil
+        )
+        XCTAssertNil(change)
+    }
 }
 
 @MainActor
@@ -2972,6 +3178,9 @@ private actor CompanionConcurrencySession: NetworkSession {
         "/v2/torn/calendar": Data(#"{"calendar":{"competitions":[],"events":[]}}"#.utf8),
         "/v2/user/calendar": Data(#"{"calendar":{"start_time":"10:30 TCT"}}"#.utf8),
         "/v2/user/trades": Data(#"{"trades":[{"id":1,"user":{"id":1},"trader":{"id":2},"description":"Exchange","completed_at":null,"expires_at":500,"modified_at":100}]}"#.utf8),
+        "/v2/user/itemmarket": Data(#"{"itemmarket":[]}"#.utf8),
+        "/user": Data(#"{"bazaar":[]}"#.utf8),
+        "/user/": Data(#"{"bazaar":[]}"#.utf8),
         "/v2/torn/items": Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flower shop","buy_price":50,"sell_price":null}]}}]}"#.utf8),
     ]
 

@@ -163,6 +163,38 @@ final class TornEndpointTests: XCTestCase {
             .queryItems?.first { $0.name == "selections" })
     }
 
+    func testItemMarketListingsEndpointIsLimitedPointInTimeAndThrottledTo120Seconds() throws {
+        let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.itemmarket"))
+        XCTAssertEqual(endpoint.version, .v2)
+        XCTAssertEqual(endpoint.minimumAccessLevel, .limited)
+        XCTAssertEqual(endpoint.budget, .market)
+        XCTAssertEqual(endpoint.dataShape, .pointInTime)
+        XCTAssertEqual(endpoint.recordsPerCall, 0)
+        XCTAssertNil(endpoint.recordLimit)
+        XCTAssertEqual(endpoint.minimumInterval, 120)
+        XCTAssertEqual(endpoint.requiredCapabilities, ["itemmarket"])
+        XCTAssertFalse(endpoint.critical)
+        let url = try XCTUnwrap(endpoint.url(key: key))
+        XCTAssertEqual(url.path, "/v2/user/itemmarket")
+    }
+
+    func testBazaarListingsEndpointIsV1LimitedPointInTimeAndThrottledTo120Seconds() throws {
+        let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.bazaar"))
+        XCTAssertEqual(endpoint.version, .v1)
+        XCTAssertEqual(endpoint.minimumAccessLevel, .limited)
+        XCTAssertEqual(endpoint.budget, .market)
+        XCTAssertEqual(endpoint.dataShape, .pointInTime)
+        XCTAssertEqual(endpoint.recordsPerCall, 0)
+        XCTAssertNil(endpoint.recordLimit)
+        XCTAssertEqual(endpoint.minimumInterval, 120)
+        XCTAssertEqual(endpoint.selections, ["bazaar"])
+        XCTAssertFalse(endpoint.critical)
+        let url = try XCTUnwrap(endpoint.url(key: key))
+        let selections = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "selections" }?.value
+        XCTAssertEqual(selections, "bazaar")
+    }
+
     // MARK: - Documentation generation
 
     /// README's "API Data Usage" table must be exactly what the registry generates.

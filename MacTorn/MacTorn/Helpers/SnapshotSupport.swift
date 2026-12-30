@@ -291,6 +291,14 @@ enum SnapshotFixtures {
         [{"id": 88231, "user": {"id": 123456, "name": "TestPlayer"}, "trader": {"id": 777, "name": "Duke"},
           "description": "Plushie set for cash", "completed_at": null, "expires_at": \(now + 20_000), "modified_at": \(now - 600)}]
         """) ?? []
+        companion.itemMarketListings = [
+            UserItemMarketListing(id: 1, price: 835_000, amount: 10, item: .init(id: 206, name: "Xanax", type: "Drug")),
+            UserItemMarketListing(id: 2, price: 13_400_000, amount: 1, item: .init(id: 367, name: "Feathery Hotel Coupon", type: "Booster")),
+            UserItemMarketListing(id: 3, price: 3_200_000, amount: 1, item: .init(id: 283, name: "Donator Pack", type: "Supply Pack")),
+        ]
+        companion.bazaarListings = [
+            UserBazaarListing(itemId: 258, name: "Jaguar Plushie", type: "Plushie", quantity: 35, price: 1_242_857),
+        ]
         companion.stocks = decode([StockV2].self, """
         [{"id": 1, "shares": 3000000, "bonus": {"available": true, "increment": 1, "progress": 31, "frequency": 31},
           "transactions": [{"id": 1, "shares": 3000000, "price": 310.5, "timestamp": \(now - 9_000_000)}]},

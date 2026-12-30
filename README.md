@@ -205,7 +205,9 @@ Notifications are separately opt-in, per module:
 - **Status:** current competition (Elimination, Rock Paper Scissors, Halloween, Easter Egg Hunt),
   Elimination team standings, remaining players and attacks during the last completed minute,
   plus the Torn calendar: running and upcoming events. Team data is requested only during Elimination.
-- **Money:** active trades, change alerts and on-demand offered-item details.
+- **Money:** active trades, change alerts and on-demand offered-item details, plus opt-in
+  Seller listings showing your active Item Market and Bazaar stock, pending revenue and
+  optional sales notifications.
 - **Company:** job points, work stats, and (for company directors whose API key grants
   Company access) employee inactivity and addiction alerts, stock health, and pre-reset
   notifications before the 18:00 TCT daily tick.
@@ -243,7 +245,8 @@ only the affected feed; core live data continues updating.
 Two selections MacTorn reads are **globally cached** by Torn: every key gets the same
 snapshot and no request can get a newer one. Since 11 November 2026 item-market listings
 are cached for an hour and bounties for five minutes. MacTorn asks for a watched item
-again only once Torn can have a newer snapshot. It does not read bazaars, market
+again only once Torn can have a newer snapshot. Your own Bazaar is only read when the
+opt-in Seller listings module is enabled; MacTorn does not read other players' bazaars, market
 property or rental listings, or the company directory, and its hard ceiling of 60
 requests a minute sits far below Torn's 100 per user and 5,000 per IP address.
 
@@ -284,6 +287,8 @@ in an `Authorization` header instead of the URL.
 | Your calendar start time | v2 | — | point-in-time | At least 21600s between background reads | — | core | no | Your personal start time for non-fixed events; optional. |
 | Active trades | v2 | — | point-in-time | Opt-in; at least 120s between background reads | — | core | no | Ongoing exchanges and change alerts. |
 | Trade details | v2 | — | point-in-time | Opt-in; at least 30s between background reads | — | core | no | Items offered by each participant in a trade; loaded on demand. |
+| Item Market listings | v2 | — | point-in-time | Opt-in; at least 120s between background reads | — | market | no | Your active Item Market listings, quantities and pending revenue. |
+| Bazaar listings | v1 | bazaar | point-in-time | Opt-in; at least 120s between background reads | — | market | no | Your open Bazaar listings, quantities and pending revenue. |
 | Job points | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Current job points across your company and city jobs. |
 | Work stats | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Manual labor, intelligence, and endurance for your job. |
 | Company profile | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Company rating, capacity, and daily income for directors. |

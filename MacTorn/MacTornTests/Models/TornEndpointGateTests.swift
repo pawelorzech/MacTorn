@@ -151,6 +151,36 @@ final class TornEndpointGateTests: XCTestCase {
         )))
     }
 
+    func testListingsEndpointsRequireLimitedAccessAndRespectCustomKeySelections() throws {
+        // Public Only (level 1) and Minimal Access (level 2) keys are denied without hitting the network.
+        for level in [1, 2] {
+            let lowKey = try keyInfo(
+                userSelections: ["bars", "itemmarket", "bazaar"],
+                accessLevel: level,
+                accessType: level == 1 ? "Public Only" : "Minimal Access"
+            )
+            XCTAssertEqual(denial("user.itemmarket", keyInfo: lowKey), .keyAccessLevelTooLow(required: .limited))
+            XCTAssertEqual(denial("user.bazaar", keyInfo: lowKey), .keyAccessLevelTooLow(required: .limited))
+        }
+
+        // Custom keys must explicitly grant each user selection.
+        let customWithoutListings = try keyInfo(
+            userSelections: ["bars", "money"],
+            accessType: "Custom"
+        )
+        XCTAssertEqual(denial("user.itemmarket", keyInfo: customWithoutListings), .keyLacksSelections(["itemmarket"]))
+        XCTAssertEqual(denial("user.bazaar", keyInfo: customWithoutListings), .keyLacksSelections(["bazaar"]))
+
+        // Limited Access keys with itemmarket + bazaar granted pass cleanly.
+        let limitedWithListings = try keyInfo(
+            userSelections: ["bars", "money", "itemmarket", "bazaar"],
+            accessLevel: 3,
+            accessType: "Limited Access"
+        )
+        XCTAssertNil(denial("user.itemmarket", keyInfo: limitedWithListings))
+        XCTAssertNil(denial("user.bazaar", keyInfo: limitedWithListings))
+    }
+
     // MARK: - Cool-offs
 
     func testPauseHoldsForTheErrorsDurationAndThenLifts() throws {

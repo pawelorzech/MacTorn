@@ -656,3 +656,346 @@ struct TradeValuation: Equatable {
         return TornFormatter.formatMoney(0)
     }
 }
+
+// MARK: - Seller Listings (Item Market + Bazaar)
+
+/// One active listing from Torn API v2 `GET /v2/user/itemmarket`.
+struct UserItemMarketListing: Decodable, Identifiable, Equatable, Sendable {
+    struct Item: Decodable, Equatable, Sendable {
+        let id: Int
+        let name: String
+        let type: String?
+
+        init(id: Int, name: String, type: String? = nil) {
+            self.id = id
+            self.name = name
+            self.type = type
+        }
+    }
+
+    let id: Int
+    let price: Int
+    let averagePrice: Int?
+    let amount: Int
+    let isAnonymous: Bool?
+    let available: Int?
+    let item: Item
+
+    enum CodingKeys: String, CodingKey {
+        case id, price, amount, available, item
+        case averagePrice = "average_price"
+        case isAnonymous = "is_anonymous"
+    }
+
+    init(
+        id: Int,
+        price: Int,
+        averagePrice: Int? = nil,
+        amount: Int,
+        isAnonymous: Bool? = nil,
+        available: Int? = nil,
+        item: Item
+    ) {
+        self.id = id
+        self.price = price
+        self.averagePrice = averagePrice
+        self.amount = amount
+        self.isAnonymous = isAnonymous
+        self.available = available
+        self.item = item
+    }
+
+    var lineTotal: Int? {
+        NumericSafety.product(price, amount)
+    }
+
+    var tornURL: URL {
+        TornLink.itemMarket(itemID: item.id)
+    }
+}
+
+struct UserItemMarketResponse: Decodable, Equatable, Sendable {
+    let itemmarket: [UserItemMarketListing]
+
+    enum CodingKeys: String, CodingKey {
+        case itemmarket
+    }
+
+    init(itemmarket: [UserItemMarketListing]) {
+        self.itemmarket = itemmarket
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        itemmarket = try container.decodeIfPresent([UserItemMarketListing].self, forKey: .itemmarket) ?? []
+    }
+}
+
+/// One active item from Torn API v1 `GET /user/?selections=bazaar`.
+struct UserBazaarListing: Decodable, Identifiable, Equatable, Sendable {
+    let itemId: Int
+    let uid: Int?
+    let name: String
+    let type: String?
+    let quantity: Int
+    let price: Int
+    let marketPrice: Int?
+
+    var id: String {
+        if let uid {
+            return "\(itemId):\(uid)"
+        }
+        return "\(itemId):\(price):\(quantity)"
+    }
+
+    var lineTotal: Int? {
+        NumericSafety.product(price, quantity)
+    }
+
+    var tornURL: URL {
+        TornLink.bazaar
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case itemId = "ID"
+        case itemIdLower = "id"
+        case uid = "UID"
+        case uidLower = "uid"
+        case name, type, quantity, price
+        case marketPrice = "market_price"
+    }
+
+    init(
+        itemId: Int,
+        uid: Int? = nil,
+        name: String,
+        type: String? = nil,
+        quantity: Int,
+        price: Int,
+        marketPrice: Int? = nil
+    ) {
+        self.itemId = itemId
+        self.uid = uid
+        self.name = name
+        self.type = type
+        self.quantity = quantity
+        self.price = price
+        self.marketPrice = marketPrice
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let upper = try container.decodeIfPresent(Int.self, forKey: .itemId) {
+            itemId = upper
+        } else {
+            itemId = try container.decode(Int.self, forKey: .itemIdLower)
+        }
+        if let upperUID = try container.decodeIfPresent(Int.self, forKey: .uid) {
+            uid = upperUID
+        } else {
+            uid = try container.decodeIfPresent(Int.self, forKey: .uidLower)
+        }
+        name = try container.decode(String.self, forKey: .name)
+        type = try container.decodeIfPresent(String.self, forKey: .type)
+        quantity = try container.decode(Int.self, forKey: .quantity)
+        price = try container.decodeIfPresent(Int.self, forKey: .price) ?? 0
+        marketPrice = try container.decodeIfPresent(Int.self, forKey: .marketPrice)
+    }
+}
+
+struct UserBazaarResponse: Decodable, Equatable, Sendable {
+    let bazaar: [UserBazaarListing]
+
+    private struct V2BazaarContainer: Decodable {
+        let items: [UserBazaarListing]?
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case bazaar
+    }
+
+    init(bazaar: [UserBazaarListing]) {
+        self.bazaar = bazaar
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard container.contains(.bazaar), !(try container.decodeNil(forKey: .bazaar)) else {
+            bazaar = []
+            return
+        }
+        if let v1Listings = try? container.decode([UserBazaarListing].self, forKey: .bazaar) {
+            bazaar = v1Listings
+        } else if let v2Container = try? container.decode(V2BazaarContainer.self, forKey: .bazaar) {
+            bazaar = v2Container.items ?? []
+        } else {
+            bazaar = []
+        }
+    }
+}
+
+/// Aggregated counts and pending revenue for active Item Market and Bazaar listings,
+/// computed with `NumericSafety` so overflow or negative remote values degrade to `nil`.
+struct SellerListingsSummary: Equatable, Sendable {
+    let itemMarketCount: Int?
+    let itemMarketValue: Int?
+    let bazaarCount: Int?
+    let bazaarValue: Int?
+
+    var totalItemCount: Int? {
+        NumericSafety.optionalTotal([itemMarketCount, bazaarCount])
+    }
+
+    var totalPendingValue: Int? {
+        NumericSafety.optionalTotal([itemMarketValue, bazaarValue])
+    }
+
+    init(itemMarket: [UserItemMarketListing], bazaar: [UserBazaarListing]) {
+        self.itemMarketCount = NumericSafety.total(itemMarket.map(\.amount))
+        self.itemMarketValue = NumericSafety.optionalTotal(itemMarket.map(\.lineTotal))
+        self.bazaarCount = NumericSafety.total(bazaar.map(\.quantity))
+        self.bazaarValue = NumericSafety.optionalTotal(bazaar.map(\.lineTotal))
+    }
+
+    static func itemCountLabel(_ count: Int?) -> String {
+        guard let count else { return "Unavailable" }
+        return "\(TornFormatter.formatNumber(count)) \(count == 1 ? "item" : "items")"
+    }
+
+    static func groupSummary(count: Int?, value: Int?, isEmpty: Bool, emptyLabel: String = "None") -> String {
+        guard !isEmpty else { return emptyLabel }
+        return "\(itemCountLabel(count)) · \(TornFormatter.formatMoney(value))"
+    }
+}
+
+/// Change notification payload produced when active Item Market or Bazaar quantities decrease
+/// or a Bazaar sells out completely.
+struct SellerListingsChange: Equatable, Sendable {
+    let title: String
+    let body: String
+    let url: URL
+
+    static func itemMarketQuantities(for listings: [UserItemMarketListing]) -> [Int: Int] {
+        var totals: [Int: Int] = [:]
+        for listing in listings where listing.amount > 0 {
+            let current = totals[listing.item.id] ?? 0
+            let (sum, overflow) = current.addingReportingOverflow(listing.amount)
+            totals[listing.item.id] = overflow ? Int.max : sum
+        }
+        return totals
+    }
+
+    static func bazaarQuantities(for listings: [UserBazaarListing]) -> [Int: Int] {
+        var totals: [Int: Int] = [:]
+        for listing in listings where listing.quantity > 0 {
+            let current = totals[listing.itemId] ?? 0
+            let (sum, overflow) = current.addingReportingOverflow(listing.quantity)
+            totals[listing.itemId] = overflow ? Int.max : sum
+        }
+        return totals
+    }
+
+    static func detect(
+        previousItemMarket: [Int: Int]?,
+        currentItemMarket: [UserItemMarketListing]?,
+        previousBazaar: [Int: Int]?,
+        currentBazaar: [UserBazaarListing]?
+    ) -> SellerListingsChange? {
+        let itemMarketSold: Int
+        if let previousItemMarket, let currentItemMarket {
+            itemMarketSold = soldQuantity(
+                previous: previousItemMarket,
+                current: itemMarketQuantities(for: currentItemMarket)
+            )
+        } else {
+            itemMarketSold = 0
+        }
+
+        let bazaarSold: Int
+        let previousBazaarTotal: Int
+        let currentBazaarTotal: Int
+        if let previousBazaar, let currentBazaar {
+            let currentBazaarMap = bazaarQuantities(for: currentBazaar)
+            bazaarSold = soldQuantity(previous: previousBazaar, current: currentBazaarMap)
+            previousBazaarTotal = saturatingSum(previousBazaar.values)
+            currentBazaarTotal = saturatingSum(currentBazaarMap.values)
+        } else {
+            bazaarSold = 0
+            previousBazaarTotal = 0
+            currentBazaarTotal = 0
+        }
+
+        let bazaarSoldOut = previousBazaarTotal > 0 && currentBazaarTotal == 0
+
+        if bazaarSoldOut && itemMarketSold > 0 {
+            let marketNoun = itemMarketSold == 1 ? "item" : "items"
+            return SellerListingsChange(
+                title: "Bazaar sold out & listings sold",
+                body: "Your Bazaar sold out and \(TornFormatter.formatNumber(itemMarketSold)) Item Market \(marketNoun) sold.",
+                url: TornLink.bazaar
+            )
+        }
+
+        if bazaarSoldOut {
+            let noun = previousBazaarTotal == 1 ? "item" : "items"
+            return SellerListingsChange(
+                title: "Bazaar sold out",
+                body: "All \(TornFormatter.formatNumber(previousBazaarTotal)) Bazaar \(noun) sold.",
+                url: TornLink.bazaar
+            )
+        }
+
+        if itemMarketSold > 0 && bazaarSold > 0 {
+            let (combined, overflow) = itemMarketSold.addingReportingOverflow(bazaarSold)
+            let countText = overflow ? "Multiple" : TornFormatter.formatNumber(combined)
+            return SellerListingsChange(
+                title: "Listings sold",
+                body: "\(countText) listed items sold across Item Market and Bazaar.",
+                url: TornLink.itemMarket
+            )
+        }
+
+        if itemMarketSold > 0 {
+            let noun = itemMarketSold == 1 ? "item" : "items"
+            return SellerListingsChange(
+                title: "Item Market sale",
+                body: "\(TornFormatter.formatNumber(itemMarketSold)) Item Market \(noun) sold.",
+                url: TornLink.itemMarket
+            )
+        }
+
+        if bazaarSold > 0 {
+            let noun = bazaarSold == 1 ? "item" : "items"
+            return SellerListingsChange(
+                title: "Bazaar sale",
+                body: "\(TornFormatter.formatNumber(bazaarSold)) Bazaar \(noun) sold.",
+                url: TornLink.bazaar
+            )
+        }
+
+        return nil
+    }
+
+    private static func soldQuantity(previous: [Int: Int], current: [Int: Int]) -> Int {
+        var sold = 0
+        for (itemId, prevQty) in previous {
+            let currQty = current[itemId] ?? 0
+            if currQty < prevQty {
+                let delta = prevQty - currQty
+                let (sum, overflow) = sold.addingReportingOverflow(delta)
+                sold = overflow ? Int.max : sum
+            }
+        }
+        return sold
+    }
+
+    private static func saturatingSum<S: Sequence>(_ values: S) -> Int where S.Element == Int {
+        var total = 0
+        for value in values where value > 0 {
+            let (sum, overflow) = total.addingReportingOverflow(value)
+            total = overflow ? Int.max : sum
+        }
+        return total
+    }
+}
+

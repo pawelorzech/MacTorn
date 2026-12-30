@@ -616,6 +616,8 @@ class AppState {
                 return self.companion.alerts.contains(.stocks)
             case .tradeChanged:
                 return self.companion.alerts.contains(.trades)
+            case .listingSold:
+                return self.companion.alerts.contains(.listings)
             case .stockPriceAlert:
                 return self.companion.hasConfiguredStockPriceTargets
             case .priceAlert:

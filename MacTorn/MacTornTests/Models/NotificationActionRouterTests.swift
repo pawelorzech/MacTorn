@@ -190,6 +190,19 @@ final class NotificationActionRouterTests: XCTestCase {
         )
         XCTAssertEqual(propertyRentPanel, .openPanel(URL(string: "mactorn://properties")!))
 
+        XCTAssertEqual(NotificationType.listingSold.url, TornLink.itemMarket)
+        XCTAssertEqual(NotificationType.listingSold.panelTab, .money)
+        XCTAssertEqual(NotificationType.listingSold.categoryGroup, .market)
+        let listingSoldPanel = NotificationActionRouter.route(
+            actionIdentifier: NotificationActionIdentifier.openPanel,
+            categoryIdentifier: NotificationType.listingSold.rawValue,
+            requestIdentifier: "companion.listings",
+            title: "Item Market sale",
+            body: "10 Item Market items sold.",
+            userInfo: [:]
+        )
+        XCTAssertEqual(listingSoldPanel, .openPanel(URL(string: "mactorn://money")!))
+
         let unknownCategory = NotificationActionRouter.route(
             actionIdentifier: NotificationActionIdentifier.openPanel,
             categoryIdentifier: "unknownFutureCategory",
