@@ -878,9 +878,10 @@ final class MacTornUITests: XCTestCase {
         )
     }
 
-    /// Settings -> Alerts exposes preset bar chips and inline opt-in actions for
-    /// live foreign stocks, NPC loot timers, and alertable companion modules.
-    func testAlertsTabSupportsBarPresetsAndInlineModuleActivation() throws {
+    /// Settings -> Alerts hides disabled-module alerts and extra chrome by default,
+    /// exposes preset bar chips, and reveals optional module alerts once enabled
+    /// in Settings -> Polling & Modules.
+    func testAlertsTabSupportsBarPresetsAndModuleActivation() throws {
         let app = launch(fixture: "full", apiKey: "sample-alerts-inline-user")
         let win = window(app)
 
@@ -901,6 +902,34 @@ final class MacTornUITests: XCTestCase {
             win.buttons["uitest.alerts.quickMute.thirtyMinutes"].exists,
             "Pause alerts quick-mute chips should not appear in Settings Alerts"
         )
+        XCTAssertFalse(
+            win.descendants(matching: .any)["uitest.alerts.bannerSnoozeDuration"].exists,
+            "Banner snooze duration picker should not appear in Settings Alerts"
+        )
+        XCTAssertFalse(
+            win.buttons["uitest.alerts.enableLiveStocks"].exists,
+            "Foreign stock restocks should not show an inline Enable button in Settings Alerts"
+        )
+        XCTAssertFalse(
+            win.descendants(matching: .any)["uitest.alerts.foreignStockRestocks"].exists,
+            "Foreign stock restocks row should stay hidden while Live foreign stocks are off"
+        )
+        XCTAssertFalse(
+            win.buttons["uitest.alerts.enableNPCLootTimers"].exists,
+            "NPC loot should not show an inline Enable button in Settings Alerts"
+        )
+        XCTAssertFalse(
+            win.descendants(matching: .any)["uitest.alerts.npcLootLevel4"].exists,
+            "NPC loot alert switches should stay hidden while NPC loot timers are off"
+        )
+        XCTAssertFalse(
+            win.buttons["uitest.alerts.enableCompanion.trades"].exists,
+            "Trade monitor should not show an inline Enable button in Settings Alerts"
+        )
+        XCTAssertFalse(
+            win.descendants(matching: .any)["uitest.alerts.companion.trades"].exists,
+            "Trade monitor alert row should stay hidden while Trade monitor is off"
+        )
 
         let settingsScroll = win.scrollViews.firstMatch
         let lifeToggle = scrollToHittable(
@@ -919,34 +948,55 @@ final class MacTornUITests: XCTestCase {
         lifePreset40.click()
         assertBecomesSelected(lifePreset40)
 
-        let enableLiveStocks = win.buttons["uitest.alerts.enableLiveStocks"]
-        XCTAssertTrue(enableLiveStocks.waitForExistence(timeout: 10),
-                      "Foreign stock restocks should show an inline Enable live stocks button when off")
-        enableLiveStocks.click()
-        assertDisappears(enableLiveStocks)
+        let modulesTab = win.buttons["settings.section.modules"]
+        XCTAssertTrue(modulesTab.waitForExistence(timeout: 10))
+        modulesTab.click()
+        assertBecomesSelected(modulesTab)
+        XCTAssertTrue(
+            win.descendants(matching: .any)["uitest.settingsContent.modules"]
+                .waitForExistence(timeout: 10)
+        )
 
-        let npcLootLevel4 = win.descendants(matching: .any)["uitest.alerts.npcLootLevel4"].firstMatch
-        XCTAssertFalse(npcLootLevel4.exists,
-                       "NPC loot alert switches should stay hidden while NPC loot timers are off")
+        let modulesScroll = win.scrollViews.firstMatch
+        for moduleID in [
+            "uitest.modules.companion.trades",
+            "uitest.modules.liveForeignStocks",
+            "uitest.modules.npcLootTimers",
+        ] {
+            let moduleToggle = scrollToHittable(
+                { self.toggleControl(moduleID, in: win) },
+                in: modulesScroll
+            )
+            XCTAssertTrue(moduleToggle.exists, "\(moduleID) should exist in Polling & Modules")
+            moduleToggle.click()
+            assertToggleValue(moduleToggle, equals: true)
+        }
 
-        let enableNPCLoot = win.buttons["uitest.alerts.enableNPCLootTimers"]
-        XCTAssertTrue(enableNPCLoot.waitForExistence(timeout: 10),
-                      "NPC loot card should show an inline Enable NPC loot timers button when off")
-        enableNPCLoot.click()
-        assertDisappears(enableNPCLoot)
-        XCTAssertTrue(npcLootLevel4.waitForExistence(timeout: 10),
-                      "NPC loot alert switches should appear once NPC loot timers are enabled")
+        alertsTab.click()
+        assertBecomesSelected(alertsTab)
+        XCTAssertTrue(
+            win.descendants(matching: .any)["uitest.settingsContent.notifications"]
+                .waitForExistence(timeout: 10)
+        )
 
-        let enableTrades = win.buttons["uitest.alerts.enableCompanion.trades"]
-        XCTAssertTrue(enableTrades.waitForExistence(timeout: 10),
-                      "Trade monitor alert row should show an inline Enable button when off")
-        enableTrades.click()
-        assertDisappears(enableTrades)
+        let alertsScroll = win.scrollViews.firstMatch
+        for alertID in [
+            "uitest.alerts.foreignStockRestocks",
+            "uitest.alerts.npcLootLevel4",
+            "uitest.alerts.companion.trades",
+        ] {
+            let alertToggle = scrollToHittable(
+                { self.toggleControl(alertID, in: win) },
+                in: alertsScroll
+            )
+            XCTAssertTrue(alertToggle.exists, "\(alertID) should appear once its module is enabled")
+            XCTAssertTrue(alertToggle.isEnabled, "\(alertID) should be interactive once its module is enabled")
+        }
     }
 
-    /// Settings -> Alerts allows enabling Company & job inline, unlocking the Company
-    /// director alert toggles and their accessible threshold steppers.
-    func testCompanyAlertsInlineActivationAndThresholdSteppers() throws {
+    /// Enabling Company & job in Settings -> Polling & Modules reveals the Company
+    /// director alert toggles and their accessible threshold steppers in Settings -> Alerts.
+    func testCompanyAlertsModuleActivationAndThresholdSteppers() throws {
         let app = launch(fixture: "full", apiKey: "sample-company-alerts-inline-user")
         let win = window(app)
 
@@ -958,17 +1008,47 @@ final class MacTornUITests: XCTestCase {
         XCTAssertTrue(alertsTab.waitForExistence(timeout: 10))
         alertsTab.click()
         assertBecomesSelected(alertsTab)
+        XCTAssertTrue(
+            win.descendants(matching: .any)["uitest.settingsContent.notifications"]
+                .waitForExistence(timeout: 10)
+        )
+
+        XCTAssertFalse(
+            win.buttons["uitest.alerts.enableCompany"].exists,
+            "Company alerts should not show an inline Enable button when off"
+        )
+        XCTAssertFalse(
+            win.descendants(matching: .any)["uitest.alerts.companyAddiction"].exists,
+            "Company alert toggles should stay hidden while Company & job is off"
+        )
+
+        let modulesTab = win.buttons["settings.section.modules"]
+        XCTAssertTrue(modulesTab.waitForExistence(timeout: 10))
+        modulesTab.click()
+        assertBecomesSelected(modulesTab)
+        XCTAssertTrue(
+            win.descendants(matching: .any)["uitest.settingsContent.modules"]
+                .waitForExistence(timeout: 10)
+        )
+
+        let modulesScroll = win.scrollViews.firstMatch
+        let companyModuleToggle = scrollToHittable(
+            { self.toggleControl("uitest.modules.companion.company", in: win) },
+            in: modulesScroll
+        )
+        XCTAssertTrue(companyModuleToggle.exists,
+                      "Company & job toggle should exist in Polling & Modules")
+        companyModuleToggle.click()
+        assertToggleValue(companyModuleToggle, equals: true)
+
+        alertsTab.click()
+        assertBecomesSelected(alertsTab)
+        XCTAssertTrue(
+            win.descendants(matching: .any)["uitest.settingsContent.notifications"]
+                .waitForExistence(timeout: 10)
+        )
 
         let settingsScroll = win.scrollViews.firstMatch
-        let enableCompany = scrollToHittable(
-            { win.buttons["uitest.alerts.enableCompany"] },
-            in: settingsScroll
-        )
-        XCTAssertTrue(enableCompany.exists,
-                      "Company alerts card should show an inline Enable button when off")
-        enableCompany.click()
-        assertDisappears(enableCompany)
-
         let companyControls: [(toggleID: String, stepperID: String)] = [
             ("uitest.alerts.companyAddiction", "uitest.alerts.companyAddiction.stepper"),
             ("uitest.alerts.companyInactive", "uitest.alerts.companyInactive.stepper"),
@@ -981,7 +1061,7 @@ final class MacTornUITests: XCTestCase {
                 in: settingsScroll
             )
             XCTAssertTrue(toggle.exists, "\(control.toggleID) should exist")
-            XCTAssertTrue(toggle.isEnabled, "\(control.toggleID) should unlock after inline enable")
+            XCTAssertTrue(toggle.isEnabled, "\(control.toggleID) should unlock after enabling Company & job")
             toggle.click()
             assertToggleValue(toggle, equals: true)
 

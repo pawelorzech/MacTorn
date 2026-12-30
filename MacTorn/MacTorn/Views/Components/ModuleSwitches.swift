@@ -91,6 +91,7 @@ struct ModuleSwitchList: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(CompanionStore.Feature.allCases, id: \.self) { feature in
                 SwitchRow(title: feature.title, detail: feature.summary, isOn: enabled(feature))
+                    .uiTestID("uitest.modules.companion.\(feature.rawValue)")
 
                 if app.companion.enabled.contains(feature), feature == .recruiting {
                     BoardRow {
