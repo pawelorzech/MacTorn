@@ -598,20 +598,17 @@ final class SettingsBackupTests: XCTestCase {
     }
 
     private func populateAllStores(on appState: AppState) {
-        // 1. PreferencesStore (all 14 keys)
+        // 1. PreferencesStore (all 11 keys)
         appState.preferences.appearanceMode = .dark
         appState.preferences.reduceTransparency = true
         appState.preferences.preferredBrowser = .firefox
-        appState.preferences.boosterCooldownTarget = .alcohol
         appState.preferences.menuBarActiveChain = false
         appState.preferences.menuBarNextEvent = true
-        appState.preferences.menuBarStyle = .verbose
         appState.preferences.travelFlightMethod = .airstrip
         appState.preferences.sentryEnabled = true
         appState.foreignStocks.setEnabled(true)
         appState.npcLoot.setEnabled(true)
         appState.preferences.travelItemCapacity = 29
-        appState.preferences.hiddenStatusIconCategories = [.account, .membership]
         appState.preferences.foreignStockFilters = ForeignStockFilterPreferences(
             itemType: .flower,
             inStockOnly: true,
@@ -724,6 +721,9 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertTrue(jsonText.contains("\"appVersion\" : \"2.4.0\""))
         XCTAssertFalse(jsonText.contains(sourceKey))
         XCTAssertFalse(jsonText.lowercased().contains("apikey"))
+        XCTAssertFalse(jsonText.contains("\"boosterCooldownTarget\""))
+        XCTAssertFalse(jsonText.contains("\"menuBarStyle\""))
+        XCTAssertFalse(jsonText.contains("\"hiddenStatusIconCategories\""))
 
         // Validate and apply to a fresh destination AppState with a different Keychain API key.
         let (destState, destDefaults, destKeyStore) = makeAppState(apiKey: destKey)
@@ -731,7 +731,7 @@ final class SettingsBackupTests: XCTestCase {
             data: data,
             fileName: "mactorn-backup-2026-12-22.json"
         )
-        XCTAssertEqual(preview.summary.preferencesCount, 14)
+        XCTAssertEqual(preview.summary.preferencesCount, 11)
         XCTAssertEqual(preview.summary.watchlistCount, 2)
         XCTAssertEqual(preview.summary.foreignStockRuleCount, 1)
         XCTAssertEqual(preview.summary.stakeoutCount, 1)
@@ -749,16 +749,13 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(destState.preferences.appearanceMode, .dark)
         XCTAssertTrue(destState.preferences.reduceTransparency)
         XCTAssertEqual(destState.preferences.preferredBrowser, .firefox)
-        XCTAssertEqual(destState.preferences.boosterCooldownTarget, .alcohol)
         XCTAssertFalse(destState.preferences.menuBarActiveChain)
         XCTAssertTrue(destState.preferences.menuBarNextEvent)
-        XCTAssertEqual(destState.preferences.menuBarStyle, .verbose)
         XCTAssertEqual(destState.preferences.travelFlightMethod, .airstrip)
         XCTAssertTrue(destState.preferences.sentryEnabled)
         XCTAssertTrue(destState.preferences.liveForeignStocksEnabled)
         XCTAssertTrue(destState.preferences.npcLootTimersEnabled)
         XCTAssertEqual(destState.preferences.travelItemCapacity, 29)
-        XCTAssertEqual(destState.preferences.hiddenStatusIconCategories, [.account, .membership])
         XCTAssertEqual(
             destState.preferences.foreignStockFilters,
             ForeignStockFilterPreferences(
@@ -816,7 +813,6 @@ final class SettingsBackupTests: XCTestCase {
         // Verify persistence survives reloading a fresh AppState against the same defaults & destKey
         let (reloadedState, _, _) = makeAppState(apiKey: destKey, defaults: destDefaults)
         XCTAssertEqual(reloadedState.preferences.appearanceMode, .dark)
-        XCTAssertEqual(reloadedState.preferences.hiddenStatusIconCategories, [.account, .membership])
         XCTAssertEqual(
             reloadedState.preferences.foreignStockFilters,
             ForeignStockFilterPreferences(
@@ -887,6 +883,8 @@ final class SettingsBackupTests: XCTestCase {
             appVersion: "2.4.0",
             preferences: PreferencesBackup(
                 appearanceMode: "UltraNeon",
+                boosterCooldownTarget: "alcohol",
+                menuBarStyle: "verbose",
                 travelItemCapacity: 999,
                 hiddenStatusIconCategories: ["health", "bogusCategory", "health", "account"]
             ),
@@ -921,7 +919,9 @@ final class SettingsBackupTests: XCTestCase {
 
         XCTAssertEqual(sanitized.preferences.appearanceMode, AppearanceMode.system.rawValue)
         XCTAssertEqual(sanitized.preferences.travelItemCapacity, ForeignStockLimits.maxCapacity)
-        XCTAssertEqual(sanitized.preferences.hiddenStatusIconCategories, ["account", "health"])
+        XCTAssertNil(sanitized.preferences.boosterCooldownTarget)
+        XCTAssertNil(sanitized.preferences.menuBarStyle)
+        XCTAssertNil(sanitized.preferences.hiddenStatusIconCategories)
         XCTAssertEqual(sanitized.polling.refreshInterval, 30)
         XCTAssertEqual(sanitized.watchlist.count, 1)
         XCTAssertEqual(sanitized.watchlist.first?.lowestPrice, 0)
@@ -1427,7 +1427,6 @@ final class SettingsBackupTests: XCTestCase {
 
     func testLegacyV1BackupOmittingFilterFieldsPreservesLocalValues() async throws {
         let (appState, _, _) = makeAppState(apiKey: "TEST_LEGACY_V1")
-        let localHidden: Set<StatusIconCategory> = [.health, .financial]
         let localFilters = ForeignStockFilterPreferences(
             itemType: .plushie,
             inStockOnly: true,
@@ -1436,7 +1435,6 @@ final class SettingsBackupTests: XCTestCase {
             sort: .quantity
         )
         appState.preferences.appearanceMode = .light
-        appState.preferences.hiddenStatusIconCategories = localHidden
         appState.preferences.foreignStockFilters = localFilters
 
         let legacyJSON = """
@@ -1445,6 +1443,9 @@ final class SettingsBackupTests: XCTestCase {
           "appVersion": "2.2.0",
           "preferences": {
             "appearanceMode": "Dark",
+            "boosterCooldownTarget": "alcohol",
+            "menuBarStyle": "verbose",
+            "hiddenStatusIconCategories": ["health", "account"],
             "travelItemCapacity": 24
           }
         }
@@ -1453,6 +1454,8 @@ final class SettingsBackupTests: XCTestCase {
             data: Data(legacyJSON.utf8),
             fileName: "legacy-v1.json"
         )
+        XCTAssertNil(preview.snapshot.preferences.boosterCooldownTarget)
+        XCTAssertNil(preview.snapshot.preferences.menuBarStyle)
         XCTAssertNil(preview.snapshot.preferences.hiddenStatusIconCategories)
         XCTAssertNil(preview.snapshot.preferences.foreignStockFilters)
 
@@ -1460,7 +1463,6 @@ final class SettingsBackupTests: XCTestCase {
 
         XCTAssertEqual(appState.preferences.appearanceMode, .dark)
         XCTAssertEqual(appState.preferences.travelItemCapacity, 24)
-        XCTAssertEqual(appState.preferences.hiddenStatusIconCategories, localHidden)
         XCTAssertEqual(appState.preferences.foreignStockFilters, localFilters)
     }
 
@@ -1469,6 +1471,8 @@ final class SettingsBackupTests: XCTestCase {
         {
           "schemaVersion": 1,
           "preferences": {
+            "boosterCooldownTarget": "alcohol",
+            "menuBarStyle": "verbose",
             "hiddenStatusIconCategories": ["membership", "unknown_cat", "membership"],
             "foreignStockFilters": {
               "itemType": "UnknownType",
@@ -1479,7 +1483,9 @@ final class SettingsBackupTests: XCTestCase {
         }
         """
         let preview = try SettingsBackupService.validateAndDecode(data: Data(json.utf8))
-        XCTAssertEqual(preview.snapshot.preferences.hiddenStatusIconCategories, ["membership"])
+        XCTAssertNil(preview.snapshot.preferences.boosterCooldownTarget)
+        XCTAssertNil(preview.snapshot.preferences.menuBarStyle)
+        XCTAssertNil(preview.snapshot.preferences.hiddenStatusIconCategories)
         XCTAssertEqual(
             preview.snapshot.preferences.foreignStockFilters,
             ForeignStockFilterPreferences(
@@ -1494,8 +1500,7 @@ final class SettingsBackupTests: XCTestCase {
 
     func testRollbackRestoresFilterPreferencesAndRawDefaultsEntries() async throws {
         let (appState, defaults, _) = makeAppState(apiKey: "TEST_FILTER_ROLLBACK")
-        // Start with absent UserDefaults entries for both new preference keys.
-        XCTAssertNil(defaults.object(forKey: StoredPreference.hiddenStatusIconCategories))
+        // Start with absent UserDefaults entry for foreignStockFilterPreferences.
         XCTAssertNil(defaults.object(forKey: StoredPreference.foreignStockFilterPreferences))
 
         let incoming = SettingsBackupSnapshot(
@@ -1503,7 +1508,6 @@ final class SettingsBackupTests: XCTestCase {
             exportedAt: Date(),
             appVersion: "2.4.0",
             preferences: PreferencesBackup(
-                hiddenStatusIconCategories: ["health", "other"],
                 foreignStockFilters: ForeignStockFilterPreferences(
                     itemType: .drug,
                     inStockOnly: true,
@@ -1526,13 +1530,10 @@ final class SettingsBackupTests: XCTestCase {
         }
         XCTAssertTrue(didThrow)
 
-        XCTAssertTrue(appState.preferences.hiddenStatusIconCategories.isEmpty)
         XCTAssertEqual(appState.preferences.foreignStockFilters, ForeignStockFilterPreferences())
-        XCTAssertNil(defaults.object(forKey: StoredPreference.hiddenStatusIconCategories))
         XCTAssertNil(defaults.object(forKey: StoredPreference.foreignStockFilterPreferences))
 
-        // Now populate both keys before import and verify rollback restores exact prior values.
-        let priorHidden: Set<StatusIconCategory> = [.activities]
+        // Now populate before import and verify rollback restores exact prior values.
         let priorFilters = ForeignStockFilterPreferences(
             itemType: .flower,
             inStockOnly: false,
@@ -1540,7 +1541,6 @@ final class SettingsBackupTests: XCTestCase {
             fitsTimerWindow: true,
             sort: .profitPerTrip
         )
-        appState.preferences.hiddenStatusIconCategories = priorHidden
         appState.preferences.foreignStockFilters = priorFilters
         let priorFiltersRaw = defaults.data(forKey: StoredPreference.foreignStockFilterPreferences)
 
@@ -1556,12 +1556,7 @@ final class SettingsBackupTests: XCTestCase {
         }
         XCTAssertTrue(didThrow)
 
-        XCTAssertEqual(appState.preferences.hiddenStatusIconCategories, priorHidden)
         XCTAssertEqual(appState.preferences.foreignStockFilters, priorFilters)
-        XCTAssertEqual(
-            defaults.stringArray(forKey: StoredPreference.hiddenStatusIconCategories),
-            ["activities"]
-        )
         XCTAssertEqual(
             defaults.data(forKey: StoredPreference.foreignStockFilterPreferences),
             priorFiltersRaw

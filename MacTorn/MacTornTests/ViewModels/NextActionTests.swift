@@ -892,14 +892,10 @@ final class NextUpDestinationTests: XCTestCase {
         }
     }
 
-    func testBoosterDestination_respectsBoosterCooldownTargetPreference() throws {
-        let boosters = try XCTUnwrap(NextUpDestination.resolve(for: .booster, boosterTarget: .boosters))
+    func testBoosterDestination_opensTornBoosters() throws {
+        let boosters = try XCTUnwrap(NextUpDestination.resolve(for: .booster))
         XCTAssertEqual(boosters.action(hasNavigation: true), .openURL(TornLink.boosterItems))
         XCTAssertEqual(boosters.accessibilityHint(hasNavigation: true), "Opens Torn Boosters in your browser")
-
-        let alcohol = try XCTUnwrap(NextUpDestination.resolve(for: .booster, boosterTarget: .alcohol))
-        XCTAssertEqual(alcohol.action(hasNavigation: true), .openURL(TornLink.alcoholItems))
-        XCTAssertEqual(alcohol.accessibilityHint(hasNavigation: true), "Opens Torn Alcohol in your browser")
     }
 
     func testAllNextActionCategories_haveValidDestinationsAndNonEmptyHints() throws {

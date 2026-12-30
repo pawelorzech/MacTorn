@@ -5,18 +5,13 @@ import SwiftUI
 /// string in a native tooltip and VoiceOver label, and opens the mapped Torn page on click.
 struct StatusIconStripView: View {
     let items: [StatusIconItem]
-    let onEdit: () -> Void
 
     private static let columns = [
         GridItem(.adaptive(minimum: 28, maximum: 28), spacing: 6)
     ]
 
     var body: some View {
-        BoardSection(title: "Status icons", trailing: {
-            Button("Edit", action: onEdit)
-                .buttonStyle(.boardInline)
-                .accessibilityLabel("Edit status icon filters")
-        }) {
+        BoardSection("Status icons") {
             LazyVGrid(columns: Self.columns, alignment: .leading, spacing: 6) {
                 ForEach(items) { item in
                     StatusIconChip(item: item)

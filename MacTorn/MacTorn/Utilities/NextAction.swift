@@ -116,8 +116,8 @@ struct NextEvent: Identifiable, Equatable, Sendable {
 
     /// Shared destination route for this event (in-app tab for module-backed timers,
     /// canonical Torn web URL otherwise, or `nil` when there is nowhere to go).
-    func destination(boosterTarget: BoosterCooldownTarget = .boosters) -> NextUpDestination? {
-        NextUpDestination.resolve(for: category, boosterTarget: boosterTarget, npcID: targetNPCID)
+    func destination() -> NextUpDestination? {
+        NextUpDestination.resolve(for: category, npcID: targetNPCID)
     }
 }
 
@@ -141,7 +141,6 @@ enum NextUpDestination: Equatable, Sendable {
 
     static func resolve(
         for category: NextActionCategory,
-        boosterTarget: BoosterCooldownTarget = .boosters,
         npcID: Int? = nil
     ) -> NextUpDestination? {
         switch category {
@@ -178,8 +177,7 @@ enum NextUpDestination: Equatable, Sendable {
         case .medical:
             return .web(TornLink.medicalItems, pageName: "Torn Medical Items")
         case .booster:
-            let pageName = boosterTarget == .alcohol ? "Torn Alcohol" : "Torn Boosters"
-            return .web(boosterTarget.itemsURL, pageName: pageName)
+            return .web(TornLink.boosterItems, pageName: "Torn Boosters")
         case .education:
             return .web(TornLink.education, pageName: "Torn Education")
         case .racing:

@@ -191,12 +191,8 @@ final class LiveTimerTests: XCTestCase {
         }
 
         XCTAssertEqual(
-            MenuBarLabel.formatActiveChainText(current: 420, seconds: 102, style: .compact),
+            MenuBarLabel.formatActiveChainText(seconds: 102),
             "1:42"
-        )
-        XCTAssertEqual(
-            MenuBarLabel.formatActiveChainText(current: 420, seconds: 102, style: .verbose),
-            "420 · 1:42"
         )
     }
 

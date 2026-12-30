@@ -49,8 +49,6 @@ final class TornLinkTests: XCTestCase {
         XCTAssertEqual(TornLink.medicalItems.absoluteString, "https://www.torn.com/item.php#medical-items")
         XCTAssertEqual(TornLink.boosterItems.absoluteString, "https://www.torn.com/item.php#boosters-items")
         XCTAssertEqual(TornLink.alcoholItems.absoluteString, "https://www.torn.com/item.php#alcohol-items")
-        XCTAssertEqual(BoosterCooldownTarget.boosters.itemsURL, TornLink.boosterItems)
-        XCTAssertEqual(BoosterCooldownTarget.alcohol.itemsURL, TornLink.alcoholItems)
     }
 
     func testAttackLink_targetsPlayerAttackLoader() {

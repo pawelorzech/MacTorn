@@ -205,20 +205,17 @@ struct MenuBarLabel: View {
             Text("🏥\(Self.formatShortTime(seconds))")
         case .jail(let seconds):
             Text("🚓\(Self.formatShortTime(seconds))")
-        case .activeChain(let current, _, let seconds):
+        case .activeChain(_, _, let seconds):
             HStack(spacing: 4) {
                 Image(systemName: "link")
-                Text(Self.formatActiveChainText(current: current, seconds: seconds, style: preferences.menuBarStyle))
+                Text(Self.formatActiveChainText(seconds: seconds))
             }
         case .cooldown(let kind, let seconds):
             Text("\(kind.emoji)\(Self.formatShortTime(seconds))")
         case .nextEvent(let category, let seconds):
             HStack(spacing: 4) {
                 Image(systemName: category.systemImage)
-                let formatted = Self.formatNextEventTime(seconds)
-                Text(preferences.menuBarStyle == .verbose
-                     ? "\(category.label) \(formatted)"
-                     : formatted)
+                Text(Self.formatNextEventTime(seconds))
             }
         case .fallbackIcon:
             Image(systemName: idleState.icon)
@@ -330,16 +327,9 @@ struct MenuBarLabel: View {
         seconds <= 0 ? "0:00" : TornFormatter.clock(seconds)
     }
 
-    /// Formats the active faction chain timer for the menu bar: `M:SS` in compact style,
-    /// and `<hits> · M:SS` in verbose style.
-    static func formatActiveChainText(current: Int, seconds: Int, style: MenuBarStyle) -> String {
-        let formatted = formatShortTime(seconds)
-        switch style {
-        case .compact:
-            return formatted
-        case .verbose:
-            return "\(current) · \(formatted)"
-        }
+    /// Formats the active faction chain timer for the menu bar in compact `M:SS` format.
+    static func formatActiveChainText(seconds: Int) -> String {
+        formatShortTime(seconds)
     }
 
     /// Distant next events (>= 1 hour) render as calm coarse durations ("2h 15m", "2d 3h");

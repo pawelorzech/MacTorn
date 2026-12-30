@@ -5,8 +5,7 @@ final class CommandPaletteEngineTests: XCTestCase {
     private let engine = CommandPaletteEngine()
 
     private func sampleInput(
-        hasAPIKey: Bool = true,
-        boosterTarget: BoosterCooldownTarget = .boosters
+        hasAPIKey: Bool = true
     ) -> CommandPaletteInput {
         let now = 1_700_000_000
         return CommandPaletteInput(
@@ -24,8 +23,7 @@ final class CommandPaletteEngineTests: XCTestCase {
                 KeyboardShortcut(id: "gym", name: "Gym", url: TornLink.gym.absoluteString, keyEquivalent: "g", modifiers: ["command", "shift"]),
                 KeyboardShortcut(id: "invalid", name: "Bad Link", url: "javascript:alert(1)", keyEquivalent: "", modifiers: []),
                 KeyboardShortcut(id: "tri_hub", name: "TRI Hub", url: QuickLinks.triHubURL.absoluteString, keyEquivalent: "", modifiers: []),
-            ],
-            boosterTarget: boosterTarget
+            ]
         )
     }
 
@@ -78,13 +76,13 @@ final class CommandPaletteEngineTests: XCTestCase {
         XCTAssertEqual(commandItems.map(\.action), [.refresh, .openSettings(nil), .quit])
     }
 
-    func testAlcoholBoosterPreferenceUpdatesBoosterItemTitleAndURL() {
-        let catalog = engine.items(from: sampleInput(boosterTarget: .alcohol))
+    func testBoosterTimerItemUsesBoosterTitleAndURL() {
+        let catalog = engine.items(from: sampleInput())
         let boosterItem = catalog.first { $0.id == "nextUp.booster" }
 
-        XCTAssertEqual(boosterItem?.title, "Alcohol ready")
+        XCTAssertEqual(boosterItem?.title, "Booster ready")
         XCTAssertEqual(boosterItem?.subtitle, "Open Items")
-        XCTAssertEqual(boosterItem?.action, .openURL(TornLink.alcoholItems))
+        XCTAssertEqual(boosterItem?.action, .openURL(TornLink.boosterItems))
     }
 
     // MARK: - First-Run Filtering
@@ -115,12 +113,6 @@ final class CommandPaletteEngineTests: XCTestCase {
         let moduleTitles = results.filter { $0.section == .modules }.map(\.title)
 
         XCTAssertEqual(moduleTitles, ["Status", "Stocks", "Watchlist"])
-
-        // "al" with alcohol booster target matches "Alerts" and "Alcohol ready" by prefix.
-        let alcoholCatalog = engine.items(from: sampleInput(boosterTarget: .alcohol))
-        let alResults = engine.search(query: "al", in: alcoholCatalog)
-        XCTAssertTrue(alResults.prefix(2).map(\.title).contains("Alcohol ready"))
-        XCTAssertTrue(alResults.prefix(2).map(\.title).contains("Alerts"))
     }
 
     func testNoMatchQueryReturnsEmptyAndCorrectAnnouncement() {
@@ -908,8 +900,7 @@ final class CommandPaletteEngineTests: XCTestCase {
                 CommandPaletteReadyItem(id: "drug", title: "Drug", spoken: "Use Drug", url: TornLink.drugItems),
                 CommandPaletteReadyItem(id: "refills", title: "Refills", spoken: "Claim refills", url: TornLink.points),
             ],
-            quickLinks: quickLinks,
-            boosterTarget: .boosters
+            quickLinks: quickLinks
         )
 
         let catalog = engine.items(from: input)
