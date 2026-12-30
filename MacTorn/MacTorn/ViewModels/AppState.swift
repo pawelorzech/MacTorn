@@ -346,21 +346,10 @@ class AppState {
         }
     }
     var updateAvailable: GitHubRelease?
-    var feedbackState: AppFeedbackState? {
-        didSet {
-            if !isApplyingFeedbackHydration {
-                feedbackStateHydrationGeneration &+= 1
-            }
-        }
-    }
-    var showFeedbackPrompt: Bool = false
     private(set) var isHydratingPersistedState: Bool = false
     @ObservationIgnored private(set) var quickLinksHydrationGeneration: UInt = 0
     @ObservationIgnored private var isApplyingQuickLinksHydration = false
-    @ObservationIgnored var feedbackStateHydrationGeneration: UInt = 0
-    @ObservationIgnored var isApplyingFeedbackHydration = false
     @ObservationIgnored private(set) var persistedStateHydrationTask: Task<Void, Never>?
-    static let feedbackThresholds: [TimeInterval] = [3600, 7 * 86400, 30 * 86400]
 
     // MARK: - Derived Account Properties
     var factionData: FactionData? { faction.basic }
@@ -676,7 +665,6 @@ class AppState {
             watchlist.load()
             forumWatch.load()
             stakeouts.load()
-            loadFeedbackState()
             referenceCatalog.loadStocksMetadataFromCache()
         } else {
             startPersistedStateHydration(decoder: startupHydrationDecoder)
@@ -738,16 +726,6 @@ class AppState {
         decoder: (@Sendable (StartupHydrationSnapshot) async -> StartupHydrationPayload)?
     ) {
         let snapshot = StartupHydrationSnapshot(defaults: defaults)
-        if snapshot.appFeedbackStateData == nil {
-            isApplyingFeedbackHydration = true
-            feedbackState = AppFeedbackState(
-                firstLaunchDate: time.now,
-                hasResponded: false,
-                dismissCount: 0,
-                lastDismissedDate: nil
-            )
-            isApplyingFeedbackHydration = false
-        }
 
         guard snapshot.hasAnyData else {
             isHydratingPersistedState = false
@@ -759,7 +737,6 @@ class AppState {
         let expectedForumConfigGeneration = forumWatch.configHydrationGeneration
         let expectedStakeoutTargetsGeneration = stakeouts.targetsHydrationGeneration
         let expectedStakeoutConfigGeneration = stakeouts.configHydrationGeneration
-        let expectedFeedbackGeneration = feedbackStateHydrationGeneration
         let expectedStocksMetadataGeneration = referenceCatalog.stocksMetadataHydrationGeneration
         let expectedAlertPrefsGeneration = notifications.alertPreferencesHydrationGeneration
         let expectedNotificationRulesGeneration = notifications.notificationRulesHydrationGeneration
@@ -798,10 +775,6 @@ class AppState {
             self.stakeouts.applyHydratedConfig(
                 payload.stakeoutConfig,
                 expectedGeneration: expectedStakeoutConfigGeneration
-            )
-            self.applyHydratedFeedbackState(
-                payload.appFeedbackState,
-                expectedGeneration: expectedFeedbackGeneration
             )
             self.referenceCatalog.applyHydratedStocksMetadata(
                 payload.stocksMetadataCache,
@@ -881,6 +854,16 @@ class AppState {
             await self.notifier.requestPermission()
             guard !Task.isCancelled else { return }
             self.checkForAppUpdates()
+        }
+    }
+
+    func checkForAppUpdates() {
+        updateCheckTask = Task {
+            if let release = await updateManager.checkForUpdates(currentVersion: BuildInfo.appVersion) {
+                await MainActor.run {
+                    self.updateAvailable = release
+                }
+            }
         }
     }
 

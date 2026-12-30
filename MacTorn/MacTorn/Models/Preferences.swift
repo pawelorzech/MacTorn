@@ -765,13 +765,6 @@ extension AlertPreferences {
     }
 }
 
-struct AppFeedbackState: Codable, Sendable {
-    var firstLaunchDate: Date
-    var hasResponded: Bool
-    var dismissCount: Int
-    var lastDismissedDate: Date?
-}
-
 struct WatchedThread: Codable, Identifiable, Equatable, Sendable {
     let id: Int
     var title: String

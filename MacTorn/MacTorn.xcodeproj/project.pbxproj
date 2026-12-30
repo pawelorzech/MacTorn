@@ -64,7 +64,6 @@
 		AAA00022 /* TravelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10023 /* TravelView.swift */; };
 		AAA00023 /* CreditsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10024 /* CreditsView.swift */; };
 		AAA00024 /* TransparencyEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10025 /* TransparencyEnvironment.swift */; };
-		AAA00025 /* FeedbackPromptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10026 /* FeedbackPromptView.swift */; };
 		AAA00026 /* BrowserManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10027 /* BrowserManager.swift */; };
 		AAA00028 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10028 /* NetworkMonitor.swift */; };
 		AAA00029 /* ForumWatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10029 /* ForumWatchView.swift */; };
@@ -160,7 +159,6 @@
 		AAA00065 /* CompanionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10065 /* CompanionStoreTests.swift */; };
 		AE0C03760232E434B8B89C81 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3E283D57DB7C7CFC1906B751 /* Cocoa.framework */; };
 		AE4948464DB3BBFB888E771A /* FactionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 152FF5212E42470A07281174 /* FactionStore.swift */; };
-		B0F1CE93C5A93EE220C7C66D /* AppState+Feedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FD823FB768BA9F00C347FF7 /* AppState+Feedback.swift */; };
 		BBB00001 /* MockNetworkSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10001 /* MockNetworkSession.swift */; };
 		BBB00002 /* TestHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10002 /* TestHelpers.swift */; };
 		BBB00003 /* TornAPIFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10003 /* TornAPIFixtures.swift */; };
@@ -173,7 +171,6 @@
 		BBB00010 /* MoneyDataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10010 /* MoneyDataTests.swift */; };
 		BBB00011 /* AppStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10011 /* AppStateTests.swift */; };
 		BBB00012 /* AppStateWatchlistTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10012 /* AppStateWatchlistTests.swift */; };
-		BBB00013 /* AppStateFeedbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10013 /* AppStateFeedbackTests.swift */; };
 		BBB00014 /* WatchlistPriceAlertTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10014 /* WatchlistPriceAlertTests.swift */; };
 		BBB00015 /* OrganizedCrimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10015 /* OrganizedCrimeTests.swift */; };
 		BBB00016 /* StockHoldingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBB10016 /* StockHoldingTests.swift */; };
@@ -302,7 +299,6 @@
 		7206469C1364A3222743381F /* ModuleStateView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModuleStateView.swift; sourceTree = "<group>"; };
 		730EDF751996AFCFB6ADE02E /* AppState+ReferenceData.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AppState+ReferenceData.swift"; sourceTree = "<group>"; };
 		77B0CDF6EC8EAC214AE6EB2C /* RetryBackoffTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RetryBackoffTests.swift; sourceTree = "<group>"; };
-		7FD823FB768BA9F00C347FF7 /* AppState+Feedback.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AppState+Feedback.swift"; sourceTree = "<group>"; };
 		87E2E7353486CC40C8120905 /* RetryBackoff.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RetryBackoff.swift; sourceTree = "<group>"; };
 		92DF634C5EBE4EB3A6927D0B /* AppRoot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppRoot.swift; sourceTree = "<group>"; };
 		93368049CCAEE9001DD59648 /* WidgetSnapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WidgetSnapshot.swift; sourceTree = "<group>"; };
@@ -330,7 +326,6 @@
 		AAA10023 /* TravelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TravelView.swift; sourceTree = "<group>"; };
 		AAA10024 /* CreditsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreditsView.swift; sourceTree = "<group>"; };
 		AAA10025 /* TransparencyEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransparencyEnvironment.swift; sourceTree = "<group>"; };
-		AAA10026 /* FeedbackPromptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackPromptView.swift; sourceTree = "<group>"; };
 		AAA10027 /* BrowserManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserManager.swift; sourceTree = "<group>"; };
 		AAA10028 /* NetworkMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMonitor.swift; sourceTree = "<group>"; };
 		AAA10029 /* ForumWatchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForumWatchView.swift; sourceTree = "<group>"; };
@@ -443,7 +438,6 @@
 		BBB10010 /* MoneyDataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoneyDataTests.swift; sourceTree = "<group>"; };
 		BBB10011 /* AppStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateTests.swift; sourceTree = "<group>"; };
 		BBB10012 /* AppStateWatchlistTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateWatchlistTests.swift; sourceTree = "<group>"; };
-		BBB10013 /* AppStateFeedbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateFeedbackTests.swift; sourceTree = "<group>"; };
 		BBB10014 /* WatchlistPriceAlertTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchlistPriceAlertTests.swift; sourceTree = "<group>"; };
 		BBB10015 /* OrganizedCrimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrganizedCrimeTests.swift; sourceTree = "<group>"; };
 		BBB10016 /* StockHoldingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StockHoldingTests.swift; sourceTree = "<group>"; };
@@ -652,7 +646,6 @@
 				152FF5212E42470A07281174 /* FactionStore.swift */,
 				B78831F93E0CC7049C5D1B2C /* PlayerState.swift */,
 				D6FEEFE68A80CD2FC817EBCA /* AppState+Diagnostics.swift */,
-				7FD823FB768BA9F00C347FF7 /* AppState+Feedback.swift */,
 				2A7B08619C53DB3A6FC67489 /* AppState+ForumWatch.swift */,
 				A7EF41C5F1C79C16B30EC304 /* AppState+Notifications.swift */,
 				730EDF751996AFCFB6ADE02E /* AppState+ReferenceData.swift */,
@@ -730,7 +723,6 @@
 				AAA10013 /* ChainView.swift */,
 				AAA10014 /* PlayerStateLine.swift */,
 				AAA10015 /* EventsView.swift */,
-				AAA10026 /* FeedbackPromptView.swift */,
 				AAA10038 /* NextUpSection.swift */,
 				C0A10004C0A10004C0A10004 /* CommandPaletteView.swift */,
 				F71B7A54C801E9B473317B0A /* SentryOptInPromptView.swift */,
@@ -905,7 +897,6 @@
 				AAA10058 /* ItemCatalogTests.swift */,
 				BBB10011 /* AppStateTests.swift */,
 				BBB10012 /* AppStateWatchlistTests.swift */,
-				BBB10013 /* AppStateFeedbackTests.swift */,
 				BBB10018 /* AppStateForumWatchTests.swift */,
 				BBB10021 /* AppStateStocksMetadataTests.swift */,
 				BBB10026 /* NotificationCoordinatorTests.swift */,
@@ -1206,7 +1197,6 @@
 				AAA00022 /* TravelView.swift in Sources */,
 				AAA00023 /* CreditsView.swift in Sources */,
 				AAA00024 /* TransparencyEnvironment.swift in Sources */,
-				AAA00025 /* FeedbackPromptView.swift in Sources */,
 				AAA00026 /* BrowserManager.swift in Sources */,
 				AAA00028 /* NetworkMonitor.swift in Sources */,
 				AAA00029 /* ForumWatchView.swift in Sources */,
@@ -1238,7 +1228,6 @@
 				AE4948464DB3BBFB888E771A /* FactionStore.swift in Sources */,
 				266BE9F177F8AAE060A681AB /* PlayerState.swift in Sources */,
 				4419AE2FBD3B9082680D1597 /* AppState+Diagnostics.swift in Sources */,
-				B0F1CE93C5A93EE220C7C66D /* AppState+Feedback.swift in Sources */,
 				C24741AD28740D18C6422D4B /* AppState+ForumWatch.swift in Sources */,
 				1C25264D9730B46222A98CC9 /* AppState+Notifications.swift in Sources */,
 				21BAC0D19ACA3B675B8A773B /* AppState+ReferenceData.swift in Sources */,
@@ -1312,7 +1301,6 @@
 				BBB00016 /* StockHoldingTests.swift in Sources */,
 				BBB00011 /* AppStateTests.swift in Sources */,
 				BBB00012 /* AppStateWatchlistTests.swift in Sources */,
-				BBB00013 /* AppStateFeedbackTests.swift in Sources */,
 				BBB00017 /* WatchedThreadTests.swift in Sources */,
 				BBB00018 /* AppStateForumWatchTests.swift in Sources */,
 				BBB00019 /* PropertyInfoTests.swift in Sources */,

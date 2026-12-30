@@ -157,7 +157,7 @@ final class StartupHydrationTests: XCTestCase {
 
     func testAccountSessionAndAppStateInitDoNotBlockMainActorOnSlowKeychainOrLargeJSON() async throws {
         let defaults = UserDefaults.createMockDefaults()
-        try seedAllTwelvePersistedBlobs(into: defaults)
+        try seedAllPersistedBlobs(into: defaults)
 
         let slowStore = ControlledAPIKeyStore(
             initialValue: "slow-keychain-key",
@@ -208,13 +208,13 @@ final class StartupHydrationTests: XCTestCase {
         XCTAssertEqual(slowStore.offMainThreadResults.delete, [true], "Keychain deleteAsync must run off the main thread")
     }
 
-    // MARK: - Full 12-Key Hydration Parity (Sync vs Async)
+    // MARK: - Full 11-Key Hydration Parity (Sync vs Async)
 
-    func testAsyncHydrationMatchesSynchronousHydrationAcrossAllTwelveBlobs() async throws {
+    func testAsyncHydrationMatchesSynchronousHydrationAcrossAllPersistedBlobs() async throws {
         let syncDefaults = UserDefaults.createMockDefaults()
         let asyncDefaults = UserDefaults.createMockDefaults()
-        try seedAllTwelvePersistedBlobs(into: syncDefaults)
-        try seedAllTwelvePersistedBlobs(into: asyncDefaults)
+        try seedAllPersistedBlobs(into: syncDefaults)
+        try seedAllPersistedBlobs(into: asyncDefaults)
 
         let syncStore = InMemoryAPIKeyStore()
         let asyncStore = ControlledAPIKeyStore()
@@ -270,33 +270,48 @@ final class StartupHydrationTests: XCTestCase {
         // 5. stakeoutConfig
         XCTAssertEqual(asyncApp.stakeouts.config, syncApp.stakeouts.config)
 
-        // 6. appFeedbackState
-        XCTAssertEqual(asyncApp.feedbackState?.dismissCount, syncApp.feedbackState?.dismissCount)
-        XCTAssertEqual(asyncApp.feedbackState?.dismissCount, 2)
-
-        // 7. stocksMetadataCache
+        // 6. stocksMetadataCache
         XCTAssertEqual(asyncApp.stocksMetadata, syncApp.stocksMetadata)
         XCTAssertEqual(asyncApp.stocksMetadata.count, 30)
 
-        // 8. alertPreferences
+        // 7. alertPreferences
         XCTAssertEqual(asyncApp.alertPreferences, syncApp.alertPreferences)
         XCTAssertEqual(asyncApp.alertPreferences.sound, .glass)
 
-        // 9. notificationRules
+        // 8. notificationRules
         XCTAssertEqual(asyncApp.notificationRules, syncApp.notificationRules)
         XCTAssertEqual(asyncApp.notificationRules.first?.threshold, 85)
 
-        // 10. travelNotificationSettings
+        // 9. travelNotificationSettings
         XCTAssertEqual(asyncApp.travelNotificationSettings, syncApp.travelNotificationSettings)
         XCTAssertEqual(asyncApp.travelNotificationSettings.first?.secondsBefore, 600)
 
-        // 11. foreignStockWatchRules (including lossy decode skipping corrupt entries)
+        // 10. foreignStockWatchRules (including lossy decode skipping corrupt entries)
         XCTAssertEqual(asyncApp.foreignStocks.watchRules, syncApp.foreignStocks.watchRules)
         XCTAssertEqual(asyncApp.foreignStocks.watchRules.count, 1)
 
-        // 12. quickLinks
+        // 11. quickLinks
         XCTAssertEqual(asyncApp.quickLinks, syncApp.quickLinks)
         XCTAssertEqual(asyncApp.quickLinks.count, 1)
+    }
+
+    func testLegacyAppFeedbackStateEntryIsIgnoredSafelyOnLaunch() async throws {
+        let defaults = UserDefaults.createMockDefaults()
+        try seedAllPersistedBlobs(into: defaults)
+        let legacyFeedback = Data(#"{"firstLaunchDate":1700000000,"hasResponded":false,"dismissCount":2}"#.utf8)
+        defaults.set(legacyFeedback, forKey: "appFeedbackState")
+
+        let app = AppState(
+            session: MockNetworkSession(),
+            defaults: defaults,
+            hydratePersistedStateSynchronously: false
+        )
+        defer { app.stopPolling() }
+        await app.waitForHydration()
+
+        XCTAssertEqual(app.watchlist.items.count, 2)
+        XCTAssertEqual(app.quickLinks.count, 1)
+        XCTAssertEqual(defaults.data(forKey: "appFeedbackState"), legacyFeedback)
     }
 
     func testAsyncHydrationPreservesCorruptionBackupsAndWriteLocking() async {
@@ -338,7 +353,7 @@ final class StartupHydrationTests: XCTestCase {
 
     func testConcurrentUserEditsAreNotOverwrittenByLateHydrationPayload() async throws {
         let defaults = UserDefaults.createMockDefaults()
-        try seedAllTwelvePersistedBlobs(into: defaults)
+        try seedAllPersistedBlobs(into: defaults)
 
         let initialSnapshot = StartupHydrationSnapshot(defaults: defaults)
         let gate = HydrationGate()
@@ -365,7 +380,6 @@ final class StartupHydrationTests: XCTestCase {
         app.quickLinks = [
             KeyboardShortcut(id: "user_link", name: "User Link", url: "https://www.torn.com/gym.php", keyEquivalent: "g", modifiers: ["command"])
         ]
-        app.feedbackState = AppFeedbackState(firstLaunchDate: Date(timeIntervalSince1970: 100), hasResponded: true, dismissCount: 9, lastDismissedDate: nil)
 
         // Now deliver the stale snapshot payload from disk.
         let stalePayload = StartupHydrationCoordinator.decodeSynchronously(initialSnapshot)
@@ -378,7 +392,6 @@ final class StartupHydrationTests: XCTestCase {
         XCTAssertEqual(app.alertPreferences.sound, .hero, "AlertPreferences edit must win")
         XCTAssertEqual(app.notificationRules.first { $0.id == "energy_full" }?.threshold, 50, "NotificationRule edit must win")
         XCTAssertEqual(app.quickLinks.first?.name, "User Link", "QuickLinks edit must win")
-        XCTAssertEqual(app.feedbackState?.dismissCount, 9, "FeedbackState edit must win")
     }
 
     func testAccountSwitchDuringCredentialHydrationWinsOverStaleKeychainRead() async {
@@ -476,7 +489,7 @@ final class StartupHydrationTests: XCTestCase {
 
     func testLaunchMicrobenchmarkSyncVsAsyncMainActorDuration() async throws {
         let defaults = UserDefaults.createMockDefaults()
-        try seedAllTwelvePersistedBlobs(into: defaults)
+        try seedAllPersistedBlobs(into: defaults)
 
         let simulatedKeychainStore = ControlledAPIKeyStore(
             initialValue: "benchmark-key",
@@ -525,7 +538,7 @@ final class StartupHydrationTests: XCTestCase {
 
     // MARK: - Fixture Seeding
 
-    private func seedAllTwelvePersistedBlobs(into defaults: UserDefaults) throws {
+    private func seedAllPersistedBlobs(into defaults: UserDefaults) throws {
         let encoder = JSONEncoder()
 
         let watchlist = [
@@ -558,14 +571,6 @@ final class StartupHydrationTests: XCTestCase {
 
         let stakeoutConfig = StakeoutConfig(pollingIntervalSeconds: 60, isPaused: true)
         defaults.set(try encoder.encode(stakeoutConfig), forKey: "stakeoutConfig")
-
-        let feedback = AppFeedbackState(
-            firstLaunchDate: Date(timeIntervalSince1970: 1_700_000_000),
-            hasResponded: false,
-            dismissCount: 2,
-            lastDismissedDate: Date(timeIntervalSince1970: 1_700_003_600)
-        )
-        defaults.set(try encoder.encode(feedback), forKey: "appFeedbackState")
 
         var stocks: [Int: StockMetadata] = [:]
         for stockId in 1...30 {
