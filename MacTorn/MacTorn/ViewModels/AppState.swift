@@ -477,6 +477,7 @@ class AppState {
         resolvedAccountSession.onCredentialsHydrated = { [weak tornRequester, weak companionStore, weak notificationStore] in
             tornRequester?.restoreCachedKeyInfo()
             companionStore?.reloadStockPriceAlerts()
+            companionStore?.reloadPinnedAwards()
             notificationStore?.deliverSuppressedDigestIfNeeded()
         }
 

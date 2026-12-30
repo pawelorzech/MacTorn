@@ -289,6 +289,12 @@ in an `Authorization` header instead of the URL.
 | Company profile | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Company rating, capacity, and daily income for directors. |
 | Company employees | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Employee inactivity, addiction penalties, and effectiveness before daily reset. |
 | Company stock | v2 | — | point-in-time | Opt-in; at least 300s between background reads | — | core | no | Company supply inventory and daily sales for low-stock alerts. |
+| User honors | v2 | — | point-in-time | Opt-in; at least 900s between background reads | — | core | no | Honors you have earned and when you unlocked them. |
+| User medals | v2 | — | point-in-time | Opt-in; at least 900s between background reads | — | core | no | Medals you have earned and when you unlocked them. |
+| User merits | v2 | — | point-in-time | Opt-in; at least 900s between background reads | — | core | no | Unspent and allocated merits for the Awards & Merits tracker. |
+| Personal stats | v2 | — | point-in-time | Opt-in; at least 900s between background reads | — | core | no | Lifetime counters used locally to compute award completion progress. |
+| Honor catalog | v2 | — | point-in-time | Opt-in; cached for a week | — | metadata | no | Global honor names, descriptions, types, and rarity circulation. |
+| Medal catalog | v2 | — | point-in-time | Opt-in; cached for a week | — | metadata | no | Global medal names, descriptions, types, and rarity circulation. |
 | Ranked wars | v2 | — | row-based | On demand | 20 | faction | no | Conflict history, loaded on demand with bounded pages. |
 | Raids | v2 | — | row-based | On demand | 20 | faction | no | Conflict history, loaded on demand with bounded pages. |
 | Territory wars | v2 | — | row-based | On demand | 20 | faction | no | Conflict history, loaded on demand with bounded pages. |
