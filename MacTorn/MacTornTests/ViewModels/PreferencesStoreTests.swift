@@ -11,16 +11,13 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(store.appearanceMode, .system)
         XCTAssertFalse(store.reduceTransparency)
         XCTAssertEqual(store.preferredBrowser, .system)
-        XCTAssertEqual(store.boosterCooldownTarget, .boosters)
         XCTAssertTrue(store.menuBarActiveChain)
         XCTAssertFalse(store.menuBarNextEvent)
-        XCTAssertEqual(store.menuBarStyle, .compact)
         XCTAssertEqual(store.travelFlightMethod, .standard)
         XCTAssertFalse(store.sentryEnabled)
         XCTAssertFalse(store.liveForeignStocksEnabled)
         XCTAssertFalse(store.npcLootTimersEnabled)
         XCTAssertEqual(store.travelItemCapacity, ForeignStockLimits.defaultCapacity)
-        XCTAssertTrue(store.hiddenStatusIconCategories.isEmpty)
         XCTAssertEqual(store.foreignStockFilters, ForeignStockFilterPreferences())
     }
 
@@ -31,16 +28,13 @@ final class PreferencesStoreTests: XCTestCase {
         store.appearanceMode = .dark
         store.reduceTransparency = true
         store.preferredBrowser = .firefox
-        store.boosterCooldownTarget = .alcohol
         store.menuBarActiveChain = false
         store.menuBarNextEvent = true
-        store.menuBarStyle = .verbose
         store.travelFlightMethod = .airstrip
         store.sentryEnabled = true
         store.liveForeignStocksEnabled = true
         store.npcLootTimersEnabled = true
         store.travelItemCapacity = 25
-        store.hiddenStatusIconCategories = [.account, .membership]
         store.foreignStockFilters = ForeignStockFilterPreferences(
             itemType: .plushiesAndFlowers,
             inStockOnly: true,
@@ -53,16 +47,13 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.appearanceMode, .dark)
         XCTAssertTrue(reloaded.reduceTransparency)
         XCTAssertEqual(reloaded.preferredBrowser, .firefox)
-        XCTAssertEqual(reloaded.boosterCooldownTarget, .alcohol)
         XCTAssertFalse(reloaded.menuBarActiveChain)
         XCTAssertTrue(reloaded.menuBarNextEvent)
-        XCTAssertEqual(reloaded.menuBarStyle, .verbose)
         XCTAssertEqual(reloaded.travelFlightMethod, .airstrip)
         XCTAssertTrue(reloaded.sentryEnabled)
         XCTAssertTrue(reloaded.liveForeignStocksEnabled)
         XCTAssertTrue(reloaded.npcLootTimersEnabled)
         XCTAssertEqual(reloaded.travelItemCapacity, 25)
-        XCTAssertEqual(reloaded.hiddenStatusIconCategories, [.account, .membership])
         XCTAssertEqual(
             reloaded.foreignStockFilters,
             ForeignStockFilterPreferences(
@@ -79,18 +70,16 @@ final class PreferencesStoreTests: XCTestCase {
         let defaults = UserDefaults.createMockDefaults()
         defaults.set("neon-pink", forKey: StoredPreference.appearanceMode)
         defaults.set("Unknown Browser", forKey: StoredPreference.preferredBrowser)
-        defaults.set("candy", forKey: StoredPreference.boosterCooldownTarget)
-        defaults.set("extra-verbose", forKey: StoredPreference.menuBarStyle)
         defaults.set("Teleport", forKey: StoredPreference.travelFlightMethod)
-        defaults.set(["account", "bogusCategory"], forKey: StoredPreference.hiddenStatusIconCategories)
+        // Leftover legacy keys from older builds must not break initialization.
+        defaults.set("alcohol", forKey: "boosterCooldownTarget")
+        defaults.set("verbose", forKey: "menuBarStyle")
+        defaults.set(["account", "bogusCategory"], forKey: "hiddenStatusIconCategories")
 
         let store = PreferencesStore(defaults: defaults)
         XCTAssertEqual(store.appearanceMode, .system)
         XCTAssertEqual(store.preferredBrowser, .system)
-        XCTAssertEqual(store.boosterCooldownTarget, .boosters)
-        XCTAssertEqual(store.menuBarStyle, .compact)
         XCTAssertEqual(store.travelFlightMethod, .standard)
-        XCTAssertEqual(store.hiddenStatusIconCategories, [.account])
     }
 
     func testTravelFlightMethodPersistsWLTAndBusinessClass() {
@@ -142,7 +131,6 @@ final class PreferencesStoreTests: XCTestCase {
         storeA.liveForeignStocksEnabled = true
         storeA.npcLootTimersEnabled = true
         storeA.travelItemCapacity = 24
-        storeA.hiddenStatusIconCategories = [.other]
         storeA.foreignStockFilters = ForeignStockFilterPreferences(
             itemType: .plushiesAndFlowers,
             inStockOnly: true,
@@ -156,7 +144,6 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(storeB.liveForeignStocksEnabled)
         XCTAssertFalse(storeB.npcLootTimersEnabled)
         XCTAssertEqual(storeB.travelItemCapacity, ForeignStockLimits.defaultCapacity)
-        XCTAssertTrue(storeB.hiddenStatusIconCategories.isEmpty)
         XCTAssertEqual(storeB.foreignStockFilters, ForeignStockFilterPreferences())
     }
 

@@ -264,7 +264,6 @@ struct CommandPaletteInput: Equatable, Sendable {
     var upcomingEvents: [NextEvent]
     var readyItems: [CommandPaletteReadyItem]
     var quickLinks: [KeyboardShortcut]
-    var boosterTarget: BoosterCooldownTarget
     var alertsEnabled: Bool
     var isAlertsTemporarilyMuted: Bool
 
@@ -273,7 +272,6 @@ struct CommandPaletteInput: Equatable, Sendable {
         upcomingEvents: [NextEvent] = [],
         readyItems: [CommandPaletteReadyItem] = [],
         quickLinks: [KeyboardShortcut] = [],
-        boosterTarget: BoosterCooldownTarget = .boosters,
         alertsEnabled: Bool = false,
         isAlertsTemporarilyMuted: Bool = false
     ) {
@@ -281,7 +279,6 @@ struct CommandPaletteInput: Equatable, Sendable {
         self.upcomingEvents = upcomingEvents
         self.readyItems = readyItems
         self.quickLinks = quickLinks
-        self.boosterTarget = boosterTarget
         self.alertsEnabled = alertsEnabled
         self.isAlertsTemporarilyMuted = isAlertsTemporarilyMuted
     }
@@ -437,16 +434,9 @@ struct CommandPaletteEngine: Sendable {
 
         // 3. Active upcoming "Next up" timers (soonest first).
         for event in input.upcomingEvents where !event.isReady {
-            guard let destination = event.destination(boosterTarget: input.boosterTarget) else { continue }
-            let displayTitle: String
+            guard let destination = event.destination() else { continue }
+            let displayTitle = event.title
             var keywords: [String] = [event.category.label, event.category.destinationLabel, "timer", "next up"]
-            if event.category == .booster && input.boosterTarget == .alcohol {
-                displayTitle = "Alcohol ready"
-                keywords.append("alcohol")
-                keywords.append("booster")
-            } else {
-                displayTitle = event.title
-            }
 
             let action: CommandPaletteAction
             let isExternalLink: Bool

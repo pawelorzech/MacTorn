@@ -103,16 +103,13 @@ enum SettingsBackupService {
             appearanceMode: prefs.appearanceMode.rawValue,
             reduceTransparency: prefs.reduceTransparency,
             preferredBrowser: prefs.preferredBrowser.rawValue,
-            boosterCooldownTarget: prefs.boosterCooldownTarget.rawValue,
             menuBarActiveChain: prefs.menuBarActiveChain,
             menuBarNextEvent: prefs.menuBarNextEvent,
-            menuBarStyle: prefs.menuBarStyle.rawValue,
             travelFlightMethod: prefs.travelFlightMethod.rawValue,
             sentryEnabled: prefs.sentryEnabled,
             liveForeignStocksEnabled: prefs.liveForeignStocksEnabled,
             npcLootTimersEnabled: prefs.npcLootTimersEnabled,
             travelItemCapacity: prefs.travelItemCapacity,
-            hiddenStatusIconCategories: prefs.hiddenStatusIconCategories.map(\.rawValue).sorted(),
             foreignStockFilters: prefs.foreignStockFilters
         )
 
@@ -307,16 +304,13 @@ enum SettingsBackupService {
         let appearanceMode: AppearanceMode
         let reduceTransparency: Bool
         let preferredBrowser: PreferredBrowser
-        let boosterCooldownTarget: BoosterCooldownTarget
         let menuBarActiveChain: Bool
         let menuBarNextEvent: Bool
-        let menuBarStyle: MenuBarStyle
         let travelFlightMethod: TornDestination.FlightMethod
         let sentryEnabled: Bool
         let liveForeignStocksEnabled: Bool
         let npcLootTimersEnabled: Bool
         let travelItemCapacity: Int
-        let hiddenStatusIconCategories: Set<StatusIconCategory>?
         let foreignStockFilters: ForeignStockFilterPreferences?
 
         let notificationRules: [NotificationRule]
@@ -423,18 +417,13 @@ enum SettingsBackupService {
             appearanceMode: AppearanceMode(rawValue: p.appearanceMode) ?? .system,
             reduceTransparency: p.reduceTransparency,
             preferredBrowser: PreferredBrowser(storedValue: p.preferredBrowser),
-            boosterCooldownTarget: BoosterCooldownTarget(rawValue: p.boosterCooldownTarget) ?? .boosters,
             menuBarActiveChain: p.menuBarActiveChain,
             menuBarNextEvent: p.menuBarNextEvent,
-            menuBarStyle: MenuBarStyle(rawValue: p.menuBarStyle) ?? .compact,
             travelFlightMethod: TornDestination.FlightMethod(rawValue: p.travelFlightMethod) ?? .standard,
             sentryEnabled: p.sentryEnabled,
             liveForeignStocksEnabled: p.liveForeignStocksEnabled,
             npcLootTimersEnabled: p.npcLootTimersEnabled,
             travelItemCapacity: ForeignStockLimits.clampedCapacity(p.travelItemCapacity),
-            hiddenStatusIconCategories: p.hiddenStatusIconCategories.map { rawCategories in
-                Set(rawCategories.compactMap(StatusIconCategory.init(rawValue:)))
-            },
             foreignStockFilters: p.foreignStockFilters,
             notificationRules: snapshot.notifications.notificationRules,
             notificationRulesData: notificationRulesData,
@@ -501,18 +490,13 @@ enum SettingsBackupService {
                 appState.preferences.appearanceMode = prepared.appearanceMode
                 appState.preferences.reduceTransparency = prepared.reduceTransparency
                 appState.preferences.preferredBrowser = prepared.preferredBrowser
-                appState.preferences.boosterCooldownTarget = prepared.boosterCooldownTarget
                 appState.preferences.menuBarActiveChain = prepared.menuBarActiveChain
                 appState.preferences.menuBarNextEvent = prepared.menuBarNextEvent
-                appState.preferences.menuBarStyle = prepared.menuBarStyle
                 appState.preferences.travelFlightMethod = prepared.travelFlightMethod
                 appState.preferences.sentryEnabled = prepared.sentryEnabled
                 appState.foreignStocks.setEnabled(prepared.liveForeignStocksEnabled)
                 appState.npcLoot.setEnabled(prepared.npcLootTimersEnabled)
                 appState.preferences.travelItemCapacity = prepared.travelItemCapacity
-                if let hiddenStatusIconCategories = prepared.hiddenStatusIconCategories {
-                    appState.preferences.hiddenStatusIconCategories = hiddenStatusIconCategories
-                }
                 if let foreignStockFilters = prepared.foreignStockFilters {
                     appState.preferences.foreignStockFilters = foreignStockFilters
                 }

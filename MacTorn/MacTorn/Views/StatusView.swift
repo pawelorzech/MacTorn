@@ -41,9 +41,7 @@ struct StatusView: View {
             }
 
             if !activeStatusIcons.isEmpty {
-                StatusIconStripView(items: activeStatusIcons) {
-                    navigation?.showSettings(.display)
-                }
+                StatusIconStripView(items: activeStatusIcons)
             }
 
             // Someone placed a bounty on you: a safety signal, so it sits above the board.
@@ -101,10 +99,7 @@ struct StatusView: View {
     // MARK: - Status Icons
 
     private var activeStatusIcons: [StatusIconItem] {
-        StatusIconCatalog.resolve(
-            icons: appState.player.data?.icons,
-            hiddenCategories: appState.preferences.hiddenStatusIconCategories
-        )
+        StatusIconCatalog.resolve(icons: appState.player.data?.icons)
     }
 
     // MARK: - Bounty

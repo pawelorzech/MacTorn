@@ -23,19 +23,6 @@ struct GeneralSettingsSection: View {
                 isOn: $preferences.menuBarNextEvent
             )
 
-            if preferences.menuBarActiveChain || preferences.menuBarNextEvent {
-                SettingChoiceRow(title: "Menu bar detail") {
-                    Picker("Menu bar detail", selection: $preferences.menuBarStyle) {
-                        ForEach(MenuBarStyle.allCases, id: \.self) { style in
-                            Text(style.title).tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity)
-                }
-            }
-
             SwitchRow(
                 title: "Menu bar unread badge",
                 detail: "Show unread indicator beside the menu bar timer.",
@@ -44,8 +31,6 @@ struct GeneralSettingsSection: View {
             .uiTestID("uitest.alerts.menuBarUnreadBadge")
 
             nextActionConfigSection
-
-            statusIconsConfigSection
 
             displayGroupHeading("Appearance & behavior")
 
@@ -85,17 +70,6 @@ struct GeneralSettingsSection: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-            }
-
-            SettingChoiceRow(title: "Booster cooldown link") {
-                Picker("Booster cooldown link", selection: $preferences.boosterCooldownTarget) {
-                    ForEach(BoosterCooldownTarget.allCases, id: \.self) { target in
-                        Text(target.title).tag(target)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: .infinity)
             }
 
             SwitchRow(title: "Launch at login", isOn: $coordinator.isLaunchAtLoginEnabled)
@@ -143,41 +117,6 @@ struct GeneralSettingsSection: View {
                 .padding(.top, Board.Space.s)
             } label: {
                 Text("Status & widget countdowns")
-                    .font(.boardStrong)
-                    .foregroundStyle(Board.ink)
-            }
-        }
-    }
-
-    private var statusIconsConfigSection: some View {
-        BoardRow {
-            DisclosureGroup {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Choose which status icon categories appear below the bars on Status. Hidden icons are omitted from the strip without changing what Torn polls.")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-
-                    ForEach(StatusIconCategory.allCases) { category in
-                        Toggle(isOn: Binding(
-                            get: { !preferences.hiddenStatusIconCategories.contains(category) },
-                            set: { show in
-                                if show {
-                                    preferences.hiddenStatusIconCategories.remove(category)
-                                } else {
-                                    preferences.hiddenStatusIconCategories.insert(category)
-                                }
-                            }
-                        )) {
-                            Label(category.label, systemImage: category.systemImage)
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                        }
-                        .toggleStyle(.checkbox)
-                    }
-                }
-                .padding(.top, Board.Space.s)
-            } label: {
-                Text("Status icons")
                     .font(.boardStrong)
                     .foregroundStyle(Board.ink)
             }

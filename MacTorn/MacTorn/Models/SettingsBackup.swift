@@ -266,17 +266,19 @@ struct SettingsBackupSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// All 14 non-secret display, menu bar, travel, privacy, UI filter, and module toggles from `PreferencesStore`.
+/// All 11 non-secret display, menu bar, travel, privacy, UI filter, and module toggles from `PreferencesStore`.
+/// Legacy `schemaVersion = 1` keys (`boosterCooldownTarget`, `menuBarStyle`, `hiddenStatusIconCategories`)
+/// remain optional for backward-compatible decoding and are omitted in new snapshots.
 struct PreferencesBackup: Codable, Equatable, Sendable {
-    static let preferenceCount = 14
+    static let preferenceCount = 11
 
     var appearanceMode: String
     var reduceTransparency: Bool
     var preferredBrowser: String
-    var boosterCooldownTarget: String
+    var boosterCooldownTarget: String?
     var menuBarActiveChain: Bool
     var menuBarNextEvent: Bool
-    var menuBarStyle: String
+    var menuBarStyle: String?
     var travelFlightMethod: String
     var sentryEnabled: Bool
     var liveForeignStocksEnabled: Bool
@@ -289,16 +291,16 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         appearanceMode: String = AppearanceMode.system.rawValue,
         reduceTransparency: Bool = false,
         preferredBrowser: String = PreferredBrowser.system.rawValue,
-        boosterCooldownTarget: String = BoosterCooldownTarget.boosters.rawValue,
+        boosterCooldownTarget: String? = nil,
         menuBarActiveChain: Bool = true,
         menuBarNextEvent: Bool = false,
-        menuBarStyle: String = MenuBarStyle.compact.rawValue,
+        menuBarStyle: String? = nil,
         travelFlightMethod: String = TornDestination.FlightMethod.standard.rawValue,
         sentryEnabled: Bool = false,
         liveForeignStocksEnabled: Bool = false,
         npcLootTimersEnabled: Bool = false,
         travelItemCapacity: Int = ForeignStockLimits.defaultCapacity,
-        hiddenStatusIconCategories: [String]? = [],
+        hiddenStatusIconCategories: [String]? = nil,
         foreignStockFilters: ForeignStockFilterPreferences? = ForeignStockFilterPreferences()
     ) {
         self.appearanceMode = appearanceMode
@@ -324,12 +326,11 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         reduceTransparency = try container.decodeIfPresent(Bool.self, forKey: .reduceTransparency) ?? false
         preferredBrowser = try container.decodeIfPresent(String.self, forKey: .preferredBrowser)
             ?? PreferredBrowser.system.rawValue
+        // Legacy v1 keys: decoded tolerantly for backward compatibility, ignored on apply.
         boosterCooldownTarget = try container.decodeIfPresent(String.self, forKey: .boosterCooldownTarget)
-            ?? BoosterCooldownTarget.boosters.rawValue
         menuBarActiveChain = try container.decodeIfPresent(Bool.self, forKey: .menuBarActiveChain) ?? true
         menuBarNextEvent = try container.decodeIfPresent(Bool.self, forKey: .menuBarNextEvent) ?? false
         menuBarStyle = try container.decodeIfPresent(String.self, forKey: .menuBarStyle)
-            ?? MenuBarStyle.compact.rawValue
         travelFlightMethod = try container.decodeIfPresent(String.self, forKey: .travelFlightMethod)
             ?? TornDestination.FlightMethod.standard.rawValue
         sentryEnabled = try container.decodeIfPresent(Bool.self, forKey: .sentryEnabled) ?? false
@@ -337,7 +338,6 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         npcLootTimersEnabled = try container.decodeIfPresent(Bool.self, forKey: .npcLootTimersEnabled) ?? false
         travelItemCapacity = try container.decodeIfPresent(Int.self, forKey: .travelItemCapacity)
             ?? ForeignStockLimits.defaultCapacity
-        // Omitted in older v1 backups: leave nil so restore preserves existing local values.
         hiddenStatusIconCategories = try container.decodeIfPresent(
             [String].self,
             forKey: .hiddenStatusIconCategories
@@ -351,26 +351,21 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
     func sanitized() -> PreferencesBackup {
         let validAppearance = AppearanceMode(rawValue: appearanceMode) ?? .system
         let validBrowser = PreferredBrowser(storedValue: preferredBrowser)
-        let validBooster = BoosterCooldownTarget(rawValue: boosterCooldownTarget) ?? .boosters
-        let validMenuBarStyle = MenuBarStyle(rawValue: menuBarStyle) ?? .compact
         let validFlightMethod = TornDestination.FlightMethod(rawValue: travelFlightMethod) ?? .standard
-        let validHiddenStatusIcons = hiddenStatusIconCategories.map { rawCategories in
-            Array(Set(rawCategories.compactMap { StatusIconCategory(rawValue: $0)?.rawValue })).sorted()
-        }
         return PreferencesBackup(
             appearanceMode: validAppearance.rawValue,
             reduceTransparency: reduceTransparency,
             preferredBrowser: validBrowser.rawValue,
-            boosterCooldownTarget: validBooster.rawValue,
+            boosterCooldownTarget: nil,
             menuBarActiveChain: menuBarActiveChain,
             menuBarNextEvent: menuBarNextEvent,
-            menuBarStyle: validMenuBarStyle.rawValue,
+            menuBarStyle: nil,
             travelFlightMethod: validFlightMethod.rawValue,
             sentryEnabled: sentryEnabled,
             liveForeignStocksEnabled: liveForeignStocksEnabled,
             npcLootTimersEnabled: npcLootTimersEnabled,
             travelItemCapacity: ForeignStockLimits.clampedCapacity(travelItemCapacity),
-            hiddenStatusIconCategories: validHiddenStatusIcons,
+            hiddenStatusIconCategories: nil,
             foreignStockFilters: foreignStockFilters
         )
     }

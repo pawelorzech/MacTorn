@@ -155,7 +155,6 @@ extension NextUpDestination {
 /// countdown row leaf (and `ChainView`) owns its own precision-matched timeline.
 struct NextUpSection: View {
     @Environment(AppState.self) private var appState
-    @Environment(PreferencesStore.self) private var preferences
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @State private var timeZoneRevision = 0
 
@@ -229,7 +228,6 @@ struct NextUpSection: View {
                                 anchorDate: now,
                                 destination: NextUpDestination.resolve(
                                     for: event.category,
-                                    boosterTarget: preferences.boosterCooldownTarget,
                                     npcID: event.targetNPCID
                                 ),
                                 onSelectTab: onSelectTab,
@@ -286,7 +284,6 @@ struct NextUpSection: View {
             events: events,
             player: appState.player,
             hiddenCategories: appState.hiddenNextActionCategories,
-            boosterTarget: preferences.boosterCooldownTarget,
             now: now
         )
     }
@@ -296,7 +293,6 @@ struct NextUpSection: View {
         events: [NextEvent],
         player: PlayerState,
         hiddenCategories: Set<NextActionCategory>,
-        boosterTarget: BoosterCooldownTarget = .boosters,
         now: Date
     ) -> [ReadyAction] {
         // The three cooldowns are shown whenever they are over, whatever is hidden from the
@@ -316,9 +312,9 @@ struct NextUpSection: View {
                                        url: TornLink.medicalItems))
         }
         if isOver(\.boosterEndsAt, \.booster, player: player, now: now) {
-            actions.append(ReadyAction(id: "booster", title: boosterTarget.title.replacingOccurrences(of: "Boosters", with: "Booster"),
-                                       spoken: "Use \(boosterTarget == .alcohol ? "Alcohol" : "Booster")",
-                                       url: boosterTarget.itemsURL))
+            actions.append(ReadyAction(id: "booster", title: "Booster",
+                                       spoken: "Use Booster",
+                                       url: TornLink.boosterItems))
         }
         if events.contains(where: { $0.category == .stockBonus && $0.isReady }) {
             actions.append(ReadyAction(id: "stockBonus", title: "Stock bonus", spoken: "Collect stock bonus",

@@ -6,7 +6,6 @@ enum StoredPreference {
     static let appearanceMode = "appearanceMode"
     static let reduceTransparency = "reduceTransparency"
     static let preferredBrowser = "preferredBrowser"
-    static let boosterCooldownTarget = "boosterCooldownTarget"
     static let liveForeignStocksEnabled = "liveForeignStocksEnabled"
     static let npcLootTimersEnabled = "npcLootTimersEnabled"
     static let travelItemCapacity = "travelItemCapacity"
@@ -14,37 +13,13 @@ enum StoredPreference {
     static let foreignStockFilterPreferences = "foreignStockFilterPreferences"
     static let menuBarActiveChain = "menuBarActiveChain"
     static let menuBarNextEvent = "menuBarNextEvent"
-    static let menuBarStyle = "menuBarStyle"
     static let travelFlightMethod = "travelFlightMethod"
-    static let hiddenStatusIconCategories = "hiddenStatusIconCategories"
-}
-
-/// How much the menu-bar label says when it shows an active chain or the next Next Action event.
-enum MenuBarStyle: String, CaseIterable {
-    case compact
-    case verbose
-
-    var title: String { self == .compact ? "Compact" : "Verbose" }
 }
 
 enum AppearanceMode: String, CaseIterable {
     case system = "System"
     case light = "Light"
     case dark = "Dark"
-}
-
-/// Which items page the booster cooldown links to: some players reset it with alcohol.
-enum BoosterCooldownTarget: String, CaseIterable {
-    case boosters
-    case alcohol
-
-    var title: String { rawValue.capitalized }
-    var itemsURL: URL {
-        switch self {
-        case .boosters: return TornLink.boosterItems
-        case .alcohol: return TornLink.alcoholItems
-        }
-    }
 }
 
 struct TravelNotificationSetting: Codable, Identifiable, Equatable, Sendable {

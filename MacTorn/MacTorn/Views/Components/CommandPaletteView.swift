@@ -7,7 +7,6 @@ import SwiftUI
 struct CommandPaletteView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
-    @Environment(PreferencesStore.self) private var preferences
 
     @State private var viewModel = CommandPaletteViewModel()
     @State private var lastExpiredAnnouncementAt: Date?
@@ -25,7 +24,7 @@ struct CommandPaletteView: View {
     }
 
     private func currentInput() -> CommandPaletteInput {
-        CommandPaletteInput.make(appState: appState, preferences: preferences)
+        CommandPaletteInput.make(appState: appState)
     }
 
     var body: some View {
@@ -327,11 +326,10 @@ struct CommandPaletteView: View {
 
 // MARK: - Live App-State Input Observer
 
-/// Observes `AppState` and `PreferencesStore` changes in isolation so arrow-key navigation
+/// Observes `AppState` changes in isolation so arrow-key navigation
 /// and row hover never trigger input snapshot computation on `CommandPaletteView.body`.
 private struct CommandPaletteInputObserver: View, Equatable {
     @Environment(AppState.self) private var appState
-    @Environment(PreferencesStore.self) private var preferences
 
     let viewModel: CommandPaletteViewModel
     let onExpiredSelection: @MainActor (CommandPaletteViewModel.ExpiredSelectionFeedback) -> Void
@@ -341,7 +339,7 @@ private struct CommandPaletteInputObserver: View, Equatable {
     }
 
     var body: some View {
-        let input = CommandPaletteInput.make(appState: appState, preferences: preferences)
+        let input = CommandPaletteInput.make(appState: appState)
         Color.clear
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
@@ -492,7 +490,7 @@ private struct CommandPaletteKeycap: View {
 
 private extension CommandPaletteInput {
     @MainActor
-    static func make(appState: AppState, preferences: PreferencesStore) -> CommandPaletteInput {
+    static func make(appState: AppState) -> CommandPaletteInput {
         let hasAPIKey = !appState.apiKey.isEmpty
         guard hasAPIKey else {
             return CommandPaletteInput(hasAPIKey: false)
@@ -504,7 +502,6 @@ private extension CommandPaletteInput {
             events: events,
             player: appState.player,
             hiddenCategories: appState.hiddenNextActionCategories,
-            boosterTarget: preferences.boosterCooldownTarget,
             now: now
         )
         let readyItems = readyActions.map {
@@ -521,7 +518,6 @@ private extension CommandPaletteInput {
             upcomingEvents: upcomingEvents,
             readyItems: readyItems,
             quickLinks: appState.quickLinks,
-            boosterTarget: preferences.boosterCooldownTarget,
             alertsEnabled: appState.alertPreferences.masterEnabled,
             isAlertsTemporarilyMuted: isTemporarilyMuted
         )
