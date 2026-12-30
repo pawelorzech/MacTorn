@@ -6,10 +6,10 @@ struct NotificationsSettingsSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var coordinator: SettingsCoordinator
 
-    private var disclosureTransition: AnyTransition {
-        reduceMotion
-            ? .opacity
-            : .move(edge: .top).combined(with: .opacity)
+    private var enabledAlertableCompanionFeatures: [CompanionStore.Feature] {
+        CompanionStore.Feature.allCases.filter {
+            $0.canAlert && appState.companion.enabled.contains($0)
+        }
     }
 
     var body: some View {
@@ -34,7 +34,6 @@ struct NotificationsSettingsSection: View {
                 )
 
                 alertSoundRow(sound: $appState.alertPreferences.sound)
-                bannerActionsGroup(snoozeDuration: $appState.alertPreferences.bannerSnoozeDuration)
 
                 alertGroupHeading("Inbox")
                 SwitchRow(
@@ -92,9 +91,11 @@ struct NotificationsSettingsSection: View {
                     isOn: $appState.alertPreferences.racingIdleEnabled
                 )
                 SwitchRow(title: "Bounty on you", isOn: $appState.alertPreferences.bountyOnMeEnabled)
-                foreignStockRestocksRow(
-                    isOn: $appState.alertPreferences.foreignStockRestockEnabled
-                )
+                if appState.foreignStocks.isEnabled {
+                    foreignStockRestocksRow(
+                        isOn: $appState.alertPreferences.foreignStockRestockEnabled
+                    )
+                }
                 SwitchRow(
                     title: "Player stakeouts",
                     detail: "When a watched player becomes okay, lands, or comes online.",
@@ -139,24 +140,28 @@ struct NotificationsSettingsSection: View {
                     rankedWarSound: $appState.alertPreferences.rankedWarSound
                 )
 
-                alertGroupHeading("NPC loot")
-                npcLootGroup(
-                    level4Enabled: $appState.alertPreferences.npcLootLevel4Enabled,
-                    level5Enabled: $appState.alertPreferences.npcLootLevel5Enabled,
-                    lootRangersEnabled: $appState.alertPreferences.lootRangersEnabled,
-                    leadMinutes: $appState.alertPreferences.npcLootLeadMinutes
-                )
+                if appState.npcLoot.isEnabled {
+                    alertGroupHeading("NPC loot")
+                    npcLootGroup(
+                        level4Enabled: $appState.alertPreferences.npcLootLevel4Enabled,
+                        level5Enabled: $appState.alertPreferences.npcLootLevel5Enabled,
+                        lootRangersEnabled: $appState.alertPreferences.lootRangersEnabled,
+                        leadMinutes: $appState.alertPreferences.npcLootLeadMinutes
+                    )
+                }
 
-                alertGroupHeading("Company (18:00 TCT reset)")
-                companyResetGroup(
-                    addictionEnabled: $appState.alertPreferences.companyAddictionAlertEnabled,
-                    addictionThreshold: $appState.alertPreferences.companyAddictionThreshold,
-                    inactiveEnabled: $appState.alertPreferences.companyInactiveEmployeesAlertEnabled,
-                    inactiveDaysThreshold: $appState.alertPreferences.companyInactiveDaysThreshold,
-                    lowStockEnabled: $appState.alertPreferences.companyLowStockAlertEnabled,
-                    lowStockDaysThreshold: $appState.alertPreferences.companyLowStockDaysThreshold,
-                    leadMinutes: $appState.alertPreferences.companyResetLeadMinutes
-                )
+                if appState.companion.enabled.contains(.company) {
+                    alertGroupHeading("Company (18:00 TCT reset)")
+                    companyResetGroup(
+                        addictionEnabled: $appState.alertPreferences.companyAddictionAlertEnabled,
+                        addictionThreshold: $appState.alertPreferences.companyAddictionThreshold,
+                        inactiveEnabled: $appState.alertPreferences.companyInactiveEmployeesAlertEnabled,
+                        inactiveDaysThreshold: $appState.alertPreferences.companyInactiveDaysThreshold,
+                        lowStockEnabled: $appState.alertPreferences.companyLowStockAlertEnabled,
+                        lowStockDaysThreshold: $appState.alertPreferences.companyLowStockDaysThreshold,
+                        leadMinutes: $appState.alertPreferences.companyResetLeadMinutes
+                    )
+                }
 
                 alertGroupHeading("Torn calendar")
                 calendarEventsGroup(
@@ -164,9 +169,11 @@ struct NotificationsSettingsSection: View {
                     calendarEventLeadMinutes: $appState.alertPreferences.calendarEventLeadMinutes
                 )
 
-                alertGroupHeading("Watchers & modules")
-                ForEach(CompanionStore.Feature.allCases.filter(\.canAlert), id: \.self) { feature in
-                    companionAlertRow(for: feature)
+                if !enabledAlertableCompanionFeatures.isEmpty {
+                    alertGroupHeading("Watchers & modules")
+                    ForEach(enabledAlertableCompanionFeatures, id: \.self) { feature in
+                        companionAlertRow(for: feature)
+                    }
                 }
             }
             .disabled(!appState.alertPreferences.masterEnabled)
@@ -608,29 +615,6 @@ struct NotificationsSettingsSection: View {
         .padding(.bottom, Board.Space.xs)
     }
 
-    private func bannerActionsGroup(
-        snoozeDuration: Binding<BannerSnoozeDuration>
-    ) -> some View {
-        SettingChoiceRow(
-            title: "Banner snooze duration",
-            detail: "Choose Options on a macOS banner to open MacTorn or snooze it."
-        ) {
-            Picker("Banner snooze duration", selection: snoozeDuration) {
-                ForEach(BannerSnoozeDuration.allCases) { duration in
-                    Text(duration.shortTitle)
-                        .accessibilityLabel(duration.displayName)
-                        .tag(duration)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: .infinity)
-            .accessibilityLabel("Banner snooze duration")
-            .accessibilityHint("Choose how long snoozed notification banners wait before reappearing")
-            .uiTestID("uitest.alerts.bannerSnoozeDuration")
-        }
-    }
-
     private func dailyRefillsGroup(
         refillReminderEnabled: Binding<Bool>,
         refillEnergyEnabled: Binding<Bool>,
@@ -914,84 +898,55 @@ struct NotificationsSettingsSection: View {
         lootRangersEnabled: Binding<Bool>,
         leadMinutes: Binding<Int>
     ) -> some View {
-        let isFeedEnabled = appState.npcLoot.isEnabled
-        let hasAnyAlert = isFeedEnabled && appState.alertPreferences.hasAnyNPCLootAlertEnabled
+        let hasAnyAlert = appState.alertPreferences.hasAnyNPCLootAlertEnabled
         let leadMinutesSelection = Binding<Int>(
             get: { appState.alertPreferences.effectiveNPCLootLeadMinutes },
             set: { leadMinutes.wrappedValue = $0 }
         )
 
         return VStack(alignment: .leading, spacing: 0) {
-            if !isFeedEnabled {
-                BoardRow {
-                    HStack(alignment: .center, spacing: Board.Space.s) {
-                        Text("Uses public community feeds; never sends your Torn API key.")
-                            .font(.boardDetail)
-                            .foregroundStyle(Board.inkSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+            SwitchRow(
+                title: "Loot Level IV",
+                detail: "Schedule an alert before an NPC reaches Loot Level IV.",
+                isOn: level4Enabled
+            )
+            .uiTestID("uitest.alerts.npcLootLevel4")
 
-                        Button("Enable NPC loot timers") {
-                            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
-                                coordinator.npcLootTimersEnabled = true
-                            }
-                        }
-                        .buttonStyle(.board)
-                        .fixedSize()
-                        .accessibilityLabel("Enable NPC loot timers")
-                        .accessibilityHint("Enables public community NPC loot feeds without sending your Torn API key")
-                        .uiTestID("uitest.alerts.enableNPCLootTimers")
-                    }
-                }
-                .transition(disclosureTransition)
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    SwitchRow(
-                        title: "Loot Level IV",
-                        detail: "Schedule an alert before an NPC reaches Loot Level IV.",
-                        isOn: level4Enabled
-                    )
-                    .uiTestID("uitest.alerts.npcLootLevel4")
+            SwitchRow(
+                title: "Loot Level V",
+                detail: "Schedule an alert before an NPC reaches Loot Level V.",
+                isOn: level5Enabled
+            )
+            .uiTestID("uitest.alerts.npcLootLevel5")
 
-                    SwitchRow(
-                        title: "Loot Level V",
-                        detail: "Schedule an alert before an NPC reaches Loot Level V.",
-                        isOn: level5Enabled
-                    )
-                    .uiTestID("uitest.alerts.npcLootLevel5")
+            SwitchRow(
+                title: "Loot Rangers attacks",
+                detail: "Schedule an alert before a planned Loot Rangers attack.",
+                isOn: lootRangersEnabled
+            )
+            .uiTestID("uitest.alerts.lootRangers")
 
-                    SwitchRow(
-                        title: "Loot Rangers attacks",
-                        detail: "Schedule an alert before a planned Loot Rangers attack.",
-                        isOn: lootRangersEnabled
-                    )
-                    .uiTestID("uitest.alerts.lootRangers")
-
-                    BoardDisclosure(isPresented: hasAnyAlert) {
-                        SettingChoiceRow(
-                            title: "Alert before",
-                            detail: "Clicking a delivered banner opens the target NPC's attack page in Torn."
-                        ) {
-                            Picker("Alert before", selection: leadMinutesSelection) {
-                                ForEach(NPCLootLimits.leadTimeOptions, id: \.self) { minutes in
-                                    Text("\(minutes)m")
-                                        .accessibilityLabel("Alert \(minutes) \(minutes == 1 ? "minute" : "minutes") before NPC loot")
-                                        .tag(minutes)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity)
-                            .accessibilityLabel("NPC loot alert lead time")
-                            .uiTestID("uitest.alerts.npcLootLeadMinutes")
+            BoardDisclosure(isPresented: hasAnyAlert) {
+                SettingChoiceRow(
+                    title: "Alert before",
+                    detail: "Clicking a delivered banner opens the target NPC's attack page in Torn."
+                ) {
+                    Picker("Alert before", selection: leadMinutesSelection) {
+                        ForEach(NPCLootLimits.leadTimeOptions, id: \.self) { minutes in
+                            Text("\(minutes)m")
+                                .accessibilityLabel("Alert \(minutes) \(minutes == 1 ? "minute" : "minutes") before NPC loot")
+                                .tag(minutes)
                         }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("NPC loot alert lead time")
+                    .uiTestID("uitest.alerts.npcLootLeadMinutes")
                 }
-                .transition(disclosureTransition)
             }
         }
-        .clipped()
-        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isFeedEnabled)
+        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: hasAnyAlert)
         .padding(.horizontal, Board.Space.s)
         .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
         .overlay {
@@ -1010,128 +965,97 @@ struct NotificationsSettingsSection: View {
         lowStockDaysThreshold: Binding<Int>,
         leadMinutes: Binding<Int>
     ) -> some View {
-        let isModuleEnabled = appState.companion.enabled.contains(.company)
-        let hasAnyAlert = isModuleEnabled && appState.alertPreferences.hasAnyCompanyAlertEnabled
+        let hasAnyAlert = appState.alertPreferences.hasAnyCompanyAlertEnabled
         let selectedLead = appState.alertPreferences.effectiveCompanyResetLeadMinutes
 
         return VStack(alignment: .leading, spacing: 0) {
-            if !isModuleEnabled {
-                BoardRow {
-                    HStack(alignment: .center, spacing: Board.Space.s) {
-                        Text("Company & job is off. Uses Torn API budget for employees, stock, and pre-reset alerts.")
-                            .font(.boardDetail)
-                            .foregroundStyle(Board.inkSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+            SwitchRow(
+                title: "Employee addiction warning",
+                detail: "Directors only. Alert before 18:00 TCT when staff exceed the addiction threshold.",
+                isOn: addictionEnabled
+            )
+            .uiTestID("uitest.alerts.companyAddiction")
 
-                        Button("Enable") {
-                            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
-                                appState.companion.setEnabled(.company, true)
-                                appState.companion.start()
+            BoardDisclosure(isPresented: addictionEnabled.wrappedValue) {
+                let addiction = appState.alertPreferences.clampedCompanyAddictionThreshold
+                ThresholdStepperRow(
+                    title: "Warn at -\(addiction)+ addiction",
+                    value: addictionThreshold,
+                    range: AlertPreferences.companyAddictionThresholdRange,
+                    accessibilityLabel: "Employee addiction warning threshold",
+                    accessibilityValue: "Minus \(addiction) or worse addiction",
+                    testID: "uitest.alerts.companyAddiction.stepper"
+                )
+            }
+
+            SwitchRow(
+                title: "Inactive employees",
+                detail: "Directors only. Alert before 18:00 TCT when staff have been inactive too long.",
+                isOn: inactiveEnabled
+            )
+            .uiTestID("uitest.alerts.companyInactive")
+
+            BoardDisclosure(isPresented: inactiveEnabled.wrappedValue) {
+                let days = appState.alertPreferences.clampedCompanyInactiveDaysThreshold
+                let unit = days == 1 ? "day" : "days"
+                ThresholdStepperRow(
+                    title: "Warn at \(days)+ \(unit) inactive",
+                    value: inactiveDaysThreshold,
+                    range: AlertPreferences.companyInactiveDaysThresholdRange,
+                    accessibilityLabel: "Inactive employees threshold",
+                    accessibilityValue: "\(days) or more \(unit) inactive",
+                    testID: "uitest.alerts.companyInactive.stepper"
+                )
+            }
+
+            SwitchRow(
+                title: "Low company stock",
+                detail: "Directors only. Alert before 18:00 TCT when inventory drops below target coverage.",
+                isOn: lowStockEnabled
+            )
+            .uiTestID("uitest.alerts.companyLowStock")
+
+            BoardDisclosure(isPresented: lowStockEnabled.wrappedValue) {
+                let days = appState.alertPreferences.clampedCompanyLowStockDaysThreshold
+                let unit = days == 1 ? "day" : "days"
+                ThresholdStepperRow(
+                    title: "Warn below \(days) \(unit) of stock",
+                    value: lowStockDaysThreshold,
+                    range: AlertPreferences.companyLowStockDaysThresholdRange,
+                    accessibilityLabel: "Low company stock threshold",
+                    accessibilityValue: "Below \(days) \(unit) of stock",
+                    testID: "uitest.alerts.companyLowStock.stepper"
+                )
+            }
+
+            BoardDisclosure(isPresented: hasAnyAlert) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Warn before 18:00 TCT")
+                        .font(.boardBody)
+                        .foregroundStyle(Board.ink)
+
+                    HStack(spacing: 4) {
+                        ForEach(AlertPreferences.companyResetLeadOptions, id: \.self) { minutes in
+                            ChoiceChip(
+                                title: "\(minutes)m",
+                                isSelected: selectedLead == minutes
+                            ) {
+                                leadMinutes.wrappedValue = minutes
                             }
+                            .accessibilityLabel("Warn \(minutes) minutes before 18:00 TCT reset")
                         }
-                        .buttonStyle(.board)
-                        .fixedSize()
-                        .accessibilityLabel("Enable Company & job")
-                        .accessibilityHint("Enables Company & job using your Torn API budget and unlocks Company alerts")
-                        .uiTestID("uitest.alerts.enableCompany")
                     }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Company reset alert lead time")
+
+                    Text("Fires at most once per 18:00 TCT daily cycle and opens Companies in Torn.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .transition(disclosureTransition)
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    SwitchRow(
-                        title: "Employee addiction warning",
-                        detail: "Directors only. Alert before 18:00 TCT when staff exceed the addiction threshold.",
-                        isOn: addictionEnabled
-                    )
-                    .uiTestID("uitest.alerts.companyAddiction")
-
-                    BoardDisclosure(isPresented: addictionEnabled.wrappedValue) {
-                        let addiction = appState.alertPreferences.clampedCompanyAddictionThreshold
-                        ThresholdStepperRow(
-                            title: "Warn at -\(addiction)+ addiction",
-                            value: addictionThreshold,
-                            range: AlertPreferences.companyAddictionThresholdRange,
-                            accessibilityLabel: "Employee addiction warning threshold",
-                            accessibilityValue: "Minus \(addiction) or worse addiction",
-                            testID: "uitest.alerts.companyAddiction.stepper"
-                        )
-                    }
-
-                    SwitchRow(
-                        title: "Inactive employees",
-                        detail: "Directors only. Alert before 18:00 TCT when staff have been inactive too long.",
-                        isOn: inactiveEnabled
-                    )
-                    .uiTestID("uitest.alerts.companyInactive")
-
-                    BoardDisclosure(isPresented: inactiveEnabled.wrappedValue) {
-                        let days = appState.alertPreferences.clampedCompanyInactiveDaysThreshold
-                        let unit = days == 1 ? "day" : "days"
-                        ThresholdStepperRow(
-                            title: "Warn at \(days)+ \(unit) inactive",
-                            value: inactiveDaysThreshold,
-                            range: AlertPreferences.companyInactiveDaysThresholdRange,
-                            accessibilityLabel: "Inactive employees threshold",
-                            accessibilityValue: "\(days) or more \(unit) inactive",
-                            testID: "uitest.alerts.companyInactive.stepper"
-                        )
-                    }
-
-                    SwitchRow(
-                        title: "Low company stock",
-                        detail: "Directors only. Alert before 18:00 TCT when inventory drops below target coverage.",
-                        isOn: lowStockEnabled
-                    )
-                    .uiTestID("uitest.alerts.companyLowStock")
-
-                    BoardDisclosure(isPresented: lowStockEnabled.wrappedValue) {
-                        let days = appState.alertPreferences.clampedCompanyLowStockDaysThreshold
-                        let unit = days == 1 ? "day" : "days"
-                        ThresholdStepperRow(
-                            title: "Warn below \(days) \(unit) of stock",
-                            value: lowStockDaysThreshold,
-                            range: AlertPreferences.companyLowStockDaysThresholdRange,
-                            accessibilityLabel: "Low company stock threshold",
-                            accessibilityValue: "Below \(days) \(unit) of stock",
-                            testID: "uitest.alerts.companyLowStock.stepper"
-                        )
-                    }
-
-                    BoardDisclosure(isPresented: hasAnyAlert) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Warn before 18:00 TCT")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-
-                            HStack(spacing: 4) {
-                                ForEach(AlertPreferences.companyResetLeadOptions, id: \.self) { minutes in
-                                    ChoiceChip(
-                                        title: "\(minutes)m",
-                                        isSelected: selectedLead == minutes
-                                    ) {
-                                        leadMinutes.wrappedValue = minutes
-                                    }
-                                    .accessibilityLabel("Warn \(minutes) minutes before 18:00 TCT reset")
-                                }
-                            }
-                            .accessibilityElement(children: .contain)
-                            .accessibilityLabel("Company reset alert lead time")
-
-                            Text("Fires at most once per 18:00 TCT daily cycle and opens Companies in Torn.")
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.vertical, 8)
-                    }
-                }
-                .transition(disclosureTransition)
+                .padding(.vertical, 8)
             }
         }
-        .clipped()
-        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isModuleEnabled)
         .animation(reduceMotion ? nil : Board.Motion.disclosure, value: addictionEnabled.wrappedValue)
         .animation(reduceMotion ? nil : Board.Motion.disclosure, value: inactiveEnabled.wrappedValue)
         .animation(reduceMotion ? nil : Board.Motion.disclosure, value: lowStockEnabled.wrappedValue)
@@ -1145,116 +1069,26 @@ struct NotificationsSettingsSection: View {
     }
 
     private func foreignStockRestocksRow(isOn: Binding<Bool>) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if appState.foreignStocks.isEnabled {
-                SwitchRow(
-                    title: "Foreign stock restocks",
-                    detail: "When a watched foreign item restocks.",
-                    isOn: isOn
-                )
-                .uiTestID("uitest.alerts.foreignStockRestocks")
-                .transition(disclosureTransition)
-            } else {
-                BoardRow {
-                    VStack(alignment: .leading, spacing: Board.Space.s) {
-                        HStack(spacing: Board.Space.s) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Foreign stock restocks")
-                                    .font(.boardBody)
-                                    .foregroundStyle(Board.ink)
-                                Text("Live foreign stocks are off. Uses public community feeds; never sends your Torn API key.")
-                                    .font(.boardDetail)
-                                    .foregroundStyle(Board.inkSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-
-                            Spacer(minLength: Board.Space.s)
-
-                            Toggle("", isOn: isOn)
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
-                                .labelsHidden()
-                                .accessibilityLabel("Foreign stock restocks alert")
-                                .disabled(true)
-                                .opacity(0.55)
-                        }
-
-                        Button("Enable live stocks") {
-                            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
-                                coordinator.liveForeignStocksEnabled = true
-                            }
-                        }
-                        .buttonStyle(.boardInline)
-                        .accessibilityLabel("Enable live stocks")
-                        .accessibilityHint("Enables public community foreign stock feeds without sending your Torn API key")
-                        .uiTestID("uitest.alerts.enableLiveStocks")
-                    }
-                }
-                .uiTestID("uitest.alerts.foreignStockRestocks")
-                .transition(disclosureTransition)
-            }
-        }
-        .clipped()
-        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: appState.foreignStocks.isEnabled)
+        SwitchRow(
+            title: "Foreign stock restocks",
+            detail: "When a watched foreign item restocks.",
+            isOn: isOn
+        )
+        .uiTestID("uitest.alerts.foreignStockRestocks")
     }
 
     private func companionAlertRow(for feature: CompanionStore.Feature) -> some View {
-        let isModuleEnabled = appState.companion.enabled.contains(feature)
         let alertBinding = Binding(
             get: { appState.companion.alerts.contains(feature) },
             set: { appState.companion.setAlerts(feature, $0) }
         )
 
-        return VStack(alignment: .leading, spacing: 0) {
-            if isModuleEnabled {
-                SwitchRow(
-                    title: feature.title,
-                    detail: "Notify on changes.",
-                    isOn: alertBinding
-                )
-                .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
-                .transition(disclosureTransition)
-            } else {
-                BoardRow {
-                    HStack(spacing: Board.Space.s) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(feature.title)
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                            Text("Uses Torn API budget.")
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        Spacer(minLength: Board.Space.s)
-
-                        Button("Enable") {
-                            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
-                                appState.companion.setEnabled(feature, true)
-                                appState.companion.start()
-                            }
-                        }
-                        .buttonStyle(.boardInline)
-                        .accessibilityLabel("Enable \(feature.title)")
-                        .accessibilityHint("Enables \(feature.title) using your Torn API budget and unlocks alerts")
-                        .uiTestID("uitest.alerts.enableCompanion.\(feature.rawValue)")
-
-                        Toggle("", isOn: alertBinding)
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .labelsHidden()
-                            .accessibilityLabel("\(feature.title) alert")
-                            .disabled(true)
-                            .opacity(0.55)
-                    }
-                }
-                .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
-                .transition(disclosureTransition)
-            }
-        }
-        .clipped()
-        .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: isModuleEnabled)
+        return SwitchRow(
+            title: feature.title,
+            detail: "Notify on changes.",
+            isOn: alertBinding
+        )
+        .uiTestID("uitest.alerts.companion.\(feature.rawValue)")
     }
 
     private func calendarEventsGroup(
@@ -1262,9 +1096,6 @@ struct NotificationsSettingsSection: View {
         calendarEventLeadMinutes: Binding<Int>
     ) -> some View {
         let selectedLeadMinutes = appState.alertPreferences.effectiveCalendarEventLeadMinutes
-        let previewText = selectedLeadMinutes == 0
-            ? "CaffeineCon has started"
-            : "CaffeineCon starts in \(AlertPreferences.calendarEventLeadShortLabel(selectedLeadMinutes))"
 
         return VStack(alignment: .leading, spacing: 0) {
             SwitchRow(
@@ -1275,69 +1106,29 @@ struct NotificationsSettingsSection: View {
             .uiTestID("uitest.alerts.calendarEvents")
 
             BoardDisclosure(isPresented: calendarEventEnabled.wrappedValue) {
-                VStack(alignment: .leading, spacing: Board.Space.s) {
-                    BoardRow {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Lead time")
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Lead time")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
 
-                            HStack(spacing: 4) {
-                                ForEach(AlertPreferences.calendarEventLeadMinutesOptions, id: \.self) { minutes in
-                                    ChoiceChip(
-                                        title: AlertPreferences.calendarEventLeadShortLabel(minutes),
-                                        isSelected: selectedLeadMinutes == minutes
-                                    ) {
-                                        calendarEventLeadMinutes.wrappedValue = minutes
-                                    }
-                                    .accessibilityLabel(
-                                        "Notify \(AlertPreferences.calendarEventLeadSpokenLabel(minutes))"
-                                    )
-                                    .uiTestID("uitest.alerts.calendarEventLead.\(minutes)")
+                        HStack(spacing: 4) {
+                            ForEach(AlertPreferences.calendarEventLeadMinutesOptions, id: \.self) { minutes in
+                                ChoiceChip(
+                                    title: AlertPreferences.calendarEventLeadShortLabel(minutes),
+                                    isSelected: selectedLeadMinutes == minutes
+                                ) {
+                                    calendarEventLeadMinutes.wrappedValue = minutes
                                 }
+                                .accessibilityLabel(
+                                    "Notify \(AlertPreferences.calendarEventLeadSpokenLabel(minutes))"
+                                )
+                                .uiTestID("uitest.alerts.calendarEventLead.\(minutes)")
                             }
-                            .accessibilityElement(children: .contain)
-                            .accessibilityLabel("Calendar event alert lead time")
                         }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Calendar event alert lead time")
                     }
-
-                    HStack(spacing: Board.Space.s) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Board.Tone.counting.ink)
-                            .frame(width: 26, height: 26)
-                            .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: Board.Radius.control)
-                                    .strokeBorder(Board.hairline, lineWidth: 1)
-                            }
-                            .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
-                                Text("MacTorn")
-                                    .font(.boardCaption.weight(.semibold))
-                                    .foregroundStyle(Board.ink)
-                                Spacer(minLength: Board.Space.s)
-                                Text("now")
-                                    .font(.boardCaption)
-                                    .foregroundStyle(Board.inkSecondary)
-                            }
-                            Text(previewText)
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(Board.Space.s)
-                    .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.control))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: Board.Radius.control)
-                            .strokeBorder(Board.hairline, lineWidth: 1)
-                    }
-                    .padding(.vertical, Board.Space.xs)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Notification preview: \(previewText)")
                 }
             }
         }
