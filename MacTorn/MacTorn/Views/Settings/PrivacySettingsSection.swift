@@ -43,6 +43,10 @@ struct PrivacySettingsSection: View {
                         "target",
                         "NPC loot timers is **opt-in** and off by default. When enabled, MacTorn fetches public NPC loot timers from **api.lzpt.io** (Loot Rangers) with fallback to **yata.yt** (and refreshes them about every 5 minutes in the background while an NPC loot alert is enabled), without sending your Torn API key, player ID, or account data. Like any HTTPS request, those services see your IP address."
                     )
+                    SettingsDisclosureLine(
+                        "arrow.triangle.2.circlepath",
+                        "YATA target sync is **opt-in**, **on-demand only**, and never runs in the background. When you explicitly import or export targets with **yata.yt**, MacTorn sends your Torn API key along with your target IDs and notes to YATA after you confirm."
+                    )
 
                     Text("Selections requested")
                         .font(.boardDetail)

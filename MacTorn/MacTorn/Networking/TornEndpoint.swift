@@ -386,6 +386,19 @@ enum TornEndpointRegistry {
             requiredCapabilities: ["profile"]
         ),
         TornEndpoint(
+            id: "user.targets",
+            name: "Target list",
+            version: .v2,
+            path: "https://api.torn.com/v2/user/list",
+            extraQuery: ["cat": "Targets"],
+            minimumAccessLevel: .limited,
+            purpose: "Your Torn target list, imported on demand into Stakeouts.",
+            cadence: "On demand (target list import)",
+            budget: .core,
+            critical: false,
+            requiredCapabilities: ["list"]
+        ),
+        TornEndpoint(
             id: "key.info",
             name: "Key info",
             version: .v2,

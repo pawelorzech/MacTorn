@@ -484,6 +484,7 @@ struct StakeoutsBackup: Codable, Equatable, Sendable {
             copy.name = trimmedName.isEmpty
                 ? "Player #\(target.id)"
                 : String(trimmedName.prefix(WatchlistItem.maximumNameLength))
+            copy.note = StakeoutTarget.normalizedNote(copy.note)
             cleanedTargets.append(copy)
             if cleanedTargets.count >= StakeoutConfig.maxTargets {
                 break

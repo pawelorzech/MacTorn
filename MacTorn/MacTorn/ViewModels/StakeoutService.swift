@@ -24,6 +24,41 @@ struct StakeoutTransitionContext: Equatable, Sendable {
     let alertOnOnline: Bool
 }
 
+/// Single target change shown inside an inline sync merge preview.
+struct StakeoutImportPreviewItem: Identifiable, Equatable, Sendable {
+    enum Change: Equatable, Sendable {
+        case added
+        case noteUpdated
+    }
+
+    let id: Int
+    let name: String
+    let note: String?
+    let change: Change
+}
+
+/// Diff preview calculated before applying a Torn or YATA target import.
+struct StakeoutImportPreview: Equatable, Sendable {
+    let source: StakeoutSource
+    let candidates: [ImportedStakeoutTarget]
+    let added: [StakeoutImportPreviewItem]
+    let updated: [StakeoutImportPreviewItem]
+    let skippedOverLimit: Int
+    let unchangedCount: Int
+    let resultingTotalCount: Int
+
+    var hasChanges: Bool { !added.isEmpty || !updated.isEmpty }
+    var skippedCount: Int { skippedOverLimit }
+    var allChangeItems: [StakeoutImportPreviewItem] { added + updated }
+}
+
+/// Outcome of applying an imported target list into `StakeoutService`.
+struct StakeoutImportApplyResult: Equatable, Sendable {
+    let addedIDs: [Int]
+    let updatedCount: Int
+    let skippedCount: Int
+}
+
 /// Owns player-stakeout state, config, persistence, input parsing, and response decoding.
 /// Poll timers, bounded fan-out, account cancellation, budgets, and notifications stay in `AppState`.
 @MainActor
@@ -58,6 +93,17 @@ final class StakeoutService {
         }
     }
 
+    /// Inline merge preview waiting for user confirmation in `AttacksView`.
+    var pendingImportPreview: StakeoutImportPreview?
+    /// True while a Torn list import or YATA import/export request is in flight.
+    var isSyncingTargets: Bool = false
+    /// Non-error sync completion feedback shown inline in `AttacksView`.
+    var syncStatusMessage: String?
+    /// Sync error feedback shown inline in `AttacksView`.
+    var syncErrorMessage: String?
+    /// Explicit opt-in consent before sending the user's Torn API key to `yata.yt`.
+    private(set) var yataSyncConsentGranted: Bool
+
     /// AppState re-syncs the stakeout poll timer when cadence, pause state, or target count changes.
     @ObservationIgnored var onConfigChanged: () -> Void = {}
     @ObservationIgnored var onTargetsChanged: () -> Void = {}
@@ -71,9 +117,21 @@ final class StakeoutService {
     @ObservationIgnored private var lastPersistedConfig: StakeoutConfig?
     @ObservationIgnored private let configEncoder = JSONEncoder()
     private static let configKey = "stakeoutConfig"
+    private static let yataConsentKey = "stakeoutYATASyncConsentGranted"
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
+        self.yataSyncConsentGranted = defaults.bool(forKey: Self.yataConsentKey)
+    }
+
+    func grantYATASyncConsent() {
+        yataSyncConsentGranted = true
+        defaults.set(true, forKey: Self.yataConsentKey)
+    }
+
+    func clearSyncFeedback() {
+        syncStatusMessage = nil
+        syncErrorMessage = nil
     }
 
     func load() {
@@ -255,7 +313,7 @@ final class StakeoutService {
             return .limitReached(StakeoutConfig.maxTargets)
         }
         let displayName = TornPlayerStatus.boundedText(name) ?? "Loading..."
-        targets.append(StakeoutTarget(id: playerID, name: displayName))
+        targets.append(StakeoutTarget(id: playerID, name: displayName, source: .manual))
         allowPersistenceAfterUserEdit()
         saveTargets()
         onTargetsChanged()
@@ -293,6 +351,149 @@ final class StakeoutService {
         }
         allowPersistenceAfterUserEdit()
         saveTargets()
+    }
+
+    func updateNote(_ note: String?, for playerID: Int) {
+        guard let index = targets.firstIndex(where: { $0.id == playerID }) else { return }
+        let normalized = StakeoutTarget.normalizedNote(note)
+        guard targets[index].note != normalized else { return }
+        targets[index].note = normalized
+        allowPersistenceAfterUserEdit()
+        saveTargets()
+    }
+
+    func previewImport(_ incoming: [ImportedStakeoutTarget], source: StakeoutSource) -> StakeoutImportPreview {
+        let deduplicated = Self.deduplicatedCandidates(incoming)
+        let existingByID = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0) })
+        var remainingSlots = max(0, StakeoutConfig.maxTargets - targets.count)
+
+        var added: [StakeoutImportPreviewItem] = []
+        var updated: [StakeoutImportPreviewItem] = []
+        var skippedOverLimit = 0
+        var unchangedCount = 0
+
+        for candidate in deduplicated {
+            if let existing = existingByID[candidate.id] {
+                if let incomingNote = candidate.note, incomingNote != existing.note {
+                    updated.append(StakeoutImportPreviewItem(
+                        id: existing.id,
+                        name: existing.name,
+                        note: incomingNote,
+                        change: .noteUpdated
+                    ))
+                } else {
+                    unchangedCount += 1
+                }
+            } else if remainingSlots > 0 {
+                remainingSlots -= 1
+                let name = candidate.name ?? "Player #\(candidate.id)"
+                added.append(StakeoutImportPreviewItem(
+                    id: candidate.id,
+                    name: name,
+                    note: candidate.note,
+                    change: .added
+                ))
+            } else {
+                skippedOverLimit += 1
+            }
+        }
+
+        return StakeoutImportPreview(
+            source: source,
+            candidates: deduplicated,
+            added: added,
+            updated: updated,
+            skippedOverLimit: skippedOverLimit,
+            unchangedCount: unchangedCount,
+            resultingTotalCount: targets.count + added.count
+        )
+    }
+
+    @discardableResult
+    func applyImport(
+        _ incoming: [ImportedStakeoutTarget],
+        source: StakeoutSource,
+        at now: Date = Date()
+    ) -> StakeoutImportApplyResult {
+        let deduplicated = Self.deduplicatedCandidates(incoming)
+        var indexByID = Dictionary(uniqueKeysWithValues: targets.enumerated().map { ($0.element.id, $0.offset) })
+        var remainingSlots = max(0, StakeoutConfig.maxTargets - targets.count)
+
+        var addedIDs: [Int] = []
+        var updatedCount = 0
+        var skippedOverLimit = 0
+
+        for candidate in deduplicated {
+            if let index = indexByID[candidate.id] {
+                var didUpdate = false
+                if let incomingNote = candidate.note, incomingNote != targets[index].note {
+                    targets[index].note = incomingNote
+                    targets[index].lastSyncedAt = now
+                    didUpdate = true
+                }
+                if let incomingName = candidate.name,
+                   (targets[index].name == "Loading..." || targets[index].name == "Player #\(candidate.id)") {
+                    targets[index].name = incomingName
+                    didUpdate = true
+                }
+                if didUpdate {
+                    updatedCount += 1
+                }
+            } else if remainingSlots > 0 {
+                remainingSlots -= 1
+                let displayName = candidate.name ?? "Loading..."
+                let target = StakeoutTarget(
+                    id: candidate.id,
+                    name: displayName,
+                    note: candidate.note,
+                    source: source,
+                    lastSyncedAt: now
+                )
+                indexByID[candidate.id] = targets.count
+                targets.append(target)
+                addedIDs.append(candidate.id)
+            } else {
+                skippedOverLimit += 1
+            }
+        }
+
+        if !addedIDs.isEmpty || updatedCount > 0 {
+            allowPersistenceAfterUserEdit()
+            saveTargets()
+        }
+        if !addedIDs.isEmpty {
+            onTargetsChanged()
+        }
+
+        return StakeoutImportApplyResult(
+            addedIDs: addedIDs,
+            updatedCount: updatedCount,
+            skippedCount: skippedOverLimit
+        )
+    }
+
+    func markSynced(playerIDs: Set<Int>, at now: Date = Date()) {
+        guard !playerIDs.isEmpty else { return }
+        var changed = false
+        for index in targets.indices where playerIDs.contains(targets[index].id) {
+            targets[index].lastSyncedAt = now
+            changed = true
+        }
+        if changed {
+            allowPersistenceAfterUserEdit()
+            saveTargets()
+        }
+    }
+
+    private static func deduplicatedCandidates(_ incoming: [ImportedStakeoutTarget]) -> [ImportedStakeoutTarget] {
+        var seen = Set<Int>()
+        var result: [ImportedStakeoutTarget] = []
+        result.reserveCapacity(incoming.count)
+        for item in incoming {
+            guard item.id > 0, seen.insert(item.id).inserted else { continue }
+            result.append(item)
+        }
+        return result
     }
 
     func apply(_ snapshot: StakeoutSnapshot, to playerID: Int, at now: Date = Date()) -> StakeoutTransitionContext? {
@@ -368,5 +569,39 @@ final class StakeoutService {
         }
 
         return StakeoutSnapshot(name: name, status: status)
+    }
+
+    /// Decodes Torn v2 `/v2/user/list?cat=Targets` responses (`{"list": [{"id": ..., "name": ...}]}`).
+    /// Also tolerates dictionary-keyed `list` maps for resilience.
+    nonisolated static func decodeTornTargetList(_ data: Data, _ json: [String: Any]) -> [ImportedStakeoutTarget]? {
+        guard let rawList = json["list"] else { return nil }
+
+        var parsed: [ImportedStakeoutTarget] = []
+        var seen = Set<Int>()
+
+        if let rows = rawList as? [[String: Any]] {
+            for row in rows {
+                guard let id = CommunityFeedSupport.parseInt(row["id"]), id > 0,
+                      seen.insert(id).inserted else { continue }
+                let name = row["name"] as? String
+                let note = row["note"] as? String
+                parsed.append(ImportedStakeoutTarget(id: id, name: name, note: note))
+            }
+            return parsed
+        }
+
+        if let map = rawList as? [String: Any] {
+            for (key, value) in map {
+                let row = value as? [String: Any]
+                let id = CommunityFeedSupport.parseInt(row?["id"]) ?? Int(key.trimmingCharacters(in: .whitespacesAndNewlines))
+                guard let id, id > 0, seen.insert(id).inserted else { continue }
+                let name = row?["name"] as? String
+                let note = row?["note"] as? String
+                parsed.append(ImportedStakeoutTarget(id: id, name: name, note: note))
+            }
+            return parsed.sorted { $0.id < $1.id }
+        }
+
+        return nil
     }
 }

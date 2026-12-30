@@ -70,6 +70,7 @@
 		AAA00029 /* ForumWatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10029 /* ForumWatchView.swift */; };
 		AAA0006C /* ForeignStock.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006C /* ForeignStock.swift */; };
 		AAA0006D /* ForeignStockService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006D /* ForeignStockService.swift */; };
+		AAA000D7 /* YATATargetSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA100D7 /* YATATargetSyncService.swift */; };
 		AAA0006E /* ForeignStockStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006E /* ForeignStockStore.swift */; };
 		AAA0006F /* ForeignStockPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA1006F /* ForeignStockPanel.swift */; };
 		AAA00070 /* ForeignStockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA10070 /* ForeignStockTests.swift */; };
@@ -336,6 +337,7 @@
 		AAA10029 /* ForumWatchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForumWatchView.swift; sourceTree = "<group>"; };
 		AAA1006C /* ForeignStock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStock.swift"; sourceTree = "<group>"; };
 		AAA1006D /* ForeignStockService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockService.swift"; sourceTree = "<group>"; };
+		AAA100D7 /* YATATargetSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "YATATargetSyncService.swift"; sourceTree = "<group>"; };
 		AAA1006E /* ForeignStockStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockStore.swift"; sourceTree = "<group>"; };
 		AAA1006F /* ForeignStockPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockPanel.swift"; sourceTree = "<group>"; };
 		AAA10070 /* ForeignStockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ForeignStockTests.swift"; sourceTree = "<group>"; };
@@ -770,6 +772,7 @@
 				AAA100C5 /* CommunityFeedSupport.swift */,
 				AAA100C2 /* NPCLootService.swift */,
 				AAA1006D /* ForeignStockService.swift */,
+				AAA100D7 /* YATATargetSyncService.swift */,
 				AAA10062 /* CompanionEndpoints.swift */,
 				AAA10053 /* TornEndpointGate.swift */,
 				AAA10022 /* NetworkSession.swift */,
@@ -1144,6 +1147,7 @@
 				AAA0006F /* ForeignStockPanel.swift in Sources */,
 				AAA0006E /* ForeignStockStore.swift in Sources */,
 				AAA0006D /* ForeignStockService.swift in Sources */,
+				AAA000D7 /* YATATargetSyncService.swift in Sources */,
 				AAA0006C /* ForeignStock.swift in Sources */,
 				AAA000C3 /* NPCLootStore.swift in Sources */,
 				AAA000C2 /* NPCLootService.swift in Sources */,

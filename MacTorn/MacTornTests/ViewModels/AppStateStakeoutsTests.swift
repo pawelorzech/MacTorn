@@ -372,8 +372,9 @@ final class AppStateStakeoutsTests: XCTestCase {
             time: clock,
             notifier: notifier
         )
+        let targetCount = 15
         batchedApp.apiKey = "stakeout-batch-\(UUID().uuidString)"
-        batchedApp.stakeouts.targets = (1...StakeoutConfig.maxTargets).map { idx in
+        batchedApp.stakeouts.targets = (1...targetCount).map { idx in
             StakeoutTarget(
                 id: 1000 + idx,
                 name: "Target\(idx)",
@@ -410,7 +411,7 @@ final class AppStateStakeoutsTests: XCTestCase {
 
         XCTAssertEqual(recording.writeCount(forKey: NotificationCoordinator.latchesStoreID), 1,
                        "simultaneous transitions across 15 targets must flush latches at most once")
-        XCTAssertEqual(notifier.sent.count, StakeoutConfig.maxTargets * 2,
+        XCTAssertEqual(notifier.sent.count, targetCount * 2,
                        "each of the 15 targets should emit both Okay and Online alerts")
 
         // Steady-state poll after transitions -> 0 latches writes.
@@ -483,6 +484,124 @@ final class AppStateStakeoutsTests: XCTestCase {
 
         batchedApp.stopPolling()
         batchedApp.stopStakeoutPolling()
+    }
+
+    // MARK: - Torn Target List Import & YATA Two-Way Sync
+
+    func testImportTornTargets_buildsPreviewAppliesAndPollsNewlyAddedIDs() async throws {
+        appState.stakeouts.targets = [
+            StakeoutTarget(id: 4, name: "Duke", alertOnOkay: false, alertOnLanded: true, alertOnOnline: false)
+        ]
+
+        try mockSession.setSuccessResponse(json: [
+            "list": [
+                ["id": 4, "name": "Duke"],
+                ["id": 21, "name": "Tiny"],
+                ["id": 15, "name": "Leslie"]
+            ]
+        ])
+
+        await appState.importTornTargets()
+
+        let preview = try XCTUnwrap(appState.stakeouts.pendingImportPreview)
+        XCTAssertEqual(preview.source, .torn)
+        XCTAssertEqual(preview.added.map(\.id), [21, 15])
+        XCTAssertTrue(preview.updated.isEmpty)
+        XCTAssertEqual(preview.skippedCount, 0)
+        XCTAssertEqual(preview.resultingTotalCount, 3)
+
+        // Applying must add new targets, preserve Duke's alert flags, and poll newly added IDs.
+        try mockSession.setSuccessResponse(json: profileJSON(id: 21, name: "Tiny", state: "Okay", lastActionStatus: "Online"))
+        let applied = try XCTUnwrap(appState.applyPendingStakeoutImport())
+        XCTAssertEqual(applied.addedIDs, [21, 15])
+        XCTAssertNil(appState.stakeouts.pendingImportPreview)
+        XCTAssertEqual(appState.stakeouts.targets.count, 3)
+        XCTAssertEqual(appState.stakeouts.targets.first(where: { $0.id == 4 })?.alertOnLanded, true)
+        XCTAssertEqual(appState.stakeouts.targets.first(where: { $0.id == 21 })?.source, .torn)
+
+        await settle()
+        XCTAssertEqual(stakeoutRequests.count, 2, "applying import must poll each newly added target")
+    }
+
+    func testImportTornTargets_skipsCleanlyThroughGateWhenKeyLacksListCapability() async {
+        appState.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 3, type: "Custom", faction: false),
+            user: .init(id: 777, factionId: nil),
+            selections: .init(user: ["basic", "profile"], faction: [], market: [], property: [], torn: [],
+                              racing: [], forum: [], key: ["info"], company: [])
+        )
+
+        await appState.importTornTargets()
+
+        XCTAssertTrue(mockSession.seenURLs.isEmpty, "gate must skip user.targets without sending a network request")
+        XCTAssertNil(appState.stakeouts.pendingImportPreview)
+        XCTAssertNotNil(appState.stakeouts.syncErrorMessage)
+    }
+
+    func testYATAImportAndExport_requireConsentAndSyncTargetsAndNotes() async throws {
+        appState.stakeouts.targets = [
+            StakeoutTarget(
+                id: 4,
+                name: "Duke",
+                alertOnOkay: false,
+                alertOnLanded: true,
+                alertOnOnline: true,
+                note: "Original note"
+            )
+        ]
+
+        // Without explicit consent, YATA import/export must not send any network request.
+        XCTAssertFalse(appState.stakeouts.yataSyncConsentGranted)
+        await appState.importYATATargets()
+        XCTAssertTrue(mockSession.seenURLs.isEmpty)
+        XCTAssertNotNil(appState.stakeouts.syncErrorMessage)
+
+        await appState.exportYATATargets()
+        XCTAssertTrue(mockSession.seenURLs.isEmpty)
+
+        // Grant consent, then import from YATA.
+        appState.stakeouts.grantYATASyncConsent()
+        XCTAssertTrue(appState.stakeouts.yataSyncConsentGranted)
+
+        try mockSession.setSuccessResponse(json: [
+            "targets": [
+                "4": ["name": "Duke", "note": "Updated from YATA"],
+                "41820": ["name": "Mercenary", "note": "Easy chain hit"]
+            ]
+        ])
+
+        await appState.importYATATargets()
+
+        let preview = try XCTUnwrap(appState.stakeouts.pendingImportPreview)
+        XCTAssertEqual(preview.source, .yata)
+        XCTAssertEqual(preview.added.map(\.id), [41820])
+        XCTAssertEqual(preview.updated.map(\.id), [4])
+        XCTAssertEqual(mockSession.seenURLs.last?.host, "yata.yt")
+        XCTAssertEqual(mockSession.seenURLs.last?.path, "/api/v1/targets/export/")
+
+        let applied = try XCTUnwrap(appState.applyPendingStakeoutImport())
+        XCTAssertEqual(applied.addedIDs, [41820])
+        XCTAssertEqual(applied.updatedCount, 1)
+        let duke = try XCTUnwrap(appState.stakeouts.targets.first { $0.id == 4 })
+        XCTAssertEqual(duke.note, "Updated from YATA")
+        XCTAssertEqual(duke.alertOnOkay, false)
+        XCTAssertEqual(duke.alertOnLanded, true)
+        XCTAssertEqual(duke.alertOnOnline, true)
+
+        // Export targets back to YATA.
+        try mockSession.setSuccessResponse(json: ["message": "Targets updated"])
+        await appState.exportYATATargets()
+
+        let exportRequest = try XCTUnwrap(mockSession.seenRequests.last)
+        XCTAssertEqual(exportRequest.httpMethod, "POST")
+        XCTAssertEqual(exportRequest.url?.absoluteString, "https://yata.yt/api/v1/targets/import/")
+        let body = try XCTUnwrap(exportRequest.httpBody)
+        let bodyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(bodyJSON["key"] as? String, appState.apiKey)
+        let exportedTargets = try XCTUnwrap(bodyJSON["targets"] as? [String: [String: Any]])
+        XCTAssertEqual(exportedTargets["4"]?["note"] as? String, "Updated from YATA")
+        XCTAssertEqual(exportedTargets["41820"]?["note"] as? String, "Easy chain hit")
+        XCTAssertEqual(appState.stakeouts.syncStatusMessage, "Exported 2 targets to YATA.")
     }
 }
 

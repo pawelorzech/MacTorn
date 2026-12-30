@@ -113,6 +113,23 @@ final class TornEndpointTests: XCTestCase {
         XCTAssertEqual(url.path, "/v2/user/4242/profile")
     }
 
+    func testTargetListEndpointIsLimitedPointInTimeWithTargetsCategoryAndListCapability() throws {
+        let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "user.targets"))
+        XCTAssertEqual(endpoint.version, .v2)
+        XCTAssertEqual(endpoint.minimumAccessLevel, .limited)
+        XCTAssertEqual(endpoint.dataShape, .pointInTime)
+        XCTAssertEqual(endpoint.recordsPerCall, 0)
+        XCTAssertNil(endpoint.recordLimit)
+        XCTAssertEqual(endpoint.budget, .core)
+        XCTAssertEqual(endpoint.requiredCapabilities, ["list"])
+        XCTAssertFalse(endpoint.critical)
+
+        let url = try XCTUnwrap(endpoint.url(key: key))
+        XCTAssertEqual(url.path, "/v2/user/list")
+        let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(queryItems?.first { $0.name == "cat" }?.value, "Targets")
+    }
+
     func testFactionMembersEndpointIsPublicPointInTimeAndParameterized() throws {
         let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: "faction.members"))
         XCTAssertEqual(endpoint.version, .v2)

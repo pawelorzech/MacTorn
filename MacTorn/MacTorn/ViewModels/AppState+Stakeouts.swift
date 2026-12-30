@@ -26,16 +26,177 @@ extension AppState {
     }
 
     private func fetchNewlyAddedStakeout(playerID: Int) {
+        fetchNewlyAddedStakeouts(playerIDs: [playerID])
+    }
+
+    private func fetchNewlyAddedStakeouts(playerIDs: [Int]) {
+        guard !playerIDs.isEmpty else { return }
         syncStakeoutPolling()
         guard canTalkToTorn else { return }
         let identity = accountSession.identity
         Task { [weak self] in
             guard let self else { return }
-            await self.checkStakeoutTarget(playerID)
-            if self.accountSession.isCurrent(identity) {
-                self.stakeouts.saveTargetsIfDirty()
+            let collector = StakeoutTransitionCollector()
+            await ConcurrencyLimiter.run(playerIDs, limit: 3) { [weak self] playerID in
+                guard let self else { return }
+                if let context = await self.fetchStakeoutTarget(playerID) {
+                    await collector.append(context)
+                }
             }
+            guard !Task.isCancelled, self.accountSession.isCurrent(identity) else { return }
+            if !collector.contexts.isEmpty {
+                self.notificationCoordinator.batched {
+                    for context in collector.contexts {
+                        self.evaluateStakeoutTransitions(for: context)
+                    }
+                }
+            }
+            self.stakeouts.saveTargetsIfDirty()
         }
+    }
+
+    /// Fetches the user's native Torn target list (`v2/user/list?cat=Targets`) and builds an
+    /// inline merge preview. Keys lacking the `list` capability are skipped cleanly via `TornEndpointGate`.
+    func importTornTargets() async {
+        guard !stakeouts.isSyncingTargets else { return }
+        guard canTalkToTorn else {
+            stakeouts.syncErrorMessage = "Connect a valid Torn API key while online to import Torn targets."
+            return
+        }
+
+        stakeouts.isSyncingTargets = true
+        stakeouts.clearSyncFeedback()
+        defer { stakeouts.isSyncingTargets = false }
+
+        let result = await requester.fetch("user.targets", decode: StakeoutService.decodeTornTargetList)
+        switch result {
+        case .loaded(let imported):
+            let preview = stakeouts.previewImport(imported, source: .torn)
+            if !preview.hasChanges && preview.skippedCount == 0 {
+                stakeouts.pendingImportPreview = nil
+                stakeouts.syncStatusMessage = imported.isEmpty
+                    ? "Your Torn target list is empty."
+                    : "All Torn targets are already in Stakeouts."
+            } else {
+                stakeouts.pendingImportPreview = preview
+            }
+        case .nothingToServe:
+            stakeouts.pendingImportPreview = nil
+            stakeouts.syncStatusMessage = "Your Torn target list is empty."
+        case .skipped(let denial):
+            stakeouts.syncErrorMessage = denial?.userExplanation ?? "Torn target import is unavailable for this key."
+        case .failed(let failure):
+            stakeouts.syncErrorMessage = failure.userMessage
+        case .superseded:
+            break
+        }
+    }
+
+    /// Fetches targets and notes from YATA on demand and builds an inline merge preview.
+    /// Requires explicit prior user consent (`stakeouts.yataSyncConsentGranted`).
+    func importYATATargets() async {
+        guard !stakeouts.isSyncingTargets else { return }
+        guard stakeouts.yataSyncConsentGranted else {
+            stakeouts.syncErrorMessage = "Confirm YATA sync consent before sending your API key to yata.yt."
+            return
+        }
+        guard canTalkToTorn else {
+            stakeouts.syncErrorMessage = "Connect a valid Torn API key while online to sync with YATA."
+            return
+        }
+
+        let identity = accountSession.identity
+        let key = accountSession.apiKey
+        stakeouts.isSyncingTargets = true
+        stakeouts.clearSyncFeedback()
+        defer { stakeouts.isSyncingTargets = false }
+
+        let service = YATATargetSyncService(session: requester.session)
+        let result = await service.importTargets(apiKey: key)
+        guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
+
+        switch result {
+        case .loaded(let imported):
+            let preview = stakeouts.previewImport(imported, source: .yata)
+            if !preview.hasChanges && preview.skippedCount == 0 {
+                stakeouts.pendingImportPreview = nil
+                stakeouts.syncStatusMessage = imported.isEmpty
+                    ? "No targets found in YATA."
+                    : "Stakeouts are already up to date with YATA."
+            } else {
+                stakeouts.pendingImportPreview = preview
+            }
+        case .failed(let message):
+            stakeouts.syncErrorMessage = message
+        }
+    }
+
+    /// Exports current stakeout targets and notes to YATA on demand.
+    /// Requires explicit prior user consent (`stakeouts.yataSyncConsentGranted`).
+    func exportYATATargets() async {
+        guard !stakeouts.isSyncingTargets else { return }
+        guard stakeouts.yataSyncConsentGranted else {
+            stakeouts.syncErrorMessage = "Confirm YATA sync consent before sending your API key to yata.yt."
+            return
+        }
+        guard canTalkToTorn else {
+            stakeouts.syncErrorMessage = "Connect a valid Torn API key while online to sync with YATA."
+            return
+        }
+        let targetsToExport = stakeouts.targets
+        guard !targetsToExport.isEmpty else {
+            stakeouts.syncStatusMessage = "No stakeout targets to export."
+            return
+        }
+
+        let identity = accountSession.identity
+        let key = accountSession.apiKey
+        stakeouts.isSyncingTargets = true
+        stakeouts.clearSyncFeedback()
+        defer { stakeouts.isSyncingTargets = false }
+
+        let service = YATATargetSyncService(session: requester.session)
+        let result = await service.exportTargets(targetsToExport, apiKey: key)
+        guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
+
+        switch result {
+        case .exported(let count, _):
+            stakeouts.markSynced(playerIDs: Set(targetsToExport.map(\.id)), at: time.now)
+            stakeouts.syncStatusMessage = "Exported \(count) \(count == 1 ? "target" : "targets") to YATA."
+        case .failed(let message):
+            stakeouts.syncErrorMessage = message
+        }
+    }
+
+    /// Applies the active inline sync preview, persists changes, and polls newly added player IDs.
+    @discardableResult
+    func applyPendingStakeoutImport() -> StakeoutImportApplyResult? {
+        guard let preview = stakeouts.pendingImportPreview else { return nil }
+        let result = stakeouts.applyImport(preview.candidates, source: preview.source, at: time.now)
+        stakeouts.pendingImportPreview = nil
+
+        var parts: [String] = []
+        if !result.addedIDs.isEmpty {
+            parts.append("added \(result.addedIDs.count)")
+        }
+        if result.updatedCount > 0 {
+            parts.append("updated \(result.updatedCount) \(result.updatedCount == 1 ? "note" : "notes")")
+        }
+        if result.skippedCount > 0 {
+            parts.append("skipped \(result.skippedCount) over cap")
+        }
+        if !parts.isEmpty {
+            stakeouts.syncStatusMessage = "\(preview.source.displayName) sync applied: \(parts.joined(separator: ", "))."
+        }
+
+        if !result.addedIDs.isEmpty {
+            fetchNewlyAddedStakeouts(playerIDs: result.addedIDs)
+        }
+        return result
+    }
+
+    func cancelPendingStakeoutImport() {
+        stakeouts.pendingImportPreview = nil
     }
 
     func syncStakeoutPolling() {
