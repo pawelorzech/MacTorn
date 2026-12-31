@@ -1078,40 +1078,60 @@ final class CompanyFeatureTests: XCTestCase {
 
     @MainActor
     func testCompanyViewFallsBackToPersonalAddictionWhenCurrentEmployeeIsNil() throws {
-        // 1. With personalDrugStats loaded, shows icon tier + safe rehab summary and fee.
-        let withStats = try XCTUnwrap(
+        // 1. Partial API-only data (personalDrugStats loaded, no live slider) shows lifetime rehabs
+        // and factual per-session fee / 03:30 TCT decay without fabricating a safe rehab count.
+        let partialWithStats = try XCTUnwrap(
             RehabEstimator.estimate(
-                exactCompanyPenalty: nil,
+                companyAddictionPenalty: nil,
                 addictionTier: .moderate,
                 personalDrugStats: PersonalDrugStats(rehabilitations: 42)
             )
         )
         let rowWithStats = try XCTUnwrap(
-            CompanyView.addictionStatusRow(employee: nil, rehab: withStats, threshold: 5)
+            CompanyView.addictionStatusRow(employee: nil, rehab: partialWithStats, threshold: 5)
         )
         XCTAssertEqual(rowWithStats.label, "Addiction")
         XCTAssertEqual(rowWithStats.value, "Moderate (-5% to -10%)")
-        XCTAssertEqual(rowWithStats.detail, "Take 3 · Leave 1 · $750,000 est. rehab")
+        XCTAssertEqual(rowWithStats.detail, "42 lifetime rehabs · $250,000/rehab · Decay 03:30 TCT")
         XCTAssertEqual(rowWithStats.tone, .alert)
 
-        // 2. Without personalDrugStats (key lacks personalstats), still shows icon tier without math.
+        // 2. When live slider input is provided, shows safe rehab summary and estimated fee.
+        let withLiveSlider = try XCTUnwrap(
+            RehabEstimator.estimate(
+                companyAddictionPenalty: nil,
+                addictionTier: .moderate,
+                personalDrugStats: PersonalDrugStats(rehabilitations: 42),
+                liveSliderMax: 4
+            )
+        )
+        let rowWithLiveSlider = try XCTUnwrap(
+            CompanyView.addictionStatusRow(employee: nil, rehab: withLiveSlider, threshold: 5)
+        )
+        XCTAssertEqual(rowWithLiveSlider.detail, "Take 3 · Leave 1 · $750,000 est. rehab")
+
+        // 3. Without personalDrugStats (key lacks personalstats), shows honest icon tier and 03:30 TCT decay.
         let iconOnly = try XCTUnwrap(
-            RehabEstimator.estimate(exactCompanyPenalty: nil, addictionTier: .mild, personalDrugStats: nil)
+            RehabEstimator.estimate(companyAddictionPenalty: nil, addictionTier: .mild, personalDrugStats: nil)
         )
         let rowIconOnly = try XCTUnwrap(
             CompanyView.addictionStatusRow(employee: nil, rehab: iconOnly, threshold: 5)
         )
         XCTAssertEqual(rowIconOnly.value, "Mild (-1% to -4%)")
-        XCTAssertEqual(rowIconOnly.detail, "From active status icon · Rehab in Switzerland")
+        XCTAssertEqual(rowIconOnly.detail, "Battle-stat penalty icon (with modifiers) · Decay 03:30 TCT")
 
-        // 3. Zero addiction and no employee produces nil.
+        // 4. Zero addiction and no employee produces nil.
         XCTAssertNil(CompanyView.addictionStatusRow(employee: nil, rehab: nil, threshold: 5))
 
-        // 4. TravelView annotates Switzerland only when addiction is active.
-        let swissNote = TravelView.switzerlandRehabNote(for: .switzerland, rehab: withStats)
-        XCTAssertEqual(swissNote?.text, "Rehab: Take 3 · Leave 1 ($750,000)")
-        XCTAssertEqual(swissNote?.tone, .alert)
-        XCTAssertNil(TravelView.switzerlandRehabNote(for: .japan, rehab: withStats))
+        // 5. TravelView annotates Switzerland factually for partial API data and with safe plan when live slider is present.
+        let partialSwissNote = TravelView.switzerlandRehabNote(for: .switzerland, rehab: partialWithStats)
+        XCTAssertEqual(partialSwissNote?.text, "Addiction: Moderate (-5% to -10%) · 42 lifetime rehabs")
+        XCTAssertEqual(partialSwissNote?.tone, .alert)
+
+        let liveSwissNote = TravelView.switzerlandRehabNote(for: .switzerland, rehab: withLiveSlider)
+        XCTAssertEqual(liveSwissNote?.text, "Rehab: Take 3 · Leave 1 ($750,000)")
+        XCTAssertEqual(liveSwissNote?.tone, .alert)
+
+        XCTAssertNil(TravelView.switzerlandRehabNote(for: .japan, rehab: partialWithStats))
         XCTAssertNil(TravelView.switzerlandRehabNote(for: .switzerland, rehab: nil))
     }
 }

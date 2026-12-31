@@ -116,8 +116,9 @@ struct StatusView: View {
     private func addictionRehabSection(_ rehab: RehabEstimate) -> some View {
         let method = appState.preferences.travelFlightMethod
         let roundTripText = Self.switzerlandRoundTripDescription(method: method)
+        let lifetimeRehabs = rehab.personalDrugStats?.rehabilitations ?? rehab.safePlan?.lifetimeRehabs
         let levelDetail: String = {
-            if let lifetime = rehab.safePlan?.lifetimeRehabs {
+            if let lifetime = lifetimeRehabs {
                 return "\(rehab.sourceDetailPrefix) · \(TornFormatter.formatNumber(lifetime)) lifetime rehabs"
             }
             return rehab.sourceDetailPrefix
@@ -125,7 +126,7 @@ struct StatusView: View {
 
         return BoardSection(
             "Addiction & rehab",
-            note: rehab.safePlan != nil ? "Personal stats" : "Status icon"
+            note: rehab.personalDrugStats != nil ? "Personal stats" : "Status icon"
         ) {
             ValueRow(
                 label: "Addiction level",
@@ -139,7 +140,7 @@ struct StatusView: View {
                 ValueRow(
                     label: "Safe rehabs",
                     value: plan.safeRehabsLabel,
-                    detail: "Optimal cost efficiency before 18:00 TCT reset",
+                    detail: "Daily addiction decay at \(RehabEstimator.dailyDecayTimeLabel)",
                     isFigure: false
                 )
 
@@ -166,6 +167,13 @@ struct StatusView: View {
                     }
                 }
             } else {
+                ValueRow(
+                    label: "Switzerland rehab",
+                    value: "\(TornFormatter.formatMoney(RehabEstimator.sessionFee)) / rehab",
+                    detail: "Daily addiction decay at \(RehabEstimator.dailyDecayTimeLabel) · Check live slider in Switzerland",
+                    isFigure: false
+                )
+
                 BoardRow {
                     HStack(alignment: .center, spacing: Board.Space.s) {
                         Text(roundTripText)

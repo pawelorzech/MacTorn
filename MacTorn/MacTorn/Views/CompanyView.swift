@@ -285,8 +285,10 @@ struct CompanyView: View {
         let detail: String
         if let plan = rehab.safePlan {
             detail = "\(plan.safeRehabsLabel) · \(TornFormatter.formatMoney(plan.estimatedFee)) est. rehab"
+        } else if let stats = rehab.personalDrugStats {
+            detail = "\(TornFormatter.formatNumber(stats.rehabilitations)) lifetime rehabs · \(TornFormatter.formatMoney(RehabEstimator.sessionFee))/rehab · Decay \(RehabEstimator.dailyDecayTimeLabel)"
         } else {
-            detail = "From active status icon · Rehab in Switzerland"
+            detail = "\(rehab.sourceDetailPrefix) · Decay \(RehabEstimator.dailyDecayTimeLabel)"
         }
         return AddictionStatusRow(
             label: "Addiction",

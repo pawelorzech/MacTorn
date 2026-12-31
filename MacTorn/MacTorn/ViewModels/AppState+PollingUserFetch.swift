@@ -453,11 +453,13 @@ extension AppState {
         }
     }
 
-    /// Personal addiction status and Switzerland safe-rehab estimate combining exact company
-    /// penalty (when loaded), active addiction status icon (`icon57`–`icon61`), and cumulative
-    /// drug rehabilitation history. Returns `nil` when no addiction is active.
+    /// Personal addiction indicator combining company effectiveness penalty (when loaded),
+    /// active battle-stat addiction status icon (`icon57`–`icon61`), and cumulative drug
+    /// rehabilitation history. Returns `nil` when no addiction indicator is active.
+    /// Note: Torn's API does not expose the live Switzerland rehab slider maximum, so
+    /// `safePlan` remains `nil` for API-only snapshots.
     var personalRehabEstimate: RehabEstimate? {
-        let exactPenalty: Int? = {
+        let companyPenalty: Int? = {
             guard let playerId = player.data?.playerId,
                   let employee = companion.companyEmployees.first(where: { $0.id == playerId }),
                   employee.addictionMagnitude > 0 else {
@@ -467,7 +469,7 @@ extension AppState {
         }()
         let tier = StatusIconCatalog.addictionTier(from: player.data?.icons)
         return RehabEstimator.estimate(
-            exactCompanyPenalty: exactPenalty,
+            companyAddictionPenalty: companyPenalty,
             addictionTier: tier,
             personalDrugStats: player.personalDrugStats
         )

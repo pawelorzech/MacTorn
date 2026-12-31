@@ -600,20 +600,22 @@ struct PersonalDrugStats: Codable, Equatable, Sendable {
     }
 }
 
-/// Safe Switzerland rehabilitation counts and fee estimate computed from cumulative lifetime rehabs.
+/// Safe Switzerland rehabilitation counts and fee estimate computed from live Switzerland
+/// slider availability and cumulative lifetime rehabs.
 struct SafeRehabPlan: Equatable, Sendable {
-    /// Total estimated Switzerland rehab sessions required to clear current addiction.
-    let totalNeeded: Int
-    /// Recommended sessions to take now (`totalNeeded - leaveRehabs`).
+    /// Live maximum number of rehab sessions currently offered on Torn's Switzerland rehab slider.
+    let totalAvailable: Int
+    /// Recommended sessions to take now (`totalAvailable - leaveRehabs`).
     let recommendedRehabs: Int
-    /// Sessions to leave un-rehabbed so daily decay clears the partial remainder at 18:00 TCT.
+    /// Sessions to leave un-rehabbed so daily addiction decay at 03:30 TCT clears the remainder
+    /// without paying for an inefficient partial session.
     let leaveRehabs: Int
     /// Estimated total Switzerland rehab fee in dollars (`recommendedRehabs * $250,000`).
     let estimatedFee: Int
-    /// Cumulative lifetime rehabilitations used for the decay calculation.
+    /// Cumulative lifetime rehabilitations used for the effectiveness decay calculation.
     let lifetimeRehabs: Int
 
-    /// Compact summary matching the status board (e.g. `"Take 3 · Leave 1"`).
+    /// Compact summary (e.g. `"Take 3 · Leave 1"` or `"Wait · Leave 1"`).
     var safeRehabsLabel: String {
         if recommendedRehabs == 0, leaveRehabs > 0 {
             return "Wait · Leave \(leaveRehabs)"
@@ -625,21 +627,26 @@ struct SafeRehabPlan: Equatable, Sendable {
     }
 }
 
-/// Combined personal addiction state and optional Switzerland safe-rehab plan.
+/// Combined personal addiction indicator, optional personal drug stats, and optional live-slider
+/// Switzerland safe-rehab plan.
 struct RehabEstimate: Equatable, Sendable {
     enum Source: Equatable, Sendable {
-        /// Exact negative addiction penalty from the company employee roster (e.g. `-8`).
+        /// Company effectiveness addiction penalty from the company roster (e.g. `-8`).
+        /// Note: subject to faction/education/job modifiers, not raw internal addiction points.
         case companyPenalty(Int)
-        /// Coarse addiction tier parsed from `icon57`–`icon61`.
+        /// Battle-stat addiction penalty tier parsed from `icon57`–`icon61`.
+        /// Note: subject to modifiers, not raw internal addiction points.
         case statusIcon(AddictionTier)
     }
 
     let source: Source
-    /// Safe rehab recommendation when `personalstats` drug history is available; `nil` when
-    /// the API key lacks `personalstats` capability or stats have not loaded yet.
+    /// Cumulative drug stats from `/v2/user/personalstats?cat=drugs` when available.
+    let personalDrugStats: PersonalDrugStats?
+    /// Safe rehab recommendation computed only when BOTH `personalDrugStats` and a live
+    /// Switzerland rehab slider maximum are available; `nil` for partial API-only data.
     let safePlan: SafeRehabPlan?
 
-    var isExact: Bool {
+    var isCompanyPenalty: Bool {
         if case .companyPenalty = source { return true }
         return false
     }
@@ -648,39 +655,58 @@ struct RehabEstimate: Equatable, Sendable {
         switch source {
         case .companyPenalty(let penalty):
             let magnitude = abs(min(0, penalty))
-            return "-\(magnitude) penalty"
+            return "-\(magnitude) company penalty"
         case .statusIcon(let tier):
             return tier.displayLabel
         }
     }
 
     var sourceDetailPrefix: String {
-        isExact ? "From company roster" : "From active status icon"
+        switch source {
+        case .companyPenalty:
+            return "Company effectiveness penalty (with modifiers)"
+        case .statusIcon:
+            return "Battle-stat penalty icon (with modifiers)"
+        }
     }
 }
 
-/// Pure Switzerland rehabilitation estimator modeled on TornTools' `calculateSafeRehabs()`.
+/// Pure Switzerland rehabilitation estimator derived from documented Torn game mechanics:
+/// - Fixed Switzerland rehab fee of `$250,000` per session.
+/// - Natural daily addiction decay at `03:30 TCT` (https://wiki.torn.com/wiki/Drugs).
+/// - Diminishing per-rehab effectiveness with cumulative lifetime rehabs (`1 / (1 + R / 1000)`),
+///   which increases the number of sessions left for daily decay as lifetime rehabs grow.
+/// - Exact safe rehab counts and trip fees require a live Switzerland slider maximum and are
+///   never inferred from partial API-only penalty indicators.
 enum RehabEstimator {
     /// Torn's fixed Switzerland rehabilitation cost per session.
     static let sessionFee = 250_000
+    /// Daily natural drug addiction decay time per the official Torn wiki.
+    static let dailyDecayTimeLabel = "03:30 TCT"
+    /// Lifetime rehab count scale over which per-rehab effectiveness halves (`1 / (1 + R / 1000)`).
+    static let decayScale = 1_000
 
-    /// Base addiction percentage cleared per Switzerland rehab at zero lifetime rehabs.
-    private static let baseReductionPercent = 2.0
-    /// Minimum rehab effectiveness floor for players with very high cumulative rehabs.
-    private static let minimumEffectiveness = 0.25
-    /// Decay denominator for cumulative lifetime rehabs.
-    private static let decayScale = 1_000.0
+    /// Number of rehab sessions to leave un-rehabbed for daily `03:30 TCT` addiction decay
+    /// given a player's cumulative lifetime rehab count.
+    ///
+    /// Under inverse-linear rehab effectiveness degradation `E(R) = 1 / (1 + R / 1000)`,
+    /// matching 1 base-rehab's worth of decay buffer requires `1 + R / 1000` sessions
+    /// (e.g. 1 at 0–999 rehabs, 2 at 1,000, 6 at 5,000, 11 at 10,000, 26 at 25,000).
+    static func recommendedLeaveCount(lifetimeRehabs: Int) -> Int {
+        let rehabs = max(0, lifetimeRehabs)
+        return 1 + (rehabs / decayScale)
+    }
 
-    /// Computes safe Switzerland rehab counts and `$250,000` fee estimates for a given
-    /// addiction percentage and cumulative lifetime rehab count.
+    /// Computes safe Switzerland rehab counts and `$250,000` fee estimates from a live
+    /// Switzerland slider maximum and cumulative lifetime rehab count.
     static func calculateSafeRehabs(
-        addictionPercent: Double,
+        liveSliderMax: Int,
         lifetimeRehabs: Int
     ) -> SafeRehabPlan {
         let rehabs = max(0, lifetimeRehabs)
-        guard addictionPercent.isFinite, addictionPercent > 0 else {
+        guard liveSliderMax > 0 else {
             return SafeRehabPlan(
-                totalNeeded: 0,
+                totalAvailable: 0,
                 recommendedRehabs: 0,
                 leaveRehabs: 0,
                 estimatedFee: 0,
@@ -688,17 +714,14 @@ enum RehabEstimator {
             )
         }
 
-        let effectiveness = max(minimumEffectiveness, 1.0 - (Double(rehabs) / decayScale))
-        let reductionPerRehab = baseReductionPercent * effectiveness
-        let totalNeeded = max(1, Int(ceil(addictionPercent / reductionPerRehab)))
-        let targetLeave = rehabs >= 500 ? 2 : 1
-        let leaveRehabs = min(totalNeeded, targetLeave)
-        let recommendedRehabs = max(0, totalNeeded - leaveRehabs)
+        let targetLeave = recommendedLeaveCount(lifetimeRehabs: rehabs)
+        let leaveRehabs = min(liveSliderMax, targetLeave)
+        let recommendedRehabs = max(0, liveSliderMax - leaveRehabs)
         let (fee, overflow) = recommendedRehabs.multipliedReportingOverflow(by: sessionFee)
         let estimatedFee = overflow ? Int.max : fee
 
         return SafeRehabPlan(
-            totalNeeded: totalNeeded,
+            totalAvailable: liveSliderMax,
             recommendedRehabs: recommendedRehabs,
             leaveRehabs: leaveRehabs,
             estimatedFee: estimatedFee,
@@ -706,42 +729,48 @@ enum RehabEstimator {
         )
     }
 
-    /// Resolves the active addiction source (preferring exact company penalty over coarse
-    /// status-icon tiers) and attaches a `SafeRehabPlan` when `personalDrugStats` is loaded.
-    /// Returns `nil` when there is no active addiction.
+    /// Resolves the active addiction indicator (preferring company effectiveness penalty over
+    /// status-icon battle-stat penalty tiers) and attaches a `SafeRehabPlan` ONLY when both
+    /// `personalDrugStats` and a positive `liveSliderMax` are provided.
+    /// Returns `nil` when there is no active addiction indicator.
     static func estimate(
-        exactCompanyPenalty: Int? = nil,
+        companyAddictionPenalty: Int? = nil,
         addictionTier: AddictionTier? = nil,
-        personalDrugStats: PersonalDrugStats? = nil
+        personalDrugStats: PersonalDrugStats? = nil,
+        liveSliderMax: Int? = nil
     ) -> RehabEstimate? {
         let source: RehabEstimate.Source
-        let addictionPercent: Double
 
-        if let penalty = exactCompanyPenalty {
+        if let penalty = companyAddictionPenalty {
             let magnitude = abs(min(0, penalty))
             if magnitude > 0 {
                 source = .companyPenalty(-magnitude)
-                addictionPercent = Double(magnitude)
             } else if let tier = addictionTier {
                 source = .statusIcon(tier)
-                addictionPercent = tier.estimatedPercent
             } else {
                 return nil
             }
         } else if let tier = addictionTier {
             source = .statusIcon(tier)
-            addictionPercent = tier.estimatedPercent
         } else {
             return nil
         }
 
-        let safePlan = personalDrugStats.map { stats in
-            calculateSafeRehabs(
-                addictionPercent: addictionPercent,
+        let safePlan: SafeRehabPlan?
+        if let stats = personalDrugStats, let sliderMax = liveSliderMax, sliderMax > 0 {
+            safePlan = calculateSafeRehabs(
+                liveSliderMax: sliderMax,
                 lifetimeRehabs: stats.rehabilitations
             )
+        } else {
+            safePlan = nil
         }
-        return RehabEstimate(source: source, safePlan: safePlan)
+
+        return RehabEstimate(
+            source: source,
+            personalDrugStats: personalDrugStats,
+            safePlan: safePlan
+        )
     }
 }
 

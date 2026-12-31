@@ -66,18 +66,6 @@ enum AddictionTier: Int, Comparable, CaseIterable, Equatable, Sendable {
         }
     }
 
-    /// Midpoint/conservative percentage used for Switzerland rehab estimation when exact
-    /// company addiction penalty is unavailable.
-    var estimatedPercent: Double {
-        switch self {
-        case .mild: return 2.5
-        case .moderate: return 7.5
-        case .heavy: return 15.5
-        case .severe: return 25.5
-        case .extreme: return 35.0
-        }
-    }
-
     var label: String {
         switch self {
         case .mild: return "Mild"

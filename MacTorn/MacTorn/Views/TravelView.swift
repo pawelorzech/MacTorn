@@ -232,6 +232,9 @@ struct TravelView: View {
             }
             return ("Rehab: \(plan.safeRehabsLabel)", .idle)
         }
+        if let stats = rehab.personalDrugStats {
+            return ("Addiction: \(rehab.addictionDisplayLabel) · \(TornFormatter.formatNumber(stats.rehabilitations)) lifetime rehabs", .alert)
+        }
         return ("Addiction: \(rehab.addictionDisplayLabel)", .alert)
     }
 
