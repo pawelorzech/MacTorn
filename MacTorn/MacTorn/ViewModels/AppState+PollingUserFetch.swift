@@ -185,8 +185,9 @@ extension AppState {
             async let virusRead: Void = self.fetchVirusIfNeeded()
             async let racingRead: Void = self.fetchRacingIfNeeded()
             async let missionsRead: Void = self.fetchMissionsIfNeeded()
+            async let personalStatsRead: Void = self.fetchPersonalDrugStatsIfNeeded()
             async let calendarRead: Void = self.companion.refreshCalendar()
-            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead, missionsRead, calendarRead)
+            _ = await (faction, userV2, factionV2, activity, virusRead, racingRead, missionsRead, personalStatsRead, calendarRead)
         }
         return true
     }
@@ -224,6 +225,16 @@ extension AppState {
         }
         if player.cooldownEnds != nextCooldownEnds {
             player.cooldownEnds = nextCooldownEnds
+        }
+
+        let hadPreviousSnapshot = player.data != nil
+        let previousAddictionTier = StatusIconCatalog.addictionTier(from: player.data?.icons)
+        let currentAddictionTier = StatusIconCatalog.addictionTier(from: decoded.icons)
+        let leftSwitzerland = player.previousTravel?.destination == TornDestination.switzerland.rawValue
+            && decoded.travel?.destination != TornDestination.switzerland.rawValue
+        let addictionTierChanged = hadPreviousSnapshot && previousAddictionTier != currentAddictionTier
+        if leftSwitzerland || addictionTierChanged {
+            requester.makeDue(["user.personalstats"])
         }
 
         checkNotifications(newData: decoded, money: payload.money, properties: payload.properties)
@@ -426,6 +437,42 @@ extension AppState {
         }
         publishWidgets()
         checkMissionNotifications(value)
+    }
+
+    /// Reads `/v2/user/personalstats?cat=drugs` at most every 900s, or immediately when
+    /// marked due after returning from Switzerland or changing addiction icon tier.
+    func fetchPersonalDrugStatsIfNeeded() async {
+        guard requester.isDue("user.personalstats"),
+              case .loaded(let value) = await requester.fetch(
+                  "user.personalstats",
+                  decode: UserSnapshotService.decodePersonalDrugStats
+              )
+        else { return }
+        if player.personalDrugStats != value {
+            player.personalDrugStats = value
+        }
+    }
+
+    /// Personal addiction indicator combining company effectiveness penalty (when loaded),
+    /// active battle-stat addiction status icon (`icon57`–`icon61`), and cumulative drug
+    /// rehabilitation history. Returns `nil` when no addiction indicator is active.
+    /// Note: Torn's API does not expose the live Switzerland rehab slider maximum, so
+    /// `safePlan` remains `nil` for API-only snapshots.
+    var personalRehabEstimate: RehabEstimate? {
+        let companyPenalty: Int? = {
+            guard let playerId = player.data?.playerId,
+                  let employee = companion.companyEmployees.first(where: { $0.id == playerId }),
+                  employee.addictionMagnitude > 0 else {
+                return nil
+            }
+            return employee.addictionPenalty
+        }()
+        let tier = StatusIconCatalog.addictionTier(from: player.data?.icons)
+        return RehabEstimator.estimate(
+            companyAddictionPenalty: companyPenalty,
+            addictionTier: tier,
+            personalDrugStats: player.personalDrugStats
+        )
     }
 
     private func fetchUserV2Data() async {

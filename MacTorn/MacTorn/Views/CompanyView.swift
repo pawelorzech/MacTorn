@@ -126,7 +126,10 @@ struct CompanyView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         ModuleIssues(feature: .company)
 
-                        if isEmployed || appState.companion.workStats != nil || appState.companion.jobPoints != nil {
+                        if isEmployed
+                            || appState.companion.workStats != nil
+                            || appState.companion.jobPoints != nil
+                            || appState.personalRehabEstimate != nil {
                             yourStatusSection
                         }
 
@@ -254,18 +257,64 @@ struct CompanyView: View {
 
     // MARK: - Your Status
 
+    struct AddictionStatusRow: Equatable {
+        let label: String
+        let value: String
+        let detail: String
+        let tone: Board.Tone
+        let isFigure: Bool
+    }
+
+    static func addictionStatusRow(
+        employee: CompanyEmployee?,
+        rehab: RehabEstimate?,
+        threshold: Int
+    ) -> AddictionStatusRow? {
+        if let employee {
+            let magnitude = employee.addictionMagnitude
+            let isWarning = magnitude >= threshold
+            return AddictionStatusRow(
+                label: "Addiction penalty",
+                value: employee.addictionPenalty == 0 ? "0" : "\(employee.addictionPenalty)",
+                detail: isWarning ? "Rehab recommended before 18:00 TCT" : "Within company threshold",
+                tone: isWarning ? .alert : .ready,
+                isFigure: true
+            )
+        }
+        guard let rehab else { return nil }
+        let detail: String
+        if let plan = rehab.safePlan {
+            detail = "\(plan.safeRehabsLabel) · \(TornFormatter.formatMoney(plan.estimatedFee)) est. rehab"
+        } else if let stats = rehab.personalDrugStats {
+            detail = "\(TornFormatter.formatNumber(stats.rehabilitations)) lifetime rehabs · \(TornFormatter.formatMoney(RehabEstimator.sessionFee))/rehab · Decay \(RehabEstimator.dailyDecayTimeLabel)"
+        } else {
+            detail = "\(rehab.sourceDetailPrefix) · Decay \(RehabEstimator.dailyDecayTimeLabel)"
+        }
+        return AddictionStatusRow(
+            label: "Addiction",
+            value: rehab.addictionDisplayLabel,
+            detail: detail,
+            tone: .alert,
+            isFigure: false
+        )
+    }
+
     private var yourStatusSection: some View {
         let addictionThreshold = appState.alertPreferences.clampedCompanyAddictionThreshold
+        let addictionRow = Self.addictionStatusRow(
+            employee: currentEmployee,
+            rehab: appState.personalRehabEstimate,
+            threshold: addictionThreshold
+        )
 
         return BoardSection("Your status") {
-            if let employee = currentEmployee {
-                let magnitude = employee.addictionMagnitude
-                let isWarning = magnitude >= addictionThreshold
+            if let row = addictionRow {
                 ValueRow(
-                    label: "Addiction penalty",
-                    value: employee.addictionPenalty == 0 ? "0" : "\(employee.addictionPenalty)",
-                    detail: isWarning ? "Rehab recommended before 18:00 TCT" : "Within company threshold",
-                    tone: isWarning ? .alert : .ready
+                    label: row.label,
+                    value: row.value,
+                    detail: row.detail,
+                    tone: row.tone,
+                    isFigure: row.isFigure
                 )
             }
 
@@ -286,7 +335,7 @@ struct CompanyView: View {
                             .foregroundStyle(Board.inkSecondary)
                     }
                 }
-            } else if currentEmployee == nil {
+            } else if addictionRow == nil {
                 BoardEmptyState(
                     title: "No work stats yet",
                     detail: "Refresh to load your work stats and job points."

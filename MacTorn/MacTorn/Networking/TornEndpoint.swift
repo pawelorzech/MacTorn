@@ -244,6 +244,20 @@ enum TornEndpointRegistry {
             minimumInterval: 300
         ),
         TornEndpoint(
+            id: "user.personalstats",
+            name: "Personal drug stats",
+            version: .v2,
+            path: "https://api.torn.com/v2/user/personalstats",
+            extraQuery: ["cat": "drugs"],
+            minimumAccessLevel: .minimal,
+            purpose: "Cumulative rehabilitation count, rehab fees, Xanax taken, and overdoses for personal addiction and Switzerland rehab guidance.",
+            cadence: "≥15 min (throttled; re-read on Switzerland return or addiction tier change)",
+            budget: .core,
+            critical: false,
+            requiredCapabilities: ["personalstats"],
+            minimumInterval: 900
+        ),
+        TornEndpoint(
             id: "user.activity",
             name: "User activity",
             version: .v1,

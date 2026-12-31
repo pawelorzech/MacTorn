@@ -165,4 +165,153 @@ final class UserV2AdditionsTests: XCTestCase {
         XCTAssertEqual(bothEvents.filter { $0.category == .racing }.count, 1)
         XCTAssertEqual(bothEvents.first?.eta, 300)
     }
+
+    // MARK: - Personal Drug Stats & Switzerland Rehab Estimator
+
+    func testDecodePersonalDrugStatsDecodesValidPayloadAndRejectsMalformed() throws {
+        let validJSON: [String: Any] = [
+            "personalstats": [
+                "drugs": [
+                    "xanax": 245,
+                    "overdoses": 7,
+                    "rehabilitations": [
+                        "amount": 42,
+                        "fees": 10_500_000,
+                    ],
+                ],
+            ],
+        ]
+        let validData = try JSONSerialization.data(withJSONObject: validJSON)
+        let decoded = UserSnapshotService.decodePersonalDrugStats(validData, validJSON)
+        XCTAssertEqual(
+            decoded,
+            PersonalDrugStats(
+                rehabilitations: 42,
+                rehabilitationFees: 10_500_000,
+                xanax: 245,
+                overdoses: 7
+            )
+        )
+
+        // Optional fields default cleanly to 0; negative values clamp to 0.
+        let minimalJSON: [String: Any] = [
+            "personalstats": [
+                "drugs": [
+                    "rehabilitations": ["amount": -3],
+                ],
+            ],
+        ]
+        let minimal = UserSnapshotService.decodePersonalDrugStats(Data(), minimalJSON)
+        XCTAssertEqual(minimal, PersonalDrugStats(rehabilitations: 0, rehabilitationFees: 0, xanax: 0, overdoses: 0))
+
+        // Malformed or missing contract returns nil so prior good stats are preserved.
+        XCTAssertNil(UserSnapshotService.decodePersonalDrugStats(Data(), [:]))
+        XCTAssertNil(UserSnapshotService.decodePersonalDrugStats(Data(), ["personalstats": NSNull()]))
+        XCTAssertNil(UserSnapshotService.decodePersonalDrugStats(Data(), ["personalstats": ["drugs": [:]]]))
+    }
+
+    func testRehabEstimatorLowHighCountsLiveSliderAndUnavailableData() {
+        // Daily addiction decay time per official Torn wiki (https://wiki.torn.com/wiki/Drugs).
+        XCTAssertEqual(RehabEstimator.dailyDecayTimeLabel, "03:30 TCT")
+
+        // Zero addiction returns nil.
+        XCTAssertNil(
+            RehabEstimator.estimate(
+                companyAddictionPenalty: 0,
+                addictionTier: nil,
+                personalDrugStats: PersonalDrugStats(rehabilitations: 42),
+                liveSliderMax: 4
+            )
+        )
+
+        // Recommended leave count scales smoothly from low to very high lifetime rehabs
+        // under inverse-linear effectiveness degradation (1 + R / 1000).
+        XCTAssertEqual(RehabEstimator.recommendedLeaveCount(lifetimeRehabs: -10), 1)
+        XCTAssertEqual(RehabEstimator.recommendedLeaveCount(lifetimeRehabs: 0), 1)
+        XCTAssertEqual(RehabEstimator.recommendedLeaveCount(lifetimeRehabs: 42), 1)
+        XCTAssertEqual(RehabEstimator.recommendedLeaveCount(lifetimeRehabs: 999), 1)
+        XCTAssertEqual(RehabEstimator.recommendedLeaveCount(lifetimeRehabs: 1_000), 2)
+        XCTAssertEqual(RehabEstimator.recommendedLeaveCount(lifetimeRehabs: 5_000), 6)
+        XCTAssertEqual(RehabEstimator.recommendedLeaveCount(lifetimeRehabs: 10_000), 11)
+        XCTAssertEqual(RehabEstimator.recommendedLeaveCount(lifetimeRehabs: 25_000), 26)
+
+        // Zero or negative live slider max produces zeroed safe plan.
+        let zeroPlan = RehabEstimator.calculateSafeRehabs(liveSliderMax: 0, lifetimeRehabs: 42)
+        XCTAssertEqual(zeroPlan.totalAvailable, 0)
+        XCTAssertEqual(zeroPlan.recommendedRehabs, 0)
+        XCTAssertEqual(zeroPlan.leaveRehabs, 0)
+        XCTAssertEqual(zeroPlan.estimatedFee, 0)
+
+        let negativePlan = RehabEstimator.calculateSafeRehabs(liveSliderMax: -3, lifetimeRehabs: 0)
+        XCTAssertEqual(negativePlan.totalAvailable, 0)
+        XCTAssertEqual(negativePlan.recommendedRehabs, 0)
+
+        // Low lifetime rehabs with live slider max = 4 -> Take 3 · Leave 1 ($750,000).
+        let lowPlan = RehabEstimator.calculateSafeRehabs(liveSliderMax: 4, lifetimeRehabs: 42)
+        XCTAssertEqual(lowPlan.totalAvailable, 4)
+        XCTAssertEqual(lowPlan.recommendedRehabs, 3)
+        XCTAssertEqual(lowPlan.leaveRehabs, 1)
+        XCTAssertEqual(lowPlan.estimatedFee, 750_000)
+        XCTAssertEqual(lowPlan.safeRehabsLabel, "Take 3 · Leave 1")
+
+        // High lifetime rehabs (10,000) with live slider max = 20 -> leaves 11, takes 9.
+        let highPlan = RehabEstimator.calculateSafeRehabs(liveSliderMax: 20, lifetimeRehabs: 10_000)
+        XCTAssertEqual(highPlan.totalAvailable, 20)
+        XCTAssertEqual(highPlan.leaveRehabs, 11)
+        XCTAssertEqual(highPlan.recommendedRehabs, 9)
+        XCTAssertEqual(highPlan.estimatedFee, 9 * RehabEstimator.sessionFee)
+        XCTAssertEqual(highPlan.safeRehabsLabel, "Take 9 · Leave 11")
+
+        // When live slider max is below the recommended leave count, recommends waiting.
+        let waitPlan = RehabEstimator.calculateSafeRehabs(liveSliderMax: 5, lifetimeRehabs: 10_000)
+        XCTAssertEqual(waitPlan.recommendedRehabs, 0)
+        XCTAssertEqual(waitPlan.leaveRehabs, 5)
+        XCTAssertEqual(waitPlan.estimatedFee, 0)
+        XCTAssertEqual(waitPlan.safeRehabsLabel, "Wait · Leave 5")
+
+        // Partial API-only data (liveSliderMax == nil) NEVER fabricates a safe rehab count/fee.
+        let partialIconEstimate = RehabEstimator.estimate(
+            companyAddictionPenalty: nil,
+            addictionTier: .moderate,
+            personalDrugStats: PersonalDrugStats(rehabilitations: 42)
+        )
+        XCTAssertEqual(partialIconEstimate?.isCompanyPenalty, false)
+        XCTAssertEqual(partialIconEstimate?.addictionDisplayLabel, "Moderate (-5% to -10%)")
+        XCTAssertEqual(partialIconEstimate?.sourceDetailPrefix, "Battle-stat penalty icon (with modifiers)")
+        XCTAssertEqual(partialIconEstimate?.personalDrugStats?.rehabilitations, 42)
+        XCTAssertNil(partialIconEstimate?.safePlan)
+
+        // Company effectiveness penalty is labeled honestly (subject to modifiers, not raw addiction)
+        // and still omits safePlan when liveSliderMax is unavailable.
+        let companyPenaltyPartial = RehabEstimator.estimate(
+            companyAddictionPenalty: -8,
+            addictionTier: .moderate,
+            personalDrugStats: PersonalDrugStats(rehabilitations: 10_000)
+        )
+        XCTAssertEqual(companyPenaltyPartial?.isCompanyPenalty, true)
+        XCTAssertEqual(companyPenaltyPartial?.addictionDisplayLabel, "-8 company penalty")
+        XCTAssertEqual(companyPenaltyPartial?.sourceDetailPrefix, "Company effectiveness penalty (with modifiers)")
+        XCTAssertNil(companyPenaltyPartial?.safePlan)
+
+        // When both personalDrugStats and liveSliderMax are supplied, safePlan is populated.
+        let companyPenaltyWithSlider = RehabEstimator.estimate(
+            companyAddictionPenalty: -8,
+            addictionTier: .moderate,
+            personalDrugStats: PersonalDrugStats(rehabilitations: 10_000),
+            liveSliderMax: 20
+        )
+        XCTAssertEqual(companyPenaltyWithSlider?.safePlan?.leaveRehabs, 11)
+        XCTAssertEqual(companyPenaltyWithSlider?.safePlan?.recommendedRehabs, 9)
+
+        // Missing personalstats keeps icon-based tier and omits safePlan even if liveSliderMax is set.
+        let iconOnly = RehabEstimator.estimate(
+            companyAddictionPenalty: nil,
+            addictionTier: .heavy,
+            personalDrugStats: nil,
+            liveSliderMax: 10
+        )
+        XCTAssertEqual(iconOnly?.addictionDisplayLabel, "Heavy (-11% to -20%)")
+        XCTAssertNil(iconOnly?.personalDrugStats)
+        XCTAssertNil(iconOnly?.safePlan)
+    }
 }

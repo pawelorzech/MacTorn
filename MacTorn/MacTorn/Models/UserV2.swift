@@ -577,3 +577,200 @@ struct Bounty: Codable, Equatable, Identifiable {
         case validUntil = "valid_until"
     }
 }
+
+// MARK: - Personal Drug Stats & Switzerland Rehab Estimator (v2 /user/personalstats?cat=drugs)
+
+/// Cumulative drug usage and Switzerland rehabilitation history from `/v2/user/personalstats?cat=drugs`.
+struct PersonalDrugStats: Codable, Equatable, Sendable {
+    let rehabilitations: Int
+    let rehabilitationFees: Int
+    let xanax: Int
+    let overdoses: Int
+
+    init(
+        rehabilitations: Int = 0,
+        rehabilitationFees: Int = 0,
+        xanax: Int = 0,
+        overdoses: Int = 0
+    ) {
+        self.rehabilitations = max(0, rehabilitations)
+        self.rehabilitationFees = max(0, rehabilitationFees)
+        self.xanax = max(0, xanax)
+        self.overdoses = max(0, overdoses)
+    }
+}
+
+/// Safe Switzerland rehabilitation counts and fee estimate computed from live Switzerland
+/// slider availability and cumulative lifetime rehabs.
+struct SafeRehabPlan: Equatable, Sendable {
+    /// Live maximum number of rehab sessions currently offered on Torn's Switzerland rehab slider.
+    let totalAvailable: Int
+    /// Recommended sessions to take now (`totalAvailable - leaveRehabs`).
+    let recommendedRehabs: Int
+    /// Sessions to leave un-rehabbed so daily addiction decay at 03:30 TCT clears the remainder
+    /// without paying for an inefficient partial session.
+    let leaveRehabs: Int
+    /// Estimated total Switzerland rehab fee in dollars (`recommendedRehabs * $250,000`).
+    let estimatedFee: Int
+    /// Cumulative lifetime rehabilitations used for the effectiveness decay calculation.
+    let lifetimeRehabs: Int
+
+    /// Compact summary (e.g. `"Take 3 · Leave 1"` or `"Wait · Leave 1"`).
+    var safeRehabsLabel: String {
+        if recommendedRehabs == 0, leaveRehabs > 0 {
+            return "Wait · Leave \(leaveRehabs)"
+        }
+        if leaveRehabs > 0 {
+            return "Take \(recommendedRehabs) · Leave \(leaveRehabs)"
+        }
+        return "Take \(recommendedRehabs)"
+    }
+}
+
+/// Combined personal addiction indicator, optional personal drug stats, and optional live-slider
+/// Switzerland safe-rehab plan.
+struct RehabEstimate: Equatable, Sendable {
+    enum Source: Equatable, Sendable {
+        /// Company effectiveness addiction penalty from the company roster (e.g. `-8`).
+        /// Note: subject to faction/education/job modifiers, not raw internal addiction points.
+        case companyPenalty(Int)
+        /// Battle-stat addiction penalty tier parsed from `icon57`–`icon61`.
+        /// Note: subject to modifiers, not raw internal addiction points.
+        case statusIcon(AddictionTier)
+    }
+
+    let source: Source
+    /// Cumulative drug stats from `/v2/user/personalstats?cat=drugs` when available.
+    let personalDrugStats: PersonalDrugStats?
+    /// Safe rehab recommendation computed only when BOTH `personalDrugStats` and a live
+    /// Switzerland rehab slider maximum are available; `nil` for partial API-only data.
+    let safePlan: SafeRehabPlan?
+
+    var isCompanyPenalty: Bool {
+        if case .companyPenalty = source { return true }
+        return false
+    }
+
+    var addictionDisplayLabel: String {
+        switch source {
+        case .companyPenalty(let penalty):
+            let magnitude = abs(min(0, penalty))
+            return "-\(magnitude) company penalty"
+        case .statusIcon(let tier):
+            return tier.displayLabel
+        }
+    }
+
+    var sourceDetailPrefix: String {
+        switch source {
+        case .companyPenalty:
+            return "Company effectiveness penalty (with modifiers)"
+        case .statusIcon:
+            return "Battle-stat penalty icon (with modifiers)"
+        }
+    }
+}
+
+/// Pure Switzerland rehabilitation estimator derived from documented Torn game mechanics:
+/// - Fixed Switzerland rehab fee of `$250,000` per session.
+/// - Natural daily addiction decay at `03:30 TCT` (https://wiki.torn.com/wiki/Drugs).
+/// - Diminishing per-rehab effectiveness with cumulative lifetime rehabs (`1 / (1 + R / 1000)`),
+///   which increases the number of sessions left for daily decay as lifetime rehabs grow.
+/// - Exact safe rehab counts and trip fees require a live Switzerland slider maximum and are
+///   never inferred from partial API-only penalty indicators.
+enum RehabEstimator {
+    /// Torn's fixed Switzerland rehabilitation cost per session.
+    static let sessionFee = 250_000
+    /// Daily natural drug addiction decay time per the official Torn wiki.
+    static let dailyDecayTimeLabel = "03:30 TCT"
+    /// Lifetime rehab count scale over which per-rehab effectiveness halves (`1 / (1 + R / 1000)`).
+    static let decayScale = 1_000
+
+    /// Number of rehab sessions to leave un-rehabbed for daily `03:30 TCT` addiction decay
+    /// given a player's cumulative lifetime rehab count.
+    ///
+    /// Under inverse-linear rehab effectiveness degradation `E(R) = 1 / (1 + R / 1000)`,
+    /// matching 1 base-rehab's worth of decay buffer requires `1 + R / 1000` sessions
+    /// (e.g. 1 at 0–999 rehabs, 2 at 1,000, 6 at 5,000, 11 at 10,000, 26 at 25,000).
+    static func recommendedLeaveCount(lifetimeRehabs: Int) -> Int {
+        let rehabs = max(0, lifetimeRehabs)
+        return 1 + (rehabs / decayScale)
+    }
+
+    /// Computes safe Switzerland rehab counts and `$250,000` fee estimates from a live
+    /// Switzerland slider maximum and cumulative lifetime rehab count.
+    static func calculateSafeRehabs(
+        liveSliderMax: Int,
+        lifetimeRehabs: Int
+    ) -> SafeRehabPlan {
+        let rehabs = max(0, lifetimeRehabs)
+        guard liveSliderMax > 0 else {
+            return SafeRehabPlan(
+                totalAvailable: 0,
+                recommendedRehabs: 0,
+                leaveRehabs: 0,
+                estimatedFee: 0,
+                lifetimeRehabs: rehabs
+            )
+        }
+
+        let targetLeave = recommendedLeaveCount(lifetimeRehabs: rehabs)
+        let leaveRehabs = min(liveSliderMax, targetLeave)
+        let recommendedRehabs = max(0, liveSliderMax - leaveRehabs)
+        let (fee, overflow) = recommendedRehabs.multipliedReportingOverflow(by: sessionFee)
+        let estimatedFee = overflow ? Int.max : fee
+
+        return SafeRehabPlan(
+            totalAvailable: liveSliderMax,
+            recommendedRehabs: recommendedRehabs,
+            leaveRehabs: leaveRehabs,
+            estimatedFee: estimatedFee,
+            lifetimeRehabs: rehabs
+        )
+    }
+
+    /// Resolves the active addiction indicator (preferring company effectiveness penalty over
+    /// status-icon battle-stat penalty tiers) and attaches a `SafeRehabPlan` ONLY when both
+    /// `personalDrugStats` and a positive `liveSliderMax` are provided.
+    /// Returns `nil` when there is no active addiction indicator.
+    static func estimate(
+        companyAddictionPenalty: Int? = nil,
+        addictionTier: AddictionTier? = nil,
+        personalDrugStats: PersonalDrugStats? = nil,
+        liveSliderMax: Int? = nil
+    ) -> RehabEstimate? {
+        let source: RehabEstimate.Source
+
+        if let penalty = companyAddictionPenalty {
+            let magnitude = abs(min(0, penalty))
+            if magnitude > 0 {
+                source = .companyPenalty(-magnitude)
+            } else if let tier = addictionTier {
+                source = .statusIcon(tier)
+            } else {
+                return nil
+            }
+        } else if let tier = addictionTier {
+            source = .statusIcon(tier)
+        } else {
+            return nil
+        }
+
+        let safePlan: SafeRehabPlan?
+        if let stats = personalDrugStats, let sliderMax = liveSliderMax, sliderMax > 0 {
+            safePlan = calculateSafeRehabs(
+                liveSliderMax: sliderMax,
+                lifetimeRehabs: stats.rehabilitations
+            )
+        } else {
+            safePlan = nil
+        }
+
+        return RehabEstimate(
+            source: source,
+            personalDrugStats: personalDrugStats,
+            safePlan: safePlan
+        )
+    }
+}
+

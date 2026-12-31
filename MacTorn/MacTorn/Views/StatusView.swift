@@ -46,6 +46,10 @@ struct StatusView: View {
                 }
             }
 
+            if let rehab = appState.personalRehabEstimate {
+                addictionRehabSection(rehab)
+            }
+
             // Someone placed a bounty on you: a safety signal, so it sits above the board.
             if !appState.player.bountiesOnMe.isEmpty {
                 bountyRow
@@ -105,6 +109,108 @@ struct StatusView: View {
             icons: appState.player.data?.icons,
             hiddenCategories: appState.preferences.hiddenStatusIconCategories
         )
+    }
+
+    // MARK: - Addiction & Rehab
+
+    private func addictionRehabSection(_ rehab: RehabEstimate) -> some View {
+        let method = appState.preferences.travelFlightMethod
+        let roundTripText = Self.switzerlandRoundTripDescription(method: method)
+        let lifetimeRehabs = rehab.personalDrugStats?.rehabilitations ?? rehab.safePlan?.lifetimeRehabs
+        let levelDetail: String = {
+            if let lifetime = lifetimeRehabs {
+                return "\(rehab.sourceDetailPrefix) · \(TornFormatter.formatNumber(lifetime)) lifetime rehabs"
+            }
+            return rehab.sourceDetailPrefix
+        }()
+
+        return BoardSection(
+            "Addiction & rehab",
+            note: rehab.personalDrugStats != nil ? "Personal stats" : "Status icon"
+        ) {
+            ValueRow(
+                label: "Addiction level",
+                value: rehab.addictionDisplayLabel,
+                detail: levelDetail,
+                tone: .alert,
+                isFigure: false
+            )
+
+            if let plan = rehab.safePlan {
+                ValueRow(
+                    label: "Safe rehabs",
+                    value: plan.safeRehabsLabel,
+                    detail: "Daily addiction decay at \(RehabEstimator.dailyDecayTimeLabel)",
+                    isFigure: false
+                )
+
+                BoardRow {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: Board.Space.m) {
+                            Text("Est. Switzerland trip")
+                                .font(.boardBody)
+                                .foregroundStyle(Board.ink)
+                            Spacer(minLength: Board.Space.s)
+                            Text(TornFormatter.formatMoney(plan.estimatedFee))
+                                .font(.figureValue)
+                                .foregroundStyle(Board.ink)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        HStack(alignment: .center, spacing: Board.Space.s) {
+                            Text(roundTripText)
+                                .font(.boardDetail)
+                                .foregroundStyle(Board.inkSecondary)
+                                .lineLimit(1)
+                            Spacer(minLength: Board.Space.s)
+                            travelAgencyButton
+                        }
+                    }
+                }
+            } else {
+                ValueRow(
+                    label: "Switzerland rehab",
+                    value: "\(TornFormatter.formatMoney(RehabEstimator.sessionFee)) / rehab",
+                    detail: "Daily addiction decay at \(RehabEstimator.dailyDecayTimeLabel) · Check live slider in Switzerland",
+                    isFigure: false
+                )
+
+                BoardRow {
+                    HStack(alignment: .center, spacing: Board.Space.s) {
+                        Text(roundTripText)
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: Board.Space.s)
+                        travelAgencyButton
+                    }
+                }
+            }
+        }
+        .uiTestID("uitest.status.addictionRehab")
+    }
+
+    private var travelAgencyButton: some View {
+        Button("Travel agency") {
+            BrowserManager.shared.open(TornLink.travelAgency)
+        }
+        .buttonStyle(.boardInline)
+        .accessibilityLabel("Open Travel agency in Torn")
+        .accessibilityHint("Opens the Torn travel agency to fly to Switzerland for rehab")
+    }
+
+    static func switzerlandRoundTripDescription(method: TornDestination.FlightMethod) -> String {
+        let totalMinutes = TornDestination.switzerland.flightTimeMinutes(method: method) * 2
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        let duration = hours > 0 ? "\(hours)h \(minutes)m" : "\(minutes)m"
+        let methodLabel: String
+        switch method {
+        case .standard: methodLabel = "Standard"
+        case .airstrip: methodLabel = "Airstrip"
+        case .wlt: methodLabel = "WLT"
+        case .businessClass: methodLabel = "Business Class"
+        }
+        return "\(duration) round trip (\(methodLabel))"
     }
 
     // MARK: - Bounty

@@ -162,19 +162,26 @@ struct TravelView: View {
             hidden: appState.hiddenNextActionCategories
         )
 
+        let personalRehab = appState.personalRehabEstimate
+
         return BoardSection(title: "Flight times", trailing: {
             FlightMethodPicker(selection: $preferences.travelFlightMethod)
         }) {
             ForEach(TornDestination.allCases) { destination in
                 let conflict = conflictsByDestination[destination]
+                let rehabNote = Self.switzerlandRehabNote(for: destination, rehab: personalRehab)
                 InteractiveBoardRow(
                     destinationCue: .externalLink,
                     verticalPadding: 6,
-                    accessibilityLabel: destinationAccessibilityLabel(for: destination, conflict: conflict),
+                    accessibilityLabel: destinationAccessibilityLabel(
+                        for: destination,
+                        conflict: conflict,
+                        rehabNote: rehabNote?.text
+                    ),
                     accessibilityHint: "Estimated with \(selectedFlightMethod.rawValue.lowercased()) travel. Opens the travel agency.",
                     action: { BrowserManager.shared.open(TornLink.travelAgency) }
                 ) {
-                    HStack(alignment: conflict == nil ? .firstTextBaseline : .center, spacing: Board.Space.s) {
+                    HStack(alignment: (conflict == nil && rehabNote == nil) ? .firstTextBaseline : .center, spacing: Board.Space.s) {
                         Text(destination.flag)
                             .font(.boardBody)
                             .accessibilityHidden(true)
@@ -182,6 +189,13 @@ struct TravelView: View {
                             Text(destination.rawValue)
                                 .font(.boardBody)
                                 .foregroundStyle(Board.ink)
+                            if let rehabNote {
+                                Text(rehabNote.text)
+                                    .font(.boardDetail)
+                                    .foregroundStyle(rehabNote.tone.ink)
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                            }
                             if let conflict {
                                 Text(conflict.inlineLabel)
                                     .font(.boardDetail)
@@ -207,13 +221,36 @@ struct TravelView: View {
         }
     }
 
+    static func switzerlandRehabNote(
+        for destination: TornDestination,
+        rehab: RehabEstimate?
+    ) -> (text: String, tone: Board.Tone)? {
+        guard destination == .switzerland, let rehab else { return nil }
+        if let plan = rehab.safePlan {
+            if plan.recommendedRehabs > 0 {
+                return ("Rehab: \(plan.safeRehabsLabel) (\(TornFormatter.formatMoney(plan.estimatedFee)))", .alert)
+            }
+            return ("Rehab: \(plan.safeRehabsLabel)", .idle)
+        }
+        if let stats = rehab.personalDrugStats {
+            return ("Addiction: \(rehab.addictionDisplayLabel) · \(TornFormatter.formatNumber(stats.rehabilitations)) lifetime rehabs", .alert)
+        }
+        return ("Addiction: \(rehab.addictionDisplayLabel)", .alert)
+    }
+
     private func destinationAccessibilityLabel(
         for destination: TornDestination,
-        conflict: TravelConflictSummary?
+        conflict: TravelConflictSummary?,
+        rehabNote: String? = nil
     ) -> String {
-        let base = "\(destination.rawValue), about \(destination.flightTimeFormatted(method: selectedFlightMethod))"
-        guard let conflict else { return base }
-        return "\(base). \(conflict.spokenSummary)"
+        var parts = ["\(destination.rawValue), about \(destination.flightTimeFormatted(method: selectedFlightMethod))"]
+        if let rehabNote {
+            parts.append(rehabNote)
+        }
+        if let conflict {
+            parts.append(conflict.spokenSummary)
+        }
+        return parts.joined(separator: ". ")
     }
 
     private var estimateNote: String {
