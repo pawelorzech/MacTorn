@@ -31,13 +31,13 @@ struct WatchlistView: View {
                         systemImage: showAddItem ? "minus" : "plus",
                         label: showAddItem ? "Close add item panel" : "Add watched item"
                     ) {
-                        withAnimation(reduceMotion ? nil : .default) {
+                        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                             showAddItem.toggle()
                         }
                     }
                 }
             }) {
-                if showAddItem {
+                BoardDisclosure(isPresented: showAddItem) {
                     addPanel
                 }
 
@@ -129,20 +129,23 @@ struct WatchlistView: View {
                 .disabled(itemIdInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
-            TextField("Alert at or under (optional, e.g. $800k)", text: $thresholdInput)
-                .accessibilityLabel("Optional price alert threshold")
-                .textFieldStyle(.board)
-                .onChange(of: thresholdInput) { _, _ in
-                    addItemError = nil
-                }
-                .onSubmit {
-                    commitTypedEntry()
-                }
+            VStack(alignment: .leading, spacing: 0) {
+                TextField("Alert at or under (optional, e.g. $800k)", text: $thresholdInput)
+                    .accessibilityLabel("Optional price alert threshold")
+                    .textFieldStyle(.board)
+                    .onChange(of: thresholdInput) { _, _ in
+                        addItemError = nil
+                    }
+                    .onSubmit {
+                        commitTypedEntry()
+                    }
 
-            if let addItemError {
-                BoardNotice(tone: .alert, message: addItemError)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Add item error: \(addItemError)")
+                BoardDisclosure(item: addItemError) { error in
+                    BoardNotice(tone: .alert, message: error)
+                        .padding(.top, Board.Space.s)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Add item error: \(error)")
+                }
             }
 
             // Search results when there are any, a "no match" line when a typed
@@ -219,25 +222,24 @@ struct WatchlistView: View {
     }
 
     private func suggestionRow(name: String, id: Int) -> some View {
-        Button {
-            add(name: name, id: id)
-        } label: {
-            BoardRow(verticalPadding: 6) {
-                HStack {
-                    Text(name)
-                        .font(.boardBody)
-                        .foregroundStyle(Board.ink)
-                        .lineLimit(1)
-                    Spacer(minLength: Board.Space.s)
-                    Text("#\(id)")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
-                }
+        InteractiveBoardRow(
+            verticalPadding: 6,
+            accessibilityLabel: "Add \(name) to the watchlist",
+            action: {
+                add(name: name, id: id)
             }
-            .contentShape(Rectangle())
+        ) {
+            HStack {
+                Text(name)
+                    .font(.boardBody)
+                    .foregroundStyle(Board.ink)
+                    .lineLimit(1)
+                Spacer(minLength: Board.Space.s)
+                Text("#\(id)")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Add \(name) to the watchlist")
     }
 
     /// Keep the panel open and say why when the add is refused — closing it looked
@@ -257,7 +259,7 @@ struct WatchlistView: View {
             addItemError = nil
             itemIdInput = ""
             thresholdInput = ""
-            withAnimation(reduceMotion ? nil : .default) {
+            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                 showAddItem = false
             }
         } else {
@@ -322,20 +324,20 @@ struct WatchlistView: View {
         itemIdInput = ""
         thresholdInput = ""
         addItemError = nil
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
             showAddItem = false
         }
     }
 
     private func toggleExpanded(_ itemID: Int) {
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
             expandedItemID = expandedItemID == itemID ? nil : itemID
         }
     }
 
     private func collapseEditor(for itemID: Int) {
         guard expandedItemID == itemID else { return }
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
             expandedItemID = nil
         }
     }
@@ -485,7 +487,7 @@ extension UndoController where Pending == PendingWatchlistUndo {
     /// window expires, preventing Undo from overwriting the newer target or duplicating state.
     func invalidateIfMatching(itemId: Int, reduceMotion: Bool) {
         guard pending?.itemId == itemId else { return }
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
             reset()
         }
     }
@@ -504,8 +506,6 @@ struct WatchlistPriceRow: View {
     let onToggleAlertEditor: () -> Void
     let onCollapseAlertEditor: () -> Void
     let onSetThreshold: (Int?) -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The lowest price is at or under the alert the player set.
     private var thresholdMet: Bool {
@@ -541,7 +541,7 @@ struct WatchlistPriceRow: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if isExpanded {
+            BoardDisclosure(isPresented: isExpanded) {
                 WatchlistPriceAlertEditor(
                     item: item,
                     onSetThreshold: { threshold in
@@ -551,7 +551,6 @@ struct WatchlistPriceRow: View {
                     onCancel: onCollapseAlertEditor
                 )
                 .id(item.id)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
 
             Board.hairline.frame(height: 1)

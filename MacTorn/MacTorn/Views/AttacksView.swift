@@ -158,13 +158,13 @@ struct AttacksView: View {
                     systemImage: showAddTarget ? "minus" : "plus",
                     label: showAddTarget ? "Close add target form" : "Add stakeout target"
                 ) {
-                    withAnimation(reduceMotion ? nil : .default) {
+                    withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                         showAddTarget.toggle()
                     }
                 }
             }
         }) {
-            if showAddTarget {
+            BoardDisclosure(isPresented: showAddTarget) {
                 addTargetPanel
             }
 
@@ -217,7 +217,7 @@ struct AttacksView: View {
     }
 
     private var addTargetPanel: some View {
-        VStack(alignment: .leading, spacing: Board.Space.s) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 TextField("Player ID or profile URL", text: $targetInput)
                     .accessibilityLabel("Player ID or profile URL")
@@ -238,10 +238,11 @@ struct AttacksView: View {
                 .uiTestID("uitest.stakeouts.add")
             }
 
-            if let targetInputError {
-                BoardNotice(tone: .alert, message: targetInputError)
+            BoardDisclosure(item: targetInputError) { error in
+                BoardNotice(tone: .alert, message: error)
+                    .padding(.top, Board.Space.s)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Stakeout input error: \(targetInputError)")
+                    .accessibilityLabel("Stakeout input error: \(error)")
             }
         }
         .padding(.top, Board.Space.s)
@@ -271,9 +272,9 @@ struct AttacksView: View {
         let showPaused = appState.stakeouts.config.isPaused
         let showMuted = !stakeoutAlertsActive && appState.stakeouts.targets.contains { $0.hasAnyAlertEnabled }
 
-        if showPaused || showMuted {
-            VStack(alignment: .leading, spacing: Board.Space.s) {
-                if showPaused {
+        BoardDisclosure(isPresented: showPaused || showMuted) {
+            VStack(alignment: .leading, spacing: 0) {
+                BoardDisclosure(isPresented: showPaused) {
                     BoardNotice(tone: .counting, message: "Stakeout polling is paused") {
                         Button("Resume") {
                             appState.resumeStakeouts()
@@ -282,9 +283,10 @@ struct AttacksView: View {
                         .accessibilityLabel("Resume stakeout polling")
                     }
                     .accessibilityElement(children: .contain)
+                    .padding(.bottom, showMuted ? Board.Space.s : 0)
                 }
 
-                if showMuted {
+                BoardDisclosure(isPresented: showMuted) {
                     BoardNotice(tone: .counting, message: mutedAlertsNoticeMessage) {
                         Button("Enable") {
                             appState.enableStakeoutAlerts()
@@ -1139,45 +1141,39 @@ private struct AttackRow: View {
             : timeAgo == "now" ? ", just now"
             : ", \(timeAgo) ago"
 
+        let opponentId = attack.opponentId(forUserId: userId)
+        let summaryLabel = "\(result), \(direction) \(opponentName)\(timeDescription)"
+
         BoardRow {
             HStack(alignment: .center, spacing: Board.Space.s) {
-                Button {
-                    if let opponentId = attack.opponentId(forUserId: userId) {
-                        BrowserManager.shared.open(TornLink.profile(opponentId))
-                    }
-                } label: {
-                    HStack(alignment: .center, spacing: Board.Space.m) {
-                        Image(systemName: attack.resultIcon(forUserId: userId))
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(tone.ink)
-                            .frame(width: 20)
-                            .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(opponentName)
-                                .font(.boardStrong)
-                                .foregroundStyle(Board.ink)
-                                .lineLimit(1)
-                            Text("\(result), \(userWasAttacker ? "you attacked" : "attacked you")")
-                                .font(.boardDetail)
-                                .foregroundStyle(tone.ink)
-                                .lineLimit(1)
+                if let opponentId {
+                    InteractiveRowButton(
+                        accessibilityLabel: summaryLabel,
+                        action: {
+                            BrowserManager.shared.open(TornLink.profile(opponentId))
                         }
-
-                        Spacer(minLength: Board.Space.s)
-
-                        Text(timeAgo)
-                            .font(.figure(14, weight: .medium))
-                            .foregroundStyle(Board.inkSecondary)
-                            .lineLimit(1)
+                    ) {
+                        attackSummary(
+                            opponentName: opponentName,
+                            result: result,
+                            userWasAttacker: userWasAttacker,
+                            tone: tone,
+                            timeAgo: timeAgo
+                        )
                     }
-                    .contentShape(Rectangle())
+                    .uiTestID("uitest.attack.\(attack.id)")
+                } else {
+                    attackSummary(
+                        opponentName: opponentName,
+                        result: result,
+                        userWasAttacker: userWasAttacker,
+                        tone: tone,
+                        timeAgo: timeAgo
+                    )
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(summaryLabel)
+                    .uiTestID("uitest.attack.\(attack.id)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(result), \(direction) \(opponentName)\(timeDescription)")
-                .disabled(attack.opponentId(forUserId: userId) == nil)
-                .uiTestID("uitest.attack.\(attack.id)")
 
                 if let onStakeOut {
                     IconButton(
@@ -1191,6 +1187,40 @@ private struct AttackRow: View {
                     .disabled(isStakedOut)
                 }
             }
+        }
+    }
+
+    private func attackSummary(
+        opponentName: String,
+        result: String,
+        userWasAttacker: Bool,
+        tone: Board.Tone,
+        timeAgo: String
+    ) -> some View {
+        HStack(alignment: .center, spacing: Board.Space.m) {
+            Image(systemName: attack.resultIcon(forUserId: userId))
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(tone.ink)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(opponentName)
+                    .font(.boardStrong)
+                    .foregroundStyle(Board.ink)
+                    .lineLimit(1)
+                Text("\(result), \(userWasAttacker ? "you attacked" : "attacked you")")
+                    .font(.boardDetail)
+                    .foregroundStyle(tone.ink)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: Board.Space.s)
+
+            Text(timeAgo)
+                .font(.figure(14, weight: .medium))
+                .foregroundStyle(Board.inkSecondary)
+                .lineLimit(1)
         }
     }
 }
