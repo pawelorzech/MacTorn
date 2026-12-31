@@ -32,7 +32,7 @@ final class UndoController<Pending> {
     ) {
         dismissTask?.cancel()
         action()
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
             self.pending = pending
         }
         if let announcement, !announcement.isEmpty {
@@ -42,7 +42,7 @@ final class UndoController<Pending> {
         dismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled, let self else { return }
-            withAnimation(reduceMotion ? nil : .default) {
+            withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                 self.pending = nil
             }
         }
@@ -59,7 +59,7 @@ final class UndoController<Pending> {
         dismissTask?.cancel()
         dismissTask = nil
         restore(pending)
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
             self.pending = nil
         }
         if let text = announcement?(pending), !text.isEmpty {

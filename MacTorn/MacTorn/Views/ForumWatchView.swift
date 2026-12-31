@@ -31,13 +31,13 @@ struct ForumWatchView: View {
                         systemImage: showAddThread ? "minus" : "plus",
                         label: showAddThread ? "Close add thread form" : "Add watched thread"
                     ) {
-                        withAnimation(reduceMotion ? nil : .default) {
+                        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                             showAddThread.toggle()
                         }
                     }
                 }
             }) {
-                if showAddThread {
+                BoardDisclosure(isPresented: showAddThread) {
                     addPanel
                 }
 
@@ -126,15 +126,19 @@ struct ForumWatchView: View {
                 .disabled(threadInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
-            if let threadInputError {
-                BoardNotice(tone: .alert, message: threadInputError)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Thread input error: \(threadInputError)")
-            } else {
-                Text("A forum link or the number after t= in it, like forums.php…t=12345 or 12345.")
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 0) {
+                BoardDisclosure(item: threadInputError) { error in
+                    BoardNotice(tone: .alert, message: error)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Thread input error: \(error)")
+                }
+
+                if threadInputError == nil {
+                    Text("A forum link or the number after t= in it, like forums.php…t=12345 or 12345.")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(.top, Board.Space.s)
@@ -150,7 +154,7 @@ struct ForumWatchView: View {
         Binding(
             get: { appState.forumWatch.config.factionForumAutoMonitor },
             set: { newValue in
-                withAnimation(reduceMotion ? nil : .default) {
+                withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                     appState.setCategoryMonitoring(newValue)
                 }
             }
@@ -164,7 +168,7 @@ struct ForumWatchView: View {
                 isOn: categoryMonitoringBinding
             )
 
-            if appState.forumWatch.config.factionForumAutoMonitor {
+            BoardDisclosure(isPresented: appState.forumWatch.config.factionForumAutoMonitor) {
                 BoardRow {
                     VStack(alignment: .leading, spacing: Board.Space.s) {
                         HStack(spacing: 6) {
@@ -327,7 +331,7 @@ struct ForumWatchView: View {
         }
         threadInput = ""
         threadInputError = nil
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
             showAddThread = false
         }
     }
