@@ -163,6 +163,43 @@ final class TornEndpointTests: XCTestCase {
             .queryItems?.first { $0.name == "selections" })
     }
 
+    func testAwardsEndpointsAreV2PointInTimeAndThrottled() throws {
+        let userIDs = [
+            ("user.honors", "/v2/user/honors", "honors"),
+            ("user.medals", "/v2/user/medals", "medals"),
+            ("user.merits", "/v2/user/merits", "merits"),
+            ("user.personalstats", "/v2/user/personalstats", "personalstats"),
+        ]
+        for (id, expectedPath, capability) in userIDs {
+            let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: id))
+            XCTAssertEqual(endpoint.version, .v2)
+            XCTAssertEqual(endpoint.minimumAccessLevel, .minimal)
+            XCTAssertEqual(endpoint.dataShape, .pointInTime)
+            XCTAssertNil(endpoint.recordLimit)
+            XCTAssertEqual(endpoint.minimumInterval, 900)
+            XCTAssertEqual(endpoint.requiredCapabilities, [capability])
+            XCTAssertFalse(endpoint.critical)
+            let url = try XCTUnwrap(endpoint.url(key: key))
+            XCTAssertEqual(url.path, expectedPath)
+        }
+
+        let catalogIDs = [
+            ("torn.honors", "/v2/torn/honors", "honors"),
+            ("torn.medals", "/v2/torn/medals", "medals"),
+        ]
+        for (id, expectedPath, capability) in catalogIDs {
+            let endpoint = try XCTUnwrap(TornEndpointRegistry.endpoint(id: id))
+            XCTAssertEqual(endpoint.version, .v2)
+            XCTAssertEqual(endpoint.minimumAccessLevel, .publicOnly)
+            XCTAssertEqual(endpoint.dataShape, .pointInTime)
+            XCTAssertEqual(endpoint.budget, .metadata)
+            XCTAssertEqual(endpoint.minimumInterval, 604_800)
+            XCTAssertEqual(endpoint.requiredCapabilities, [capability])
+            let url = try XCTUnwrap(endpoint.url(key: key))
+            XCTAssertEqual(url.path, expectedPath)
+        }
+    }
+
     // MARK: - Documentation generation
 
     /// README's "API Data Usage" table must be exactly what the registry generates.

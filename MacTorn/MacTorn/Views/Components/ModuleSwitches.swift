@@ -14,6 +14,7 @@ extension CompanionStore.Feature {
         case .trades: return "Your open trades and what is being offered. Shows in Money."
         case .shops: return "What every shop sells and for how much. Shows in Travel."
         case .company: return "Job points, work stats, employee alerts, and stock health. Shows in Company."
+        case .awards: return "Honor and medal completion, unspent merits, pinned goals, and closest upcoming awards. Shows in Status."
         }
     }
 }

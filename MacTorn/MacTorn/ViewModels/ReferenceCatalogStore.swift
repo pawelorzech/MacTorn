@@ -15,11 +15,27 @@ final class ReferenceCatalogStore {
     private static var itemCatalogCacheKey: String { "itemCatalogCache" }
     private static var itemCatalogFetchedAtKey: String { "itemCatalogFetchedAt" }
     private nonisolated static let itemCatalogCacheFilename = "item-catalog-cache.json"
+    private static var honorsCatalogFetchedAtKey: String { "honorsCatalogFetchedAt" }
+    private static var medalsCatalogFetchedAtKey: String { "medalsCatalogFetchedAt" }
+    private nonisolated static let honorsCatalogCacheFilename = "honors-catalog-cache.json"
+    private nonisolated static let medalsCatalogCacheFilename = "medals-catalog-cache.json"
 
     nonisolated static func defaultItemCatalogCacheURL(fileManager: FileManager = .default) -> URL? {
         fileManager.urls(for: .cachesDirectory, in: .userDomainMask)
             .first?
             .appendingPathComponent(itemCatalogCacheFilename, isDirectory: false)
+    }
+
+    nonisolated static func defaultHonorsCatalogCacheURL(fileManager: FileManager = .default) -> URL? {
+        fileManager.urls(for: .cachesDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent(honorsCatalogCacheFilename, isDirectory: false)
+    }
+
+    nonisolated static func defaultMedalsCatalogCacheURL(fileManager: FileManager = .default) -> URL? {
+        fileManager.urls(for: .cachesDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent(medalsCatalogCacheFilename, isDirectory: false)
     }
 
     /// Only the app's own defaults may share the on-disk cache. Any other defaults (tests,
@@ -29,11 +45,22 @@ final class ReferenceCatalogStore {
             .appendingPathComponent("item-catalog-cache-\(UUID().uuidString).json", isDirectory: false)
     }
 
+    private nonisolated static func isolatedAwardsCatalogCacheURL(prefix: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(prefix)-\(UUID().uuidString).json", isDirectory: false)
+    }
+
     /// A week. Torn adds items occasionally, never hourly.
     static let itemCatalogMaxAge: TimeInterval = 604_800
+    /// A week. Torn adds honors and medals infrequently.
+    static let awardsCatalogMaxAge: TimeInterval = 604_800
 
     /// Most entries MacTorn will keep from one catalog response.
     nonisolated static let itemCatalogMaxEntries = 5_000
+    /// Bounded pagination limits for `/v2/torn/honors` (Torn defaults to 20 per page).
+    nonisolated static let honorsCatalogPageSize = 100
+    nonisolated static let honorsCatalogMaxPages = 50
+    nonisolated static let honorsCatalogMaxEntries = 5_000
 
     var stocksMetadata: [Int: StockMetadata] = [:] {
         didSet {
@@ -77,6 +104,13 @@ final class ReferenceCatalogStore {
 
     @ObservationIgnored var stocksBackoff = RetryBackoff()
     @ObservationIgnored var itemCatalogBackoff = RetryBackoff()
+    @ObservationIgnored var honorsCatalogBackoff = RetryBackoff()
+    @ObservationIgnored var medalsCatalogBackoff = RetryBackoff()
+    var honorsCatalog: [Int: TornHonorDefinition] = [:]
+    var medalsCatalog: [Int: TornMedalDefinition] = [:]
+    @ObservationIgnored var honorsCatalogFetchedAt: Date?
+    @ObservationIgnored var medalsCatalogFetchedAt: Date?
+    @ObservationIgnored private var isFetchingHonorsCatalog = false
     @ObservationIgnored var itemCatalogFetchedAt: Date?
     @ObservationIgnored var itemCatalogCacheExpanded = false
     @ObservationIgnored var cachedShopCatalog: [ShopItem]?
@@ -127,13 +161,17 @@ final class ReferenceCatalogStore {
     @ObservationIgnored private let requester: TornRequester
     @ObservationIgnored private let accountSession: AccountSessionStore
     @ObservationIgnored let itemCatalogCacheURL: URL?
+    @ObservationIgnored let honorsCatalogCacheURL: URL?
+    @ObservationIgnored let medalsCatalogCacheURL: URL?
 
     init(
         defaults: UserDefaults,
         time: TimeSource,
         requester: TornRequester,
         accountSession: AccountSessionStore,
-        itemCatalogCacheURL: URL? = nil
+        itemCatalogCacheURL: URL? = nil,
+        honorsCatalogCacheURL: URL? = nil,
+        medalsCatalogCacheURL: URL? = nil
     ) {
         self.defaults = defaults
         self.time = time
@@ -143,6 +181,14 @@ final class ReferenceCatalogStore {
             ?? (defaults === UserDefaults.standard
                 ? Self.defaultItemCatalogCacheURL()
                 : Self.isolatedItemCatalogCacheURL())
+        self.honorsCatalogCacheURL = honorsCatalogCacheURL
+            ?? (defaults === UserDefaults.standard
+                ? Self.defaultHonorsCatalogCacheURL()
+                : Self.isolatedAwardsCatalogCacheURL(prefix: "honors-catalog-cache"))
+        self.medalsCatalogCacheURL = medalsCatalogCacheURL
+            ?? (defaults === UserDefaults.standard
+                ? Self.defaultMedalsCatalogCacheURL()
+                : Self.isolatedAwardsCatalogCacheURL(prefix: "medals-catalog-cache"))
     }
 
     // MARK: - Stocks Metadata
@@ -764,6 +810,186 @@ final class ReferenceCatalogStore {
         itemSearchIndex = Self.buildItemSearchIndex(from: itemCatalog)
         itemSearchIndexDirty = false
     }
+
+    // MARK: - Weekly Honors & Medals Catalogs
+
+    var honorsCatalogIsStale: Bool {
+        guard !honorsCatalog.isEmpty, let fetchedAt = honorsCatalogFetchedAt else { return true }
+        return time.now.timeIntervalSince(fetchedAt) > Self.awardsCatalogMaxAge
+    }
+
+    var medalsCatalogIsStale: Bool {
+        guard !medalsCatalog.isEmpty, let fetchedAt = medalsCatalogFetchedAt else { return true }
+        return time.now.timeIntervalSince(fetchedAt) > Self.awardsCatalogMaxAge
+    }
+
+    private func loadHonorsCatalogFromDiskIfNeeded() async {
+        if honorsCatalogFetchedAt == nil {
+            let stored = defaults.double(forKey: Self.honorsCatalogFetchedAtKey)
+            if stored > 0 {
+                honorsCatalogFetchedAt = Date(timeIntervalSince1970: stored)
+            }
+        }
+        guard honorsCatalog.isEmpty, let cacheURL = honorsCatalogCacheURL else { return }
+        let decoded: [Int: TornHonorDefinition]? = await Self.runDetachedCancellable(priority: .utility) {
+            guard let data = try? Data(contentsOf: cacheURL) else { return nil }
+            return try? JSONDecoder().decode([Int: TornHonorDefinition].self, from: data)
+        }
+        if let decoded, !decoded.isEmpty {
+            honorsCatalog = decoded
+        }
+    }
+
+    private func loadMedalsCatalogFromDiskIfNeeded() async {
+        if medalsCatalogFetchedAt == nil {
+            let stored = defaults.double(forKey: Self.medalsCatalogFetchedAtKey)
+            if stored > 0 {
+                medalsCatalogFetchedAt = Date(timeIntervalSince1970: stored)
+            }
+        }
+        guard medalsCatalog.isEmpty, let cacheURL = medalsCatalogCacheURL else { return }
+        let decoded: [Int: TornMedalDefinition]? = await Self.runDetachedCancellable(priority: .utility) {
+            guard let data = try? Data(contentsOf: cacheURL) else { return nil }
+            return try? JSONDecoder().decode([Int: TornMedalDefinition].self, from: data)
+        }
+        if let decoded, !decoded.isEmpty {
+            medalsCatalog = decoded
+        }
+    }
+
+    func honorsCatalogRefreshingIfNeeded() async -> AwardsCatalogRefreshResult<[Int: TornHonorDefinition]> {
+        await loadHonorsCatalogFromDiskIfNeeded()
+        guard honorsCatalogIsStale else { return .success(honorsCatalog) }
+        if let denial = requester.denial("torn.honors") {
+            return .denied(denial.userExplanation, honorsCatalog)
+        }
+        guard honorsCatalogBackoff.allows(at: time.now) else {
+            return .failed(honorsCatalog)
+        }
+        let fetched = await fetchHonorsCatalog()
+        return fetched ? .success(honorsCatalog) : .failed(honorsCatalog)
+    }
+
+    func medalsCatalogRefreshingIfNeeded() async -> AwardsCatalogRefreshResult<[Int: TornMedalDefinition]> {
+        await loadMedalsCatalogFromDiskIfNeeded()
+        guard medalsCatalogIsStale else { return .success(medalsCatalog) }
+        if let denial = requester.denial("torn.medals") {
+            return .denied(denial.userExplanation, medalsCatalog)
+        }
+        guard medalsCatalogBackoff.allows(at: time.now) else {
+            return .failed(medalsCatalog)
+        }
+        let fetched = await fetchMedalsCatalog()
+        return fetched ? .success(medalsCatalog) : .failed(medalsCatalog)
+    }
+
+    @discardableResult
+    func fetchHonorsCatalog(pageSize: Int = ReferenceCatalogStore.honorsCatalogPageSize) async -> Bool {
+        guard !isFetchingHonorsCatalog, !requester.isInFlight("torn.honors") else { return false }
+        let effectivePageSize = max(1, min(pageSize, Self.honorsCatalogMaxEntries))
+        isFetchingHonorsCatalog = true
+        defer { isFetchingHonorsCatalog = false }
+
+        var combined: [Int: TornHonorDefinition] = [:]
+        var offset = 0
+        var pagesFetched = 0
+
+        while pagesFetched < Self.honorsCatalogMaxPages {
+            guard !Task.isCancelled else { return false }
+            let query = [
+                URLQueryItem(name: "limit", value: String(effectivePageSize)),
+                URLQueryItem(name: "offset", value: String(offset)),
+                URLQueryItem(name: "sort", value: "ASC"),
+            ]
+            let result = await requester.fetchDecodable(
+                "torn.honors",
+                as: TornHonorsCatalogResponse.self,
+                query: query
+            )
+            switch result {
+            case .loaded(let response):
+                pagesFetched += 1
+                let previousCount = combined.count
+                for (id, honor) in response.honors {
+                    if combined.count < Self.honorsCatalogMaxEntries || combined[id] != nil {
+                        combined[id] = honor
+                    }
+                }
+                let pageCount = response.rawCount
+                if pageCount == 0
+                    || pageCount < effectivePageSize
+                    || combined.count == previousCount
+                    || combined.count >= Self.honorsCatalogMaxEntries {
+                    pagesFetched = Self.honorsCatalogMaxPages
+                    break
+                }
+                offset += pageCount
+            case .failed:
+                honorsCatalogBackoff.fail(at: time.now)
+                return false
+            case .nothingToServe, .skipped, .superseded:
+                return false
+            }
+        }
+
+        guard !combined.isEmpty else {
+            honorsCatalogBackoff.fail(at: time.now)
+            return false
+        }
+
+        let parsed = combined
+        let cacheURL = honorsCatalogCacheURL
+        let wroteFile = await Self.runDetachedCancellable(priority: .utility) { () -> Bool in
+            guard let encoded = try? JSONEncoder().encode(parsed) else { return false }
+            return Self.writeItemCatalogCache(encoded, to: cacheURL)
+        }
+        honorsCatalog = parsed
+        let now = time.now
+        honorsCatalogFetchedAt = now
+        if wroteFile {
+            defaults.set(now.timeIntervalSince1970, forKey: Self.honorsCatalogFetchedAtKey)
+        }
+        honorsCatalogBackoff.succeed()
+        return true
+    }
+
+    @discardableResult
+    func fetchMedalsCatalog() async -> Bool {
+        guard !requester.isInFlight("torn.medals") else { return false }
+        let result = await requester.fetchDecodable("torn.medals", as: TornMedalsCatalogResponse.self)
+        switch result {
+        case .loaded(let response):
+            guard !response.medals.isEmpty else {
+                medalsCatalogBackoff.fail(at: time.now)
+                return false
+            }
+            let parsed = response.medals
+            let cacheURL = medalsCatalogCacheURL
+            let wroteFile = await Self.runDetachedCancellable(priority: .utility) { () -> Bool in
+                guard let encoded = try? JSONEncoder().encode(parsed) else { return false }
+                return Self.writeItemCatalogCache(encoded, to: cacheURL)
+            }
+            medalsCatalog = parsed
+            let now = time.now
+            medalsCatalogFetchedAt = now
+            if wroteFile {
+                defaults.set(now.timeIntervalSince1970, forKey: Self.medalsCatalogFetchedAtKey)
+            }
+            medalsCatalogBackoff.succeed()
+            return true
+        case .failed:
+            medalsCatalogBackoff.fail(at: time.now)
+            return false
+        case .nothingToServe, .skipped, .superseded:
+            return false
+        }
+    }
+}
+
+enum AwardsCatalogRefreshResult<Value: Sendable>: Sendable {
+    case success(Value)
+    case denied(String, Value)
+    case failed(Value)
 }
 
 // MARK: - Serialized Item Catalog Cache Writer

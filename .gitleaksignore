@@ -3,3 +3,7 @@
 34ff35168e4737763b5c1f64f625739d836ef8cc:MacTorn/MacTornTests/ViewModels/SettingsCoordinatorTests.swift:generic-api-key:72
 34ff35168e4737763b5c1f64f625739d836ef8cc:MacTorn/MacTornTests/ViewModels/SettingsCoordinatorTests.swift:generic-api-key:75
 42104cdf1581467f8e1ba8d55bf697871b94ee4a:MacTorn/MacTornTests/ViewModels/AppStateTests.swift:generic-api-key:2937
+
+# False positive on UserDefaults prefix literal "companion.pinnedAwards.v1." in commit f7810318c7cd8b94804f29958ab9a9a667c1ac1e
+# (identifier renamed to pinnedAwardsDefaultsPrefix in follow-up commit so HEAD does not trigger generic-api-key).
+f7810318c7cd8b94804f29958ab9a9a667c1ac1e:MacTorn/MacTorn/ViewModels/CompanionStore.swift:generic-api-key:303

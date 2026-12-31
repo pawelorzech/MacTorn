@@ -253,7 +253,7 @@ private final class FeatureRefreshCell {
 @MainActor @Observable
 final class CompanionStore: AccountResettable {
     enum Feature: String, CaseIterable {
-        case recruiting, stocks, competition, trades, shops, company
+        case recruiting, stocks, competition, trades, shops, company, awards
         var title: String {
             switch self {
             case .recruiting: return "Find open OC slots"
@@ -262,6 +262,7 @@ final class CompanionStore: AccountResettable {
             case .trades: return "Trade monitor"
             case .shops: return "Travel shop prices"
             case .company: return "Company & job"
+            case .awards: return "Awards & merits"
             }
         }
 
@@ -274,6 +275,7 @@ final class CompanionStore: AccountResettable {
             case .trades: return ["user.trades"]
             case .shops: return ["torn.items"]
             case .company: return ["user.jobpoints", "user.workstats", "company.profile", "company.employees", "company.stock"]
+            case .awards: return ["torn.honors", "torn.medals", "user.honors", "user.medals", "user.merits", "user.personalstats"]
             }
         }
 
@@ -285,7 +287,7 @@ final class CompanionStore: AccountResettable {
             case .recruiting: return AlertKey.companionRecruiting
             case .stocks: return AlertKey.companionStockBonuses
             case .trades: return AlertKey.companionTrades
-            case .competition, .shops, .company: return nil
+            case .competition, .shops, .company, .awards: return nil
             }
         }
 
@@ -298,6 +300,9 @@ final class CompanionStore: AccountResettable {
     /// Torn's answer when a competition or elimination round is not running (code 33).
     private static let noCompetitionCode = 33
     private static let stockPriceAlertsKeyPrefix = "companion.stockPriceAlerts.v1."
+    private static let pinnedAwardsDefaultsPrefix = "companion.pinnedAwards.v1."
+    private static let awardCategoryDetailMinInterval: TimeInterval = 900
+    static let maxPinnedAwards = 5
 
     private struct LossyStockPriceAlertRule: Decodable {
         let value: StockPriceAlertRule?
@@ -382,6 +387,22 @@ final class CompanionStore: AccountResettable {
     var companyProfile: CompanyProfile?
     var companyEmployees: [CompanyEmployee] = []
     var companyStock: [CompanyStockItem] = []
+    var honorsCatalog: [Int: TornHonorDefinition] = [:]
+    var medalsCatalog: [Int: TornMedalDefinition] = [:]
+    /// Tri-state: `nil` until `user/honors` succeeds (never treated as confirmed empty).
+    var userHonors: [UserAwardRecord]? = nil
+    /// Tri-state: `nil` until `user/medals` succeeds (never treated as confirmed empty).
+    var userMedals: [UserAwardRecord]? = nil
+    /// Authoritative per-award unlock/progress details from `/v2/user/honors?cat=<cat>`.
+    var userHonorDetails: [Int: UserAwardDetail] = [:]
+    /// Authoritative per-award unlock/progress details from `/v2/user/medals?cat=<cat>`.
+    var userMedalDetails: [Int: UserAwardDetail] = [:]
+    var userMerits: UserMeritsSnapshot?
+    var userPersonalStats: UserPersonalStatsSnapshot?
+    private(set) var pinnedAwardIDs: [AwardID] = []
+    private(set) var awardsSummary: AwardsSummary?
+    @ObservationIgnored private var awardsCatalogLoadedAt: Date?
+    @ObservationIgnored private var awardCategoryDetailsFetchedAt: [String: Date] = [:]
     @ObservationIgnored var onCompanyDataUpdated: (() -> Void)?
     @ObservationIgnored var onCompanyEnabledChanged: (() -> Void)?
     var errors: [String: String] = [:]
@@ -411,6 +432,7 @@ final class CompanionStore: AccountResettable {
         pendingBackupStockPriceAlerts = loadedPending.rules
         pendingBackupStockPriceAlertsTargetFingerprint = loadedPending.targetFingerprint
         reloadStockPriceAlerts()
+        reloadPinnedAwards()
     }
 
     func setEnabled(_ feature: Feature, _ value: Bool) {
@@ -616,6 +638,7 @@ final class CompanionStore: AccountResettable {
         featureTasks.removeValue(forKey: feature)?.cancel()
         setRefreshing(false, for: feature)
         if feature == .shops { shopsLoadedAt = nil }
+        if feature == .awards { awardsCatalogLoadedAt = nil }
         environment.requester.makeDue(feature.endpointIDs)
     }
 
@@ -642,8 +665,13 @@ final class CompanionStore: AccountResettable {
         calendarActivities = []; calendarStartTime = nil; notAvailable = [:]
         teams = []; trades = []; tradeDetails = [:]; shops = []; warfare = [:]; nextWarPage = [:]
         jobPoints = nil; workStats = nil; companyProfile = nil; companyEmployees = []; companyStock = []
+        honorsCatalog = [:]; medalsCatalog = [:]; userHonors = nil; userMedals = nil
+        userHonorDetails = [:]; userMedalDetails = [:]
+        userMerits = nil; userPersonalStats = nil; awardsSummary = nil
+        awardsCatalogLoadedAt = nil; awardCategoryDetailsFetchedAt = [:]
         errors = [:]; fetchedAt = [:]
         reloadStockPriceAlerts()
+        reloadPinnedAwards()
     }
 
     func start() {
@@ -681,6 +709,13 @@ final class CompanionStore: AccountResettable {
             // Access was lost: one more pass is due to clear the director data still held.
             return companyProfile != nil || !companyEmployees.isEmpty || !companyStock.isEmpty
                 || Self.companyAccessDependentEndpointIDs.contains { fetchedAt[$0] != nil || errors[$0] != nil }
+        case .awards:
+            let catalogDue = awardsCatalogLoadedAt.map({ environment.time.now.timeIntervalSince($0) >= ReferenceCatalogStore.awardsCatalogMaxAge }) ?? true
+            return catalogDue
+                || environment.requester.isDue("user.honors")
+                || environment.requester.isDue("user.medals")
+                || environment.requester.isDue("user.merits")
+                || environment.requester.isDue("user.personalstats")
         }
     }
 
@@ -725,6 +760,15 @@ final class CompanionStore: AccountResettable {
 
     func retry(_ feature: Feature) {
         guard featureTasks[feature] == nil else { return }
+        if feature == .awards {
+            let userEndpoints = ["user.honors", "user.medals", "user.merits", "user.personalstats"]
+            environment.requester.makeDue(userEndpoints.filter { environment.requester.isDue($0, every: 30) })
+            if honorsCatalog.isEmpty || medalsCatalog.isEmpty {
+                awardsCatalogLoadedAt = nil
+            }
+            start(feature)
+            return
+        }
         // A refresh within thirty seconds of the last read just waits for that read.
         environment.requester.makeDue(feature.endpointIDs.filter { environment.requester.isDue($0, every: 30) })
         if feature == .shops { shopsLoadedAt = nil }
@@ -749,7 +793,307 @@ final class CompanionStore: AccountResettable {
             await refreshShopsFeature(token: token, resetToken: resetToken)
         case .company:
             await refreshCompany(token: token, resetToken: resetToken)
+        case .awards:
+            await refreshAwards(token: token, resetToken: resetToken)
         }
+    }
+
+    // MARK: - Awards & Merits
+
+    static func pinnedAwardsDefaultsKey(for apiKey: String) -> String {
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return pinnedAwardsDefaultsPrefix + "default" }
+        let digest = SHA256.hash(data: Data(trimmed.utf8))
+        let scope = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return pinnedAwardsDefaultsPrefix + scope
+    }
+
+    func reloadPinnedAwards() {
+        let key = Self.pinnedAwardsDefaultsKey(for: environment.accountSession.apiKey)
+        guard let data = defaults.data(forKey: key),
+              let decoded = try? JSONDecoder().decode([AwardID].self, from: data) else {
+            pinnedAwardIDs = []
+            rebuildAwardsSummary()
+            return
+        }
+        var seen = Set<AwardID>()
+        var normalized: [AwardID] = []
+        for id in decoded where id.numericID > 0 && seen.insert(id).inserted {
+            normalized.append(id)
+            if normalized.count == Self.maxPinnedAwards { break }
+        }
+        pinnedAwardIDs = normalized
+        rebuildAwardsSummary()
+    }
+
+    func isAwardPinned(_ awardID: AwardID) -> Bool {
+        pinnedAwardIDs.contains(awardID)
+    }
+
+    @discardableResult
+    func togglePinnedAward(_ awardID: AwardID) -> Bool {
+        if let index = pinnedAwardIDs.firstIndex(of: awardID) {
+            pinnedAwardIDs.remove(at: index)
+        } else {
+            guard pinnedAwardIDs.count < Self.maxPinnedAwards else { return false }
+            pinnedAwardIDs.append(awardID)
+        }
+        persistPinnedAwards()
+        rebuildAwardsSummary()
+        return true
+    }
+
+    private func persistPinnedAwards() {
+        let key = Self.pinnedAwardsDefaultsKey(for: environment.accountSession.apiKey)
+        if pinnedAwardIDs.isEmpty {
+            defaults.removeObject(forKey: key)
+            return
+        }
+        if let data = try? JSONEncoder().encode(pinnedAwardIDs) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    /// Prunes ONLY pinned IDs that are authoritatively confirmed earned by Torn (`user/honors`,
+    /// `user/medals`, or detailed `is_unlocked == true`). Never prunes pins because of missing
+    /// catalogs, denied endpoints, or failed reads.
+    private func pruneConfirmedEarnedPins() {
+        guard !pinnedAwardIDs.isEmpty else { return }
+        var confirmedEarned = Set<AwardID>()
+        if let userHonors {
+            for record in userHonors {
+                confirmedEarned.insert(AwardID(kind: .honor, numericID: record.id))
+            }
+        }
+        for detail in userHonorDetails.values where detail.isUnlocked {
+            confirmedEarned.insert(AwardID(kind: .honor, numericID: detail.id))
+        }
+        if let userMedals {
+            for record in userMedals {
+                confirmedEarned.insert(AwardID(kind: .medal, numericID: record.id))
+            }
+        }
+        for detail in userMedalDetails.values where detail.isUnlocked {
+            confirmedEarned.insert(AwardID(kind: .medal, numericID: detail.id))
+        }
+        guard !confirmedEarned.isEmpty else { return }
+        let beforeCount = pinnedAwardIDs.count
+        pinnedAwardIDs.removeAll { confirmedEarned.contains($0) }
+        if pinnedAwardIDs.count != beforeCount {
+            persistPinnedAwards()
+        }
+    }
+
+    func rebuildAwardsSummary() {
+        let hasAnyData = !honorsCatalog.isEmpty
+            || !medalsCatalog.isEmpty
+            || userHonors != nil
+            || userMedals != nil
+            || !userHonorDetails.isEmpty
+            || !userMedalDetails.isEmpty
+            || userMerits != nil
+            || userPersonalStats != nil
+            || !pinnedAwardIDs.isEmpty
+        guard hasAnyData else {
+            awardsSummary = nil
+            return
+        }
+        awardsSummary = AwardsProgressEvaluator.evaluate(
+            honorsCatalog: honorsCatalog,
+            medalsCatalog: medalsCatalog,
+            achievedHonors: userHonors,
+            achievedMedals: userMedals,
+            honorDetails: userHonorDetails,
+            medalDetails: userMedalDetails,
+            merits: userMerits,
+            personalStats: userPersonalStats,
+            pinnedIDs: pinnedAwardIDs
+        )
+    }
+
+    /// Loads authoritative `is_unlocked` and `progress` details for a specific category via
+    /// Torn's official `/v2/user/honors?cat=<cat>` and `/v2/user/medals?cat=<cat>` endpoints,
+    /// throttled per category to `awardCategoryDetailMinInterval` (900s).
+    func loadAwardCategoryDetailsIfNeeded(for category: AwardCategory) {
+        guard enabled.contains(.awards),
+              environment.canTalkToTorn,
+              category != .all else { return }
+        let token = generation(for: .awards)
+        let resetToken = resetGeneration
+        Task { [weak self] in
+            guard let self else { return }
+            await self.refreshAwardCategoryDetails(for: category, token: token, resetToken: resetToken)
+        }
+    }
+
+    func refreshAwardCategoryDetails(for category: AwardCategory) async {
+        guard enabled.contains(.awards),
+              environment.canTalkToTorn,
+              category != .all else { return }
+        await refreshAwardCategoryDetails(
+            for: category,
+            token: generation(for: .awards),
+            resetToken: resetGeneration
+        )
+    }
+
+    private func refreshAwardCategoryDetails(for category: AwardCategory, token: UInt, resetToken: UInt) async {
+        let honorCats = category.tornHonorCategories
+        let medalCats = category.tornMedalCategories
+        var updated = false
+
+        for tornCat in honorCats {
+            guard isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+            let cacheKey = "honor:\(tornCat)"
+            if let last = awardCategoryDetailsFetchedAt[cacheKey],
+               environment.time.now.timeIntervalSince(last) < Self.awardCategoryDetailMinInterval {
+                continue
+            }
+            if let response: UserHonorsDetailedResponse = await request(
+                "user.honors",
+                feature: .awards,
+                query: [URLQueryItem(name: "cat", value: tornCat)]
+            ), isFeatureActive(.awards, token: token, resetToken: resetToken) {
+                awardCategoryDetailsFetchedAt[cacheKey] = environment.time.now
+                for detail in response.honors {
+                    userHonorDetails[detail.id] = detail
+                }
+                updated = true
+            }
+        }
+
+        for tornCat in medalCats {
+            guard isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+            let cacheKey = "medal:\(tornCat)"
+            if let last = awardCategoryDetailsFetchedAt[cacheKey],
+               environment.time.now.timeIntervalSince(last) < Self.awardCategoryDetailMinInterval {
+                continue
+            }
+            if let response: UserMedalsDetailedResponse = await request(
+                "user.medals",
+                feature: .awards,
+                query: [URLQueryItem(name: "cat", value: tornCat)]
+            ), isFeatureActive(.awards, token: token, resetToken: resetToken) {
+                awardCategoryDetailsFetchedAt[cacheKey] = environment.time.now
+                for detail in response.medals {
+                    userMedalDetails[detail.id] = detail
+                }
+                updated = true
+            }
+        }
+
+        guard updated, isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+        pruneConfirmedEarnedPins()
+        rebuildAwardsSummary()
+    }
+
+    private func refreshAwards(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+
+        async let honorsCatalogTask: Void = refreshHonorsCatalog(token: token, resetToken: resetToken)
+        async let medalsCatalogTask: Void = refreshMedalsCatalog(token: token, resetToken: resetToken)
+        async let userHonorsTask: Void = refreshUserHonors(token: token, resetToken: resetToken)
+        async let userMedalsTask: Void = refreshUserMedals(token: token, resetToken: resetToken)
+        async let userMeritsTask: Void = refreshUserMerits(token: token, resetToken: resetToken)
+        async let userPersonalStatsTask: Void = refreshUserPersonalStats(token: token, resetToken: resetToken)
+        _ = await (honorsCatalogTask, medalsCatalogTask, userHonorsTask, userMedalsTask, userMeritsTask, userPersonalStatsTask)
+
+        guard isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+        if !honorsCatalog.isEmpty && !medalsCatalog.isEmpty {
+            awardsCatalogLoadedAt = environment.time.now
+        }
+        pruneConfirmedEarnedPins()
+        rebuildAwardsSummary()
+    }
+
+    private func refreshHonorsCatalog(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+        let identity = environment.accountSession.identity
+        guard let result = await concurrencyGate.withPermit({
+            guard self.isFeatureActive(.awards, token: token, resetToken: resetToken),
+                  self.environment.accountSession.isCurrent(identity) else {
+                return nil as AwardsCatalogRefreshResult<[Int: TornHonorDefinition]>?
+            }
+            return await self.environment.catalogStore.honorsCatalogRefreshingIfNeeded()
+        }), let unwrapped = result else { return }
+        guard isFeatureActive(.awards, token: token, resetToken: resetToken),
+              environment.accountSession.isCurrent(identity) else { return }
+        switch unwrapped {
+        case .success(let catalog):
+            honorsCatalog = catalog
+            fetchedAt["torn.honors"] = environment.catalogStore.honorsCatalogFetchedAt ?? environment.time.now
+            errors["torn.honors"] = nil
+        case .denied(let message, let catalog):
+            if !catalog.isEmpty { honorsCatalog = catalog }
+            errors["torn.honors"] = message
+        case .failed(let catalog):
+            if !catalog.isEmpty { honorsCatalog = catalog }
+            errors["torn.honors"] = "Could not refresh the honor catalog."
+        }
+    }
+
+    private func refreshMedalsCatalog(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+        let identity = environment.accountSession.identity
+        guard let result = await concurrencyGate.withPermit({
+            guard self.isFeatureActive(.awards, token: token, resetToken: resetToken),
+                  self.environment.accountSession.isCurrent(identity) else {
+                return nil as AwardsCatalogRefreshResult<[Int: TornMedalDefinition]>?
+            }
+            return await self.environment.catalogStore.medalsCatalogRefreshingIfNeeded()
+        }), let unwrapped = result else { return }
+        guard isFeatureActive(.awards, token: token, resetToken: resetToken),
+              environment.accountSession.isCurrent(identity) else { return }
+        switch unwrapped {
+        case .success(let catalog):
+            medalsCatalog = catalog
+            fetchedAt["torn.medals"] = environment.catalogStore.medalsCatalogFetchedAt ?? environment.time.now
+            errors["torn.medals"] = nil
+        case .denied(let message, let catalog):
+            if !catalog.isEmpty { medalsCatalog = catalog }
+            errors["torn.medals"] = message
+        case .failed(let catalog):
+            if !catalog.isEmpty { medalsCatalog = catalog }
+            errors["torn.medals"] = "Could not refresh the medal catalog."
+        }
+    }
+
+    private func refreshUserHonors(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.awards, token: token, resetToken: resetToken),
+              environment.requester.isDue("user.honors"),
+              let value: UserHonorsResponse = await request("user.honors", feature: .awards),
+              isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+        userHonors = value.honors
+        for detail in value.detailed {
+            userHonorDetails[detail.id] = detail
+        }
+    }
+
+    private func refreshUserMedals(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.awards, token: token, resetToken: resetToken),
+              environment.requester.isDue("user.medals"),
+              let value: UserMedalsResponse = await request("user.medals", feature: .awards),
+              isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+        userMedals = value.medals
+        for detail in value.detailed {
+            userMedalDetails[detail.id] = detail
+        }
+    }
+
+    private func refreshUserMerits(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.awards, token: token, resetToken: resetToken),
+              environment.requester.isDue("user.merits"),
+              let value: UserMeritsResponse = await request("user.merits", feature: .awards),
+              isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+        userMerits = value.merits
+    }
+
+    private func refreshUserPersonalStats(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.awards, token: token, resetToken: resetToken),
+              environment.requester.isDue("user.personalstats"),
+              let value: UserPersonalStatsResponse = await request("user.personalstats", feature: .awards),
+              isFeatureActive(.awards, token: token, resetToken: resetToken) else { return }
+        userPersonalStats = value.personalstats
     }
 
     private static let companyAccessDependentEndpointIDs = [
@@ -1676,27 +2020,30 @@ final class CompanionStore: AccountResettable {
         onCalendarEntriesUpdated?()
     }
 
-    func request<Value: Decodable>(_ id: String, feature: Feature? = nil) async -> Value? {
-        await loadDecodable(id, feature: feature)
+    func request<Value: Decodable>(_ id: String, feature: Feature? = nil, query: [URLQueryItem] = []) async -> Value? {
+        await loadDecodable(id, feature: feature, extraQuery: query)
     }
 
     private func loadDecodable<Value: Decodable>(_ id: String, to: Int? = nil, parameter: Int? = nil,
-                                                 feature: Feature? = nil) async -> Value? {
-        await performLoad(id, to: to, parameter: parameter, feature: feature) { requester, query in
+                                                 feature: Feature? = nil,
+                                                 extraQuery: [URLQueryItem] = []) async -> Value? {
+        await performLoad(id, to: to, parameter: parameter, feature: feature, extraQuery: extraQuery) { requester, query in
             await requester.fetchDecodable(id, as: Value.self, parameter: parameter, query: query)
         }
     }
 
     private func load<Value>(_ id: String, to: Int? = nil, parameter: Int? = nil,
                              feature: Feature? = nil,
+                             extraQuery: [URLQueryItem] = [],
                              parse: @escaping @Sendable (Data, [String: Any]) -> Value?) async -> Value? {
-        await performLoad(id, to: to, parameter: parameter, feature: feature) { requester, query in
+        await performLoad(id, to: to, parameter: parameter, feature: feature, extraQuery: extraQuery) { requester, query in
             await requester.fetch(id, parameter: parameter, query: query, decode: parse)
         }
     }
 
     private func performLoad<Value>(_ id: String, to: Int? = nil, parameter: Int? = nil,
                                     feature: Feature? = nil,
+                                    extraQuery: [URLQueryItem] = [],
                                     execute: @MainActor (TornRequester, [URLQueryItem]) async -> TornFetch<Value>) async -> Value? {
         let requester = environment.requester
         guard !Task.isCancelled, !requester.isInFlight(id) else { return nil }
@@ -1719,7 +2066,7 @@ final class CompanionStore: AccountResettable {
         let resolvedFeature = feature ?? Feature.forEndpoint(id)
         let resetToken = resetGeneration
         let featureToken = resolvedFeature.map { generation(for: $0) }
-        let query = to.map { [URLQueryItem(name: "to", value: String($0))] } ?? []
+        let query = (to.map { [URLQueryItem(name: "to", value: String($0))] } ?? []) + extraQuery
         guard let result: TornFetch<Value> = await concurrencyGate.withPermit({
             guard !Task.isCancelled, !requester.isInFlight(id) else { return .superseded }
             guard self.resetGeneration == resetToken else { return .superseded }

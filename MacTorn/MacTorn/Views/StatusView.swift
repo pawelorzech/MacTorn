@@ -5,6 +5,7 @@ import SwiftUI
 struct StatusView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
+    @State private var scrollRequest: BoardScrollRequest?
 
     #if DEBUG
     private let onBodyEvaluation: (@MainActor () -> Void)?
@@ -22,7 +23,7 @@ struct StatusView: View {
     }
 
     var body: some View {
-        BoardPage {
+        BoardPage(scrollRequest: scrollRequest) {
             let _ = recordBodyEvaluation()
             TabModuleStateView(
                 tab: .status,
@@ -71,6 +72,8 @@ struct StatusView: View {
                 || (appState.player.notificationCounts == nil && appState.player.unreadMessages > 0) {
                 waitingSection
             }
+
+            AwardsPanel()
 
             CompetitionPanel()
 
@@ -182,24 +185,34 @@ struct StatusView: View {
     private var waitingSection: some View {
         let counts = appState.player.notificationCounts
         let messages = counts?.messages ?? appState.player.unreadMessages
+        let awardsModuleEnabled = appState.companion.enabled.contains(.awards)
         let items: [(count: Int, noun: String, url: URL)] = [
             (messages, "message", TornLink.messages),
             (counts?.events ?? 0, "event", TornLink.events),
-            (counts?.awards ?? 0, "award", TornLink.page("awards.php")),
+            (counts?.awards ?? 0, "award", TornLink.awards),
             (counts?.competition ?? 0, "competition", TornLink.page("competition.php")),
         ].filter { $0.count > 0 }
 
         return BoardSection("Waiting for you") {
             HStack(alignment: .firstTextBaseline, spacing: Board.Space.l) {
                 ForEach(items, id: \.noun) { item in
+                    let scrollsToAwards = item.noun == "award" && awardsModuleEnabled
                     Button {
-                        BrowserManager.shared.open(item.url)
+                        if scrollsToAwards {
+                            scrollRequest = BoardScrollRequest(id: AwardsPanel.scrollAnchorID, anchor: .top)
+                        } else {
+                            BrowserManager.shared.open(item.url)
+                        }
                     } label: {
                         CountLabel(count: item.count, noun: item.noun)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(item.count) \(item.noun)\(item.count == 1 ? "" : "s") waiting. Opens Torn.")
+                    .accessibilityLabel(
+                        scrollsToAwards
+                            ? "\(item.count) \(item.noun)\(item.count == 1 ? "" : "s") waiting. Scrolls to Awards & Merits."
+                            : "\(item.count) \(item.noun)\(item.count == 1 ? "" : "s") waiting. Opens Torn."
+                    )
                 }
                 Spacer(minLength: 0)
             }
