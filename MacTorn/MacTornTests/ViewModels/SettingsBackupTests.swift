@@ -878,7 +878,7 @@ final class SettingsBackupTests: XCTestCase {
     // MARK: - Bounds Clamping & Partial-Key Forward Compatibility
 
     func testClampsBoundsAndSanitizesOutOfRangeFields() throws {
-        let twentyTargets = (1...20).map { id in
+        let overLimitTargets = (1...(StakeoutConfig.maxTargets + 5)).map { id in
             StakeoutTarget(id: id, name: "Player \(id)")
         }
         let raw = SettingsBackupSnapshot(
@@ -896,7 +896,7 @@ final class SettingsBackupTests: XCTestCase {
                 WatchlistItem(id: 206, name: "Xanax", lowestPrice: -50, lowestPriceQuantity: -1, secondLowestPrice: 0, lastUpdated: nil, error: nil, priceThreshold: -100),
             ],
             stakeouts: StakeoutsBackup(
-                targets: twentyTargets,
+                targets: overLimitTargets,
                 config: StakeoutConfig(pollingIntervalSeconds: 999, isPaused: false)
             ),
             forumWatch: ForumWatchBackup(

@@ -5,9 +5,15 @@ struct AttacksView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openMacTornSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private enum PendingYATAAction: Equatable {
+        case importTargets
+        case exportTargets
+    }
+
     @State private var showAddTarget = true
     @State private var targetInput = ""
     @State private var targetInputError: String?
+    @State private var pendingYATAAction: PendingYATAAction?
     @State private var undo = UndoController<RemovedStakeoutTarget>()
 
     #if DEBUG
@@ -79,6 +85,27 @@ struct AttacksView: View {
         .onDisappear {
             undo.reset()
         }
+        .alert(
+            "Send API key to YATA?",
+            isPresented: Binding(
+                get: { pendingYATAAction != nil },
+                set: { if !$0 { pendingYATAAction = nil } }
+            )
+        ) {
+            Button("Cancel", role: .cancel) {
+                pendingYATAAction = nil
+            }
+            Button("Continue") {
+                let action = pendingYATAAction
+                pendingYATAAction = nil
+                appState.stakeouts.grantYATASyncConsent()
+                if let action {
+                    runYATAAction(action)
+                }
+            }
+        } message: {
+            Text("YATA target sync sends your Torn API key along with your target IDs and notes to yata.yt. It only runs on demand when you trigger it.")
+        }
     }
 
     // MARK: - NPC Loot
@@ -146,8 +173,9 @@ struct AttacksView: View {
     @ViewBuilder
     private var stakeoutsSection: some View {
         BoardSection(title: "Stakeouts", trailing: {
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 stakeoutCadenceMenu
+                stakeoutSyncMenu
 
                 IconButton(systemImage: "arrow.clockwise", label: "Refresh stakeouts") {
                     appState.refreshStakeouts()
@@ -168,14 +196,129 @@ struct AttacksView: View {
                 addTargetPanel
             }
 
+            stakeoutSyncFeedback
+
+            if let preview = appState.stakeouts.pendingImportPreview {
+                StakeoutImportPreviewStrip(
+                    preview: preview,
+                    onApply: { appState.applyPendingStakeoutImport() },
+                    onCancel: { appState.cancelPendingStakeoutImport() }
+                )
+            } else if let exportPreview = appState.stakeouts.pendingExportPreview {
+                StakeoutExportPreviewStrip(
+                    preview: exportPreview,
+                    isSyncing: appState.stakeouts.isSyncingTargets,
+                    onExport: { overwriteConflicts in
+                        Task { await appState.applyPendingYATAExport(overwriteConflicts: overwriteConflicts) }
+                    },
+                    onCancel: { appState.cancelPendingYATAExport() }
+                )
+            }
+
             if appState.stakeouts.targets.isEmpty {
                 BoardEmptyState(
                     title: "No targets staked out",
-                    detail: "Paste a player ID or profile URL above, or click the eye icon on a recent opponent."
+                    detail: "Paste a player ID or profile URL above, use Sync to import from Torn or YATA, or click the eye icon on a recent opponent."
                 )
             } else {
                 stakeoutNotices
                 stakeoutRows
+            }
+        }
+    }
+
+    private var stakeoutSyncMenu: some View {
+        Menu {
+            Button {
+                Task { await appState.importTornTargets() }
+            } label: {
+                Label("Import from Torn", systemImage: "arrow.down.circle")
+            }
+
+            Divider()
+
+            Button {
+                requestYATAAction(.importTargets)
+            } label: {
+                Label("Import from YATA…", systemImage: "arrow.down.doc")
+            }
+
+            Button {
+                requestYATAAction(.exportTargets)
+            } label: {
+                Label("Export to YATA…", systemImage: "arrow.up.doc")
+            }
+            .disabled(appState.stakeouts.targets.isEmpty)
+        } label: {
+            HStack(spacing: 3) {
+                if appState.stakeouts.isSyncingTargets {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 10, weight: .medium))
+                }
+                Text("Sync")
+                    .font(.boardDetail.weight(.medium))
+            }
+            .foregroundStyle(Board.ink)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.small))
+            .overlay {
+                RoundedRectangle(cornerRadius: Board.Radius.small)
+                    .strokeBorder(Board.outline, lineWidth: 1)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .disabled(appState.stakeouts.isSyncingTargets || !appState.canTalkToTorn)
+        .accessibilityLabel("Sync stakeout targets")
+        .uiTestID("uitest.stakeouts.sync")
+    }
+
+    @ViewBuilder
+    private var stakeoutSyncFeedback: some View {
+        if let error = appState.stakeouts.syncErrorMessage {
+            BoardNotice(tone: .alert, message: error) {
+                Button("Dismiss") {
+                    appState.stakeouts.clearSyncFeedback()
+                }
+                .buttonStyle(.boardInline)
+            }
+            .padding(.vertical, Board.Space.s)
+            .overlay(alignment: .bottom) {
+                Board.hairline.frame(height: 1)
+            }
+        } else if let status = appState.stakeouts.syncStatusMessage {
+            BoardNotice(tone: .ready, message: status) {
+                Button("Dismiss") {
+                    appState.stakeouts.clearSyncFeedback()
+                }
+                .buttonStyle(.boardInline)
+            }
+            .padding(.vertical, Board.Space.s)
+            .overlay(alignment: .bottom) {
+                Board.hairline.frame(height: 1)
+            }
+        }
+    }
+
+    private func requestYATAAction(_ action: PendingYATAAction) {
+        if appState.stakeouts.yataSyncConsentGranted {
+            runYATAAction(action)
+        } else {
+            pendingYATAAction = action
+        }
+    }
+
+    private func runYATAAction(_ action: PendingYATAAction) {
+        Task {
+            switch action {
+            case .importTargets:
+                await appState.importYATATargets()
+            case .exportTargets:
+                await appState.exportYATATargets()
             }
         }
     }
@@ -315,6 +458,9 @@ struct AttacksView: View {
                 onProfile: { openTorn(TornLink.profile(target.id)) },
                 onToggleTrigger: { trigger in
                     appState.stakeouts.toggleAlert(trigger, for: target.id)
+                },
+                onUpdateNote: { note in
+                    appState.stakeouts.updateNote(note, for: target.id)
                 },
                 onRemove: { removeWithUndo(target) }
             )
@@ -971,6 +1117,231 @@ private struct RemovedStakeoutTarget {
     }
 }
 
+// MARK: - Stakeout Sync Preview Strip
+
+private struct StakeoutImportPreviewStrip: View {
+    let preview: StakeoutImportPreview
+    let onApply: () -> Void
+    let onCancel: () -> Void
+
+    private static let maxPreviewItems = 4
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Board.Space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                Text("\(preview.source.displayName) Sync Preview")
+                    .font(.boardStrong)
+                    .foregroundStyle(Board.ink)
+
+                Spacer(minLength: Board.Space.xs)
+
+                Text("\(preview.resultingTotalCount) / \(StakeoutConfig.maxTargets) targets")
+                    .font(.boardDetail.monospacedDigit())
+                    .foregroundStyle(Board.inkSecondary)
+            }
+
+            Text(summaryLine)
+                .font(.boardCaption)
+                .foregroundStyle(Board.inkSecondary)
+
+            let visibleItems = Array(preview.allChangeItems.prefix(Self.maxPreviewItems))
+            if !visibleItems.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(visibleItems) { item in
+                        Text(itemLine(for: item))
+                            .font(.boardDetail.monospacedDigit())
+                            .foregroundStyle(item.change == .added ? Board.ink : Board.inkSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    let remaining = preview.allChangeItems.count - visibleItems.count
+                    if remaining > 0 {
+                        Text("+\(remaining) more \(remaining == 1 ? "change" : "changes")")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                    }
+                }
+            }
+
+            HStack(spacing: Board.Space.s) {
+                Spacer(minLength: 0)
+
+                Button("Cancel", action: onCancel)
+                    .buttonStyle(.board)
+                    .accessibilityLabel("Cancel \(preview.source.displayName) sync preview")
+
+                Button("Apply", action: onApply)
+                    .buttonStyle(.boardPrimary)
+                    .disabled(!preview.hasChanges)
+                    .accessibilityLabel("Apply \(preview.source.displayName) sync changes")
+            }
+        }
+        .padding(.vertical, Board.Space.s)
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.outline, lineWidth: 1)
+        }
+        .padding(.vertical, Board.Space.s)
+        .overlay(alignment: .bottom) {
+            Board.hairline.frame(height: 1)
+        }
+        .uiTestID("uitest.stakeouts.syncPreview")
+    }
+
+    private var summaryLine: String {
+        var parts: [String] = []
+        if !preview.added.isEmpty {
+            parts.append("+\(preview.added.count) new")
+        }
+        if !preview.updated.isEmpty {
+            let label = preview.updated.count == 1 ? "note update" : "note updates"
+            parts.append("\(preview.updated.count) \(label)")
+        }
+        if preview.skippedCount > 0 {
+            parts.append("\(preview.skippedCount) skipped")
+        }
+        return parts.isEmpty ? "No changes to apply" : parts.joined(separator: " · ")
+    }
+
+    private func itemLine(for item: StakeoutImportPreviewItem) -> String {
+        switch item.change {
+        case .added:
+            return "\(item.name) [\(item.id)] — New from \(preview.source.displayName)"
+        case .noteUpdated:
+            return "\(item.name) [\(item.id)] — Note updated"
+        }
+    }
+}
+
+// MARK: - Stakeout YATA Export Preview Strip
+
+private struct StakeoutExportPreviewStrip: View {
+    let preview: StakeoutExportPreview
+    let isSyncing: Bool
+    let onExport: (Bool) -> Void
+    let onCancel: () -> Void
+
+    @State private var overwriteConflicts = false
+
+    private static let maxPreviewItems = 4
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Board.Space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                Text("YATA Export Preview")
+                    .font(.boardStrong)
+                    .foregroundStyle(Board.ink)
+
+                Spacer(minLength: Board.Space.xs)
+
+                let exportCount = preview.exportPayloadTargets(overwriteConflicts: overwriteConflicts).count
+                Text("\(exportCount) to send")
+                    .font(.boardDetail.monospacedDigit())
+                    .foregroundStyle(Board.inkSecondary)
+            }
+
+            Text(summaryLine)
+                .font(.boardCaption)
+                .foregroundStyle(Board.inkSecondary)
+
+            let lines = previewLines
+            if !lines.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(lines.prefix(Self.maxPreviewItems).enumerated()), id: \.offset) { _, line in
+                        Text(line.text)
+                            .font(.boardDetail.monospacedDigit())
+                            .foregroundStyle(line.isConflict ? Board.Tone.counting.ink : Board.inkSecondary)
+                            .lineLimit(2)
+                            .truncationMode(.tail)
+                    }
+                    let remaining = lines.count - min(lines.count, Self.maxPreviewItems)
+                    if remaining > 0 {
+                        Text("+\(remaining) more \(remaining == 1 ? "change" : "changes")")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                    }
+                }
+            }
+
+            if preview.hasConflicts {
+                Toggle(isOn: $overwriteConflicts) {
+                    Text("Overwrite \(preview.conflicts.count) existing YATA \(preview.conflicts.count == 1 ? "note" : "notes")")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.ink)
+                }
+                .toggleStyle(.checkbox)
+                .accessibilityLabel("Overwrite conflicting YATA notes")
+            }
+
+            HStack(spacing: Board.Space.s) {
+                Spacer(minLength: 0)
+
+                Button("Cancel", action: onCancel)
+                    .buttonStyle(.board)
+                    .disabled(isSyncing)
+                    .accessibilityLabel("Cancel YATA export preview")
+
+                Button(overwriteConflicts && preview.hasConflicts ? "Overwrite & Export" : "Export") {
+                    onExport(overwriteConflicts)
+                }
+                .buttonStyle(.boardPrimary)
+                .disabled(isSyncing || (!preview.hasNonConflictChanges && !overwriteConflicts))
+                .accessibilityLabel("Confirm YATA export")
+            }
+        }
+        .padding(.vertical, Board.Space.s)
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.outline, lineWidth: 1)
+        }
+        .padding(.vertical, Board.Space.s)
+        .overlay(alignment: .bottom) {
+            Board.hairline.frame(height: 1)
+        }
+        .onChange(of: preview) { _, _ in
+            overwriteConflicts = false
+        }
+        .uiTestID("uitest.stakeouts.exportPreview")
+    }
+
+    private var summaryLine: String {
+        var parts: [String] = []
+        if !preview.newTargets.isEmpty {
+            parts.append("+\(preview.newTargets.count) new")
+        }
+        if !preview.noteAdditions.isEmpty {
+            let label = preview.noteAdditions.count == 1 ? "note added" : "notes added"
+            parts.append("\(preview.noteAdditions.count) \(label)")
+        }
+        if !preview.conflicts.isEmpty {
+            let label = preview.conflicts.count == 1 ? "note conflict" : "note conflicts"
+            parts.append("\(preview.conflicts.count) \(label)")
+        }
+        return parts.isEmpty ? "No changes to export" : parts.joined(separator: " · ")
+    }
+
+    private var previewLines: [(text: String, isConflict: Bool)] {
+        var items: [(text: String, isConflict: Bool)] = []
+        for conflict in preview.conflicts {
+            items.append((
+                "\(conflict.name) [\(conflict.id)] — Conflict (YATA: \"\(conflict.remoteNote)\")",
+                true
+            ))
+        }
+        for item in preview.newTargets {
+            items.append(("\(item.name) [\(item.id)] — New in YATA", false))
+        }
+        for item in preview.noteAdditions {
+            items.append(("\(item.name) [\(item.id)] — Add note to YATA", false))
+        }
+        return items
+    }
+}
+
 // MARK: - Stakeout Row
 
 private struct StakeoutRow: View {
@@ -981,7 +1352,11 @@ private struct StakeoutRow: View {
     let onAttack: () -> Void
     let onProfile: () -> Void
     let onToggleTrigger: (StakeoutTrigger) -> Void
+    let onUpdateNote: (String?) -> Void
     let onRemove: () -> Void
+
+    @State private var isEditingNote = false
+    @State private var noteDraft = ""
 
     var body: some View {
         let tone = target.statusTone
@@ -1024,6 +1399,8 @@ private struct StakeoutRow: View {
                     emptyFallback: target.statusEmptyFallback
                 )
 
+                noteSection
+
                 HStack(alignment: .center, spacing: Board.Space.s) {
                     triggerToggles
 
@@ -1046,6 +1423,76 @@ private struct StakeoutRow: View {
         }
         .transaction { $0.animation = nil }
         .uiTestID("uitest.stakeout.\(target.id)")
+    }
+
+    @ViewBuilder
+    private var noteSection: some View {
+        if isEditingNote {
+            HStack(spacing: 6) {
+                TextField("Target note", text: $noteDraft)
+                    .textFieldStyle(.board)
+                    .accessibilityLabel("Edit note for \(target.name)")
+                    .onSubmit {
+                        saveNote()
+                    }
+                    .onExitCommand {
+                        isEditingNote = false
+                    }
+
+                Button("Save") {
+                    saveNote()
+                }
+                .buttonStyle(.board)
+                .accessibilityLabel("Save note for \(target.name)")
+
+                IconButton(systemImage: "xmark", label: "Cancel editing note for \(target.name)") {
+                    isEditingNote = false
+                }
+            }
+            .padding(.top, 2)
+        } else if let note = target.note {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(note)
+                    .font(.boardCaption)
+                    .foregroundStyle(Board.inkSecondary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+
+                Button {
+                    noteDraft = note
+                    isEditingNote = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Board.inkSecondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit note for \(target.name)")
+                .help("Edit note")
+            }
+        } else {
+            Button {
+                noteDraft = ""
+                isEditingNote = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 10, weight: .medium))
+                    Text("Add note")
+                        .font(.boardDetail)
+                }
+                .foregroundStyle(Board.inkSecondary.opacity(0.75))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Add note for \(target.name)")
+        }
+    }
+
+    private func saveNote() {
+        onUpdateNote(noteDraft)
+        isEditingNote = false
     }
 
     private var triggerToggles: some View {

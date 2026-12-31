@@ -515,6 +515,7 @@ class AppState {
             companionStore,
             notificationStore,
             forumWatchService,
+            stakeoutService,
             tornRequester,
             pollingStore,
             resolvedAccountSession,

@@ -350,4 +350,265 @@ final class StakeoutTargetTests: XCTestCase {
         let prefs = try decode(AlertPreferences.self, from: legacyJSON)
         XCTAssertTrue(prefs.stakeoutEnabled)
     }
+
+    // MARK: - Notes, Source Metadata, 50-Target Cap & Import/Sync
+
+    func testStakeoutConfig_maxTargetsRaisedTo50() {
+        XCTAssertEqual(StakeoutConfig.maxTargets, 50)
+    }
+
+    func testStakeoutTarget_encodesAndDecodesOptionalNoteSourceAndLastSyncedAt() throws {
+        let syncedAt = Date(timeIntervalSince1970: 1_750_000_000)
+        let target = StakeoutTarget(
+            id: 4,
+            name: "Duke",
+            alertOnOkay: false,
+            alertOnLanded: true,
+            alertOnOnline: true,
+            note: "  Chain filler, low defense  ",
+            source: .yata,
+            lastSyncedAt: syncedAt
+        )
+        XCTAssertEqual(target.note, "Chain filler, low defense")
+        XCTAssertEqual(target.source, .yata)
+        XCTAssertEqual(target.lastSyncedAt, syncedAt)
+
+        let data = try JSONEncoder().encode(target)
+        let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(raw["note"] as? String, "Chain filler, low defense")
+        XCTAssertEqual(raw["source"] as? String, "yata")
+        XCTAssertNotNil(raw["lastSyncedAt"])
+
+        let roundTripped = try JSONDecoder().decode(StakeoutTarget.self, from: data)
+        XCTAssertEqual(roundTripped, target)
+    }
+
+    func testStakeoutTarget_tolerantDecodingIgnoresUnknownSourceAndBlankNotes() throws {
+        let json = """
+        {
+            "id": 21,
+            "name": "Tiny",
+            "note": "   \\n  ",
+            "source": "future_source"
+        }
+        """
+        let decoded = try decode(StakeoutTarget.self, from: json)
+        XCTAssertEqual(decoded.id, 21)
+        XCTAssertEqual(decoded.name, "Tiny")
+        XCTAssertNil(decoded.note)
+        XCTAssertNil(decoded.source)
+        XCTAssertNil(decoded.lastSyncedAt)
+    }
+
+    @MainActor
+    func testStakeoutService_updateNotePreservesAlertFlagsAndPersists() {
+        let defaults = UserDefaults.createMockDefaults()
+        let service = StakeoutService(defaults: defaults)
+        XCTAssertEqual(service.add(playerID: 4, name: "Duke"), .added(4))
+        service.toggleAlert(.okay, for: 4)
+        service.toggleAlert(.landed, for: 4)
+        service.toggleAlert(.online, for: 4)
+
+        service.updateNote("  Chain filler  ", for: 4)
+        XCTAssertEqual(service.targets.first?.note, "Chain filler")
+        XCTAssertEqual(service.targets.first?.alertOnOkay, false)
+        XCTAssertEqual(service.targets.first?.alertOnLanded, true)
+        XCTAssertEqual(service.targets.first?.alertOnOnline, true)
+
+        let reloaded = StakeoutService(defaults: defaults)
+        reloaded.load()
+        XCTAssertEqual(reloaded.targets.first?.note, "Chain filler")
+
+        service.updateNote("   ", for: 4)
+        XCTAssertNil(service.targets.first?.note)
+    }
+
+    func testDecodeTornTargetList_supportsArrayDictionaryEmptyAndRejectsMalformed() {
+        let arrayJSON: [String: Any] = [
+            "list": [
+                ["id": 4, "name": "Duke"],
+                ["id": 21, "name": "Tiny", "note": "Watch hosp"],
+                ["id": 4, "name": "Duplicate Duke"],
+                ["id": 0, "name": "Invalid"]
+            ]
+        ]
+        let arrayParsed = StakeoutService.decodeTornTargetList(Data(), arrayJSON)
+        XCTAssertEqual(arrayParsed, [
+            ImportedStakeoutTarget(id: 4, name: "Duke", note: nil),
+            ImportedStakeoutTarget(id: 21, name: "Tiny", note: "Watch hosp")
+        ])
+
+        let dictJSON: [String: Any] = [
+            "list": [
+                "15": ["name": "Leslie"],
+                "4": ["id": 4, "name": "Duke"]
+            ]
+        ]
+        let dictParsed = StakeoutService.decodeTornTargetList(Data(), dictJSON)
+        XCTAssertEqual(dictParsed, [
+            ImportedStakeoutTarget(id: 4, name: "Duke", note: nil),
+            ImportedStakeoutTarget(id: 15, name: "Leslie", note: nil)
+        ])
+
+        let emptyParsed = StakeoutService.decodeTornTargetList(Data(), ["list": []])
+        XCTAssertEqual(emptyParsed, [])
+
+        XCTAssertNil(StakeoutService.decodeTornTargetList(Data(), [:]))
+    }
+
+    @MainActor
+    func testPreviewAndApplyImport_preservesAlertFlagsAndTruncatesDeterministicallyAt50() {
+        let defaults = UserDefaults.createMockDefaults()
+        let service = StakeoutService(defaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_750_000_123)
+
+        // Seed 48 existing targets; target 1 has custom alert flags.
+        service.targets = [
+            StakeoutTarget(
+                id: 1,
+                name: "Duke",
+                alertOnOkay: false,
+                alertOnLanded: true,
+                alertOnOnline: true,
+                note: "Old note",
+                source: .manual
+            )
+        ] + (2...48).map { StakeoutTarget(id: $0, name: "Player\($0)") }
+
+        let incoming = [
+            ImportedStakeoutTarget(id: 1, name: "Duke", note: "Updated YATA note"),
+            ImportedStakeoutTarget(id: 2, name: "Player2", note: nil),
+            ImportedStakeoutTarget(id: 100, name: "NewOne", note: "Easy target"),
+            ImportedStakeoutTarget(id: 101, name: "NewTwo", note: nil),
+            ImportedStakeoutTarget(id: 102, name: "OverCapOne", note: nil),
+            ImportedStakeoutTarget(id: 103, name: "OverCapTwo", note: nil)
+        ]
+
+        let preview = service.previewImport(incoming, source: .yata)
+        XCTAssertEqual(preview.added.map(\.id), [100, 101])
+        XCTAssertEqual(preview.updated.map(\.id), [1])
+        XCTAssertEqual(preview.skippedCount, 2)
+        XCTAssertEqual(preview.unchangedCount, 1)
+        XCTAssertEqual(preview.resultingTotalCount, 50)
+
+        let result = service.applyImport(incoming, source: .yata, at: now)
+        XCTAssertEqual(result.addedIDs, [100, 101])
+        XCTAssertEqual(result.updatedCount, 1)
+        XCTAssertEqual(result.skippedCount, 2)
+        XCTAssertEqual(service.targets.count, 50)
+
+        let duke = service.targets.first { $0.id == 1 }
+        XCTAssertEqual(duke?.note, "Updated YATA note")
+        XCTAssertEqual(duke?.alertOnOkay, false, "import must preserve existing alertOnOkay")
+        XCTAssertEqual(duke?.alertOnLanded, true, "import must preserve existing alertOnLanded")
+        XCTAssertEqual(duke?.alertOnOnline, true, "import must preserve existing alertOnOnline")
+        XCTAssertEqual(duke?.lastSyncedAt, now)
+
+        let newOne = service.targets.first { $0.id == 100 }
+        XCTAssertEqual(newOne?.name, "NewOne")
+        XCTAssertEqual(newOne?.note, "Easy target")
+        XCTAssertEqual(newOne?.source, .yata)
+        XCTAssertEqual(newOne?.lastSyncedAt, now)
+        XCTAssertFalse(service.isWatching(102))
+        XCTAssertFalse(service.isWatching(103))
+    }
+
+    func testYATATargetSyncService_decodesTargetsErrorsAndEncodesExportPayload() throws {
+        let exportJSON = """
+        {
+            "targets": {
+                "21": { "name": "Tiny", "note": "Revive contract", "color": 2 },
+                "4": { "name": "Duke", "note": "Chain filler", "color": 1 },
+                "bad": { "name": "Ignore" }
+            }
+        }
+        """
+        let decoded = try XCTUnwrap(YATATargetSyncService.decodeYATATargets(from: Data(exportJSON.utf8)))
+        XCTAssertEqual(decoded, [
+            ImportedStakeoutTarget(id: 4, name: "Duke", note: "Chain filler", color: 1),
+            ImportedStakeoutTarget(id: 21, name: "Tiny", note: "Revive contract", color: 2)
+        ])
+
+        let errDict = Data(#"{"error":{"code":2,"error":"Incorrect key"}}"#.utf8)
+        XCTAssertEqual(YATATargetSyncService.decodeYATAError(from: errDict), "Incorrect key")
+
+        let errStr = Data(#"{"error":"Rate limited"}"#.utf8)
+        XCTAssertEqual(YATATargetSyncService.decodeYATAError(from: errStr), "Rate limited")
+
+        // Omitted local note and omitted color must not be serialized as "" or 0.
+        let targets = [
+            StakeoutTarget(id: 4, name: "Duke", note: "Chain filler"),
+            StakeoutTarget(id: 21, name: "Tiny", note: nil)
+        ]
+        let payloadData = try YATATargetSyncService.encodeExportPayload(targets: targets, apiKey: "test-key")
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: payloadData) as? [String: Any])
+        XCTAssertEqual(payload["key"] as? String, "test-key")
+        XCTAssertEqual(payload["user"] as? String, "MacTorn")
+        let encodedTargets = try XCTUnwrap(payload["targets"] as? [String: [String: Any]])
+        XCTAssertEqual(encodedTargets["4"]?["note"] as? String, "Chain filler")
+        XCTAssertNil(encodedTargets["4"]?["color"], "color must be omitted when not specified")
+        XCTAssertNil(encodedTargets["21"]?["note"], "nil note must be omitted instead of sending empty string")
+        XCTAssertNil(encodedTargets["21"]?["color"], "color must be omitted instead of sending 0")
+
+        // Preserved remote color is serialized when explicitly provided.
+        let colorPreserving = try YATATargetSyncService.encodeExportPayload(
+            targets: [YATAExportTarget(id: 4, note: "Updated", color: 3)],
+            apiKey: "test-key"
+        )
+        let colorPayload = try XCTUnwrap(JSONSerialization.jsonObject(with: colorPreserving) as? [String: Any])
+        let colorTargets = try XCTUnwrap(colorPayload["targets"] as? [String: [String: Any]])
+        XCTAssertEqual(colorTargets["4"]?["note"] as? String, "Updated")
+        XCTAssertEqual(colorTargets["4"]?["color"] as? Int, 3)
+    }
+
+    func testYATATargetSyncService_rejectsMalformedOrEmpty2xxExportResponses() async {
+        let invalidPayloads: [Data] = [
+            Data(),
+            Data("<html>Cloudflare challenge</html>".utf8),
+            Data("{not-json".utf8),
+            Data("[]".utf8),
+            Data("{}".utf8),
+            Data(#"{"message":""}"#.utf8),
+            Data(#"{"message":"   "}"#.utf8),
+            Data(#"{"message":123}"#.utf8)
+        ]
+
+        for body in invalidPayloads {
+            let session = MockNetworkSession(
+                mockData: body,
+                mockResponse: HTTPURLResponse(
+                    url: YATATargetSyncService.importURL,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )
+            )
+            let service = YATATargetSyncService(session: session)
+            let result = await service.exportTargets(
+                [YATAExportTarget(id: 4, note: "Test", color: nil)],
+                apiKey: "test-key"
+            )
+            if case .failed = result {
+                // Expected failure for non-conforming 2xx payload.
+            } else {
+                XCTFail("Expected malformed 2xx payload to fail, got \(result)")
+            }
+        }
+
+        let validSession = MockNetworkSession(
+            mockData: Data(#"{"message":"Targets updated"}"#.utf8),
+            mockResponse: HTTPURLResponse(
+                url: YATATargetSyncService.importURL,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: nil
+            )
+        )
+        let validService = YATATargetSyncService(session: validSession)
+        let validResult = await validService.exportTargets(
+            [YATAExportTarget(id: 4, note: "Test", color: nil)],
+            apiKey: "test-key"
+        )
+        XCTAssertEqual(validResult, .exported(count: 1, message: "Targets updated"))
+    }
 }
