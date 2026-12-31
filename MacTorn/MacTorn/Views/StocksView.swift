@@ -194,9 +194,6 @@ struct StockPriceAlertEditor: View {
         .padding(.vertical, Board.Space.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Board.well)
-        .overlay(alignment: .top) {
-            Board.hairline.frame(height: 1)
-        }
         .overlay(alignment: .bottom) {
             Board.hairline.frame(height: 1)
         }
@@ -270,7 +267,7 @@ struct StocksView: View {
                 holdings
             }
 
-            StockBonusPanel(undo: stockAlertUndo)
+            StockBonusPanel(undo: stockAlertUndo, expandedStockId: $expandedStockId)
 
             if stocksModuleEnabled {
                 watchedStocksSection
@@ -299,6 +296,9 @@ struct StocksView: View {
             }
         }
         .onDisappear {
+            expandedStockId = nil
+            showAddWatch = false
+            watchAddError = nil
             stockAlertUndo.reset()
         }
         .accessibilityIdentifier("account.stocks")
@@ -449,7 +449,7 @@ struct StocksView: View {
                 systemImage: showAddWatch ? "minus" : "plus",
                 label: showAddWatch ? "Close add watched stock" : "Add watched stock"
             ) {
-                withAnimation(reduceMotion ? nil : .default) {
+                withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
                     showAddWatch.toggle()
                     if !showAddWatch {
                         watchAddError = nil
@@ -457,7 +457,7 @@ struct StocksView: View {
                 }
             }
         }) {
-            if showAddWatch {
+            BoardDisclosure(isPresented: showAddWatch) {
                 addWatchedStockPanel
             }
 
@@ -530,29 +530,27 @@ struct StocksView: View {
             if !candidates.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(candidates) { entry in
-                        Button {
-                            addWatchedStock(entry)
-                        } label: {
-                            BoardRow(verticalPadding: 6) {
-                                HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
-                                    Text(entry.acronym)
-                                        .font(.boardStrong)
-                                        .foregroundStyle(Board.ink)
-                                    Text(entry.name)
-                                        .font(.boardCaption)
-                                        .foregroundStyle(Board.inkSecondary)
-                                        .lineLimit(1)
-                                    Spacer(minLength: Board.Space.s)
-                                    Text("\(TornFormatter.formatStockPrice(entry.price))/sh")
-                                        .font(.boardDetail)
-                                        .monospacedDigit()
-                                        .foregroundStyle(Board.ink)
-                                }
+                        InteractiveBoardRow(
+                            verticalPadding: 6,
+                            accessibilityLabel: "Watch \(entry.acronym) \(entry.name) at \(TornFormatter.formatStockPrice(entry.price)) per share",
+                            accessibilityHint: "Adds stock to watched stocks",
+                            action: { addWatchedStock(entry) }
+                        ) {
+                            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                                Text(entry.acronym)
+                                    .font(.boardStrong)
+                                    .foregroundStyle(Board.ink)
+                                Text(entry.name)
+                                    .font(.boardCaption)
+                                    .foregroundStyle(Board.inkSecondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: Board.Space.s)
+                                Text("\(TornFormatter.formatStockPrice(entry.price))/sh")
+                                    .font(.boardDetail)
+                                    .monospacedDigit()
+                                    .foregroundStyle(Board.ink)
                             }
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Watch \(entry.acronym) \(entry.name) at \(TornFormatter.formatStockPrice(entry.price)) per share")
                     }
                 }
             } else if !hasStockCatalog {
@@ -588,115 +586,110 @@ struct StocksView: View {
         let plan = reference.flatMap { StockBenefitBlockPlan.computeUnowned(reference: $0, livePrice: livePrice) }
         let isExpanded = expandedStockId == rule.stockId
 
-        return VStack(spacing: 0) {
-            Button {
-                toggleExpanded(rule.stockId)
-            } label: {
-                BoardRow {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .top, spacing: Board.Space.m) {
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text(acronym)
-                                    .font(.boardStrong)
-                                    .foregroundStyle(Board.ink)
-                                if !name.isEmpty {
-                                    Text(name)
-                                        .font(.boardCaption)
-                                        .foregroundStyle(Board.inkSecondary)
-                                        .lineLimit(1)
-                                }
-                            }
-
-                            Spacer(minLength: Board.Space.s)
-
-                            Text(priceText)
-                                .font(.figureValue)
-                                .foregroundStyle(Board.ink)
-                                .lineLimit(1)
-                        }
-
-                        Text(rule.watchedDetailSummary)
-                            .font(.boardDetail)
-                            .foregroundStyle(Board.inkSecondary)
-                            .monospacedDigit()
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if let plan {
-                            Text(plan.watchedBlockOneSummary)
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .monospacedDigit()
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        if let reference {
-                            Text("Bonus: \(reference.bonus.description)")
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(watchedAccessibilityLabel(
+        return DisclosureBoardRow(
+            isExpanded: isExpanded,
+            accessibilityLabel: watchedAccessibilityLabel(
                 acronym: acronym,
                 name: name,
                 detailSummary: rule.spokenWatchedDetailSummary,
                 priceText: spokenPrice,
                 plan: plan,
                 bonusDescription: reference?.bonus.description
-            ))
-            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-            .accessibilityHint(isExpanded ? "Collapse price alert editor" : "Expand to edit price alerts or remove")
-
-            if isExpanded {
-                StockPriceAlertEditor(
-                    stockId: rule.stockId,
-                    rule: rule,
-                    showsRemoveWatch: true,
-                    onSave: { falls, reaches in
-                        stockAlertUndo.invalidateIfMatching(stockId: rule.stockId, reduceMotion: reduceMotion)
-                        appState.companion.setStockPriceAlert(
-                            stockId: rule.stockId,
-                            acronym: acronym,
-                            name: name,
-                            priceFalls: falls,
-                            priceReaches: reaches,
-                            isWatched: true
-                        )
-                        toggleExpanded(rule.stockId)
-                    },
-                    onClear: {
-                        if rule.hasAnyTarget {
-                            let pending = PendingStockAlertUndo.targetsCleared(rule: rule, label: acronym)
-                            stockAlertUndo.schedule(
-                                pending,
-                                reduceMotion: reduceMotion,
-                                announcement: pending.scheduleAnnouncement
-                            ) {
-                                appState.companion.clearStockPriceTargets(stockId: rule.stockId)
-                            }
+            ),
+            accessibilityHint: isExpanded
+                ? "Collapse price alert editor"
+                : "Expand to edit price alerts or remove",
+            onToggle: {
+                toggleExpanded(rule.stockId)
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .top, spacing: Board.Space.m) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(acronym)
+                            .font(.boardStrong)
+                            .foregroundStyle(Board.ink)
+                        if !name.isEmpty {
+                            Text(name)
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.inkSecondary)
+                                .lineLimit(1)
                         }
-                        toggleExpanded(rule.stockId)
-                    },
-                    onRemoveWatch: {
-                        let pending = PendingStockAlertUndo.watchRemoved(rule: rule, label: acronym)
+                    }
+
+                    Spacer(minLength: Board.Space.s)
+
+                    Text(priceText)
+                        .font(.figureValue)
+                        .foregroundStyle(Board.ink)
+                        .lineLimit(1)
+                }
+
+                Text(rule.watchedDetailSummary)
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let plan {
+                    Text(plan.watchedBlockOneSummary)
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let reference {
+                    Text("Bonus: \(reference.bonus.description)")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } disclosure: {
+            StockPriceAlertEditor(
+                stockId: rule.stockId,
+                rule: rule,
+                showsRemoveWatch: true,
+                onSave: { falls, reaches in
+                    stockAlertUndo.invalidateIfMatching(stockId: rule.stockId, reduceMotion: reduceMotion)
+                    appState.companion.setStockPriceAlert(
+                        stockId: rule.stockId,
+                        acronym: acronym,
+                        name: name,
+                        priceFalls: falls,
+                        priceReaches: reaches,
+                        isWatched: true
+                    )
+                    toggleExpanded(rule.stockId)
+                },
+                onClear: {
+                    if rule.hasAnyTarget {
+                        let pending = PendingStockAlertUndo.targetsCleared(rule: rule, label: acronym)
                         stockAlertUndo.schedule(
                             pending,
                             reduceMotion: reduceMotion,
                             announcement: pending.scheduleAnnouncement
                         ) {
-                            appState.companion.unwatchStock(stockId: rule.stockId)
-                            withAnimation(reduceMotion ? nil : .default) {
-                                expandedStockId = nil
-                            }
+                            appState.companion.clearStockPriceTargets(stockId: rule.stockId)
                         }
                     }
-                )
-            }
+                    toggleExpanded(rule.stockId)
+                },
+                onRemoveWatch: {
+                    let pending = PendingStockAlertUndo.watchRemoved(rule: rule, label: acronym)
+                    stockAlertUndo.schedule(
+                        pending,
+                        reduceMotion: reduceMotion,
+                        announcement: pending.scheduleAnnouncement
+                    ) {
+                        appState.companion.unwatchStock(stockId: rule.stockId)
+                        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                            expandedStockId = nil
+                        }
+                    }
+                }
+            )
         }
     }
 
@@ -796,13 +789,13 @@ struct StocksView: View {
         watchBuyBelowText = ""
         watchSellAboveText = ""
         watchAddError = nil
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
             showAddWatch = false
         }
     }
 
     private func toggleExpanded(_ stockId: Int) {
-        withAnimation(reduceMotion ? nil : .default) {
+        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
             expandedStockId = expandedStockId == stockId ? nil : stockId
         }
     }
