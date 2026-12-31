@@ -18,6 +18,10 @@ final class PreferencesStore {
     /// its live countdown timer without mirroring the preference in a second stored property.
     @ObservationIgnored var onMenuBarNextEventChanged: ((Bool) -> Void)?
 
+    /// Invoked whenever `hiddenNextActionCategories` changes so `AppState` can invalidate
+    /// the Next Action schedule cache, update the live timer, and republish widgets.
+    @ObservationIgnored var onHiddenNextActionCategoriesChanged: ((Set<NextActionCategory>) -> Void)?
+
     var appearanceMode: AppearanceMode {
         didSet {
             guard appearanceMode != oldValue else { return }
@@ -119,6 +123,17 @@ final class PreferencesStore {
         }
     }
 
+    var hiddenNextActionCategories: Set<NextActionCategory> {
+        didSet {
+            guard hiddenNextActionCategories != oldValue else { return }
+            defaults.set(
+                hiddenNextActionCategories.map(\.rawValue).sorted(),
+                forKey: StoredPreference.hiddenNextActionCategories
+            )
+            onHiddenNextActionCategoriesChanged?(hiddenNextActionCategories)
+        }
+    }
+
     var foreignStockFilters: ForeignStockFilterPreferences {
         didSet {
             guard foreignStockFilters != oldValue else { return }
@@ -160,6 +175,8 @@ final class PreferencesStore {
 
         let rawHiddenIcons = defaults.stringArray(forKey: StoredPreference.hiddenStatusIconCategories) ?? []
         self.hiddenStatusIconCategories = Set(rawHiddenIcons.compactMap(StatusIconCategory.init(rawValue:)))
+        let rawHiddenNextActions = defaults.stringArray(forKey: StoredPreference.hiddenNextActionCategories) ?? []
+        self.hiddenNextActionCategories = Set(rawHiddenNextActions.compactMap(NextActionCategory.init(rawValue:)))
         if let filterData = defaults.data(forKey: StoredPreference.foreignStockFilterPreferences),
            let decodedFilters = try? JSONDecoder().decode(ForeignStockFilterPreferences.self, from: filterData) {
             self.foreignStockFilters = decodedFilters
@@ -182,6 +199,7 @@ final class PreferencesStore {
         let npcLootTimersEnabled: Bool
         let travelItemCapacity: Int
         let hiddenStatusIconCategories: Set<StatusIconCategory>
+        let hiddenNextActionCategories: Set<NextActionCategory>
         let foreignStockFilters: ForeignStockFilterPreferences
         let rawEntries: [UserDefaultsBackupEntry]
     }
@@ -201,6 +219,7 @@ final class PreferencesStore {
             StoredPreference.npcLootTimersEnabled,
             StoredPreference.travelItemCapacity,
             StoredPreference.hiddenStatusIconCategories,
+            StoredPreference.hiddenNextActionCategories,
             StoredPreference.foreignStockFilterPreferences,
         ]
         return BackupState(
@@ -217,6 +236,7 @@ final class PreferencesStore {
             npcLootTimersEnabled: npcLootTimersEnabled,
             travelItemCapacity: travelItemCapacity,
             hiddenStatusIconCategories: hiddenStatusIconCategories,
+            hiddenNextActionCategories: hiddenNextActionCategories,
             foreignStockFilters: foreignStockFilters,
             rawEntries: keys.map { defaults.captureBackupEntry(forKey: $0) }
         )
@@ -237,6 +257,7 @@ final class PreferencesStore {
         npcLootTimersEnabled = state.npcLootTimersEnabled
         travelItemCapacity = state.travelItemCapacity
         hiddenStatusIconCategories = state.hiddenStatusIconCategories
+        hiddenNextActionCategories = state.hiddenNextActionCategories
         foreignStockFilters = state.foreignStockFilters
         var allRestored = true
         for entry in state.rawEntries {

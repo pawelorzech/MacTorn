@@ -21,6 +21,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(store.npcLootTimersEnabled)
         XCTAssertEqual(store.travelItemCapacity, ForeignStockLimits.defaultCapacity)
         XCTAssertTrue(store.hiddenStatusIconCategories.isEmpty)
+        XCTAssertTrue(store.hiddenNextActionCategories.isEmpty)
         XCTAssertEqual(store.foreignStockFilters, ForeignStockFilterPreferences())
     }
 
@@ -41,6 +42,7 @@ final class PreferencesStoreTests: XCTestCase {
         store.npcLootTimersEnabled = true
         store.travelItemCapacity = 25
         store.hiddenStatusIconCategories = [.account, .membership]
+        store.hiddenNextActionCategories = [.travel, .energy]
         store.foreignStockFilters = ForeignStockFilterPreferences(
             itemType: .plushiesAndFlowers,
             inStockOnly: true,
@@ -63,6 +65,11 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.npcLootTimersEnabled)
         XCTAssertEqual(reloaded.travelItemCapacity, 25)
         XCTAssertEqual(reloaded.hiddenStatusIconCategories, [.account, .membership])
+        XCTAssertEqual(reloaded.hiddenNextActionCategories, [.energy, .travel])
+        XCTAssertEqual(
+            defaults.stringArray(forKey: StoredPreference.hiddenNextActionCategories),
+            ["energy", "travel"]
+        )
         XCTAssertEqual(
             reloaded.foreignStockFilters,
             ForeignStockFilterPreferences(
@@ -83,6 +90,7 @@ final class PreferencesStoreTests: XCTestCase {
         defaults.set("extra-verbose", forKey: StoredPreference.menuBarStyle)
         defaults.set("Teleport", forKey: StoredPreference.travelFlightMethod)
         defaults.set(["account", "bogusCategory"], forKey: StoredPreference.hiddenStatusIconCategories)
+        defaults.set(["energy", "bogusNextAction"], forKey: StoredPreference.hiddenNextActionCategories)
 
         let store = PreferencesStore(defaults: defaults)
         XCTAssertEqual(store.appearanceMode, .system)
@@ -91,6 +99,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(store.menuBarStyle, .compact)
         XCTAssertEqual(store.travelFlightMethod, .standard)
         XCTAssertEqual(store.hiddenStatusIconCategories, [.account])
+        XCTAssertEqual(store.hiddenNextActionCategories, [.energy])
     }
 
     func testTravelFlightMethodPersistsWLTAndBusinessClass() {
@@ -143,6 +152,7 @@ final class PreferencesStoreTests: XCTestCase {
         storeA.npcLootTimersEnabled = true
         storeA.travelItemCapacity = 24
         storeA.hiddenStatusIconCategories = [.other]
+        storeA.hiddenNextActionCategories = [.travel]
         storeA.foreignStockFilters = ForeignStockFilterPreferences(
             itemType: .plushiesAndFlowers,
             inStockOnly: true,
@@ -157,6 +167,7 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(storeB.npcLootTimersEnabled)
         XCTAssertEqual(storeB.travelItemCapacity, ForeignStockLimits.defaultCapacity)
         XCTAssertTrue(storeB.hiddenStatusIconCategories.isEmpty)
+        XCTAssertTrue(storeB.hiddenNextActionCategories.isEmpty)
         XCTAssertEqual(storeB.foreignStockFilters, ForeignStockFilterPreferences())
     }
 
@@ -227,6 +238,51 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertEqual(defaults.writeCounts[StoredPreference.menuBarActiveChain], 2)
         XCTAssertTrue(preferences.menuBarActiveChain)
         XCTAssertEqual(app.player.menuBarDisplay, .activeChain(current: 42, maximum: 100, seconds: 120))
+        XCTAssertTrue(app.liveTimer.isRunning)
+    }
+
+    func testHiddenNextActionCategoriesWritesOnceAndUpdatesLiveTimerAndVersion() throws {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1000))
+        let defaults = WriteCountingUserDefaults(suiteName: "com.mactorn.tests.\(UUID().uuidString)")!
+        let preferences = PreferencesStore(defaults: defaults)
+        preferences.menuBarNextEvent = true
+        let app = AppState(defaults: defaults, preferences: preferences, time: clock)
+        defer { app.liveTimer.stop() }
+        app.player.data = try JSONDecoder().decode(
+            TornResponse.self,
+            from: Data(#"{"energy":{"current":50,"maximum":150,"fulltime":600},"nerve":{"current":150,"maximum":150},"life":{"current":150,"maximum":150},"happy":{"current":150,"maximum":150}}"#.utf8)
+        )
+        app.player.lastFetchTime = clock.now
+        app.manageLiveTimer()
+        XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 600))
+        XCTAssertTrue(app.liveTimer.isRunning)
+
+        let initialVersion = app.liveNextAction.hiddenNextActionCategoriesVersion
+        defaults.writeCounts.removeAll()
+
+        // Mutating via PreferencesStore writes sorted raw values once, bumps version, and updates the live timer.
+        preferences.hiddenNextActionCategories = [.travel, .energy]
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.hiddenNextActionCategories], 1)
+        XCTAssertEqual(
+            defaults.stringArray(forKey: StoredPreference.hiddenNextActionCategories),
+            ["energy", "travel"]
+        )
+        XCTAssertEqual(app.hiddenNextActionCategories, [.energy, .travel])
+        XCTAssertEqual(app.liveNextAction.hiddenNextActionCategoriesVersion, initialVersion &+ 1)
+        XCTAssertEqual(app.player.menuBarDisplay, .fallbackIcon)
+        XCTAssertFalse(app.liveTimer.isRunning)
+
+        // Setting the same value again performs zero additional writes or version bumps.
+        preferences.hiddenNextActionCategories = [.energy, .travel]
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.hiddenNextActionCategories], 1)
+        XCTAssertEqual(app.liveNextAction.hiddenNextActionCategoriesVersion, initialVersion &+ 1)
+
+        // Mutating via AppState pass-through also writes once, bumps version, and restarts the live timer.
+        app.hiddenNextActionCategories = []
+        XCTAssertEqual(defaults.writeCounts[StoredPreference.hiddenNextActionCategories], 2)
+        XCTAssertTrue(preferences.hiddenNextActionCategories.isEmpty)
+        XCTAssertEqual(app.liveNextAction.hiddenNextActionCategoriesVersion, initialVersion &+ 2)
+        XCTAssertEqual(app.player.menuBarDisplay, .nextEvent(category: .energy, seconds: 600))
         XCTAssertTrue(app.liveTimer.isRunning)
     }
 

@@ -7,8 +7,6 @@ import Observation
 @MainActor
 @Observable
 final class LiveNextActionStore: AccountResettable {
-    private static var hiddenNextActionKey: String { "hiddenNextActionCategories" }
-
     static let fastLiveTimerInterval: TimeInterval = LiveTimerCadence.oneSecond.interval
     static let coarseLiveTimerInterval: TimeInterval = LiveTimerCadence.coarse.interval
 
@@ -22,15 +20,9 @@ final class LiveNextActionStore: AccountResettable {
         set { preferences.menuBarNextEvent = newValue }
     }
 
-    var hiddenNextActionCategories: Set<NextActionCategory> = [] {
-        didSet {
-            guard hiddenNextActionCategories != oldValue else { return }
-            hiddenNextActionCategoriesVersion &+= 1
-            saveHiddenNextActionCategories()
-            if menuBarNextEventEnabled || liveTimer.isRunning {
-                manageLiveTimer()
-            }
-        }
+    var hiddenNextActionCategories: Set<NextActionCategory> {
+        get { preferences.hiddenNextActionCategories }
+        set { preferences.hiddenNextActionCategories = newValue }
     }
 
     @ObservationIgnored var hiddenNextActionCategoriesVersion: UInt = 0
@@ -42,7 +34,6 @@ final class LiveNextActionStore: AccountResettable {
     @ObservationIgnored private var liveTimerSyncPending: Bool = false
 
     @ObservationIgnored private let preferences: PreferencesStore
-    @ObservationIgnored private var defaults: UserDefaults { preferences.defaults }
     @ObservationIgnored private let time: TimeSource
     @ObservationIgnored private let faction: FactionStore
     @ObservationIgnored private let notifications: NotificationSettingsStore
@@ -52,7 +43,6 @@ final class LiveNextActionStore: AccountResettable {
     @ObservationIgnored var npcLootNextActionProvider: @MainActor (Int) -> NPCLootNextAction?
     @ObservationIgnored var calendarVersionProvider: @MainActor () -> UInt
     @ObservationIgnored var calendarEntriesProvider: @MainActor () -> [CalendarEntry]
-    @ObservationIgnored var onHiddenCategoriesChanged: (() -> Void)?
 
     init(
         preferences: PreferencesStore,
@@ -76,7 +66,6 @@ final class LiveNextActionStore: AccountResettable {
         self.npcLootNextActionProvider = npcLootNextActionProvider
         self.calendarVersionProvider = calendarVersionProvider
         self.calendarEntriesProvider = calendarEntriesProvider
-        loadHiddenNextActionCategories()
     }
 
     func resetForAccountChange() {
@@ -275,14 +264,11 @@ final class LiveNextActionStore: AccountResettable {
         nextActionScheduleBuildCount += 1
     }
 
-    func loadHiddenNextActionCategories() {
-        guard let raw = defaults.stringArray(forKey: Self.hiddenNextActionKey) else { return }
-        hiddenNextActionCategories = Set(raw.compactMap(NextActionCategory.init(rawValue:)))
-    }
-
-    func saveHiddenNextActionCategories() {
-        defaults.set(hiddenNextActionCategories.map(\.rawValue), forKey: Self.hiddenNextActionKey)
-        onHiddenCategoriesChanged?()
+    func handleHiddenNextActionCategoriesChanged() {
+        hiddenNextActionCategoriesVersion &+= 1
+        if menuBarNextEventEnabled || liveTimer.isRunning {
+            manageLiveTimer()
+        }
     }
 
     /// Builds a minimal `NextActionSnapshot` containing only the 7 timer fields consumed by

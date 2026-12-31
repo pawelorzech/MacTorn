@@ -113,6 +113,7 @@ enum SettingsBackupService {
             npcLootTimersEnabled: prefs.npcLootTimersEnabled,
             travelItemCapacity: prefs.travelItemCapacity,
             hiddenStatusIconCategories: prefs.hiddenStatusIconCategories.map(\.rawValue).sorted(),
+            hiddenNextActionCategories: prefs.hiddenNextActionCategories.map(\.rawValue).sorted(),
             foreignStockFilters: prefs.foreignStockFilters
         )
 
@@ -317,6 +318,7 @@ enum SettingsBackupService {
         let npcLootTimersEnabled: Bool
         let travelItemCapacity: Int
         let hiddenStatusIconCategories: Set<StatusIconCategory>?
+        let hiddenNextActionCategories: Set<NextActionCategory>?
         let foreignStockFilters: ForeignStockFilterPreferences?
 
         let notificationRules: [NotificationRule]
@@ -435,6 +437,9 @@ enum SettingsBackupService {
             hiddenStatusIconCategories: p.hiddenStatusIconCategories.map { rawCategories in
                 Set(rawCategories.compactMap(StatusIconCategory.init(rawValue:)))
             },
+            hiddenNextActionCategories: p.hiddenNextActionCategories.map { rawCategories in
+                Set(rawCategories.compactMap(NextActionCategory.init(rawValue:)))
+            },
             foreignStockFilters: p.foreignStockFilters,
             notificationRules: snapshot.notifications.notificationRules,
             notificationRulesData: notificationRulesData,
@@ -512,6 +517,9 @@ enum SettingsBackupService {
                 appState.preferences.travelItemCapacity = prepared.travelItemCapacity
                 if let hiddenStatusIconCategories = prepared.hiddenStatusIconCategories {
                     appState.preferences.hiddenStatusIconCategories = hiddenStatusIconCategories
+                }
+                if let hiddenNextActionCategories = prepared.hiddenNextActionCategories {
+                    appState.preferences.hiddenNextActionCategories = hiddenNextActionCategories
                 }
                 if let foreignStockFilters = prepared.foreignStockFilters {
                     appState.preferences.foreignStockFilters = foreignStockFilters

@@ -266,9 +266,9 @@ struct SettingsBackupSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// All 14 non-secret display, menu bar, travel, privacy, UI filter, and module toggles from `PreferencesStore`.
+/// All 15 non-secret display, menu bar, travel, privacy, UI filter, and module toggles from `PreferencesStore`.
 struct PreferencesBackup: Codable, Equatable, Sendable {
-    static let preferenceCount = 14
+    static let preferenceCount = 15
 
     var appearanceMode: String
     var reduceTransparency: Bool
@@ -283,6 +283,7 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
     var npcLootTimersEnabled: Bool
     var travelItemCapacity: Int
     var hiddenStatusIconCategories: [String]?
+    var hiddenNextActionCategories: [String]?
     var foreignStockFilters: ForeignStockFilterPreferences?
 
     init(
@@ -299,6 +300,7 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         npcLootTimersEnabled: Bool = false,
         travelItemCapacity: Int = ForeignStockLimits.defaultCapacity,
         hiddenStatusIconCategories: [String]? = [],
+        hiddenNextActionCategories: [String]? = [],
         foreignStockFilters: ForeignStockFilterPreferences? = ForeignStockFilterPreferences()
     ) {
         self.appearanceMode = appearanceMode
@@ -314,6 +316,7 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         self.npcLootTimersEnabled = npcLootTimersEnabled
         self.travelItemCapacity = travelItemCapacity
         self.hiddenStatusIconCategories = hiddenStatusIconCategories
+        self.hiddenNextActionCategories = hiddenNextActionCategories
         self.foreignStockFilters = foreignStockFilters
     }
 
@@ -342,6 +345,10 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
             [String].self,
             forKey: .hiddenStatusIconCategories
         )
+        hiddenNextActionCategories = try container.decodeIfPresent(
+            [String].self,
+            forKey: .hiddenNextActionCategories
+        )
         foreignStockFilters = try container.decodeIfPresent(
             ForeignStockFilterPreferences.self,
             forKey: .foreignStockFilters
@@ -357,6 +364,9 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
         let validHiddenStatusIcons = hiddenStatusIconCategories.map { rawCategories in
             Array(Set(rawCategories.compactMap { StatusIconCategory(rawValue: $0)?.rawValue })).sorted()
         }
+        let validHiddenNextActions = hiddenNextActionCategories.map { rawCategories in
+            Array(Set(rawCategories.compactMap { NextActionCategory(rawValue: $0)?.rawValue })).sorted()
+        }
         return PreferencesBackup(
             appearanceMode: validAppearance.rawValue,
             reduceTransparency: reduceTransparency,
@@ -371,6 +381,7 @@ struct PreferencesBackup: Codable, Equatable, Sendable {
             npcLootTimersEnabled: npcLootTimersEnabled,
             travelItemCapacity: ForeignStockLimits.clampedCapacity(travelItemCapacity),
             hiddenStatusIconCategories: validHiddenStatusIcons,
+            hiddenNextActionCategories: validHiddenNextActions,
             foreignStockFilters: foreignStockFilters
         )
     }
