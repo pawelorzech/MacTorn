@@ -259,29 +259,17 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// Pending NPC loot requests (identifier to dedup key). Persisted because the system keeps
     /// pending notifications across relaunches and they must stay cancellable.
     private var scheduledNPCLootAlerts: [String: String] {
-        get { defaults.dictionary(forKey: Self.scheduledNPCLootKey) as? [String: String] ?? [:] }
-        set {
-            if newValue.isEmpty {
-                defaults.removeObject(forKey: Self.scheduledNPCLootKey)
-            } else if newValue != scheduledNPCLootAlerts {
-                defaults.set(newValue, forKey: Self.scheduledNPCLootKey)
-            }
-        }
+        get { self[alertMap: Self.scheduledNPCLootKey] }
+        set { self[alertMap: Self.scheduledNPCLootKey] = newValue }
     }
     private static var scheduledCooldownReleaseKey: String { "cooldownReleaseScheduledAlerts" }
     /// Pending advance cooldown and release requests (identifier to dedup key). Persisted so
     /// pending notifications remain cancellable across relaunches and early release/revive.
     private var scheduledCooldownReleaseAlerts: [String: String] {
-        get { defaults.dictionary(forKey: Self.scheduledCooldownReleaseKey) as? [String: String] ?? [:] }
-        set {
-            if newValue.isEmpty {
-                defaults.removeObject(forKey: Self.scheduledCooldownReleaseKey)
-            } else if newValue != scheduledCooldownReleaseAlerts {
-                defaults.set(newValue, forKey: Self.scheduledCooldownReleaseKey)
-            }
-        }
+        get { self[alertMap: Self.scheduledCooldownReleaseKey] }
+        set { self[alertMap: Self.scheduledCooldownReleaseKey] = newValue }
     }
-    private struct ScheduledRankedWarAlert: Codable, Equatable {
+    private struct ScheduledTimedAlert: Codable, Equatable {
         let alertKey: String
         let fireAtUnix: Int
         let soundRawValue: String?
@@ -290,33 +278,38 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// Pending Ranked War pre-start and kickoff notifications (identifier to dedup key and
     /// scheduled local fire timestamp). Persisted so pending requests remain cancellable
     /// across relaunches without forgetting epochs of alerts that already fired.
-    private var scheduledRankedWarAlerts: [String: ScheduledRankedWarAlert] {
-        get { defaults.decoded([String: ScheduledRankedWarAlert].self, forKey: Self.scheduledRankedWarKey) ?? [:] }
-        set {
-            if newValue.isEmpty {
-                defaults.removeObject(forKey: Self.scheduledRankedWarKey)
-            } else if newValue != scheduledRankedWarAlerts {
-                defaults.setEncoded(newValue, forKey: Self.scheduledRankedWarKey)
-            }
-        }
-    }
-    private struct ScheduledCalendarAlert: Codable, Equatable {
-        let alertKey: String
-        let fireAtUnix: Int
-        let soundRawValue: String?
+    private var scheduledRankedWarAlerts: [String: ScheduledTimedAlert] {
+        get { self[timedAlertMap: Self.scheduledRankedWarKey] }
+        set { self[timedAlertMap: Self.scheduledRankedWarKey] = newValue }
     }
     private static var scheduledCalendarKey: String { "calendarScheduledAlerts" }
     /// Pending calendar event requests (identifier to dedup key, scheduled local fire timestamp,
     /// and sound). Persisted so pending notifications remain cancellable and reconcilable across
     /// relaunches, clock corrections, and preference edits without forgetting epochs of alerts
     /// that already fired.
-    private var scheduledCalendarAlerts: [String: ScheduledCalendarAlert] {
-        get { defaults.decoded([String: ScheduledCalendarAlert].self, forKey: Self.scheduledCalendarKey) ?? [:] }
+    private var scheduledCalendarAlerts: [String: ScheduledTimedAlert] {
+        get { self[timedAlertMap: Self.scheduledCalendarKey] }
+        set { self[timedAlertMap: Self.scheduledCalendarKey] = newValue }
+    }
+
+    private subscript(alertMap key: String) -> [String: String] {
+        get { defaults.dictionary(forKey: key) as? [String: String] ?? [:] }
         set {
             if newValue.isEmpty {
-                defaults.removeObject(forKey: Self.scheduledCalendarKey)
-            } else if newValue != scheduledCalendarAlerts {
-                defaults.setEncoded(newValue, forKey: Self.scheduledCalendarKey)
+                defaults.removeObject(forKey: key)
+            } else if newValue != self[alertMap: key] {
+                defaults.set(newValue, forKey: key)
+            }
+        }
+    }
+
+    private subscript(timedAlertMap key: String) -> [String: ScheduledTimedAlert] {
+        get { defaults.decoded([String: ScheduledTimedAlert].self, forKey: key) ?? [:] }
+        set {
+            if newValue.isEmpty {
+                defaults.removeObject(forKey: key)
+            } else if newValue != self[timedAlertMap: key] {
+                defaults.setEncoded(newValue, forKey: key)
             }
         }
     }
@@ -1622,6 +1615,85 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
             + scheduleLandingAlerts(settings, flight: flight)
     }
 
+    // MARK: - Shared Scheduled Alert Helpers
+
+    private enum TimedAlertReconciliation {
+        case schedule, keepPending, alreadyFired
+    }
+
+    private func cancelScheduledAlerts(forKey key: String) {
+        let scheduled = self[alertMap: key]
+        guard !scheduled.isEmpty else { return }
+        notifier.cancelPending(identifiers: Array(scheduled.keys))
+        coordinator.batched {
+            for alertKey in scheduled.values { coordinator.forgetEpoch(forKey: alertKey) }
+        }
+        self[alertMap: key] = [:]
+    }
+
+    private func cancelScheduledTimedAlerts(forKey key: String) {
+        let scheduled = self[timedAlertMap: key]
+        guard !scheduled.isEmpty else { return }
+        let nowUnix = Int(time.now.timeIntervalSince1970)
+        notifier.cancelPending(identifiers: Array(scheduled.keys))
+        coordinator.batched {
+            for entry in scheduled.values where entry.fireAtUnix > nowUnix {
+                coordinator.forgetEpoch(forKey: entry.alertKey)
+            }
+        }
+        self[timedAlertMap: key] = [:]
+    }
+
+    private func reconcileTimedAlert(
+        _ alert: ScheduledTimedAlert,
+        identifier: String,
+        epoch: String,
+        nowUnix: Int,
+        previouslyScheduled: [String: ScheduledTimedAlert]
+    ) -> TimedAlertReconciliation {
+        if coordinator.shouldFireOnce(alert.alertKey, epoch: epoch) {
+            return .schedule
+        }
+        if let previous = previouslyScheduled[identifier], previous.fireAtUnix > nowUnix {
+            // Still pending: reconcile if corrected serverClock shifted the projected
+            // local fire time or the resolved alert sound changed.
+            let needsReschedule = previous.fireAtUnix != alert.fireAtUnix
+                || previous.soundRawValue != alert.soundRawValue
+            return needsReschedule ? .schedule : .keepPending
+        }
+        // Already fired: never refire even if a later serverClock correction moves
+        // the projected fireDate back into the future.
+        return .alreadyFired
+    }
+
+    private func cleanupStaleScheduledAlerts(previous: [String: String], desired: [String: String]) {
+        let staleIdentifiers = Set(previous.keys).subtracting(desired.keys)
+        guard !staleIdentifiers.isEmpty else { return }
+        notifier.cancelPending(identifiers: Array(staleIdentifiers))
+        for staleID in staleIdentifiers {
+            if let key = previous[staleID] { coordinator.forgetEpoch(forKey: key) }
+        }
+    }
+
+    private func cleanupStaleScheduledTimedAlerts(
+        previous: [String: ScheduledTimedAlert],
+        desired: [String: ScheduledTimedAlert],
+        nowUnix: Int
+    ) {
+        let staleIdentifiers = Set(previous.keys).subtracting(desired.keys)
+        guard !staleIdentifiers.isEmpty else { return }
+        let pendingStale = staleIdentifiers.filter { (previous[$0]?.fireAtUnix ?? 0) > nowUnix }
+        if !pendingStale.isEmpty { notifier.cancelPending(identifiers: Array(pendingStale)) }
+        let activeAlertKeys = Set(desired.values.map(\.alertKey))
+        for staleID in staleIdentifiers {
+            if let entry = previous[staleID],
+               entry.fireAtUnix > nowUnix,
+               !activeAlertKeys.contains(entry.alertKey) {
+                coordinator.forgetEpoch(forKey: entry.alertKey)
+            }
+        }
+    }
+
     // MARK: - NPC Loot Advance Scheduling
 
     static func npcLootNotificationIdentifier(npcID: Int, level: NPCLootLevel) -> String {
@@ -1633,15 +1705,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// Cancels pending NPC loot requests and forgets their epochs, so the next snapshot can
     /// schedule them again.
     func cancelNPCLootAlerts() {
-        let scheduled = scheduledNPCLootAlerts
-        guard !scheduled.isEmpty else { return }
-        notifier.cancelPending(identifiers: Array(scheduled.keys))
-        coordinator.batched {
-            for key in scheduled.values {
-                coordinator.forgetEpoch(forKey: key)
-            }
-        }
-        scheduledNPCLootAlerts = [:]
+        cancelScheduledAlerts(forKey: Self.scheduledNPCLootKey)
     }
 
     /// Reconciles scheduled advance local notifications for NPC Loot Levels IV/V and Loot Rangers
@@ -1668,7 +1732,6 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         if alertPreferences.npcLootLevel5Enabled { enabledLevels.append(.level5) }
 
         let previouslyScheduled = scheduledNPCLootAlerts
-        var desiredIdentifiers: Set<String> = []
         var desiredAlertKeys: [String: String] = [:]
 
         coordinator.batched {
@@ -1689,7 +1752,6 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                     let identifier = Self.npcLootNotificationIdentifier(npcID: npc.id, level: level)
                     let alertKey = AlertKey.npcLoot(npcID: npc.id, level: level.rawValue)
                     let epoch = "\(targetUnix):\(leadMinutes):\(sound.rawValue)"
-                    desiredIdentifiers.insert(identifier)
                     desiredAlertKeys[identifier] = alertKey
 
                     if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
@@ -1725,7 +1787,6 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                     let firstTargetID = ordered.first?.id ?? schedule.order.first
                     let orderKey = schedule.order.map(String.init).joined(separator: ",")
                     let epoch = "\(schedule.attackAt):\(orderKey):\(leadMinutes):\(sound.rawValue)"
-                    desiredIdentifiers.insert(identifier)
                     desiredAlertKeys[identifier] = alertKey
 
                     if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
@@ -1746,15 +1807,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 }
             }
 
-            let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
-            if !staleIdentifiers.isEmpty {
-                notifier.cancelPending(identifiers: Array(staleIdentifiers))
-                for staleID in staleIdentifiers {
-                    if let key = previouslyScheduled[staleID] {
-                        coordinator.forgetEpoch(forKey: key)
-                    }
-                }
-            }
+            cleanupStaleScheduledAlerts(previous: previouslyScheduled, desired: desiredAlertKeys)
         }
 
         scheduledNPCLootAlerts = desiredAlertKeys
@@ -1779,15 +1832,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// Cancels pending advance cooldown and release requests and forgets their epochs,
     /// so the next snapshot or preference change can schedule them cleanly.
     func cancelCooldownAndReleaseAdvanceAlerts() {
-        let scheduled = scheduledCooldownReleaseAlerts
-        guard !scheduled.isEmpty else { return }
-        notifier.cancelPending(identifiers: Array(scheduled.keys))
-        coordinator.batched {
-            for key in scheduled.values {
-                coordinator.forgetEpoch(forKey: key)
-            }
-        }
-        scheduledCooldownReleaseAlerts = [:]
+        cancelScheduledAlerts(forKey: Self.scheduledCooldownReleaseKey)
     }
 
     /// Reconciles scheduled advance local notifications for drug, medical, and booster cooldowns
@@ -1814,7 +1859,6 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         let now = time.now
         let sound = alertPreferences.sound
         let previouslyScheduled = scheduledCooldownReleaseAlerts
-        var desiredIdentifiers: Set<String> = []
         var desiredAlertKeys: [String: String] = [:]
 
         coordinator.batched {
@@ -1839,7 +1883,6 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                     let identifier = Self.cooldownAdvanceNotificationIdentifier(kind)
                     let alertKey = AlertKey.cooldownAdvance(kind)
                     let epoch = "\(endsAt):\(leadSeconds):\(sound.rawValue)"
-                    desiredIdentifiers.insert(identifier)
                     desiredAlertKeys[identifier] = alertKey
 
                     if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
@@ -1877,7 +1920,6 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                         let alertKey = AlertKey.releaseAdvance
                         let stateName = status.isInHospital ? "hospital" : "jail"
                         let epoch = "\(stateName):\(until):\(leadSeconds):\(sound.rawValue)"
-                        desiredIdentifiers.insert(identifier)
                         desiredAlertKeys[identifier] = alertKey
 
                         if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
@@ -1896,15 +1938,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 }
             }
 
-            let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
-            if !staleIdentifiers.isEmpty {
-                notifier.cancelPending(identifiers: Array(staleIdentifiers))
-                for staleID in staleIdentifiers {
-                    if let key = previouslyScheduled[staleID] {
-                        coordinator.forgetEpoch(forKey: key)
-                    }
-                }
-            }
+            cleanupStaleScheduledAlerts(previous: previouslyScheduled, desired: desiredAlertKeys)
         }
 
         scheduledCooldownReleaseAlerts = desiredAlertKeys
@@ -1923,16 +1957,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// Cancels pending Ranked War pre-start and kickoff notifications and forgets epochs
     /// only for alerts whose scheduled fire time is still in the future.
     func cancelRankedWarAlerts() {
-        let scheduled = scheduledRankedWarAlerts
-        guard !scheduled.isEmpty else { return }
-        let nowUnix = Int(time.now.timeIntervalSince1970)
-        notifier.cancelPending(identifiers: Array(scheduled.keys))
-        coordinator.batched {
-            for entry in scheduled.values where entry.fireAtUnix > nowUnix {
-                coordinator.forgetEpoch(forKey: entry.alertKey)
-            }
-        }
-        scheduledRankedWarAlerts = [:]
+        cancelScheduledTimedAlerts(forKey: Self.scheduledRankedWarKey)
     }
 
     /// Reconciles scheduled local notifications for upcoming Ranked Wars against the latest
@@ -1959,8 +1984,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         let startAlertEnabled = alertPreferences.rankedWarStartAlertEnabled
         let previouslyScheduled = scheduledRankedWarAlerts
 
-        var desiredIdentifiers: Set<String> = []
-        var desiredAlerts: [String: ScheduledRankedWarAlert] = [:]
+        var desiredAlerts: [String: ScheduledTimedAlert] = [:]
 
         coordinator.batched {
             for war in wars where war.phase(atServerUnix: serverNowUnix) == .upcoming {
@@ -1989,28 +2013,19 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                     let fireAtUnix = Int(fireDate.timeIntervalSince1970)
                     let epoch = "\(war.start):\(leadMinutes)"
 
-                    let shouldSchedule: Bool
-                    if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
-                        shouldSchedule = true
-                    } else if let previous = previouslyScheduled[identifier], previous.fireAtUnix > nowUnix {
-                        // Still pending: reconcile if corrected serverClock shifted the projected
-                        // local fire time or the resolved alert sound changed.
-                        shouldSchedule = previous.fireAtUnix != fireAtUnix
-                            || previous.soundRawValue != sound.rawValue
-                    } else {
-                        // Already fired: never refire even if a later serverClock correction moves
-                        // the projected fireDate back into the future.
-                        continue
-                    }
-
-                    desiredIdentifiers.insert(identifier)
-                    desiredAlerts[identifier] = ScheduledRankedWarAlert(
+                    let alert = ScheduledTimedAlert(
                         alertKey: alertKey,
                         fireAtUnix: fireAtUnix,
                         soundRawValue: sound.rawValue
                     )
+                    let reconciliation = reconcileTimedAlert(
+                        alert, identifier: identifier, epoch: epoch,
+                        nowUnix: nowUnix, previouslyScheduled: previouslyScheduled
+                    )
+                    guard reconciliation != .alreadyFired else { continue }
+                    desiredAlerts[identifier] = alert
 
-                    if shouldSchedule {
+                    if reconciliation == .schedule {
                         let shortLead = AlertPreferences.rankedWarLeadShortLabel(leadMinutes)
                         let spokenLead = AlertPreferences.rankedWarLeadSpokenLabel(leadMinutes)
                         let body: String
@@ -2047,25 +2062,19 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                         let fireAtUnix = Int(fireDate.timeIntervalSince1970)
                         let epoch = "\(war.start):start"
 
-                        let shouldSchedule: Bool?
-                        if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
-                            shouldSchedule = true
-                        } else if let previous = previouslyScheduled[identifier], previous.fireAtUnix > nowUnix {
-                            shouldSchedule = previous.fireAtUnix != fireAtUnix
-                                || previous.soundRawValue != sound.rawValue
-                        } else {
-                            shouldSchedule = nil
-                        }
+                        let alert = ScheduledTimedAlert(
+                            alertKey: alertKey,
+                            fireAtUnix: fireAtUnix,
+                            soundRawValue: sound.rawValue
+                        )
+                        let reconciliation = reconcileTimedAlert(
+                            alert, identifier: identifier, epoch: epoch,
+                            nowUnix: nowUnix, previouslyScheduled: previouslyScheduled
+                        )
+                        if reconciliation != .alreadyFired {
+                            desiredAlerts[identifier] = alert
 
-                        if let shouldSchedule {
-                            desiredIdentifiers.insert(identifier)
-                            desiredAlerts[identifier] = ScheduledRankedWarAlert(
-                                alertKey: alertKey,
-                                fireAtUnix: fireAtUnix,
-                                soundRawValue: sound.rawValue
-                            )
-
-                            if shouldSchedule {
+                            if reconciliation == .schedule {
                                 let body: String
                                 if let opponentName, !opponentName.isEmpty {
                                     body = "Ranked War against \(opponentName) has started."
@@ -2089,20 +2098,9 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 }
             }
 
-            let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
-            if !staleIdentifiers.isEmpty {
-                let pendingStale = staleIdentifiers.filter {
-                    (previouslyScheduled[$0]?.fireAtUnix ?? 0) > nowUnix
-                }
-                if !pendingStale.isEmpty {
-                    notifier.cancelPending(identifiers: Array(pendingStale))
-                }
-                for staleID in staleIdentifiers {
-                    if let entry = previouslyScheduled[staleID], entry.fireAtUnix > nowUnix {
-                        coordinator.forgetEpoch(forKey: entry.alertKey)
-                    }
-                }
-            }
+            cleanupStaleScheduledTimedAlerts(
+                previous: previouslyScheduled, desired: desiredAlerts, nowUnix: nowUnix
+            )
         }
 
         scheduledRankedWarAlerts = desiredAlerts
@@ -2171,16 +2169,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
     /// Cancels pending Torn calendar notifications and forgets epochs only for alerts
     /// whose scheduled fire time is still in the future.
     func cancelCalendarEventAlerts() {
-        let scheduled = scheduledCalendarAlerts
-        guard !scheduled.isEmpty else { return }
-        let nowUnix = Int(time.now.timeIntervalSince1970)
-        notifier.cancelPending(identifiers: Array(scheduled.keys))
-        coordinator.batched {
-            for entry in scheduled.values where entry.fireAtUnix > nowUnix {
-                coordinator.forgetEpoch(forKey: entry.alertKey)
-            }
-        }
-        scheduledCalendarAlerts = [:]
+        cancelScheduledTimedAlerts(forKey: Self.scheduledCalendarKey)
     }
 
     /// Reconciles scheduled `UNCalendarNotificationTrigger` notifications for upcoming Torn
@@ -2210,8 +2199,7 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
         let serverNow = serverClock.serverNow(now)
         let sound = alertPreferences.sound
         let previouslyScheduled = scheduledCalendarAlerts
-        var desiredIdentifiers: Set<String> = []
-        var desiredAlerts: [String: ScheduledCalendarAlert] = [:]
+        var desiredAlerts: [String: ScheduledTimedAlert] = [:]
 
         let upcoming = entries
             .filter { $0.start > serverNow }
@@ -2236,28 +2224,19 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 let fireAtUnix = Int(fireDate.timeIntervalSince1970)
                 let epoch = "\(startUnix):\(Int(entry.end.timeIntervalSince1970)):\(leadMinutes)"
 
-                let shouldSchedule: Bool
-                if coordinator.shouldFireOnce(alertKey, epoch: epoch) {
-                    shouldSchedule = true
-                } else if let previous = previouslyScheduled[identifier], previous.fireAtUnix > nowUnix {
-                    // Still pending: reconcile if corrected serverClock shifted the projected
-                    // local fire time or the alert sound changed.
-                    shouldSchedule = previous.fireAtUnix != fireAtUnix
-                        || previous.soundRawValue != sound.rawValue
-                } else {
-                    // Already fired: never refire even if a later serverClock correction moves
-                    // the projected fireDate back into the future.
-                    continue
-                }
-
-                desiredIdentifiers.insert(identifier)
-                desiredAlerts[identifier] = ScheduledCalendarAlert(
+                let alert = ScheduledTimedAlert(
                     alertKey: alertKey,
                     fireAtUnix: fireAtUnix,
                     soundRawValue: sound.rawValue
                 )
+                let reconciliation = reconcileTimedAlert(
+                    alert, identifier: identifier, epoch: epoch,
+                    nowUnix: nowUnix, previouslyScheduled: previouslyScheduled
+                )
+                guard reconciliation != .alreadyFired else { continue }
+                desiredAlerts[identifier] = alert
 
-                if shouldSchedule {
+                if reconciliation == .schedule {
                     let title = leadMinutes == 0
                         ? "\(entry.title) has started"
                         : "\(entry.title) starts in \(AlertPreferences.calendarEventLeadShortLabel(leadMinutes))"
@@ -2277,23 +2256,9 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
                 }
             }
 
-            let staleIdentifiers = Set(previouslyScheduled.keys).subtracting(desiredIdentifiers)
-            if !staleIdentifiers.isEmpty {
-                let pendingStale = staleIdentifiers.filter {
-                    (previouslyScheduled[$0]?.fireAtUnix ?? 0) > nowUnix
-                }
-                if !pendingStale.isEmpty {
-                    notifier.cancelPending(identifiers: Array(pendingStale))
-                }
-                let activeAlertKeys = Set(desiredAlerts.values.map(\.alertKey))
-                for staleID in staleIdentifiers {
-                    if let entry = previouslyScheduled[staleID],
-                       entry.fireAtUnix > nowUnix,
-                       !activeAlertKeys.contains(entry.alertKey) {
-                        coordinator.forgetEpoch(forKey: entry.alertKey)
-                    }
-                }
-            }
+            cleanupStaleScheduledTimedAlerts(
+                previous: previouslyScheduled, desired: desiredAlerts, nowUnix: nowUnix
+            )
         }
 
         scheduledCalendarAlerts = desiredAlerts
