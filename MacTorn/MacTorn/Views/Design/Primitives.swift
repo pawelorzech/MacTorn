@@ -455,6 +455,80 @@ struct InteractiveBoardRow<Content: View>: View {
     }
 }
 
+/// An interactive `BoardRow` with a trailing disclosure chevron that toggles an animated
+/// `BoardDisclosure` body below the row header.
+///
+/// Composes `InteractiveRowButton` (`Board.well` hover and `Board.accent` focus ring), `BoardRow`,
+/// a rotating `chevron.right` cue (with Reduce Motion transaction guard matching
+/// `CollapsibleBoardSection`), and a clipped `BoardDisclosure` container.
+struct DisclosureBoardRow<Header: View, Disclosure: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isExpanded: Bool
+    let verticalPadding: CGFloat
+    let accessibilityLabel: String
+    let accessibilityHint: String?
+    let onToggle: () -> Void
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let disclosure: () -> Disclosure
+
+    init(
+        isExpanded: Bool,
+        verticalPadding: CGFloat = 8,
+        accessibilityLabel: String,
+        accessibilityHint: String? = nil,
+        onToggle: @escaping () -> Void,
+        @ViewBuilder header: @escaping () -> Header,
+        @ViewBuilder disclosure: @escaping () -> Disclosure
+    ) {
+        self.isExpanded = isExpanded
+        self.verticalPadding = verticalPadding
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityHint = accessibilityHint
+        self.onToggle = onToggle
+        self.header = header
+        self.disclosure = disclosure
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            InteractiveRowButton(
+                accessibilityLabel: accessibilityLabel,
+                accessibilityHint: accessibilityHint ?? (isExpanded ? "Collapse row" : "Expand row"),
+                action: {
+                    withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                        onToggle()
+                    }
+                }
+            ) {
+                BoardRow(verticalPadding: verticalPadding) {
+                    HStack(alignment: .center, spacing: Board.Space.s) {
+                        header()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Board.inkSecondary)
+                            .frame(width: 12, alignment: .center)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .animation(reduceMotion ? nil : Board.Motion.disclosure, value: isExpanded)
+                            .transaction { transaction in
+                                if reduceMotion {
+                                    transaction.animation = nil
+                                }
+                            }
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+
+            BoardDisclosure(isPresented: isExpanded) {
+                disclosure()
+            }
+        }
+    }
+}
+
 /// "Label …… value". The value is a numeral unless told otherwise.
 struct ValueRow: View {
     let label: String

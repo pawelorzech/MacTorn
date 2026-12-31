@@ -733,7 +733,7 @@ struct StockBonusPanel: View {
     @Environment(AppState.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let undo: UndoController<PendingStockAlertUndo>
-    @State private var expandedStockId: Int?
+    @Binding var expandedStockId: Int?
 
     private func money(_ value: Double) -> String {
         guard let amount = NumericSafety.integerAmount(value) else { return "Unavailable" }
@@ -830,87 +830,9 @@ struct StockBonusPanel: View {
         let priceText = price.map { "\(TornFormatter.formatStockPrice($0))/sh" } ?? "Unavailable"
         let detailPrefix = price != nil ? "\(sharesText) · \(priceText) · " : "\(sharesText) · "
 
-        return VStack(spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : .default) {
-                    expandedStockId = expandedStockId == stock.id ? nil : stock.id
-                }
-            } label: {
-                BoardRow {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .top, spacing: Board.Space.m) {
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                if let acronym {
-                                    Text(acronym)
-                                        .font(.boardStrong)
-                                        .foregroundStyle(Board.ink)
-                                    Text(name)
-                                        .font(.boardCaption)
-                                        .foregroundStyle(Board.inkSecondary)
-                                        .lineLimit(1)
-                                } else {
-                                    Text(name)
-                                        .font(.boardStrong)
-                                        .foregroundStyle(Board.ink)
-                                        .lineLimit(1)
-                                }
-                            }
-
-                            Spacer(minLength: Board.Space.s)
-
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(marketValueText)
-                                    .font(.figureValue)
-                                    .foregroundStyle(Board.ink)
-                                    .lineLimit(1)
-                                if let profitLoss {
-                                    Text(profitLoss.formatted)
-                                        .font(.boardDetail)
-                                        .monospacedDigit()
-                                        .foregroundStyle(profitLoss.boardTone?.ink ?? Board.inkSecondary)
-                                        .lineLimit(1)
-                                }
-                                if let badge = rule?.compactTargetSummary,
-                                   let spoken = rule?.spokenTargetSummary,
-                                   !isExpanded {
-                                    StockAlertBadge(summary: badge, spokenSummary: spoken)
-                                        .padding(.top, 1)
-                                }
-                            }
-                        }
-
-                        (Text(detailPrefix).foregroundStyle(Board.inkSecondary)
-                            + bonusStateText(stock, reference: reference, plan: plan))
-                            .font(.boardDetail)
-                            .monospacedDigit()
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if let plan, !plan.isMaxed, let progress = plan.progress {
-                            ProgressLine(progress: progress, color: Board.Tone.counting.fill, height: 2)
-                                .padding(.vertical, 3)
-                        }
-
-                        if let nextSummary = plan?.nextBlockSummary {
-                            Text(nextSummary)
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .monospacedDigit()
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        if let reference {
-                            Text("Bonus: \(reference.bonus.description)")
-                                .font(.boardDetail)
-                                .foregroundStyle(Board.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(stockRowAccessibilityLabel(
+        return DisclosureBoardRow(
+            isExpanded: isExpanded,
+            accessibilityLabel: stockRowAccessibilityLabel(
                 acronym: acronym,
                 name: name,
                 sharesText: sharesText,
@@ -921,47 +843,118 @@ struct StockBonusPanel: View {
                 reference: reference,
                 plan: plan,
                 spokenAlert: rule?.spokenTargetSummary
-            ))
-            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-            .accessibilityHint(isExpanded ? "Collapse price alert editor" : "Expand to set buy-below or sell-above price alerts")
-
-            if isExpanded {
-                StockPriceAlertEditor(
-                    stockId: stock.id,
-                    rule: rule,
-                    onSave: { falls, reaches in
-                        undo.invalidateIfMatching(stockId: stock.id, reduceMotion: reduceMotion)
-                        app.companion.setStockPriceAlert(
-                            stockId: stock.id,
-                            acronym: acronym,
-                            name: name,
-                            priceFalls: falls,
-                            priceReaches: reaches
-                        )
-                        withAnimation(reduceMotion ? nil : .default) {
-                            expandedStockId = nil
-                        }
-                    },
-                    onClear: {
-                        if let rule, rule.hasAnyTarget {
-                            let pending = PendingStockAlertUndo.targetsCleared(
-                                rule: rule,
-                                label: acronym ?? name
-                            )
-                            undo.schedule(
-                                pending,
-                                reduceMotion: reduceMotion,
-                                announcement: pending.scheduleAnnouncement
-                            ) {
-                                app.companion.clearStockPriceTargets(stockId: stock.id)
-                            }
-                        }
-                        withAnimation(reduceMotion ? nil : .default) {
-                            expandedStockId = nil
+            ),
+            accessibilityHint: isExpanded
+                ? "Collapse price alert editor"
+                : "Expand to set buy-below or sell-above price alerts",
+            onToggle: {
+                expandedStockId = expandedStockId == stock.id ? nil : stock.id
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .top, spacing: Board.Space.m) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if let acronym {
+                            Text(acronym)
+                                .font(.boardStrong)
+                                .foregroundStyle(Board.ink)
+                            Text(name)
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.inkSecondary)
+                                .lineLimit(1)
+                        } else {
+                            Text(name)
+                                .font(.boardStrong)
+                                .foregroundStyle(Board.ink)
+                                .lineLimit(1)
                         }
                     }
-                )
+
+                    Spacer(minLength: Board.Space.s)
+
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(marketValueText)
+                            .font(.figureValue)
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
+                        if let profitLoss {
+                            Text(profitLoss.formatted)
+                                .font(.boardDetail)
+                                .monospacedDigit()
+                                .foregroundStyle(profitLoss.boardTone?.ink ?? Board.inkSecondary)
+                                .lineLimit(1)
+                        }
+                        if let badge = rule?.compactTargetSummary,
+                           let spoken = rule?.spokenTargetSummary,
+                           !isExpanded {
+                            StockAlertBadge(summary: badge, spokenSummary: spoken)
+                                .padding(.top, 1)
+                        }
+                    }
+                }
+
+                (Text(detailPrefix).foregroundStyle(Board.inkSecondary)
+                    + bonusStateText(stock, reference: reference, plan: plan))
+                    .font(.boardDetail)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let plan, !plan.isMaxed, let progress = plan.progress {
+                    ProgressLine(progress: progress, color: Board.Tone.counting.fill, height: 2)
+                        .padding(.vertical, 3)
+                }
+
+                if let nextSummary = plan?.nextBlockSummary {
+                    Text(nextSummary)
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let reference {
+                    Text("Bonus: \(reference.bonus.description)")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+        } disclosure: {
+            StockPriceAlertEditor(
+                stockId: stock.id,
+                rule: rule,
+                onSave: { falls, reaches in
+                    undo.invalidateIfMatching(stockId: stock.id, reduceMotion: reduceMotion)
+                    app.companion.setStockPriceAlert(
+                        stockId: stock.id,
+                        acronym: acronym,
+                        name: name,
+                        priceFalls: falls,
+                        priceReaches: reaches
+                    )
+                    withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                        expandedStockId = nil
+                    }
+                },
+                onClear: {
+                    if let rule, rule.hasAnyTarget {
+                        let pending = PendingStockAlertUndo.targetsCleared(
+                            rule: rule,
+                            label: acronym ?? name
+                        )
+                        undo.schedule(
+                            pending,
+                            reduceMotion: reduceMotion,
+                            announcement: pending.scheduleAnnouncement
+                        ) {
+                            app.companion.clearStockPriceTargets(stockId: stock.id)
+                        }
+                    }
+                    withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                        expandedStockId = nil
+                    }
+                }
+            )
         }
     }
 
