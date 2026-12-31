@@ -426,7 +426,6 @@ final class CompanyFeatureTests: XCTestCase {
 
         let beforeReset = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 16, minute: 30, second: 0))!
         XCTAssertEqual(CompanyResetSchedule.secondsUntilReset(at: beforeReset), 5_400)
-        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(at: beforeReset), "01:30:00")
         XCTAssertTrue(CompanyResetSchedule.isWithinPreResetWindow(at: beforeReset, leadMinutes: 120))
         XCTAssertFalse(CompanyResetSchedule.isWithinPreResetWindow(at: beforeReset, leadMinutes: 60))
         XCTAssertEqual(CompanyResetSchedule.cycleKey(for: beforeReset), "2026-06-10T18:00Z")
@@ -437,12 +436,6 @@ final class CompanyFeatureTests: XCTestCase {
     }
 
     func testCompanyResetScheduleRemainingSecondsHelpers() {
-        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(remainingSeconds: -10), "00:00:00")
-        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(remainingSeconds: 0), "00:00:00")
-        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(remainingSeconds: 59), "00:00:59")
-        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(remainingSeconds: 5_400), "01:30:00")
-        XCTAssertEqual(CompanyResetSchedule.formattedCountdown(remainingSeconds: 86_400), "24:00:00")
-
         XCTAssertFalse(CompanyResetSchedule.isWithinPreResetWindow(remainingSeconds: -5, leadMinutes: 60))
         XCTAssertFalse(CompanyResetSchedule.isWithinPreResetWindow(remainingSeconds: 0, leadMinutes: 60))
         XCTAssertTrue(CompanyResetSchedule.isWithinPreResetWindow(remainingSeconds: 1, leadMinutes: 60))

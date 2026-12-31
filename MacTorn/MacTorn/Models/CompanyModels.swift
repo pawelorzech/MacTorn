@@ -523,20 +523,6 @@ enum CompanyResetSchedule {
         max(0, Int(nextResetDate(after: now).timeIntervalSince(now).rounded(.up)))
     }
 
-    /// Formatted `HH:MM:SS` countdown string for a remaining-seconds count.
-    static func formattedCountdown(remainingSeconds: Int) -> String {
-        let total = max(0, remainingSeconds)
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let seconds = total % 60
-        return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
-    }
-
-    /// Formatted `HH:MM:SS` countdown string for the daily reset timer.
-    static func formattedCountdown(at now: Date) -> String {
-        formattedCountdown(remainingSeconds: secondsUntilReset(at: now))
-    }
-
     /// True when `remainingSeconds` falls inside the pre-reset alert window (`leadMinutes` before 18:00 TCT).
     static func isWithinPreResetWindow(remainingSeconds: Int, leadMinutes: Int) -> Bool {
         let clampedLead = max(1, leadMinutes)
