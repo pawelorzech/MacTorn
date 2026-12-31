@@ -57,6 +57,10 @@ final class ReferenceCatalogStore {
 
     /// Most entries MacTorn will keep from one catalog response.
     nonisolated static let itemCatalogMaxEntries = 5_000
+    /// Bounded pagination limits for `/v2/torn/honors` (Torn defaults to 20 per page).
+    nonisolated static let honorsCatalogPageSize = 100
+    nonisolated static let honorsCatalogMaxPages = 50
+    nonisolated static let honorsCatalogMaxEntries = 5_000
 
     var stocksMetadata: [Int: StockMetadata] = [:] {
         didSet {
@@ -106,6 +110,7 @@ final class ReferenceCatalogStore {
     var medalsCatalog: [Int: TornMedalDefinition] = [:]
     @ObservationIgnored var honorsCatalogFetchedAt: Date?
     @ObservationIgnored var medalsCatalogFetchedAt: Date?
+    @ObservationIgnored private var isFetchingHonorsCatalog = false
     @ObservationIgnored var itemCatalogFetchedAt: Date?
     @ObservationIgnored var itemCatalogCacheExpanded = false
     @ObservationIgnored var cachedShopCatalog: [ShopItem]?
@@ -879,35 +884,73 @@ final class ReferenceCatalogStore {
     }
 
     @discardableResult
-    func fetchHonorsCatalog() async -> Bool {
-        guard !requester.isInFlight("torn.honors") else { return false }
-        let result = await requester.fetchDecodable("torn.honors", as: TornHonorsCatalogResponse.self)
-        switch result {
-        case .loaded(let response):
-            guard !response.honors.isEmpty else {
+    func fetchHonorsCatalog(pageSize: Int = ReferenceCatalogStore.honorsCatalogPageSize) async -> Bool {
+        guard !isFetchingHonorsCatalog, !requester.isInFlight("torn.honors") else { return false }
+        let effectivePageSize = max(1, min(pageSize, Self.honorsCatalogMaxEntries))
+        isFetchingHonorsCatalog = true
+        defer { isFetchingHonorsCatalog = false }
+
+        var combined: [Int: TornHonorDefinition] = [:]
+        var offset = 0
+        var pagesFetched = 0
+
+        while pagesFetched < Self.honorsCatalogMaxPages {
+            guard !Task.isCancelled else { return false }
+            let query = [
+                URLQueryItem(name: "limit", value: String(effectivePageSize)),
+                URLQueryItem(name: "offset", value: String(offset)),
+                URLQueryItem(name: "sort", value: "ASC"),
+            ]
+            let result = await requester.fetchDecodable(
+                "torn.honors",
+                as: TornHonorsCatalogResponse.self,
+                query: query
+            )
+            switch result {
+            case .loaded(let response):
+                pagesFetched += 1
+                let previousCount = combined.count
+                for (id, honor) in response.honors {
+                    if combined.count < Self.honorsCatalogMaxEntries || combined[id] != nil {
+                        combined[id] = honor
+                    }
+                }
+                let pageCount = response.rawCount
+                if pageCount == 0
+                    || pageCount < effectivePageSize
+                    || combined.count == previousCount
+                    || combined.count >= Self.honorsCatalogMaxEntries {
+                    pagesFetched = Self.honorsCatalogMaxPages
+                    break
+                }
+                offset += pageCount
+            case .failed:
                 honorsCatalogBackoff.fail(at: time.now)
                 return false
+            case .nothingToServe, .skipped, .superseded:
+                return false
             }
-            let parsed = response.honors
-            let cacheURL = honorsCatalogCacheURL
-            let wroteFile = await Self.runDetachedCancellable(priority: .utility) { () -> Bool in
-                guard let encoded = try? JSONEncoder().encode(parsed) else { return false }
-                return Self.writeItemCatalogCache(encoded, to: cacheURL)
-            }
-            honorsCatalog = parsed
-            let now = time.now
-            honorsCatalogFetchedAt = now
-            if wroteFile {
-                defaults.set(now.timeIntervalSince1970, forKey: Self.honorsCatalogFetchedAtKey)
-            }
-            honorsCatalogBackoff.succeed()
-            return true
-        case .failed:
+        }
+
+        guard !combined.isEmpty else {
             honorsCatalogBackoff.fail(at: time.now)
             return false
-        case .nothingToServe, .skipped, .superseded:
-            return false
         }
+
+        let parsed = combined
+        let cacheURL = honorsCatalogCacheURL
+        let wroteFile = await Self.runDetachedCancellable(priority: .utility) { () -> Bool in
+            guard let encoded = try? JSONEncoder().encode(parsed) else { return false }
+            return Self.writeItemCatalogCache(encoded, to: cacheURL)
+        }
+        honorsCatalog = parsed
+        let now = time.now
+        honorsCatalogFetchedAt = now
+        if wroteFile {
+            defaults.set(now.timeIntervalSince1970, forKey: Self.honorsCatalogFetchedAtKey)
+        }
+        honorsCatalogBackoff.succeed()
+        return true
     }
 
     @discardableResult

@@ -406,65 +406,210 @@ enum AwardsProgressEvaluator {
     ]
 
     /// Evaluates achieved counts, unspent merits, pinned goals, and upcoming award progress
-    /// from cached catalogs and user selections.
+    /// from cached catalogs, authoritative user award details, and personal stats.
+    ///
+    /// `achievedHonors` / `achievedMedals` are tri-state: `nil` means the user selection has
+    /// not been loaded (or was denied/failed) and must never be presented as confirmed empty.
     nonisolated static func evaluate(
         honorsCatalog: [Int: TornHonorDefinition],
         medalsCatalog: [Int: TornMedalDefinition],
-        achievedHonors: [UserAwardRecord],
-        achievedMedals: [UserAwardRecord],
+        achievedHonors: [UserAwardRecord]?,
+        achievedMedals: [UserAwardRecord]?,
+        honorDetails: [Int: UserAwardDetail] = [:],
+        medalDetails: [Int: UserAwardDetail] = [:],
         merits: UserMeritsSnapshot?,
         personalStats: UserPersonalStatsSnapshot?,
         pinnedIDs: [AwardID]
     ) -> AwardsSummary {
-        let achievedHonorIDs = Set(achievedHonors.map(\.id))
-        let achievedMedalIDs = Set(achievedMedals.map(\.id))
+        let achievedHonorIDs: Set<Int>? = achievedHonors.map { Set($0.map(\.id)) }
+        let achievedMedalIDs: Set<Int>? = achievedMedals.map { Set($0.map(\.id)) }
 
         let maxHonorCirculation = honorsCatalog.values.compactMap(\.circulation).filter { $0 > 0 }.max()
         let maxMedalCirculation = medalsCatalog.values.compactMap(\.circulation).filter { $0 > 0 }.max()
 
         var upcoming: [AwardProgressItem] = []
+        var emittedAwardIDs = Set<AwardID>()
 
-        if let personalStats, !personalStats.counters.isEmpty {
-            for honor in honorsCatalog.values where !achievedHonorIDs.contains(honor.id) {
-                if let item = evaluateAward(
-                    awardID: AwardID(kind: .honor, numericID: honor.id),
-                    name: honor.name,
-                    description: honor.description,
+        let hasStats = personalStats != nil && !(personalStats?.counters.isEmpty ?? true)
+        let hasAuthoritativeProgress =
+            honorDetails.values.contains { !$0.isUnlocked && ($0.progress?.target ?? 0) > 0 }
+            || medalDetails.values.contains { !$0.isUnlocked && ($0.progress?.target ?? 0) > 0 }
+
+        // Evaluate honors from catalog (combining authoritative details when available, or
+        // personalStats only when user/honors has been confirmed loaded).
+        for honor in honorsCatalog.values {
+            let detail = honorDetails[honor.id]
+            if detail?.isUnlocked == true || achievedHonorIDs?.contains(honor.id) == true {
+                continue
+            }
+            let awardID = AwardID(kind: .honor, numericID: honor.id)
+            if let detail, !detail.isUnlocked, let progress = detail.progress, progress.target > 0 {
+                upcoming.append(makeAuthoritativeItem(
+                    awardID: awardID,
+                    name: detail.name.isEmpty ? honor.name : detail.name,
+                    description: detail.description.isEmpty ? honor.description : detail.description,
                     category: honor.category,
+                    progress: progress,
                     circulation: honor.circulation,
-                    maxCirculation: maxHonorCirculation,
-                    stats: personalStats
-                ) {
-                    upcoming.append(item)
-                }
+                    maxCirculation: maxHonorCirculation
+                ))
+                emittedAwardIDs.insert(awardID)
+            } else if detail?.isTracked != false,
+                      (achievedHonorIDs != nil || detail?.isUnlocked == false),
+                      let personalStats, !personalStats.counters.isEmpty,
+                      let item = evaluateAward(
+                        awardID: awardID,
+                        name: honor.name,
+                        description: honor.description,
+                        category: honor.category,
+                        circulation: honor.circulation,
+                        maxCirculation: maxHonorCirculation,
+                        stats: personalStats
+                      ) {
+                upcoming.append(item)
+                emittedAwardIDs.insert(awardID)
             }
+        }
 
-            for medal in medalsCatalog.values where !achievedMedalIDs.contains(medal.id) {
-                if let item = evaluateAward(
-                    awardID: AwardID(kind: .medal, numericID: medal.id),
-                    name: medal.name,
-                    description: medal.description,
-                    category: medal.category,
-                    circulation: medal.circulation,
-                    maxCirculation: maxMedalCirculation,
-                    stats: personalStats
-                ) {
-                    upcoming.append(item)
-                }
+        // Include authoritative detailed honors even when the catalog is missing/partial.
+        for detail in honorDetails.values where !detail.isUnlocked {
+            let awardID = AwardID(kind: .honor, numericID: detail.id)
+            guard !emittedAwardIDs.contains(awardID),
+                  achievedHonorIDs?.contains(detail.id) != true,
+                  let progress = detail.progress, progress.target > 0 else { continue }
+            let catalogEntry = honorsCatalog[detail.id]
+            let category = catalogEntry?.category
+                ?? AwardCategory.resolve(rawType: nil, numericType: nil, description: detail.description)
+            upcoming.append(makeAuthoritativeItem(
+                awardID: awardID,
+                name: detail.name,
+                description: detail.description,
+                category: category,
+                progress: progress,
+                circulation: catalogEntry?.circulation,
+                maxCirculation: maxHonorCirculation
+            ))
+            emittedAwardIDs.insert(awardID)
+        }
+
+        // Evaluate medals from catalog.
+        for medal in medalsCatalog.values {
+            let detail = medalDetails[medal.id]
+            if detail?.isUnlocked == true || achievedMedalIDs?.contains(medal.id) == true {
+                continue
             }
+            let awardID = AwardID(kind: .medal, numericID: medal.id)
+            if let detail, !detail.isUnlocked, let progress = detail.progress, progress.target > 0 {
+                upcoming.append(makeAuthoritativeItem(
+                    awardID: awardID,
+                    name: detail.name.isEmpty ? medal.name : detail.name,
+                    description: detail.description.isEmpty ? medal.description : detail.description,
+                    category: medal.category,
+                    progress: progress,
+                    circulation: medal.circulation,
+                    maxCirculation: maxMedalCirculation
+                ))
+                emittedAwardIDs.insert(awardID)
+            } else if detail?.isTracked != false,
+                      (achievedMedalIDs != nil || detail?.isUnlocked == false),
+                      let personalStats, !personalStats.counters.isEmpty,
+                      let item = evaluateAward(
+                        awardID: awardID,
+                        name: medal.name,
+                        description: medal.description,
+                        category: medal.category,
+                        circulation: medal.circulation,
+                        maxCirculation: maxMedalCirculation,
+                        stats: personalStats
+                      ) {
+                upcoming.append(item)
+                emittedAwardIDs.insert(awardID)
+            }
+        }
+
+        // Include authoritative detailed medals even when the catalog is missing/partial.
+        for detail in medalDetails.values where !detail.isUnlocked {
+            let awardID = AwardID(kind: .medal, numericID: detail.id)
+            guard !emittedAwardIDs.contains(awardID),
+                  achievedMedalIDs?.contains(detail.id) != true,
+                  let progress = detail.progress, progress.target > 0 else { continue }
+            let catalogEntry = medalsCatalog[detail.id]
+            let category = catalogEntry?.category
+                ?? AwardCategory.resolve(rawType: nil, numericType: nil, description: detail.description)
+            upcoming.append(makeAuthoritativeItem(
+                awardID: awardID,
+                name: detail.name,
+                description: detail.description,
+                category: category,
+                progress: progress,
+                circulation: catalogEntry?.circulation,
+                maxCirculation: maxMedalCirculation
+            ))
+            emittedAwardIDs.insert(awardID)
         }
 
         let sortedUpcoming = sort(upcoming, by: .closest)
         let upcomingByID = Dictionary(sortedUpcoming.map { ($0.awardID, $0) }, uniquingKeysWith: { first, _ in first })
-        let pinned = pinnedIDs.compactMap { upcomingByID[$0] }
+
+        // Every stored pin is represented so completed or unavailable pins remain visible
+        // with an unpin action rather than silently blocking the 5-pin cap.
+        let pinned: [PinnedAwardItem] = pinnedIDs.map { pinID in
+            if let item = upcomingByID[pinID] {
+                return PinnedAwardItem(awardID: pinID, state: .tracking(item))
+            }
+            switch pinID.kind {
+            case .honor:
+                let detail = honorDetails[pinID.numericID]
+                let catalogEntry = honorsCatalog[pinID.numericID]
+                let resolvedName = catalogEntry?.name ?? detail?.name
+                if achievedHonorIDs?.contains(pinID.numericID) == true || detail?.isUnlocked == true {
+                    return PinnedAwardItem(
+                        awardID: pinID,
+                        state: .completed(name: resolvedName ?? "Honor #\(pinID.numericID)")
+                    )
+                }
+                let reason: String
+                if catalogEntry == nil && detail == nil {
+                    reason = "Catalog unavailable"
+                } else if achievedHonorIDs == nil && detail == nil {
+                    reason = "Unlock status unavailable"
+                } else {
+                    reason = "Progress unavailable"
+                }
+                return PinnedAwardItem(awardID: pinID, state: .unavailable(name: resolvedName, reason: reason))
+            case .medal:
+                let detail = medalDetails[pinID.numericID]
+                let catalogEntry = medalsCatalog[pinID.numericID]
+                let resolvedName = catalogEntry?.name ?? detail?.name
+                if achievedMedalIDs?.contains(pinID.numericID) == true || detail?.isUnlocked == true {
+                    return PinnedAwardItem(
+                        awardID: pinID,
+                        state: .completed(name: resolvedName ?? "Medal #\(pinID.numericID)")
+                    )
+                }
+                let reason: String
+                if catalogEntry == nil && detail == nil {
+                    reason = "Catalog unavailable"
+                } else if achievedMedalIDs == nil && detail == nil {
+                    reason = "Unlock status unavailable"
+                } else {
+                    reason = "Progress unavailable"
+                }
+                return PinnedAwardItem(awardID: pinID, state: .unavailable(name: resolvedName, reason: reason))
+            }
+        }
+
+        let achievedHonorCount = achievedHonorIDs?.count
+        let achievedMedalCount = achievedMedalIDs?.count
 
         return AwardsSummary(
-            achievedHonors: achievedHonorIDs.count,
-            totalHonors: max(honorsCatalog.count, achievedHonorIDs.count),
-            achievedMedals: achievedMedalIDs.count,
-            totalMedals: max(medalsCatalog.count, achievedMedalIDs.count),
+            achievedHonors: achievedHonorCount,
+            totalHonors: max(honorsCatalog.count, achievedHonorCount ?? 0),
+            achievedMedals: achievedMedalCount,
+            totalMedals: max(medalsCatalog.count, achievedMedalCount ?? 0),
             unspentMerits: merits?.available,
-            hasPersonalStats: personalStats != nil && !(personalStats?.counters.isEmpty ?? true),
+            hasPersonalStats: hasStats,
+            hasAuthoritativeProgress: hasAuthoritativeProgress,
             upcoming: sortedUpcoming,
             pinned: pinned
         )
@@ -513,6 +658,24 @@ enum AwardsProgressEvaluator {
         return sort(filtered, by: sortOrder)
     }
 
+    // MARK: - Safe Numeric Conversions
+
+    /// Converts a finite positive `Double` to `Int` using `Int(exactly:)` on the rounded
+    /// value, avoiding floating-point `Double(Int.max)` boundary traps (since `Double(Int.max)`
+    /// rounds up to `2^63`). Returns `nil` for non-finite, `< 1`, or `> Int.max` inputs.
+    nonisolated static func checkedPositiveInt(_ value: Double) -> Int? {
+        guard value.isFinite, value >= 1 else { return nil }
+        return Int(exactly: value.rounded())
+    }
+
+    /// Converts a finite non-negative `Double` to `Int` by flooring and saturating to `Int.max`
+    /// without comparing against `Double(Int.max)`. Returns `nil` for `NaN`, `±Infinity`, or `< 0`.
+    nonisolated static func saturatingNonNegativeInt(_ value: Double) -> Int? {
+        guard value.isFinite, value >= 0 else { return nil }
+        if value == 0 { return 0 }
+        return Int(exactly: value.rounded(.down)) ?? Int.max
+    }
+
     // MARK: - Per-Award Evaluation
 
     nonisolated static func rarityPercentage(circulation: Int?, maxCirculation: Int?) -> Double? {
@@ -534,7 +697,6 @@ enum AwardsProgressEvaluator {
         for match in matches {
             guard let numRange = Range(match.range(at: 1), in: description) else { continue }
             let rawNum = description[numRange].replacingOccurrences(of: ",", with: "")
-            guard let base = Double(rawNum), base.isFinite, base > 0 else { continue }
             var multiplier = 1.0
             if match.range(at: 2).location != NSNotFound,
                let suffixRange = Range(match.range(at: 2), in: description) {
@@ -545,11 +707,59 @@ enum AwardsProgressEvaluator {
                 default: break
                 }
             }
-            let scaled = (base * multiplier).rounded()
-            guard scaled.isFinite, scaled >= 1, scaled <= Double(Int.max) else { continue }
-            return Int(scaled)
+            if multiplier == 1.0 && !rawNum.contains(".") {
+                if let exact = Int(rawNum), exact >= 1 {
+                    return exact
+                }
+                continue
+            }
+            guard let base = Double(rawNum), base.isFinite, base > 0 else { continue }
+            guard let target = checkedPositiveInt(base * multiplier) else { continue }
+            return target
         }
         return nil
+    }
+
+    private nonisolated static func makeAuthoritativeItem(
+        awardID: AwardID,
+        name: String,
+        description: String,
+        category: AwardCategory,
+        progress: UserAwardProgress,
+        circulation: Int?,
+        maxCirculation: Int?
+    ) -> AwardProgressItem {
+        let currentInt = max(0, progress.current)
+        let target = max(1, progress.target)
+        let ratio = NumericSafety.progress(current: currentInt, maximum: target)
+        let percentComplete = min(100, max(0, Int((ratio * 100.0).rounded(.down))))
+        let remaining = max(0, target - currentInt)
+        let unitLabel = inferUnitLabel(description: description.lowercased(), category: category)
+        return AwardProgressItem(
+            awardID: awardID,
+            name: name,
+            description: description,
+            category: category,
+            current: currentInt,
+            target: target,
+            unitLabel: unitLabel,
+            progress: ratio,
+            percentComplete: percentComplete,
+            remaining: remaining,
+            rarityPercent: rarityPercentage(circulation: circulation, maxCirculation: maxCirculation)
+        )
+    }
+
+    private nonisolated static func inferUnitLabel(description: String, category: AwardCategory) -> String {
+        for rule in rules {
+            if let ruleCategory = rule.category, ruleCategory != category && category != .other {
+                continue
+            }
+            if rule.keywords.contains(where: { description.contains($0) }) {
+                return rule.unitLabel
+            }
+        }
+        return "progress"
     }
 
     private nonisolated static func evaluateAward(
@@ -569,7 +779,9 @@ enum AwardsProgressEvaluator {
             return nil
         }
 
-        let currentInt = Int(min(max(match.current.rounded(.down), 0), Double(Int.max)))
+        guard let currentInt = saturatingNonNegativeInt(match.current) else {
+            return nil
+        }
         let progress = NumericSafety.progress(current: currentInt, maximum: target)
         let percentComplete = min(100, max(0, Int((progress * 100.0).rounded(.down))))
         let remaining = max(0, target - currentInt)

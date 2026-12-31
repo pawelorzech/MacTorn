@@ -151,4 +151,222 @@ final class AwardsProgressEvaluatorTests: XCTestCase {
         XCTAssertEqual(AwardsProgressEvaluator.extractTarget(from: "Achieve $10m networth"), 10_000_000)
         XCTAssertNil(AwardsProgressEvaluator.extractTarget(from: "Complete a hidden secret"))
     }
+
+    // MARK: - OpenAPI v2 Nested Type & Strict Malformed Decoding
+
+    func testHonorsAndMedalsDecodeOfficialNestedTypeObject() throws {
+        let honorJSON = #"""
+        {
+          "honors": [
+            {
+              "id": 101,
+              "name": "Smooth Criminal",
+              "description": "Commit 5,000 crimes",
+              "type": {"id": 12, "title": "crimes"},
+              "circulation": 14000,
+              "equipped": 500,
+              "rarity": "Common"
+            },
+            {
+              "id": 102,
+              "name": "Sharpshooter",
+              "description": "Land 1,000 critical hits",
+              "type": {"id": 2, "title": "weapons"},
+              "circulation": 9000,
+              "rarity": "Uncommon"
+            }
+          ]
+        }
+        """#
+        let honors = try decode(TornHonorsCatalogResponse.self, from: honorJSON)
+        XCTAssertEqual(honors.rawCount, 2)
+        XCTAssertEqual(honors.honors[101]?.type, "crimes")
+        XCTAssertEqual(honors.honors[101]?.numericType, 12)
+        XCTAssertEqual(honors.honors[101]?.category, .crimes)
+        XCTAssertEqual(honors.honors[102]?.category, .attacking)
+
+        // Official TornMedal schema has string type.id and MedalTypeEnum title.
+        let medalJSON = #"""
+        {
+          "medals": [
+            {
+              "id": 201,
+              "name": "Hardcore",
+              "description": "Commit 1,000 crimes",
+              "type": {"id": "CRM", "title": "crime"},
+              "circulation": 50000,
+              "rarity": "Common"
+            }
+          ]
+        }
+        """#
+        let medals = try decode(TornMedalsCatalogResponse.self, from: medalJSON)
+        XCTAssertEqual(medals.medals[201]?.type, "crime")
+        XCTAssertEqual(medals.medals[201]?.category, .crimes)
+    }
+
+    func testWireDecodersRejectMalformedPayloadsInsteadOfDefaultingEmpty() {
+        XCTAssertThrowsError(try decode(TornHonorsCatalogResponse.self, from: #"{}"#))
+        XCTAssertThrowsError(try decode(TornHonorsCatalogResponse.self, from: #"{"honors":"invalid"}"#))
+        XCTAssertThrowsError(try decode(TornMedalsCatalogResponse.self, from: #"{}"#))
+        XCTAssertThrowsError(try decode(UserHonorsResponse.self, from: #"{}"#))
+        XCTAssertThrowsError(try decode(UserHonorsResponse.self, from: #"{"honors":"bad"}"#))
+        XCTAssertThrowsError(try decode(UserMedalsResponse.self, from: #"{}"#))
+        XCTAssertThrowsError(try decode(UserMeritsResponse.self, from: #"{"merits":{"used":10}}"#))
+        XCTAssertThrowsError(try decode(UserPersonalStatsResponse.self, from: #"{}"#))
+        XCTAssertThrowsError(try decode(UserPersonalStatsResponse.self, from: #"{"personalstats":"bad"}"#))
+
+        // Explicit empty arrays remain valid (confirmed empty).
+        XCTAssertEqual((try? decode(UserHonorsResponse.self, from: #"{"honors":[]}"#))?.honors.count, 0)
+        XCTAssertEqual((try? decode(UserMedalsResponse.self, from: #"{"medals":[]}"#))?.medals.count, 0)
+    }
+
+    func testAuthoritativeDetailedResponsesDriveProgressAndUnlockState() throws {
+        let detailedHonorJSON = #"""
+        {
+          "honors": [
+            {
+              "id": 2,
+              "name": "Smooth Criminal",
+              "description": "Commit 5,000 crimes",
+              "is_unlocked": false,
+              "is_tracked": true,
+              "timestamp": null,
+              "progress": {"current": 4910, "target": 5000}
+            },
+            {
+              "id": 3,
+              "name": "Unlocked Honor",
+              "description": "Commit 100 crimes",
+              "is_unlocked": true,
+              "is_tracked": true,
+              "timestamp": 1700000000,
+              "progress": null
+            }
+          ]
+        }
+        """#
+        let decoded = try decode(UserHonorsDetailedResponse.self, from: detailedHonorJSON)
+        XCTAssertEqual(decoded.honors.count, 2)
+        let detailsByID = Dictionary(uniqueKeysWithValues: decoded.honors.map { ($0.id, $0) })
+
+        let catalog: [Int: TornHonorDefinition] = [
+            2: TornHonorDefinition(id: 2, name: "Smooth Criminal", description: "Commit 5,000 crimes", type: "crimes", circulation: 14_000),
+            3: TornHonorDefinition(id: 3, name: "Unlocked Honor", description: "Commit 100 crimes", type: "crimes", circulation: 90_000),
+        ]
+
+        // Even with nil personalStats and nil achievedHonors, authoritative detailed progress works.
+        let summary = AwardsProgressEvaluator.evaluate(
+            honorsCatalog: catalog,
+            medalsCatalog: [:],
+            achievedHonors: nil,
+            achievedMedals: nil,
+            honorDetails: detailsByID,
+            medalDetails: [:],
+            merits: nil,
+            personalStats: nil,
+            pinnedIDs: []
+        )
+        XCTAssertNil(summary.achievedHonors)
+        XCTAssertTrue(summary.hasAuthoritativeProgress)
+        XCTAssertEqual(summary.upcoming.count, 1)
+        XCTAssertEqual(summary.upcoming.first?.awardID, AwardID(kind: .honor, numericID: 2))
+        XCTAssertEqual(summary.upcoming.first?.current, 4910)
+        XCTAssertEqual(summary.upcoming.first?.target, 5000)
+        XCTAssertEqual(summary.upcoming.first?.remaining, 90)
+    }
+
+    func testUnknownUserAwardsAreNeverPresentedAsConfirmedUnearned() {
+        let catalog: [Int: TornHonorDefinition] = [
+            1: TornHonorDefinition(id: 1, name: "Smooth Criminal", description: "Commit 5,000 crimes", type: "crimes", circulation: 14_000),
+        ]
+        let stats = UserPersonalStatsSnapshot(counters: ["crimes.total": 4820])
+
+        let summary = AwardsProgressEvaluator.evaluate(
+            honorsCatalog: catalog,
+            medalsCatalog: [:],
+            achievedHonors: nil,
+            achievedMedals: nil,
+            merits: nil,
+            personalStats: stats,
+            pinnedIDs: [AwardID(kind: .honor, numericID: 1)]
+        )
+        XCTAssertNil(summary.achievedHonors)
+        XCTAssertNil(summary.achievedMedals)
+        XCTAssertTrue(summary.upcoming.isEmpty)
+        XCTAssertEqual(summary.pinned.count, 1)
+        if case .unavailable(let name, _) = summary.pinned[0].state {
+            XCTAssertEqual(name, "Smooth Criminal")
+        } else {
+            XCTFail("Expected unavailable pinned state when user honors status is unknown")
+        }
+    }
+
+    // MARK: - Trap-Free Huge & Invalid Numeric Conversions
+
+    func testDoubleToIntConversionsHandleFloatingBoundaryAndInvalidValuesWithoutTrapping() {
+        // Double(Int.max) rounds UP to 2^63 (9.223372036854776e18); Int(Double(Int.max)) traps in Swift.
+        let twoTo63 = 9.223372036854776e18
+        XCTAssertNil(AwardsProgressEvaluator.checkedPositiveInt(twoTo63))
+        XCTAssertNil(AwardsProgressEvaluator.checkedPositiveInt(Double.greatestFiniteMagnitude))
+        XCTAssertNil(AwardsProgressEvaluator.checkedPositiveInt(.infinity))
+        XCTAssertNil(AwardsProgressEvaluator.checkedPositiveInt(-.infinity))
+        XCTAssertNil(AwardsProgressEvaluator.checkedPositiveInt(.nan))
+        XCTAssertNil(AwardsProgressEvaluator.checkedPositiveInt(0))
+        XCTAssertNil(AwardsProgressEvaluator.checkedPositiveInt(-42))
+
+        XCTAssertEqual(AwardsProgressEvaluator.saturatingNonNegativeInt(twoTo63), Int.max)
+        XCTAssertEqual(AwardsProgressEvaluator.saturatingNonNegativeInt(Double.greatestFiniteMagnitude), Int.max)
+        XCTAssertEqual(AwardsProgressEvaluator.saturatingNonNegativeInt(0), 0)
+        XCTAssertNil(AwardsProgressEvaluator.saturatingNonNegativeInt(.infinity))
+        XCTAssertNil(AwardsProgressEvaluator.saturatingNonNegativeInt(.nan))
+        XCTAssertNil(AwardsProgressEvaluator.saturatingNonNegativeInt(-1))
+
+        // Huge target descriptions must never trap.
+        XCTAssertEqual(AwardsProgressEvaluator.extractTarget(from: "Commit 9223372036854775807 crimes"), Int.max)
+        XCTAssertNil(AwardsProgressEvaluator.extractTarget(from: "Commit 9223372036854775808 crimes"))
+        XCTAssertNil(AwardsProgressEvaluator.extractTarget(from: "Commit 9223372036854776000 crimes"))
+        XCTAssertNil(AwardsProgressEvaluator.extractTarget(from: "Reach 10000000000b networth"))
+
+        // Huge finite stat counter saturates cleanly during evaluation.
+        let catalog: [Int: TornHonorDefinition] = [
+            1: TornHonorDefinition(id: 1, name: "Mega Crimes", description: "Commit 5,000 crimes", type: "crimes"),
+        ]
+        let hugeStats = UserPersonalStatsSnapshot(counters: ["crimes.total": twoTo63])
+        let summary = AwardsProgressEvaluator.evaluate(
+            honorsCatalog: catalog,
+            medalsCatalog: [:],
+            achievedHonors: [],
+            achievedMedals: [],
+            merits: nil,
+            personalStats: hugeStats,
+            pinnedIDs: []
+        )
+        XCTAssertEqual(summary.upcoming.count, 1)
+        XCTAssertEqual(summary.upcoming[0].current, Int.max)
+        XCTAssertEqual(summary.upcoming[0].percentComplete, 100)
+        XCTAssertEqual(summary.upcoming[0].remaining, 0)
+    }
+
+    func testPinnedGoalsRetainCompletedAndMissingCatalogEntriesForUnpinning() {
+        let honors: [Int: TornHonorDefinition] = [
+            1: TornHonorDefinition(id: 1, name: "Earned One", description: "Commit 10 crimes", type: "crimes"),
+        ]
+        let completedPin = AwardID(kind: .honor, numericID: 1)
+        let missingCatalogPin = AwardID(kind: .medal, numericID: 999)
+
+        let summary = AwardsProgressEvaluator.evaluate(
+            honorsCatalog: honors,
+            medalsCatalog: [:],
+            achievedHonors: [UserAwardRecord(id: 1)],
+            achievedMedals: [],
+            merits: nil,
+            personalStats: nil,
+            pinnedIDs: [completedPin, missingCatalogPin]
+        )
+        XCTAssertEqual(summary.pinned.count, 2)
+        XCTAssertEqual(summary.pinned[0].state, .completed(name: "Earned One"))
+        XCTAssertEqual(summary.pinned[1].state, .unavailable(name: nil, reason: "Catalog unavailable"))
+        XCTAssertEqual(summary.pinned[1].displayName, "Medal #999")
+    }
 }

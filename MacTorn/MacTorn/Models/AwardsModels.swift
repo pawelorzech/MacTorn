@@ -65,7 +65,7 @@ enum AwardCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
             if rawType.contains("travel") || rawType.contains("flight") {
                 return .travel
             }
-            if rawType.contains("attack") || rawType.contains("combat") || rawType.contains("kill") || rawType.contains("war") {
+            if rawType.contains("attack") || rawType.contains("combat") || rawType.contains("kill") || rawType.contains("war") || rawType.contains("weapon") {
                 return .attacking
             }
             if rawType.contains("drug") || rawType.contains("addict") || rawType.contains("overdose") {
@@ -150,6 +150,39 @@ enum AwardCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
             return .competitions
         }
         return .other
+    }
+
+    /// Official Torn API v2 `UserHonorsCategory` query values corresponding to this display category.
+    nonisolated var tornHonorCategories: [String] {
+        switch self {
+        case .all: return []
+        case .crimes: return ["crimes"]
+        case .gym: return ["gym"]
+        case .travel: return ["travel"]
+        case .attacking: return ["attacking", "weapons"]
+        case .drugs: return ["drugs"]
+        case .hospital: return ["hospital", "jail"]
+        case .items: return ["items"]
+        case .money: return ["money", "casino"]
+        case .faction: return ["misc"]
+        case .work: return ["education"]
+        case .commitment: return ["commitment", "level"]
+        case .competitions: return ["competitions", "missions"]
+        case .other: return ["misc", "camo"]
+        }
+    }
+
+    /// Official Torn API v2 `UserMedalsCategory` query values corresponding to this display category.
+    nonisolated var tornMedalCategories: [String] {
+        switch self {
+        case .all: return []
+        case .crimes: return ["crimes"]
+        case .attacking: return ["attacking"]
+        case .money: return ["networth"]
+        case .commitment: return ["commitment", "level", "rank"]
+        case .faction, .work, .competitions, .other: return ["general"]
+        case .gym, .travel, .drugs, .hospital, .items: return []
+        }
     }
 }
 
@@ -249,6 +282,52 @@ struct UserAwardRecord: Codable, Equatable, Sendable {
     }
 }
 
+struct UserAwardProgress: Codable, Equatable, Sendable {
+    let current: Int
+    let target: Int
+
+    init(current: Int, target: Int) {
+        self.current = max(0, current)
+        self.target = max(0, target)
+    }
+}
+
+/// Authoritative per-award status returned by Torn API v2 `/user/honors?cat=<category>`
+/// and `/user/medals?cat=<category>` (`UserHonorsDetailedResponse` / `UserMedalsDetailedResponse`).
+struct UserAwardDetail: Codable, Equatable, Sendable {
+    let id: Int
+    let name: String
+    let description: String
+    let isUnlocked: Bool
+    let isTracked: Bool?
+    let timestamp: Int?
+    let progress: UserAwardProgress?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, description, timestamp, progress
+        case isUnlocked = "is_unlocked"
+        case isTracked = "is_tracked"
+    }
+
+    init(
+        id: Int,
+        name: String,
+        description: String,
+        isUnlocked: Bool,
+        isTracked: Bool? = nil,
+        timestamp: Int? = nil,
+        progress: UserAwardProgress? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.isUnlocked = isUnlocked
+        self.isTracked = isTracked
+        self.timestamp = timestamp
+        self.progress = progress
+    }
+}
+
 struct UserMeritsSnapshot: Codable, Equatable, Sendable {
     let available: Int
     let used: Int?
@@ -301,23 +380,60 @@ struct AwardProgressItem: Identifiable, Equatable, Sendable {
     }
 
     var formattedRarity: String? {
-        guard let rarityPercent else { return nil }
-        if rarityPercent < 1 && rarityPercent > 0 {
-            return String(format: "%.1f%% rarity", rarityPercent)
+        guard let rarityPercent, rarityPercent.isFinite else { return nil }
+        let clamped = min(max(rarityPercent, 0), 100)
+        if clamped < 1 && clamped > 0 {
+            return String(format: "%.1f%% rarity", clamped)
         }
-        return "\(Int(rarityPercent.rounded()))% rarity"
+        return "\(Int(clamped.rounded()))% rarity"
+    }
+}
+
+enum PinnedAwardState: Equatable, Sendable {
+    case tracking(AwardProgressItem)
+    case completed(name: String)
+    case unavailable(name: String?, reason: String)
+}
+
+struct PinnedAwardItem: Identifiable, Equatable, Sendable {
+    let awardID: AwardID
+    let state: PinnedAwardState
+
+    var id: String { awardID.id }
+
+    var displayName: String {
+        switch state {
+        case .tracking(let item):
+            return item.name
+        case .completed(let name):
+            return name
+        case .unavailable(let name, _):
+            if let name, !name.isEmpty { return name }
+            let label = awardID.kind == .honor ? "Honor" : "Medal"
+            return "\(label) #\(awardID.numericID)"
+        }
+    }
+
+    var progressItem: AwardProgressItem? {
+        if case .tracking(let item) = state { return item }
+        return nil
     }
 }
 
 struct AwardsSummary: Equatable, Sendable {
-    let achievedHonors: Int
+    let achievedHonors: Int?
     let totalHonors: Int
-    let achievedMedals: Int
+    let achievedMedals: Int?
     let totalMedals: Int
     let unspentMerits: Int?
     let hasPersonalStats: Bool
+    let hasAuthoritativeProgress: Bool
     let upcoming: [AwardProgressItem]
-    let pinned: [AwardProgressItem]
+    let pinned: [PinnedAwardItem]
+
+    var hasHonorsStatus: Bool { achievedHonors != nil }
+    var hasMedalsStatus: Bool { achievedMedals != nil }
+    var hasProgressCounters: Bool { hasPersonalStats || hasAuthoritativeProgress }
 
     var availableCategories: [AwardCategory] {
         let present = Set(upcoming.map(\.category))
@@ -327,6 +443,29 @@ struct AwardsSummary: Equatable, Sendable {
 }
 
 // MARK: - Wire Response Decoders
+
+private struct RawAwardType: Decodable {
+    let idInt: Int?
+    let idString: String?
+    let title: String?
+
+    enum CodingKeys: String, CodingKey { case id, title }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let num = try? container.decodeIfPresent(Int.self, forKey: .id) {
+            idInt = num
+            idString = String(num)
+        } else if let str = try? container.decodeIfPresent(String.self, forKey: .id) {
+            idString = str
+            idInt = Int(str)
+        } else {
+            idInt = nil
+            idString = nil
+        }
+        title = try? container.decodeIfPresent(String.self, forKey: .title)
+    }
+}
 
 private struct RawCatalogAward: Decodable {
     let id: Int?
@@ -346,7 +485,10 @@ private struct RawCatalogAward: Decodable {
         id = try? container.decodeIfPresent(Int.self, forKey: .id)
         name = try container.decode(String.self, forKey: .name)
         description = (try? container.decodeIfPresent(String.self, forKey: .description)) ?? ""
-        if let str = try? container.decodeIfPresent(String.self, forKey: .type) {
+        if let nested = try? container.decodeIfPresent(RawAwardType.self, forKey: .type) {
+            typeString = nested.title ?? nested.idString
+            typeInt = nested.idInt
+        } else if let str = try? container.decodeIfPresent(String.self, forKey: .type) {
             typeString = str
             typeInt = Int(str)
         } else if let num = try? container.decodeIfPresent(Int.self, forKey: .type) {
@@ -378,6 +520,8 @@ private struct DynamicStringCodingKey: CodingKey {
 
 struct TornHonorsCatalogResponse: Decodable, Sendable {
     let honors: [Int: TornHonorDefinition]
+    /// Number of raw catalog rows returned in this page (used for bounded pagination).
+    let rawCount: Int
 
     enum CodingKeys: String, CodingKey { case honors }
 
@@ -397,6 +541,7 @@ struct TornHonorsCatalogResponse: Decodable, Sendable {
                     rarity: item.rarity
                 )
             }
+            self.rawCount = array.count
         } else if let dict = try? container.decode([String: RawCatalogAward].self, forKey: .honors) {
             for (key, item) in dict {
                 guard let id = item.id ?? Int(key), id > 0 else { continue }
@@ -410,6 +555,13 @@ struct TornHonorsCatalogResponse: Decodable, Sendable {
                     rarity: item.rarity
                 )
             }
+            self.rawCount = dict.count
+        } else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .honors,
+                in: container,
+                debugDescription: "Expected 'honors' array or dictionary in TornHonorsCatalogResponse"
+            )
         }
         self.honors = parsed
     }
@@ -449,6 +601,12 @@ struct TornMedalsCatalogResponse: Decodable, Sendable {
                     rarity: item.rarity
                 )
             }
+        } else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .medals,
+                in: container,
+                debugDescription: "Expected 'medals' array or dictionary in TornMedalsCatalogResponse"
+            )
         }
         self.medals = parsed
     }
@@ -456,6 +614,7 @@ struct TornMedalsCatalogResponse: Decodable, Sendable {
 
 struct UserHonorsResponse: Decodable, Sendable {
     let honors: [UserAwardRecord]
+    let detailed: [UserAwardDetail]
 
     enum CodingKeys: String, CodingKey {
         case honors
@@ -464,20 +623,32 @@ struct UserHonorsResponse: Decodable, Sendable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        if let records = try? container.decode([UserAwardRecord].self, forKey: .honors) {
+        if let detailedRecords = try? container.decode([UserAwardDetail].self, forKey: .honors) {
+            let valid = detailedRecords.filter { $0.id > 0 }
+            self.detailed = valid
+            self.honors = valid.filter(\.isUnlocked).map { UserAwardRecord(id: $0.id, timestamp: $0.timestamp) }
+        } else if let records = try? container.decode([UserAwardRecord].self, forKey: .honors) {
+            self.detailed = []
             self.honors = records.filter { $0.id > 0 }
         } else if let ids = try? container.decode([Int].self, forKey: .honors) {
+            self.detailed = []
             self.honors = ids.filter { $0 > 0 }.map { UserAwardRecord(id: $0) }
         } else if let ids = try? container.decode([Int].self, forKey: .honorsAwarded) {
+            self.detailed = []
             self.honors = ids.filter { $0 > 0 }.map { UserAwardRecord(id: $0) }
         } else {
-            self.honors = []
+            throw DecodingError.dataCorruptedError(
+                forKey: .honors,
+                in: container,
+                debugDescription: "Expected 'honors' or 'honors_awarded' array in UserHonorsResponse"
+            )
         }
     }
 }
 
 struct UserMedalsResponse: Decodable, Sendable {
     let medals: [UserAwardRecord]
+    let detailed: [UserAwardDetail]
 
     enum CodingKeys: String, CodingKey {
         case medals
@@ -486,15 +657,50 @@ struct UserMedalsResponse: Decodable, Sendable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        if let records = try? container.decode([UserAwardRecord].self, forKey: .medals) {
+        if let detailedRecords = try? container.decode([UserAwardDetail].self, forKey: .medals) {
+            let valid = detailedRecords.filter { $0.id > 0 }
+            self.detailed = valid
+            self.medals = valid.filter(\.isUnlocked).map { UserAwardRecord(id: $0.id, timestamp: $0.timestamp) }
+        } else if let records = try? container.decode([UserAwardRecord].self, forKey: .medals) {
+            self.detailed = []
             self.medals = records.filter { $0.id > 0 }
         } else if let ids = try? container.decode([Int].self, forKey: .medals) {
+            self.detailed = []
             self.medals = ids.filter { $0 > 0 }.map { UserAwardRecord(id: $0) }
         } else if let ids = try? container.decode([Int].self, forKey: .medalsAwarded) {
+            self.detailed = []
             self.medals = ids.filter { $0 > 0 }.map { UserAwardRecord(id: $0) }
         } else {
-            self.medals = []
+            throw DecodingError.dataCorruptedError(
+                forKey: .medals,
+                in: container,
+                debugDescription: "Expected 'medals' or 'medals_awarded' array in UserMedalsResponse"
+            )
         }
+    }
+}
+
+struct UserHonorsDetailedResponse: Decodable, Sendable {
+    let honors: [UserAwardDetail]
+
+    enum CodingKeys: String, CodingKey { case honors }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded = try container.decode([UserAwardDetail].self, forKey: .honors)
+        self.honors = decoded.filter { $0.id > 0 }
+    }
+}
+
+struct UserMedalsDetailedResponse: Decodable, Sendable {
+    let medals: [UserAwardDetail]
+
+    enum CodingKeys: String, CodingKey { case medals }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded = try container.decode([UserAwardDetail].self, forKey: .medals)
+        self.medals = decoded.filter { $0.id > 0 }
     }
 }
 
@@ -518,7 +724,13 @@ struct UserMeritsResponse: Decodable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let raw = try container.decode(RawMerits.self, forKey: .merits)
-        let available = raw.available ?? raw.unspent ?? 0
+        guard let available = raw.available ?? raw.unspent else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .merits,
+                in: container,
+                debugDescription: "Expected 'available' or 'unspent' merit count in UserMeritsResponse"
+            )
+        }
         self.merits = UserMeritsSnapshot(
             available: available,
             used: raw.used,
@@ -536,10 +748,9 @@ struct UserPersonalStatsResponse: Decodable, Sendable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let statsContainer = try container.nestedContainer(keyedBy: DynamicStringCodingKey.self, forKey: .personalstats)
         var counters: [String: Double] = [:]
-        if let statsContainer = try? container.nestedContainer(keyedBy: DynamicStringCodingKey.self, forKey: .personalstats) {
-            Self.flatten(statsContainer, prefix: nil, into: &counters)
-        }
+        Self.flatten(statsContainer, prefix: nil, into: &counters)
         self.personalstats = UserPersonalStatsSnapshot(counters: counters)
     }
 

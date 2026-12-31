@@ -42,10 +42,8 @@ regexes = [
   '''^0{8,}$''',
   '''^1234567890$''',
   '''(?i)notifications\.(latched|epochs)\.v1''',
-  '''(?i)companion\.pinnedAwards\.v1''',
 ]
 stopwords = [
   "notifications.latched.v1",
   "notifications.epochs.v1",
-  "companion.pinnedAwards.v1",
 ]
