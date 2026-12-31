@@ -90,4 +90,38 @@ final class TornLinkTests: XCTestCase {
             "https://www.torn.com/page.php?sid=ItemMarket#/market/view=item&itemID=206"
         )
     }
+
+    func testFactionArmouryAndNewsLinks_matchVerifiedSubTabs() {
+        XCTAssertEqual(
+            TornLink.factionArmoury.absoluteString,
+            "https://www.torn.com/factions.php?step=your#/tab=armoury"
+        )
+        XCTAssertEqual(
+            TornLink.factionArmouryDrugs.absoluteString,
+            "https://www.torn.com/factions.php?step=your#/tab=armoury&start=0&sub=drugs"
+        )
+        XCTAssertEqual(
+            TornLink.factionArmouryPoints.absoluteString,
+            "https://www.torn.com/factions.php?step=your#/tab=armoury&start=0&sub=points"
+        )
+        XCTAssertEqual(
+            TornLink.factionArmouryUtilities.absoluteString,
+            "https://www.torn.com/factions.php?step=your#/tab=armoury&start=0&sub=utilities"
+        )
+        XCTAssertEqual(
+            TornLink.factionNews.absoluteString,
+            "https://www.torn.com/factions.php?step=your#/tab=main"
+        )
+
+        let armouryQuickUseURLs = [
+            TornLink.factionArmouryDrugs,
+            TornLink.factionArmouryPoints,
+            TornLink.factionArmouryUtilities,
+        ]
+        XCTAssertEqual(Set(armouryQuickUseURLs).count, 3)
+        for url in armouryQuickUseURLs + [TornLink.factionNews] {
+            XCTAssertFalse(url.absoluteString.contains("sub=donate"))
+            XCTAssertTrue(BrowserManager.isWebURL(url))
+        }
+    }
 }

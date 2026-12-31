@@ -33,9 +33,13 @@ enum TornLink {
     static let calendar = page("calendar.php")
     static let trades = page("trade.php")
     static let faction = page("factions.php?step=your")
+    static let factionNews = factionTab("main")
     static let factionWars = factionTab("wars")
     static let factionCrimes = factionTab("crimes")
     static let factionArmoury = factionTab("armoury")
+    static let factionArmouryDrugs = factionArmouryTab("drugs")
+    static let factionArmouryPoints = factionArmouryTab("points")
+    static let factionArmouryUtilities = factionArmouryTab("utilities")
 
     private static let fragmentQueryValueAllowed = CharacterSet(
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
@@ -64,6 +68,10 @@ enum TornLink {
     static func trade(_ tradeID: Int) -> URL { page("trade.php#step=view&ID=\(tradeID)") }
 
     static func factionTab(_ tab: String) -> URL { page("factions.php?step=your#/tab=\(tab)") }
+
+    static func factionArmouryTab(_ sub: String) -> URL {
+        page("factions.php?step=your#/tab=armoury&start=0&sub=\(sub)")
+    }
 
     static func page(_ path: String) -> URL {
         URL(string: "https://www.torn.com/\(path)")!
