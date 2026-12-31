@@ -51,7 +51,7 @@ struct NativeSettingsBackupFilePanel: SettingsBackupFilePanelHandling {
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         return panel.runModal() == .OK ? panel.url : nil
     }
 
@@ -63,7 +63,7 @@ struct NativeSettingsBackupFilePanel: SettingsBackupFilePanelHandling {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         return panel.runModal() == .OK ? panel.url : nil
     }
 }
