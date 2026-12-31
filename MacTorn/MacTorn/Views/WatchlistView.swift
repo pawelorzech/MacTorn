@@ -12,6 +12,11 @@ struct WatchlistView: View {
     @State private var addItemError: String?
     @State private var undo = UndoController<PendingWatchlistUndo>()
 
+    static let tornLinks: [TornLinks.Link] = [
+        TornLinks.Link(title: "Item market", url: TornLink.itemMarket),
+        TornLinks.Link(title: "Points market", url: TornLink.points),
+    ]
+
     var body: some View {
         BoardPage(showsBanner: undo.pending != nil) {
             // With nothing watched there is nothing to fetch; the list's own empty
@@ -82,11 +87,8 @@ struct WatchlistView: View {
             }
 
             BoardSection("Open in Torn") {
-                TornLinks(links: [
-                    TornLinks.Link(title: "Item market", url: TornLink.itemMarket),
-                    TornLinks.Link(title: "Points market", url: TornLink.page("pmarket.php")),
-                ], columns: 2)
-                .padding(.top, Board.Space.s)
+                TornLinks(links: Self.tornLinks, columns: 2)
+                    .padding(.top, Board.Space.s)
             }
         } banner: {
             PendingUndoBanner(controller: undo, message: \.message) {
@@ -509,8 +511,36 @@ struct WatchlistPriceRow: View {
 
     /// The lowest price is at or under the alert the player set.
     private var thresholdMet: Bool {
+        Self.isThresholdMet(for: item)
+    }
+
+    static func isThresholdMet(for item: WatchlistItem) -> Bool {
         guard let threshold = item.priceThreshold, item.lowestPrice > 0 else { return false }
         return item.lowestPrice <= threshold
+    }
+
+    static func priceText(for item: WatchlistItem) -> String? {
+        guard !(item.isLoading && item.error == nil), item.lastUpdated != nil else { return nil }
+        return TornFormatter.formatMoney(item.lowestPrice)
+    }
+
+    static func stockParts(for item: WatchlistItem) -> [String] {
+        var parts: [String] = []
+        if item.lowestPriceQuantity > 0 {
+            parts.append("\(TornFormatter.formatNumber(item.lowestPriceQuantity)) at this price")
+        }
+        if item.priceDifference > 0 {
+            parts.append("next \(TornFormatter.formatMoney(item.secondLowestPrice))")
+        }
+        return parts
+    }
+
+    static func alertText(for item: WatchlistItem) -> String? {
+        guard let threshold = item.priceThreshold else { return nil }
+        if isThresholdMet(for: item) {
+            return "At or under your alert of \(TornFormatter.formatMoney(threshold))"
+        }
+        return "Alert at or under \(TornFormatter.formatMoney(threshold))"
     }
 
     var body: some View {
@@ -579,24 +609,17 @@ struct WatchlistPriceRow: View {
             ProgressView()
                 .controlSize(.small)
                 .frame(height: 26)
-        } else if item.lastUpdated != nil {
-            Text(formatPrice(item.lowestPrice))
+        } else if let priceText = Self.priceText(for: item) {
+            Text(priceText)
                 .font(.figure(22))
                 .foregroundStyle(thresholdMet ? Board.Tone.ready.ink : Board.ink)
                 .lineLimit(1)
-                .fixedSize()
+                .minimumScaleFactor(0.75)
         }
     }
 
     private var stockParts: [String] {
-        var parts: [String] = []
-        if item.lowestPriceQuantity > 0 {
-            parts.append("\(TornFormatter.formatNumber(item.lowestPriceQuantity)) at this price")
-        }
-        if item.priceDifference > 0 {
-            parts.append("next \(formatPrice(item.secondLowestPrice))")
-        }
-        return parts
+        Self.stockParts(for: item)
     }
 
     /// Quantity at the lowest price, the next price up, and how old the data is.
@@ -619,13 +642,13 @@ struct WatchlistPriceRow: View {
 
     @ViewBuilder
     private var alertLine: some View {
-        if let threshold = item.priceThreshold {
+        if let alertText = Self.alertText(for: item) {
             if thresholdMet {
-                Text("At or under your alert of \(formatPrice(threshold))")
+                Text(alertText)
                     .font(.boardDetail.weight(.medium))
                     .foregroundStyle(Board.Tone.ready.ink)
             } else {
-                Text("Alert at or under \(formatPrice(threshold))")
+                Text(alertText)
                     .font(.boardDetail)
                     .foregroundStyle(Board.inkSecondary)
             }
@@ -649,15 +672,6 @@ struct WatchlistPriceRow: View {
                 action: onRemove
             )
         }
-    }
-
-    private func formatPrice(_ price: Int) -> String {
-        if price >= 1_000_000 {
-            return String(format: "$%.1fM", Double(price) / 1_000_000)
-        } else if price >= 1_000 {
-            return String(format: "$%.0fK", Double(price) / 1_000)
-        }
-        return "$\(price)"
     }
 }
 
