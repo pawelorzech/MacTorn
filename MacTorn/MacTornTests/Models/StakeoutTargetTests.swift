@@ -517,16 +517,16 @@ final class StakeoutTargetTests: XCTestCase {
         let exportJSON = """
         {
             "targets": {
-                "21": { "name": "Tiny", "note": "Revive contract" },
-                "4": { "name": "Duke", "note": "Chain filler" },
+                "21": { "name": "Tiny", "note": "Revive contract", "color": 2 },
+                "4": { "name": "Duke", "note": "Chain filler", "color": 1 },
                 "bad": { "name": "Ignore" }
             }
         }
         """
         let decoded = try XCTUnwrap(YATATargetSyncService.decodeYATATargets(from: Data(exportJSON.utf8)))
         XCTAssertEqual(decoded, [
-            ImportedStakeoutTarget(id: 4, name: "Duke", note: "Chain filler"),
-            ImportedStakeoutTarget(id: 21, name: "Tiny", note: "Revive contract")
+            ImportedStakeoutTarget(id: 4, name: "Duke", note: "Chain filler", color: 1),
+            ImportedStakeoutTarget(id: 21, name: "Tiny", note: "Revive contract", color: 2)
         ])
 
         let errDict = Data(#"{"error":{"code":2,"error":"Incorrect key"}}"#.utf8)
@@ -535,6 +535,7 @@ final class StakeoutTargetTests: XCTestCase {
         let errStr = Data(#"{"error":"Rate limited"}"#.utf8)
         XCTAssertEqual(YATATargetSyncService.decodeYATAError(from: errStr), "Rate limited")
 
+        // Omitted local note and omitted color must not be serialized as "" or 0.
         let targets = [
             StakeoutTarget(id: 4, name: "Duke", note: "Chain filler"),
             StakeoutTarget(id: 21, name: "Tiny", note: nil)
@@ -545,6 +546,69 @@ final class StakeoutTargetTests: XCTestCase {
         XCTAssertEqual(payload["user"] as? String, "MacTorn")
         let encodedTargets = try XCTUnwrap(payload["targets"] as? [String: [String: Any]])
         XCTAssertEqual(encodedTargets["4"]?["note"] as? String, "Chain filler")
-        XCTAssertEqual(encodedTargets["21"]?["note"] as? String, "")
+        XCTAssertNil(encodedTargets["4"]?["color"], "color must be omitted when not specified")
+        XCTAssertNil(encodedTargets["21"]?["note"], "nil note must be omitted instead of sending empty string")
+        XCTAssertNil(encodedTargets["21"]?["color"], "color must be omitted instead of sending 0")
+
+        // Preserved remote color is serialized when explicitly provided.
+        let colorPreserving = try YATATargetSyncService.encodeExportPayload(
+            targets: [YATAExportTarget(id: 4, note: "Updated", color: 3)],
+            apiKey: "test-key"
+        )
+        let colorPayload = try XCTUnwrap(JSONSerialization.jsonObject(with: colorPreserving) as? [String: Any])
+        let colorTargets = try XCTUnwrap(colorPayload["targets"] as? [String: [String: Any]])
+        XCTAssertEqual(colorTargets["4"]?["note"] as? String, "Updated")
+        XCTAssertEqual(colorTargets["4"]?["color"] as? Int, 3)
+    }
+
+    func testYATATargetSyncService_rejectsMalformedOrEmpty2xxExportResponses() async {
+        let invalidPayloads: [Data] = [
+            Data(),
+            Data("<html>Cloudflare challenge</html>".utf8),
+            Data("{not-json".utf8),
+            Data("[]".utf8),
+            Data("{}".utf8),
+            Data(#"{"message":""}"#.utf8),
+            Data(#"{"message":"   "}"#.utf8),
+            Data(#"{"message":123}"#.utf8)
+        ]
+
+        for body in invalidPayloads {
+            let session = MockNetworkSession(
+                mockData: body,
+                mockResponse: HTTPURLResponse(
+                    url: YATATargetSyncService.importURL,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: nil
+                )
+            )
+            let service = YATATargetSyncService(session: session)
+            let result = await service.exportTargets(
+                [YATAExportTarget(id: 4, note: "Test", color: nil)],
+                apiKey: "test-key"
+            )
+            if case .failed = result {
+                // Expected failure for non-conforming 2xx payload.
+            } else {
+                XCTFail("Expected malformed 2xx payload to fail, got \(result)")
+            }
+        }
+
+        let validSession = MockNetworkSession(
+            mockData: Data(#"{"message":"Targets updated"}"#.utf8),
+            mockResponse: HTTPURLResponse(
+                url: YATATargetSyncService.importURL,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: nil
+            )
+        )
+        let validService = YATATargetSyncService(session: validSession)
+        let validResult = await validService.exportTargets(
+            [YATAExportTarget(id: 4, note: "Test", color: nil)],
+            apiKey: "test-key"
+        )
+        XCTAssertEqual(validResult, .exported(count: 1, message: "Targets updated"))
     }
 }

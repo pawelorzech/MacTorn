@@ -588,9 +588,22 @@ final class AppStateStakeoutsTests: XCTestCase {
         XCTAssertEqual(duke.alertOnLanded, true)
         XCTAssertEqual(duke.alertOnOnline, true)
 
-        // Export targets back to YATA.
-        try mockSession.setSuccessResponse(json: ["message": "Targets updated"])
+        // Export targets back to YATA: first fetches remote state to preview diff.
+        try mockSession.setSuccessResponse(json: [
+            "targets": [
+                "4": ["name": "Duke", "note": "Updated from YATA", "color": 2]
+            ]
+        ])
         await appState.exportYATATargets()
+
+        let exportPreview = try XCTUnwrap(appState.stakeouts.pendingExportPreview)
+        XCTAssertEqual(exportPreview.newTargets.map(\.id), [41820])
+        XCTAssertTrue(exportPreview.noteAdditions.isEmpty)
+        XCTAssertTrue(exportPreview.conflicts.isEmpty)
+        XCTAssertEqual(exportPreview.unchangedCount, 1)
+
+        try mockSession.setSuccessResponse(json: ["message": "Targets updated"])
+        await appState.applyPendingYATAExport()
 
         let exportRequest = try XCTUnwrap(mockSession.seenRequests.last)
         XCTAssertEqual(exportRequest.httpMethod, "POST")
@@ -599,9 +612,176 @@ final class AppStateStakeoutsTests: XCTestCase {
         let bodyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(bodyJSON["key"] as? String, appState.apiKey)
         let exportedTargets = try XCTUnwrap(bodyJSON["targets"] as? [String: [String: Any]])
-        XCTAssertEqual(exportedTargets["4"]?["note"] as? String, "Updated from YATA")
+        XCTAssertNil(exportedTargets["4"], "unchanged remote target must not be overwritten")
         XCTAssertEqual(exportedTargets["41820"]?["note"] as? String, "Easy chain hit")
-        XCTAssertEqual(appState.stakeouts.syncStatusMessage, "Exported 2 targets to YATA.")
+        XCTAssertNil(exportedTargets["41820"]?["color"], "new target export must omit color")
+        XCTAssertNil(appState.stakeouts.pendingExportPreview)
+        XCTAssertEqual(appState.stakeouts.syncStatusMessage, "Exported 1 target to YATA.")
+    }
+
+    func testAccountSwitchInvalidatesPendingImportAndExportPreviews() async throws {
+        appState.stakeouts.grantYATASyncConsent()
+        appState.stakeouts.targets = [
+            StakeoutTarget(id: 4, name: "Duke", note: "Account A local note")
+        ]
+
+        // Account A fetches an import preview.
+        try mockSession.setSuccessResponse(json: [
+            "targets": [
+                "4": ["name": "Duke", "note": "Account A YATA note"],
+                "99": ["name": "AccountATarget", "note": "Secret A note"]
+            ]
+        ])
+        await appState.importYATATargets()
+        let previewA = try XCTUnwrap(appState.stakeouts.pendingImportPreview)
+        XCTAssertEqual(previewA.accountIdentity, appState.accountSession.identity)
+
+        // Switching to Account B resets account-scoped state and invalidates A's preview.
+        appState.apiKey = "account-b-\(UUID().uuidString)"
+        XCTAssertNil(appState.stakeouts.pendingImportPreview, "switching accounts must invalidate pending import preview")
+
+        // Even if a stale preview from Account A were retained, Apply must reject it under Account B.
+        appState.stakeouts.pendingImportPreview = previewA
+        let rejected = appState.applyPendingStakeoutImport()
+        XCTAssertNil(rejected)
+        XCTAssertNil(appState.stakeouts.pendingImportPreview)
+        XCTAssertNotNil(appState.stakeouts.syncErrorMessage)
+        XCTAssertFalse(appState.stakeouts.isWatching(99), "Account A's targets must not be persisted under Account B")
+        XCTAssertEqual(appState.stakeouts.targets.first(where: { $0.id == 4 })?.note, "Account A local note")
+
+        // Export preview under Account B is also invalidated on switch to Account C.
+        try mockSession.setSuccessResponse(json: ["targets": [:]])
+        await appState.exportYATATargets()
+        let exportPreviewB = try XCTUnwrap(appState.stakeouts.pendingExportPreview)
+        XCTAssertEqual(exportPreviewB.accountIdentity, appState.accountSession.identity)
+
+        appState.apiKey = "account-c-\(UUID().uuidString)"
+        XCTAssertNil(appState.stakeouts.pendingExportPreview, "switching accounts must invalidate pending export preview")
+
+        let requestsBeforeStaleApply = mockSession.seenRequests.count
+        appState.stakeouts.pendingExportPreview = exportPreviewB
+        await appState.applyPendingYATAExport(overwriteConflicts: true)
+        XCTAssertEqual(mockSession.seenRequests.count, requestsBeforeStaleApply, "stale export preview must not send POST under new account")
+        XCTAssertNil(appState.stakeouts.pendingExportPreview)
+        XCTAssertNotNil(appState.stakeouts.syncErrorMessage)
+    }
+
+    func testApplyPendingImportRejectsWhenLocalTargetsEditedOrRemovedAfterPreview() async throws {
+        appState.stakeouts.grantYATASyncConsent()
+        appState.stakeouts.targets = [
+            StakeoutTarget(id: 4, name: "Duke", note: "Original note")
+        ]
+
+        try mockSession.setSuccessResponse(json: [
+            "targets": [
+                "4": ["name": "Duke", "note": "Remote YATA note"],
+                "21": ["name": "Tiny", "note": "New target"]
+            ]
+        ])
+
+        // 1. Local note edit between preview and Apply must block Apply and preserve local edit.
+        await appState.importYATATargets()
+        XCTAssertNotNil(appState.stakeouts.pendingImportPreview)
+
+        appState.stakeouts.updateNote("User edited note", for: 4)
+        let afterEdit = appState.applyPendingStakeoutImport()
+        XCTAssertNil(afterEdit, "Apply must abort when local notes changed after preview")
+        XCTAssertNil(appState.stakeouts.pendingImportPreview)
+        XCTAssertNotNil(appState.stakeouts.syncErrorMessage)
+        XCTAssertEqual(appState.stakeouts.targets.first(where: { $0.id == 4 })?.note, "User edited note")
+        XCTAssertFalse(appState.stakeouts.isWatching(21))
+
+        // 2. Local target removal between preview and Apply must block Apply and not reintroduce target.
+        await appState.importYATATargets()
+        XCTAssertNotNil(appState.stakeouts.pendingImportPreview)
+
+        appState.stakeouts.remove(playerID: 4)
+        let afterRemove = appState.applyPendingStakeoutImport()
+        XCTAssertNil(afterRemove, "Apply must abort when a target was removed after preview")
+        XCTAssertNil(appState.stakeouts.pendingImportPreview)
+        XCTAssertFalse(appState.stakeouts.isWatching(4), "removed target must not be silently reintroduced")
+        XCTAssertFalse(appState.stakeouts.isWatching(21))
+
+        // 3. Background status poll updates (status/lastChecked) must NOT falsely invalidate preview.
+        appState.stakeouts.targets = [
+            StakeoutTarget(id: 4, name: "Duke", note: "Original note")
+        ]
+        await appState.importYATATargets()
+        XCTAssertNotNil(appState.stakeouts.pendingImportPreview)
+        _ = appState.stakeouts.apply(
+            StakeoutSnapshot(name: "Duke", status: TornPlayerStatus(state: "Okay", lastActionStatus: "Online")),
+            to: 4,
+            at: clock.now
+        )
+        let afterPoll = try XCTUnwrap(appState.applyPendingStakeoutImport())
+        XCTAssertEqual(afterPoll.addedIDs, [21])
+        XCTAssertEqual(afterPoll.updatedCount, 1)
+    }
+
+    func testYATAExport_preservesExistingNotesAndColorsAndRequiresExplicitOverwriteForConflicts() async throws {
+        appState.stakeouts.grantYATASyncConsent()
+        appState.stakeouts.targets = [
+            StakeoutTarget(id: 4, name: "Duke", note: "Local conflicting note"),
+            StakeoutTarget(id: 5, name: "Leslie", note: nil),
+            StakeoutTarget(id: 6, name: "Tiny", note: "Added local note"),
+            StakeoutTarget(id: 7, name: "NoNoteNew", note: nil),
+            StakeoutTarget(id: 8, name: "NotedNew", note: "New target note")
+        ]
+
+        let remoteJSON: [String: Any] = [
+            "targets": [
+                "4": ["name": "Duke", "note": "Existing YATA note", "color": 2],
+                "5": ["name": "Leslie", "note": "Keep this YATA note", "color": 3],
+                "6": ["name": "Tiny", "note": "", "color": 1]
+            ]
+        ]
+
+        // Preview export against existing remote YATA records.
+        try mockSession.setSuccessResponse(json: remoteJSON)
+        await appState.exportYATATargets()
+
+        let preview = try XCTUnwrap(appState.stakeouts.pendingExportPreview)
+        XCTAssertEqual(preview.newTargets.map(\.id), [7, 8])
+        XCTAssertEqual(preview.noteAdditions.map(\.id), [6])
+        XCTAssertEqual(preview.noteAdditions.first?.preservedColor, 1)
+        XCTAssertEqual(preview.conflicts.map(\.id), [4])
+        XCTAssertEqual(preview.conflicts.first?.remoteNote, "Existing YATA note")
+        XCTAssertEqual(preview.conflicts.first?.localNote, "Local conflicting note")
+        XCTAssertEqual(preview.conflicts.first?.preservedColor, 2)
+        XCTAssertEqual(preview.unchangedCount, 1, "local target with nil note must preserve remote note/color")
+
+        // Export WITHOUT overwriteConflicts: must skip conflict (4) and nil-note existing (5),
+        // preserve color on (6), and omit note/color on new targets (7, 8).
+        try mockSession.setSuccessResponse(json: ["message": "Targets imported"])
+        await appState.applyPendingYATAExport(overwriteConflicts: false)
+
+        let safeRequest = try XCTUnwrap(mockSession.seenRequests.last)
+        let safeBody = try XCTUnwrap(safeRequest.httpBody)
+        let safeJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: safeBody) as? [String: Any])
+        let safeTargets = try XCTUnwrap(safeJSON["targets"] as? [String: [String: Any]])
+        XCTAssertNil(safeTargets["4"], "conflicting remote note must not be overwritten without explicit consent")
+        XCTAssertNil(safeTargets["5"], "existing target with omitted local note must not overwrite remote note or color")
+        XCTAssertEqual(safeTargets["6"]?["note"] as? String, "Added local note")
+        XCTAssertEqual(safeTargets["6"]?["color"] as? Int, 1, "existing remote color must be preserved")
+        XCTAssertNotNil(safeTargets["7"])
+        XCTAssertNil(safeTargets["7"]?["note"], "new target without note must omit note field")
+        XCTAssertNil(safeTargets["7"]?["color"], "new target must omit color field")
+        XCTAssertEqual(safeTargets["8"]?["note"] as? String, "New target note")
+        XCTAssertNil(safeTargets["8"]?["color"], "new target must omit color field")
+
+        // Re-preview and export WITH explicit overwriteConflicts: true -> includes (4) and preserves color 2.
+        try mockSession.setSuccessResponse(json: remoteJSON)
+        await appState.exportYATATargets()
+        try mockSession.setSuccessResponse(json: ["message": "Targets imported"])
+        await appState.applyPendingYATAExport(overwriteConflicts: true)
+
+        let overwriteRequest = try XCTUnwrap(mockSession.seenRequests.last)
+        let overwriteBody = try XCTUnwrap(overwriteRequest.httpBody)
+        let overwriteJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: overwriteBody) as? [String: Any])
+        let overwriteTargets = try XCTUnwrap(overwriteJSON["targets"] as? [String: [String: Any]])
+        XCTAssertEqual(overwriteTargets["4"]?["note"] as? String, "Local conflicting note")
+        XCTAssertEqual(overwriteTargets["4"]?["color"] as? Int, 2, "explicit note overwrite must still preserve remote color")
+        XCTAssertNil(overwriteTargets["5"], "omitted local note must still leave target 5 untouched")
     }
 }
 

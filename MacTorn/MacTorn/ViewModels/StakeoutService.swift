@@ -37,9 +37,18 @@ struct StakeoutImportPreviewItem: Identifiable, Equatable, Sendable {
     let change: Change
 }
 
+/// Snapshot of local target IDs and notes captured when building a sync preview,
+/// used to detect edits or removals made before Apply.
+struct StakeoutLocalTargetSnapshot: Equatable, Sendable {
+    let id: Int
+    let note: String?
+}
+
 /// Diff preview calculated before applying a Torn or YATA target import.
 struct StakeoutImportPreview: Equatable, Sendable {
     let source: StakeoutSource
+    let accountIdentity: AccountIdentity?
+    let localSnapshot: [StakeoutLocalTargetSnapshot]
     let candidates: [ImportedStakeoutTarget]
     let added: [StakeoutImportPreviewItem]
     let updated: [StakeoutImportPreviewItem]
@@ -50,6 +59,64 @@ struct StakeoutImportPreview: Equatable, Sendable {
     var hasChanges: Bool { !added.isEmpty || !updated.isEmpty }
     var skippedCount: Int { skippedOverLimit }
     var allChangeItems: [StakeoutImportPreviewItem] { added + updated }
+}
+
+/// Single non-conflicting change shown inside an inline YATA export preview.
+struct StakeoutExportPreviewItem: Identifiable, Equatable, Sendable {
+    enum Change: Equatable, Sendable {
+        case newTarget
+        case noteAdded
+    }
+
+    let id: Int
+    let name: String
+    let note: String?
+    let preservedColor: Int?
+    let change: Change
+}
+
+/// Conflicting target note detected before exporting local targets to YATA.
+struct StakeoutExportConflictItem: Identifiable, Equatable, Sendable {
+    let id: Int
+    let name: String
+    let localNote: String
+    let remoteNote: String
+    let preservedColor: Int?
+}
+
+/// Diff preview calculated before pushing local targets and notes to YATA.
+struct StakeoutExportPreview: Equatable, Sendable {
+    let accountIdentity: AccountIdentity?
+    let localSnapshot: [StakeoutLocalTargetSnapshot]
+    let newTargets: [StakeoutExportPreviewItem]
+    let noteAdditions: [StakeoutExportPreviewItem]
+    let conflicts: [StakeoutExportConflictItem]
+    let unchangedCount: Int
+
+    var hasChanges: Bool { !newTargets.isEmpty || !noteAdditions.isEmpty || !conflicts.isEmpty }
+    var hasNonConflictChanges: Bool { !newTargets.isEmpty || !noteAdditions.isEmpty }
+    var hasConflicts: Bool { !conflicts.isEmpty }
+
+    func exportPayloadTargets(overwriteConflicts: Bool) -> [YATAExportTarget] {
+        var items: [YATAExportTarget] = []
+        items.reserveCapacity(newTargets.count + noteAdditions.count + (overwriteConflicts ? conflicts.count : 0))
+        for item in newTargets {
+            items.append(YATAExportTarget(id: item.id, note: item.note, color: nil))
+        }
+        for item in noteAdditions {
+            items.append(YATAExportTarget(id: item.id, note: item.note, color: item.preservedColor))
+        }
+        if overwriteConflicts {
+            for conflict in conflicts {
+                items.append(YATAExportTarget(
+                    id: conflict.id,
+                    note: conflict.localNote,
+                    color: conflict.preservedColor
+                ))
+            }
+        }
+        return items
+    }
 }
 
 /// Outcome of applying an imported target list into `StakeoutService`.
@@ -63,7 +130,7 @@ struct StakeoutImportApplyResult: Equatable, Sendable {
 /// Poll timers, bounded fan-out, account cancellation, budgets, and notifications stay in `AppState`.
 @MainActor
 @Observable
-final class StakeoutService {
+final class StakeoutService: AccountResettable {
     enum AddResult: Equatable {
         case added(Int)
         case invalidInput
@@ -95,6 +162,8 @@ final class StakeoutService {
 
     /// Inline merge preview waiting for user confirmation in `AttacksView`.
     var pendingImportPreview: StakeoutImportPreview?
+    /// Inline YATA export preview waiting for user confirmation in `AttacksView`.
+    var pendingExportPreview: StakeoutExportPreview?
     /// True while a Torn list import or YATA import/export request is in flight.
     var isSyncingTargets: Bool = false
     /// Non-error sync completion feedback shown inline in `AttacksView`.
@@ -110,6 +179,7 @@ final class StakeoutService {
     @ObservationIgnored private(set) var targetsHydrationGeneration: UInt = 0
     @ObservationIgnored private(set) var configHydrationGeneration: UInt = 0
     @ObservationIgnored private var isApplyingHydration = false
+    @ObservationIgnored private var activeSyncToken: UUID?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var storedTargets = PersistedList<StakeoutTarget>(key: "stakeoutTargets")
@@ -132,6 +202,32 @@ final class StakeoutService {
     func clearSyncFeedback() {
         syncStatusMessage = nil
         syncErrorMessage = nil
+    }
+
+    func beginSync() -> UUID {
+        let token = UUID()
+        activeSyncToken = token
+        isSyncingTargets = true
+        clearSyncFeedback()
+        return token
+    }
+
+    func endSync(_ token: UUID) {
+        guard activeSyncToken == token else { return }
+        activeSyncToken = nil
+        isSyncingTargets = false
+    }
+
+    func resetForAccountChange() {
+        activeSyncToken = nil
+        isSyncingTargets = false
+        pendingImportPreview = nil
+        pendingExportPreview = nil
+        clearSyncFeedback()
+    }
+
+    func currentLocalSnapshot() -> [StakeoutLocalTargetSnapshot] {
+        targets.map { StakeoutLocalTargetSnapshot(id: $0.id, note: $0.note) }
     }
 
     func load() {
@@ -362,7 +458,12 @@ final class StakeoutService {
         saveTargets()
     }
 
-    func previewImport(_ incoming: [ImportedStakeoutTarget], source: StakeoutSource) -> StakeoutImportPreview {
+    func previewImport(
+        _ incoming: [ImportedStakeoutTarget],
+        source: StakeoutSource,
+        accountIdentity: AccountIdentity? = nil
+    ) -> StakeoutImportPreview {
+        let snapshot = currentLocalSnapshot()
         let deduplicated = Self.deduplicatedCandidates(incoming)
         let existingByID = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0) })
         var remainingSlots = max(0, StakeoutConfig.maxTargets - targets.count)
@@ -400,12 +501,80 @@ final class StakeoutService {
 
         return StakeoutImportPreview(
             source: source,
+            accountIdentity: accountIdentity,
+            localSnapshot: snapshot,
             candidates: deduplicated,
             added: added,
             updated: updated,
             skippedOverLimit: skippedOverLimit,
             unchangedCount: unchangedCount,
             resultingTotalCount: targets.count + added.count
+        )
+    }
+
+    func previewYATAExport(
+        remoteTargets: [ImportedStakeoutTarget],
+        accountIdentity: AccountIdentity? = nil
+    ) -> StakeoutExportPreview {
+        let snapshot = currentLocalSnapshot()
+        let remoteByID = Dictionary(
+            Self.deduplicatedCandidates(remoteTargets).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var newTargets: [StakeoutExportPreviewItem] = []
+        var noteAdditions: [StakeoutExportPreviewItem] = []
+        var conflicts: [StakeoutExportConflictItem] = []
+        var unchangedCount = 0
+
+        for target in targets where target.id > 0 {
+            let localNote = StakeoutTarget.normalizedNote(target.note)
+            guard let remote = remoteByID[target.id] else {
+                newTargets.append(StakeoutExportPreviewItem(
+                    id: target.id,
+                    name: target.name,
+                    note: localNote,
+                    preservedColor: nil,
+                    change: .newTarget
+                ))
+                continue
+            }
+
+            let remoteNote = StakeoutTarget.normalizedNote(remote.note)
+            guard let localNote else {
+                // Omitted local note: do not send empty string or overwrite remote note/color.
+                unchangedCount += 1
+                continue
+            }
+
+            if localNote == remoteNote {
+                unchangedCount += 1
+            } else if let remoteNote {
+                conflicts.append(StakeoutExportConflictItem(
+                    id: target.id,
+                    name: target.name,
+                    localNote: localNote,
+                    remoteNote: remoteNote,
+                    preservedColor: remote.color
+                ))
+            } else {
+                noteAdditions.append(StakeoutExportPreviewItem(
+                    id: target.id,
+                    name: target.name,
+                    note: localNote,
+                    preservedColor: remote.color,
+                    change: .noteAdded
+                ))
+            }
+        }
+
+        return StakeoutExportPreview(
+            accountIdentity: accountIdentity,
+            localSnapshot: snapshot,
+            newTargets: newTargets,
+            noteAdditions: noteAdditions,
+            conflicts: conflicts,
+            unchangedCount: unchangedCount
         )
     }
 

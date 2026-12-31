@@ -204,6 +204,15 @@ struct AttacksView: View {
                     onApply: { appState.applyPendingStakeoutImport() },
                     onCancel: { appState.cancelPendingStakeoutImport() }
                 )
+            } else if let exportPreview = appState.stakeouts.pendingExportPreview {
+                StakeoutExportPreviewStrip(
+                    preview: exportPreview,
+                    isSyncing: appState.stakeouts.isSyncingTargets,
+                    onExport: { overwriteConflicts in
+                        Task { await appState.applyPendingYATAExport(overwriteConflicts: overwriteConflicts) }
+                    },
+                    onCancel: { appState.cancelPendingYATAExport() }
+                )
             }
 
             if appState.stakeouts.targets.isEmpty {
@@ -1203,6 +1212,133 @@ private struct StakeoutImportPreviewStrip: View {
         case .noteUpdated:
             return "\(item.name) [\(item.id)] — Note updated"
         }
+    }
+}
+
+// MARK: - Stakeout YATA Export Preview Strip
+
+private struct StakeoutExportPreviewStrip: View {
+    let preview: StakeoutExportPreview
+    let isSyncing: Bool
+    let onExport: (Bool) -> Void
+    let onCancel: () -> Void
+
+    @State private var overwriteConflicts = false
+
+    private static let maxPreviewItems = 4
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Board.Space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                Text("YATA Export Preview")
+                    .font(.boardStrong)
+                    .foregroundStyle(Board.ink)
+
+                Spacer(minLength: Board.Space.xs)
+
+                let exportCount = preview.exportPayloadTargets(overwriteConflicts: overwriteConflicts).count
+                Text("\(exportCount) to send")
+                    .font(.boardDetail.monospacedDigit())
+                    .foregroundStyle(Board.inkSecondary)
+            }
+
+            Text(summaryLine)
+                .font(.boardCaption)
+                .foregroundStyle(Board.inkSecondary)
+
+            let lines = previewLines
+            if !lines.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(lines.prefix(Self.maxPreviewItems).enumerated()), id: \.offset) { _, line in
+                        Text(line.text)
+                            .font(.boardDetail.monospacedDigit())
+                            .foregroundStyle(line.isConflict ? Board.Tone.counting.ink : Board.inkSecondary)
+                            .lineLimit(2)
+                            .truncationMode(.tail)
+                    }
+                    let remaining = lines.count - min(lines.count, Self.maxPreviewItems)
+                    if remaining > 0 {
+                        Text("+\(remaining) more \(remaining == 1 ? "change" : "changes")")
+                            .font(.boardDetail)
+                            .foregroundStyle(Board.inkSecondary)
+                    }
+                }
+            }
+
+            if preview.hasConflicts {
+                Toggle(isOn: $overwriteConflicts) {
+                    Text("Overwrite \(preview.conflicts.count) existing YATA \(preview.conflicts.count == 1 ? "note" : "notes")")
+                        .font(.boardDetail)
+                        .foregroundStyle(Board.ink)
+                }
+                .toggleStyle(.checkbox)
+                .accessibilityLabel("Overwrite conflicting YATA notes")
+            }
+
+            HStack(spacing: Board.Space.s) {
+                Spacer(minLength: 0)
+
+                Button("Cancel", action: onCancel)
+                    .buttonStyle(.board)
+                    .disabled(isSyncing)
+                    .accessibilityLabel("Cancel YATA export preview")
+
+                Button(overwriteConflicts && preview.hasConflicts ? "Overwrite & Export" : "Export") {
+                    onExport(overwriteConflicts)
+                }
+                .buttonStyle(.boardPrimary)
+                .disabled(isSyncing || (!preview.hasNonConflictChanges && !overwriteConflicts))
+                .accessibilityLabel("Confirm YATA export")
+            }
+        }
+        .padding(.vertical, Board.Space.s)
+        .padding(.horizontal, Board.Space.s)
+        .background(Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
+        .overlay {
+            RoundedRectangle(cornerRadius: Board.Radius.control)
+                .strokeBorder(Board.outline, lineWidth: 1)
+        }
+        .padding(.vertical, Board.Space.s)
+        .overlay(alignment: .bottom) {
+            Board.hairline.frame(height: 1)
+        }
+        .onChange(of: preview) { _, _ in
+            overwriteConflicts = false
+        }
+        .uiTestID("uitest.stakeouts.exportPreview")
+    }
+
+    private var summaryLine: String {
+        var parts: [String] = []
+        if !preview.newTargets.isEmpty {
+            parts.append("+\(preview.newTargets.count) new")
+        }
+        if !preview.noteAdditions.isEmpty {
+            let label = preview.noteAdditions.count == 1 ? "note added" : "notes added"
+            parts.append("\(preview.noteAdditions.count) \(label)")
+        }
+        if !preview.conflicts.isEmpty {
+            let label = preview.conflicts.count == 1 ? "note conflict" : "note conflicts"
+            parts.append("\(preview.conflicts.count) \(label)")
+        }
+        return parts.isEmpty ? "No changes to export" : parts.joined(separator: " · ")
+    }
+
+    private var previewLines: [(text: String, isConflict: Bool)] {
+        var items: [(text: String, isConflict: Bool)] = []
+        for conflict in preview.conflicts {
+            items.append((
+                "\(conflict.name) [\(conflict.id)] — Conflict (YATA: \"\(conflict.remoteNote)\")",
+                true
+            ))
+        }
+        for item in preview.newTargets {
+            items.append(("\(item.name) [\(item.id)] — New in YATA", false))
+        }
+        for item in preview.noteAdditions {
+            items.append(("\(item.name) [\(item.id)] — Add note to YATA", false))
+        }
+        return items
     }
 }
 

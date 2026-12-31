@@ -6,11 +6,28 @@ struct ImportedStakeoutTarget: Equatable, Sendable {
     let id: Int
     let name: String?
     let note: String?
+    let color: Int?
 
-    init(id: Int, name: String? = nil, note: String? = nil) {
+    init(id: Int, name: String? = nil, note: String? = nil, color: Int? = nil) {
         self.id = id
         self.name = TornPlayerStatus.boundedText(name)
         self.note = StakeoutTarget.normalizedNote(note)
+        self.color = color
+    }
+}
+
+/// Target payload sent to YATA's `/api/v1/targets/import/` endpoint.
+/// Omitted `note` and `color` fields are left out of the JSON object so YATA preserves
+/// existing remote metadata instead of overwriting it with defaults.
+struct YATAExportTarget: Equatable, Sendable {
+    let id: Int
+    let note: String?
+    let color: Int?
+
+    init(id: Int, note: String? = nil, color: Int? = nil) {
+        self.id = id
+        self.note = StakeoutTarget.normalizedNote(note)
+        self.color = color
     }
 }
 
@@ -90,6 +107,11 @@ final class YATATargetSyncService: Sendable {
     }
 
     func exportTargets(_ targets: [StakeoutTarget], apiKey: String) async -> YATATargetExportResult {
+        let items = targets.map { YATAExportTarget(id: $0.id, note: $0.note, color: nil) }
+        return await exportTargets(items, apiKey: apiKey)
+    }
+
+    func exportTargets(_ targets: [YATAExportTarget], apiKey: String) async -> YATATargetExportResult {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
             return .failed("Add a Torn API key before syncing with YATA.")
@@ -129,7 +151,10 @@ final class YATATargetSyncService: Sendable {
                 Self.logger.warning("YATA targets import returned HTTP \(http.statusCode)")
                 return .failed("YATA returned HTTP \(http.statusCode). Please try again.")
             }
-            let message = Self.decodeMessage(from: data)
+            guard let message = Self.decodeExportSuccessMessage(from: data) else {
+                Self.logger.warning("YATA targets import returned an unreadable payload")
+                return .failed("Could not verify export response from YATA.")
+            }
             return .exported(count: targets.count, message: message)
         } catch {
             if !Task.isCancelled {
@@ -142,12 +167,21 @@ final class YATATargetSyncService: Sendable {
     // MARK: - Payload Encoding & Decoding
 
     nonisolated static func encodeExportPayload(targets: [StakeoutTarget], apiKey: String) throws -> Data {
+        let items = targets.map { YATAExportTarget(id: $0.id, note: $0.note, color: nil) }
+        return try encodeExportPayload(targets: items, apiKey: apiKey)
+    }
+
+    nonisolated static func encodeExportPayload(targets: [YATAExportTarget], apiKey: String) throws -> Data {
         var encodedTargets: [String: [String: Any]] = [:]
         for target in targets where target.id > 0 {
-            encodedTargets[String(target.id)] = [
-                "note": target.note ?? "",
-                "color": 0
-            ]
+            var entry: [String: Any] = [:]
+            if let note = StakeoutTarget.normalizedNote(target.note) {
+                entry["note"] = note
+            }
+            if let color = target.color {
+                entry["color"] = color
+            }
+            encodedTargets[String(target.id)] = entry
         }
         let payload: [String: Any] = [
             "key": apiKey,
@@ -174,7 +208,8 @@ final class YATATargetSyncService: Sendable {
             let dict = value as? [String: Any]
             let name = dict?["name"] as? String
             let note = dict?["note"] as? String
-            parsed.append(ImportedStakeoutTarget(id: id, name: name, note: note))
+            let color = CommunityFeedSupport.parseInt(dict?["color"])
+            parsed.append(ImportedStakeoutTarget(id: id, name: name, note: note, color: color))
         }
         return parsed.sorted { $0.id < $1.id }
     }
@@ -194,10 +229,12 @@ final class YATATargetSyncService: Sendable {
         return "Request rejected by YATA."
     }
 
-    private nonisolated static func decodeMessage(from data: Data) -> String? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+    nonisolated static func decodeExportSuccessMessage(from data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              root["error"] == nil,
+              let rawMessage = root["message"] as? String else {
             return nil
         }
-        return TornPlayerStatus.boundedText(root["message"], maxLength: 160)
+        return TornPlayerStatus.boundedText(rawMessage, maxLength: 160)
     }
 }

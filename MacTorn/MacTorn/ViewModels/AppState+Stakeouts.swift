@@ -64,14 +64,17 @@ extension AppState {
             return
         }
 
-        stakeouts.isSyncingTargets = true
-        stakeouts.clearSyncFeedback()
-        defer { stakeouts.isSyncingTargets = false }
+        let identity = accountSession.identity
+        let syncToken = stakeouts.beginSync()
+        defer { stakeouts.endSync(syncToken) }
 
         let result = await requester.fetch("user.targets", decode: StakeoutService.decodeTornTargetList)
+        guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
+
         switch result {
         case .loaded(let imported):
-            let preview = stakeouts.previewImport(imported, source: .torn)
+            stakeouts.pendingExportPreview = nil
+            let preview = stakeouts.previewImport(imported, source: .torn, accountIdentity: identity)
             if !preview.hasChanges && preview.skippedCount == 0 {
                 stakeouts.pendingImportPreview = nil
                 stakeouts.syncStatusMessage = imported.isEmpty
@@ -82,6 +85,7 @@ extension AppState {
             }
         case .nothingToServe:
             stakeouts.pendingImportPreview = nil
+            stakeouts.pendingExportPreview = nil
             stakeouts.syncStatusMessage = "Your Torn target list is empty."
         case .skipped(let denial):
             stakeouts.syncErrorMessage = denial?.userExplanation ?? "Torn target import is unavailable for this key."
@@ -107,9 +111,8 @@ extension AppState {
 
         let identity = accountSession.identity
         let key = accountSession.apiKey
-        stakeouts.isSyncingTargets = true
-        stakeouts.clearSyncFeedback()
-        defer { stakeouts.isSyncingTargets = false }
+        let syncToken = stakeouts.beginSync()
+        defer { stakeouts.endSync(syncToken) }
 
         let service = YATATargetSyncService(session: requester.session)
         let result = await service.importTargets(apiKey: key)
@@ -117,7 +120,8 @@ extension AppState {
 
         switch result {
         case .loaded(let imported):
-            let preview = stakeouts.previewImport(imported, source: .yata)
+            stakeouts.pendingExportPreview = nil
+            let preview = stakeouts.previewImport(imported, source: .yata, accountIdentity: identity)
             if !preview.hasChanges && preview.skippedCount == 0 {
                 stakeouts.pendingImportPreview = nil
                 stakeouts.syncStatusMessage = imported.isEmpty
@@ -131,7 +135,8 @@ extension AppState {
         }
     }
 
-    /// Exports current stakeout targets and notes to YATA on demand.
+    /// Fetches current YATA targets and builds an inline export preview showing new targets,
+    /// safe note additions, and any conflicting remote notes before writing to YATA.
     /// Requires explicit prior user consent (`stakeouts.yataSyncConsentGranted`).
     func exportYATATargets() async {
         guard !stakeouts.isSyncingTargets else { return }
@@ -143,35 +148,115 @@ extension AppState {
             stakeouts.syncErrorMessage = "Connect a valid Torn API key while online to sync with YATA."
             return
         }
-        let targetsToExport = stakeouts.targets
-        guard !targetsToExport.isEmpty else {
+        guard !stakeouts.targets.isEmpty else {
             stakeouts.syncStatusMessage = "No stakeout targets to export."
             return
         }
 
         let identity = accountSession.identity
         let key = accountSession.apiKey
-        stakeouts.isSyncingTargets = true
-        stakeouts.clearSyncFeedback()
-        defer { stakeouts.isSyncingTargets = false }
+        let syncToken = stakeouts.beginSync()
+        defer { stakeouts.endSync(syncToken) }
 
         let service = YATATargetSyncService(session: requester.session)
-        let result = await service.exportTargets(targetsToExport, apiKey: key)
+        let result = await service.importTargets(apiKey: key)
         guard !Task.isCancelled, accountSession.isCurrent(identity) else { return }
 
         switch result {
-        case .exported(let count, _):
-            stakeouts.markSynced(playerIDs: Set(targetsToExport.map(\.id)), at: time.now)
-            stakeouts.syncStatusMessage = "Exported \(count) \(count == 1 ? "target" : "targets") to YATA."
+        case .loaded(let remoteTargets):
+            stakeouts.pendingImportPreview = nil
+            let preview = stakeouts.previewYATAExport(
+                remoteTargets: remoteTargets,
+                accountIdentity: identity
+            )
+            if !preview.hasChanges {
+                stakeouts.pendingExportPreview = nil
+                stakeouts.syncStatusMessage = "YATA is already up to date with your Stakeouts."
+            } else {
+                stakeouts.pendingExportPreview = preview
+            }
         case .failed(let message):
             stakeouts.syncErrorMessage = message
         }
+    }
+
+    /// Applies the active YATA export preview. Conflicting remote notes are skipped unless
+    /// `overwriteConflicts` is explicitly `true`, and existing remote colors are preserved.
+    func applyPendingYATAExport(overwriteConflicts: Bool = false) async {
+        guard !stakeouts.isSyncingTargets else { return }
+        guard let preview = stakeouts.pendingExportPreview else { return }
+        guard stakeouts.yataSyncConsentGranted else {
+            stakeouts.syncErrorMessage = "Confirm YATA sync consent before sending your API key to yata.yt."
+            return
+        }
+        guard let previewIdentity = preview.accountIdentity,
+              accountSession.isCurrent(previewIdentity) else {
+            stakeouts.pendingExportPreview = nil
+            stakeouts.syncErrorMessage = "Account changed since this export preview was loaded. Please export again."
+            return
+        }
+        guard stakeouts.currentLocalSnapshot() == preview.localSnapshot else {
+            stakeouts.pendingExportPreview = nil
+            stakeouts.syncErrorMessage = "Stakeouts changed since this export preview was loaded. Export again to review updated changes."
+            return
+        }
+        guard canTalkToTorn else {
+            stakeouts.syncErrorMessage = "Connect a valid Torn API key while online to sync with YATA."
+            return
+        }
+
+        let itemsToExport = preview.exportPayloadTargets(overwriteConflicts: overwriteConflicts)
+        guard !itemsToExport.isEmpty else {
+            stakeouts.pendingExportPreview = nil
+            let conflictCount = preview.conflicts.count
+            stakeouts.syncStatusMessage = "Skipped \(conflictCount) conflicting YATA \(conflictCount == 1 ? "note" : "notes"). No targets exported."
+            return
+        }
+
+        let key = accountSession.apiKey
+        let syncToken = stakeouts.beginSync()
+        defer { stakeouts.endSync(syncToken) }
+
+        let service = YATATargetSyncService(session: requester.session)
+        let result = await service.exportTargets(itemsToExport, apiKey: key)
+        guard !Task.isCancelled, accountSession.isCurrent(previewIdentity) else { return }
+
+        switch result {
+        case .exported(let count, _):
+            stakeouts.pendingExportPreview = nil
+            stakeouts.markSynced(playerIDs: Set(itemsToExport.map(\.id)), at: time.now)
+            let skippedConflicts = overwriteConflicts ? 0 : preview.conflicts.count
+            if skippedConflicts > 0 {
+                stakeouts.syncStatusMessage = "Exported \(count) \(count == 1 ? "target" : "targets") to YATA (skipped \(skippedConflicts) conflicting \(skippedConflicts == 1 ? "note" : "notes"))."
+            } else {
+                stakeouts.syncStatusMessage = "Exported \(count) \(count == 1 ? "target" : "targets") to YATA."
+            }
+        case .failed(let message):
+            stakeouts.pendingExportPreview = nil
+            stakeouts.syncErrorMessage = message
+        }
+    }
+
+    func cancelPendingYATAExport() {
+        stakeouts.pendingExportPreview = nil
     }
 
     /// Applies the active inline sync preview, persists changes, and polls newly added player IDs.
     @discardableResult
     func applyPendingStakeoutImport() -> StakeoutImportApplyResult? {
         guard let preview = stakeouts.pendingImportPreview else { return nil }
+        guard let previewIdentity = preview.accountIdentity,
+              accountSession.isCurrent(previewIdentity) else {
+            stakeouts.pendingImportPreview = nil
+            stakeouts.syncErrorMessage = "Account changed since this sync preview was loaded. Please sync again."
+            return nil
+        }
+        guard stakeouts.currentLocalSnapshot() == preview.localSnapshot else {
+            stakeouts.pendingImportPreview = nil
+            stakeouts.syncErrorMessage = "Stakeouts changed since this preview was loaded. Sync again to review updated changes."
+            return nil
+        }
+
         let result = stakeouts.applyImport(preview.candidates, source: preview.source, at: time.now)
         stakeouts.pendingImportPreview = nil
 
