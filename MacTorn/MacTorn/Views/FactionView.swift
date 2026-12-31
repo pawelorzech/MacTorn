@@ -146,20 +146,41 @@ struct FactionView: View {
     // MARK: - Armoury
 
     private var armourySection: some View {
-        BoardSection("Armoury quick use") {
+        let isUnavailable = appState.factionData == nil
+        return BoardSection("Armoury quick use") {
             HStack(spacing: 6) {
-                Button("Xanax") {
-                    openTorn(TornLink.page("factions.php?step=your#/tab=armoury&start=0&sub=donate"))
-                }
-                .buttonStyle(.boardFill)
-                Button("Refill") { openTorn(TornLink.factionArmoury) }
+                Button("Xanax") { openTorn(TornLink.factionArmouryDrugs) }
                     .buttonStyle(.boardFill)
-                Button("SED") { openTorn(TornLink.factionArmoury) }
+                    .accessibilityLabel("Xanax in Faction Armoury Drugs")
+                    .accessibilityHint("Opens Torn in your browser")
+                    .help("Open Faction Armoury Drugs for Xanax")
+                    .uiTestID("uitest.faction.armoury.xanax")
+                Button("Refill") { openTorn(TornLink.factionArmouryPoints) }
                     .buttonStyle(.boardFill)
+                    .accessibilityLabel("Refill in Faction Armoury Points")
+                    .accessibilityHint("Opens Torn in your browser")
+                    .help("Open Faction Armoury Points for Refills")
+                    .uiTestID("uitest.faction.armoury.refill")
+                Button("SED") { openTorn(TornLink.factionArmouryUtilities) }
+                    .buttonStyle(.boardFill)
+                    .accessibilityLabel("Small Explosive Device in Faction Armoury Utilities")
+                    .accessibilityHint("Opens Torn in your browser")
+                    .help("Open Faction Armoury Utilities for Small Explosive Device")
+                    .uiTestID("uitest.faction.armoury.sed")
             }
             .padding(.top, Board.Space.s)
+            .disabled(isUnavailable)
+
+            if isUnavailable {
+                BoardNotice(
+                    tone: .idle,
+                    message: "Faction data required",
+                    detail: "Armoury links are unavailable until faction data is loaded."
+                )
+                .padding(.top, Board.Space.s)
+                .uiTestID("uitest.faction.armoury.unavailable")
+            }
         }
-        .disabled(appState.factionData == nil)
     }
 }
 
@@ -443,6 +464,18 @@ struct RankedWarView: View {
         return schedule
     }
 
+    static func liveScoreAccessibilityLabel(
+        mine: RankedWarFaction,
+        opponent: RankedWarFaction,
+        lead: Int
+    ) -> String {
+        let score = "\(TornFormatter.formatNumber(mine.score)) to \(TornFormatter.formatNumber(opponent.score))"
+        let status = lead >= 0
+            ? "Leading by \(TornFormatter.formatNumber(lead))"
+            : "Behind by \(TornFormatter.formatNumber(-lead))"
+        return "Ranked War, \(mine.name) against \(opponent.name), \(score), \(status)"
+    }
+
     var body: some View {
         let _ = timeZoneRevision
         let effectiveClock = serverClock ?? appState?.player.serverClock ?? .synchronized
@@ -527,22 +560,26 @@ struct RankedWarView: View {
                     let tone: Board.Tone = lead >= 0 ? .ready : .alert
 
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
-                            Text(verbatim: "\(TornFormatter.formatNumber(mine.score)) to \(TornFormatter.formatNumber(opp.score))")
-                                .font(.figureRow)
-                                .foregroundStyle(Board.ink)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                            Spacer(minLength: Board.Space.s)
-                            Text(lead >= 0 ? "Leading by \(TornFormatter.formatNumber(lead))" : "Behind by \(TornFormatter.formatNumber(-lead))")
-                                .font(.boardCaption.weight(.medium))
-                                .foregroundStyle(tone.ink)
-                                .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .firstTextBaseline, spacing: Board.Space.s) {
+                                Text(verbatim: "\(TornFormatter.formatNumber(mine.score)) to \(TornFormatter.formatNumber(opp.score))")
+                                    .font(.figureRow)
+                                    .foregroundStyle(Board.ink)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                Spacer(minLength: Board.Space.s)
+                                Text(lead >= 0 ? "Leading by \(TornFormatter.formatNumber(lead))" : "Behind by \(TornFormatter.formatNumber(-lead))")
+                                    .font(.boardCaption.weight(.medium))
+                                    .foregroundStyle(tone.ink)
+                                    .lineLimit(1)
+                            }
+                            Text(verbatim: "\(mine.name) against \(opp.name)")
+                                .font(.boardCaption)
+                                .foregroundStyle(Board.inkSecondary)
+                                .lineLimit(2)
                         }
-                        Text(verbatim: "\(mine.name) against \(opp.name)")
-                            .font(.boardCaption)
-                            .foregroundStyle(Board.inkSecondary)
-                            .lineLimit(2)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(Self.liveScoreAccessibilityLabel(mine: mine, opponent: opp, lead: lead))
 
                         // War is won when a faction's *lead* reaches `target`.
                         ProgressLine(progress: Double(progressValue) / Double(progressTotal), color: tone.fill)
@@ -588,10 +625,17 @@ private struct EnemyRosterSection: View {
     let opponent: RankedWarFaction
     let appState: AppState
 
+    private enum FocusTarget: Hashable {
+        case header
+        case cadence
+        case sort
+        case filter(EnemyRosterFilter)
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var stakeoutNotice: String?
     @State private var isHeaderHovered = false
-    @FocusState private var isHeaderFocused: Bool
+    @FocusState private var focusedControl: FocusTarget?
 
     private var isExpanded: Bool { appState.faction.isEnemyRosterExpanded }
     private var selectedFilter: EnemyRosterFilter { appState.faction.enemyRosterFilter }
@@ -635,9 +679,19 @@ private struct EnemyRosterSection: View {
                     .padding(.bottom, Board.Space.s)
 
                     BoardDisclosure(item: stakeoutNotice) { notice in
-                        BoardNotice(tone: .alert, message: notice)
-                            .padding(.bottom, Board.Space.s)
-                            .uiTestID("uitest.faction.enemyRoster.stakeoutNotice")
+                        BoardNotice(tone: .alert, message: notice) {
+                            IconButton(
+                                systemImage: "xmark",
+                                label: "Dismiss stakeout limit notice"
+                            ) {
+                                withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+                                    stakeoutNotice = nil
+                                }
+                            }
+                            .uiTestID("uitest.faction.enemyRoster.stakeoutNotice.dismiss")
+                        }
+                        .padding(.bottom, Board.Space.s)
+                        .uiTestID("uitest.faction.enemyRoster.stakeoutNotice")
                     }
 
                     BoardDisclosure(item: appState.faction.enemyMembersError) { error in
@@ -739,7 +793,7 @@ private struct EnemyRosterSection: View {
                     in: RoundedRectangle(cornerRadius: Board.Radius.small)
                 )
                 .overlay {
-                    if isHeaderFocused {
+                    if focusedControl == .header {
                         RoundedRectangle(cornerRadius: Board.Radius.small)
                             .strokeBorder(Board.accent, lineWidth: 1)
                     }
@@ -747,7 +801,7 @@ private struct EnemyRosterSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .focused($isHeaderFocused)
+            .focused($focusedControl, equals: .header)
             .onHover { hovering in
                 if reduceMotion {
                     isHeaderHovered = hovering
@@ -808,15 +862,20 @@ private struct EnemyRosterSection: View {
                     .font(.system(size: 8, weight: .semibold))
             }
             .foregroundStyle(pollCadence == .off ? Board.inkSecondary : Board.ink)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 26)
             .background(Board.surface, in: RoundedRectangle(cornerRadius: Board.Radius.small))
             .overlay {
                 RoundedRectangle(cornerRadius: Board.Radius.small)
-                    .strokeBorder(Board.outline, lineWidth: 1)
+                    .strokeBorder(
+                        focusedControl == .cadence ? Board.accent : Board.outline,
+                        lineWidth: focusedControl == .cadence ? 1.5 : 1
+                    )
             }
+            .contentShape(RoundedRectangle(cornerRadius: Board.Radius.small))
         }
         .menuStyle(.borderlessButton)
+        .focused($focusedControl, equals: .cadence)
         .fixedSize()
         .accessibilityLabel("Enemy roster polling cadence: \(pollCadence.label)")
     }
@@ -833,6 +892,7 @@ private struct EnemyRosterSection: View {
             ForEach(EnemyRosterFilter.allCases) { filter in
                 let count = counts.count(for: filter)
                 let isSelected = selectedFilter == filter
+                let isFocused = focusedControl == .filter(filter)
 
                 Button {
                     withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
@@ -845,21 +905,31 @@ private struct EnemyRosterSection: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
+                        .frame(minHeight: 26)
                         .background(isSelected ? Board.accent : Board.well, in: RoundedRectangle(cornerRadius: Board.Radius.control))
                         .overlay {
                             RoundedRectangle(cornerRadius: Board.Radius.control)
                                 .strokeBorder(isSelected ? Board.accent : Board.hairline, lineWidth: 1)
                         }
+                        .overlay {
+                            if isFocused {
+                                RoundedRectangle(cornerRadius: Board.Radius.control + 2)
+                                    .stroke(Board.accent, lineWidth: 1.5)
+                                    .padding(-2)
+                            }
+                        }
                         .contentShape(RoundedRectangle(cornerRadius: Board.Radius.control))
                 }
                 .buttonStyle(.plain)
+                .focused($focusedControl, equals: .filter(filter))
                 .accessibilityLabel("\(filter.accessibilityTitle), \(count) \(count == 1 ? "member" : "members")")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .uiTestID("uitest.faction.enemyRoster.filter.\(filter.rawValue)")
             }
             Spacer(minLength: 0)
         }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 2)
         .animation(Board.Motion.disclosure(reduceMotion: reduceMotion), value: selectedFilter)
     }
 
@@ -884,8 +954,18 @@ private struct EnemyRosterSection: View {
                     .font(.system(size: 8, weight: .semibold))
             }
             .foregroundStyle(Board.inkSecondary)
+            .padding(.horizontal, 6)
+            .frame(minHeight: 26)
+            .overlay {
+                if focusedControl == .sort {
+                    RoundedRectangle(cornerRadius: Board.Radius.small)
+                        .strokeBorder(Board.accent, lineWidth: 1.5)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Board.Radius.small))
         }
         .menuStyle(.borderlessButton)
+        .focused($focusedControl, equals: .sort)
         .fixedSize()
         .accessibilityLabel("Sort enemy roster: \(selectedSort.label)")
     }
@@ -967,7 +1047,9 @@ private struct EnemyRosterSection: View {
         case .added:
             stakeoutNotice = nil
         case .limitReached(let max):
-            stakeoutNotice = "Stakeout list is full (maximum \(max) players)."
+            let message = "Stakeout list is full (maximum \(max) players)."
+            stakeoutNotice = message
+            AccessibilityNotification.Announcement(message).post()
         case .duplicate, .invalidInput:
             break
         }
@@ -1053,17 +1135,89 @@ extension EnemyFactionMember {
 struct FactionNewsView: View {
     let news: [FactionNews]
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expandedNewsIDs: Set<String> = []
+
     var body: some View {
-        BoardSection("Faction news") {
+        BoardSection(title: "Faction news", trailing: {
+            Button {
+                openTorn(TornLink.factionNews)
+            } label: {
+                HStack(spacing: 3) {
+                    Text("Open in Torn")
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 4)
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.boardInline)
+            .accessibilityLabel("Open Faction News in Torn")
+            .accessibilityHint("Opens Torn in your browser")
+            .uiTestID("uitest.faction.news.openInTorn")
+        }) {
             ForEach(news.prefix(5)) { item in
-                BoardRow {
+                FactionNewsRow(
+                    item: item,
+                    isExpanded: expandedNewsIDs.contains(item.id),
+                    reduceMotion: reduceMotion,
+                    onToggle: { toggleExpansion(for: item.id) }
+                )
+            }
+        }
+    }
+
+    private func toggleExpansion(for id: String) {
+        withAnimation(Board.Motion.disclosure(reduceMotion: reduceMotion)) {
+            if expandedNewsIDs.contains(id) {
+                expandedNewsIDs.remove(id)
+            } else {
+                expandedNewsIDs.insert(id)
+            }
+        }
+    }
+}
+
+private struct FactionNewsRow: View {
+    let item: FactionNews
+    let isExpanded: Bool
+    let reduceMotion: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        InteractiveRowButton(
+            accessibilityLabel: item.plainText,
+            accessibilityHint: isExpanded ? "Collapse news entry" : "Expand news entry",
+            action: onToggle
+        ) {
+            BoardRow {
+                HStack(alignment: .top, spacing: Board.Space.s) {
                     Text(item.plainText)
                         .font(.boardCaption)
                         .foregroundStyle(Board.ink)
-                        .lineLimit(2)
+                        .lineLimit(isExpanded ? nil : 2)
+                        .truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Board.inkSecondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(reduceMotion ? nil : Board.Motion.disclosure, value: isExpanded)
+                        .transaction { transaction in
+                            if reduceMotion {
+                                transaction.animation = nil
+                            }
+                        }
+                        .padding(.top, 2)
+                        .accessibilityHidden(true)
                 }
             }
         }
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+        .uiTestID("uitest.faction.news.\(item.id)")
     }
 }

@@ -1758,6 +1758,28 @@ final class FactionServiceTests: XCTestCase {
         )
     }
 
+    func testRankedWarLiveScoreAccessibilityLabel_combinesMatchupScoreAndLeadStatus() {
+        let leadingMine = RankedWarFaction(id: 1, name: "Alpha", score: 1_500, chain: nil)
+        let leadingOpp = RankedWarFaction(id: 2, name: "Bravo", score: 1_100, chain: nil)
+        XCTAssertEqual(
+            RankedWarView.liveScoreAccessibilityLabel(mine: leadingMine, opponent: leadingOpp, lead: 400),
+            "Ranked War, Alpha against Bravo, 1,500 to 1,100, Leading by 400"
+        )
+
+        let tiedMine = RankedWarFaction(id: 1, name: "Alpha", score: 1_100, chain: nil)
+        XCTAssertEqual(
+            RankedWarView.liveScoreAccessibilityLabel(mine: tiedMine, opponent: leadingOpp, lead: 0),
+            "Ranked War, Alpha against Bravo, 1,100 to 1,100, Leading by 0"
+        )
+
+        let trailingMine = RankedWarFaction(id: 1, name: "Alpha", score: 900, chain: nil)
+        let trailingOpp = RankedWarFaction(id: 2, name: "Bravo", score: 1_250, chain: nil)
+        XCTAssertEqual(
+            RankedWarView.liveScoreAccessibilityLabel(mine: trailingMine, opponent: trailingOpp, lead: -350),
+            "Ranked War, Alpha against Bravo, 900 to 1,250, Behind by 350"
+        )
+    }
+
     private func makeService() -> (FactionStore, MockNetworkSession) {
         (FactionStore(), MockNetworkSession())
     }
