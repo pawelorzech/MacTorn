@@ -3568,6 +3568,109 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(notifier.sent.isEmpty)
     }
 
+    func testItemMarketPaginationSuspendedPage2DefersFreshnessAndErrorClearingOnInitialAndPriorSnapshot() async throws {
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = MutableTimeSource(t1)
+        let notifier = RecordingNotifier()
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let session = PaginatedListingsSession()
+
+        let bazaarPayload = Data(#"{"bazaar_is_open":1,"bazaar":[{"ID":258,"UID":2580,"name":"Bottle of Beer","type":"Alcohol","quantity":50,"price":1000,"market_price":1050}]}"#.utf8)
+        let page1Payload = Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":"https://api.torn.com/v2/user/itemmarket?offset=1","prev":null}}}"#.utf8)
+        let page2Payload = Data(#"{"itemmarket":[{"id":2,"price":500000,"amount":5,"item":{"id":367,"name":"Feathery Hotel Coupon"}}],"_metadata":{"links":{"next":null,"prev":"https://api.torn.com/v2/user/itemmarket?offset=0"}}}"#.utf8)
+        let page2UpdatedPayload = Data(#"{"itemmarket":[{"id":3,"price":250000,"amount":4,"item":{"id":366,"name":"Erotic DVD"}}],"_metadata":{"links":{"next":null,"prev":"https://api.torn.com/v2/user/itemmarket?offset=0"}}}"#.utf8)
+
+        await session.setResponse(bazaarPayload, for: bazaarPath)
+        await session.setResponse(page1Payload, for: "/v2/user/itemmarket", offset: nil)
+        await session.setResponse(page2Payload, for: "/v2/user/itemmarket", offset: 1)
+        await session.suspend(for: "/v2/user/itemmarket", offset: 1)
+
+        let (store, _) = makeIsolatedStore(session: session, time: clock, notifier: notifier)
+        store.setAlerts(.listings, true)
+        store.setEnabled(.listings, true)
+
+        // 1. Initial load: page 1 succeeds and Bazaar finishes, while page 2 is suspended.
+        store.start()
+        await session.waitForSuspended(for: "/v2/user/itemmarket", offset: 1)
+
+        XCTAssertTrue(store.itemMarketListings.isEmpty, "initial partial pagination must not publish listings before completion")
+        XCTAssertNil(store.fetchedAt["user.itemmarket"], "initial page 1 success must not set fetchedAt while page 2 is suspended")
+        XCTAssertNil(store.errors["user.itemmarket"])
+        XCTAssertEqual(store.listingsSourceStatus(for: "user.itemmarket"), .notLoaded)
+        XCTAssertTrue(store.bazaarListings.isEmpty, "bazaar listings must not claim fresh before atomic commit")
+        XCTAssertNil(store.fetchedAt["user.bazaar"])
+        XCTAssertEqual(store.listingsSourceStatus(for: "user.bazaar"), .notLoaded)
+        let midInitialSummary = SellerListingsSummary(
+            itemMarket: store.itemMarketListings,
+            bazaar: store.bazaarListings,
+            itemMarketStatus: store.listingsSourceStatus(for: "user.itemmarket"),
+            bazaarStatus: store.listingsSourceStatus(for: "user.bazaar")
+        )
+        XCTAssertFalse(midInitialSummary.isComplete, "suspended initial pagination must not present a false complete $0 summary")
+        XCTAssertNil(midInitialSummary.totalPendingValue)
+        XCTAssertEqual(midInitialSummary.totalValueText, "—")
+        XCTAssertEqual(midInitialSummary.totalDetailText, "Not loaded yet")
+
+        // Resume page 2 -> complete snapshot commits atomically with fetchedAt == t1.
+        await session.resume(for: "/v2/user/itemmarket", offset: 1)
+        await waitForStore(store)
+
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        XCTAssertEqual(store.bazaarListings.map(\.itemId), [258])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t1)
+        XCTAssertEqual(store.fetchedAt["user.bazaar"], t1)
+        XCTAssertNil(store.errors["user.itemmarket"])
+        XCTAssertEqual(store.listingsSourceStatus(for: "user.itemmarket"), .available)
+        XCTAssertEqual(store.listingsSourceStatus(for: "user.bazaar"), .available)
+
+        // 2. Prior snapshot with a recorded error: next poll's page 1 succeeds while page 2 is suspended.
+        // Induce a prior error on user.itemmarket while retaining the complete [1, 2] snapshot from t1.
+        await session.setResponse(Data(), statusCode: 500, for: "/v2/user/itemmarket", offset: nil)
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t1)
+        let priorError = try XCTUnwrap(store.errors["user.itemmarket"])
+
+        // Restore valid page 1, suspend page 2 (which will fail with HTTP 500 when resumed).
+        await session.setResponse(page1Payload, for: "/v2/user/itemmarket", offset: nil)
+        await session.setResponse(Data(), statusCode: 500, for: "/v2/user/itemmarket", offset: 1)
+        await session.suspend(for: "/v2/user/itemmarket", offset: 1)
+        clock.advance(121)
+        store.start()
+        await session.waitForSuspended(for: "/v2/user/itemmarket", offset: 1)
+
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2], "prior snapshot must remain intact while page 2 is suspended")
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t1, "page 1 success must not bump fetchedAt on the prior snapshot while page 2 is suspended")
+        XCTAssertEqual(store.errors["user.itemmarket"], priorError, "page 1 success must not clear prior error before pagination finishes")
+
+        await session.resume(for: "/v2/user/itemmarket", offset: 1)
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t1)
+        XCTAssertNotNil(store.errors["user.itemmarket"])
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // 3. Subsequent poll with page 2 suspended and then succeeding commits updated snapshot, new fetchedAt, and clears error atomically.
+        await session.setResponse(page2UpdatedPayload, for: "/v2/user/itemmarket", offset: 1)
+        await session.suspend(for: "/v2/user/itemmarket", offset: 1)
+        clock.advance(121)
+        let t4 = clock.now
+        store.start()
+        await session.waitForSuspended(for: "/v2/user/itemmarket", offset: 1)
+
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t1)
+        XCTAssertNotNil(store.errors["user.itemmarket"])
+
+        await session.resume(for: "/v2/user/itemmarket", offset: 1)
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 3])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t4)
+        XCTAssertNil(store.errors["user.itemmarket"])
+    }
+
     func testSellerListingsChangeIgnoresPartialFailureAndClosedBazaar() {
         // If Bazaar fetch failed (currentBazaar == nil), no false empty alert is produced.
         let partialFailure = SellerListingsChange.detect(
@@ -3756,6 +3859,9 @@ private actor PaginatedListingsSession: NetworkSession {
 
     private var responses: [Key: (Data, Int)] = [:]
     private var infinitePaginationPaths: Set<String> = []
+    private var suspendedKeys: Set<Key> = []
+    private var waitingByKey: [Key: [CheckedContinuation<Void, Never>]] = [:]
+    private var suspensionWaiters: [Key: [CheckedContinuation<Void, Never>]] = [:]
     private(set) var requestedPaths: [String] = []
 
     func setResponse(_ data: Data, statusCode: Int = 200, for path: String, offset: Int? = nil) {
@@ -3768,6 +3874,29 @@ private actor PaginatedListingsSession: NetworkSession {
 
     func setDefaultNextPageGenerator(for path: String) {
         infinitePaginationPaths.insert(path)
+    }
+
+    func suspend(for path: String, offset: Int? = nil) {
+        suspendedKeys.insert(Key(path: path, offset: offset))
+    }
+
+    func waitForSuspended(for path: String, offset: Int? = nil) async {
+        let key = Key(path: path, offset: offset)
+        if !(waitingByKey[key]?.isEmpty ?? true) {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            suspensionWaiters[key, default: []].append(continuation)
+        }
+    }
+
+    func resume(for path: String, offset: Int? = nil) {
+        let key = Key(path: path, offset: offset)
+        suspendedKeys.remove(key)
+        let pending = waitingByKey.removeValue(forKey: key) ?? []
+        for continuation in pending {
+            continuation.resume()
+        }
     }
 
     func requestCount(for path: String) -> Int {
@@ -3784,7 +3913,18 @@ private actor PaginatedListingsSession: NetworkSession {
             .value
             .flatMap(Int.init)
 
-        if let entry = responses[Key(path: path, offset: offset)] {
+        let key = Key(path: path, offset: offset)
+        if suspendedKeys.contains(key) {
+            await withCheckedContinuation { continuation in
+                waitingByKey[key, default: []].append(continuation)
+                let waiters = suspensionWaiters.removeValue(forKey: key) ?? []
+                for waiter in waiters {
+                    waiter.resume()
+                }
+            }
+        }
+
+        if let entry = responses[key] {
             let response = HTTPURLResponse(url: url, statusCode: entry.1, httpVersion: nil, headerFields: nil)!
             return (entry.0, response)
         }

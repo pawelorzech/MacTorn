@@ -1565,7 +1565,6 @@ final class CompanionStore: AccountResettable {
         resetToken: UInt,
         maxPages: Int = CompanionStore.maxItemMarketPages
     ) async -> [UserItemMarketListing]? {
-        let previousFetchedAt = fetchedAt["user.itemmarket"]
         var allListings: [UserItemMarketListing] = []
         var seenListingIDs = Set<Int>()
         var visitedOffsets = Set<Int>()
@@ -1578,14 +1577,14 @@ final class CompanionStore: AccountResettable {
             guard let page: UserItemMarketResponse = await loadDecodable(
                 "user.itemmarket",
                 query: query,
-                feature: .listings
+                feature: .listings,
+                recordSuccessImmediately: false
             ) else {
                 if isFeatureActive(.listings, token: token, resetToken: resetToken),
-                   notAvailable["user.itemmarket"] == nil {
-                    fetchedAt["user.itemmarket"] = previousFetchedAt
-                    if pageCount > 0 && errors["user.itemmarket"] == nil {
-                        errors["user.itemmarket"] = "Could not load all Item Market pages. Showing last complete snapshot."
-                    }
+                   notAvailable["user.itemmarket"] == nil,
+                   pageCount > 0,
+                   errors["user.itemmarket"] == nil {
+                    errors["user.itemmarket"] = "Could not load all Item Market pages. Showing last complete snapshot."
                 }
                 return nil
             }
@@ -1603,20 +1602,17 @@ final class CompanionStore: AccountResettable {
             case .offset(let nextOffset):
                 let previousOffset = currentOffset ?? 0
                 guard nextOffset > previousOffset, !visitedOffsets.contains(nextOffset) else {
-                    fetchedAt["user.itemmarket"] = previousFetchedAt
                     errors["user.itemmarket"] = "Item Market pagination did not advance. Showing last complete snapshot."
                     return nil
                 }
                 currentOffset = nextOffset
             case .invalid:
-                fetchedAt["user.itemmarket"] = previousFetchedAt
                 errors["user.itemmarket"] = "Item Market pagination link was malformed. Showing last complete snapshot."
                 return nil
             }
         }
 
         if isFeatureActive(.listings, token: token, resetToken: resetToken) {
-            fetchedAt["user.itemmarket"] = previousFetchedAt
             errors["user.itemmarket"] = "Item Market listings exceeded the \(maxPages)-page limit. Showing last complete snapshot."
         }
         return nil
@@ -1632,7 +1628,7 @@ final class CompanionStore: AccountResettable {
             ? fetchCompleteItemMarketSnapshot(token: token, resetToken: resetToken)
             : nil
         async let bazaarTask: UserBazaarResponse? = bazaarDue
-            ? request("user.bazaar", feature: .listings)
+            ? loadDecodable("user.bazaar", feature: .listings, recordSuccessImmediately: false)
             : nil
 
         let (nextItemMarket, bazaarResponse) = await (itemMarketTask, bazaarTask)
@@ -1668,10 +1664,14 @@ final class CompanionStore: AccountResettable {
             }
         }
 
+        let completedAt = environment.time.now
         if let nextItemMarket {
             if itemMarketListings != nextItemMarket {
                 itemMarketListings = nextItemMarket
             }
+            fetchedAt["user.itemmarket"] = completedAt
+            errors["user.itemmarket"] = nil
+            notAvailable["user.itemmarket"] = nil
             previousItemMarketQuantities = SellerListingsChange.itemMarketQuantities(for: nextItemMarket)
         }
         if let bazaarResponse {
@@ -1681,6 +1681,9 @@ final class CompanionStore: AccountResettable {
             if bazaarState != bazaarResponse.state {
                 bazaarState = bazaarResponse.state
             }
+            fetchedAt["user.bazaar"] = completedAt
+            errors["user.bazaar"] = nil
+            notAvailable["user.bazaar"] = nil
             previousBazaarQuantities = bazaarResponse.state == .available
                 ? SellerListingsChange.bazaarQuantities(for: bazaarResponse.bazaar)
                 : nil
@@ -1866,8 +1869,16 @@ final class CompanionStore: AccountResettable {
 
     private func loadDecodable<Value: Decodable>(_ id: String, to: Int? = nil, parameter: Int? = nil,
                                                  query: [URLQueryItem] = [],
-                                                 feature: Feature? = nil) async -> Value? {
-        await performLoad(id, to: to, parameter: parameter, extraQuery: query, feature: feature) { requester, query in
+                                                 feature: Feature? = nil,
+                                                 recordSuccessImmediately: Bool = true) async -> Value? {
+        await performLoad(
+            id,
+            to: to,
+            parameter: parameter,
+            extraQuery: query,
+            feature: feature,
+            recordSuccessImmediately: recordSuccessImmediately
+        ) { requester, query in
             await requester.fetchDecodable(id, as: Value.self, parameter: parameter, query: query)
         }
     }
@@ -1883,6 +1894,7 @@ final class CompanionStore: AccountResettable {
     private func performLoad<Value>(_ id: String, to: Int? = nil, parameter: Int? = nil,
                                     extraQuery: [URLQueryItem] = [],
                                     feature: Feature? = nil,
+                                    recordSuccessImmediately: Bool = true,
                                     execute: @MainActor (TornRequester, [URLQueryItem]) async -> TornFetch<Value>) async -> Value? {
         let requester = environment.requester
         guard !Task.isCancelled, !requester.isInFlight(id) else { return nil }
@@ -1919,9 +1931,11 @@ final class CompanionStore: AccountResettable {
         if let resolvedFeature, generation(for: resolvedFeature) != featureToken { return nil }
         switch result {
         case .loaded(let value):
-            fetchedAt[id] = environment.time.now
-            errors[id] = nil
-            notAvailable[id] = nil
+            if recordSuccessImmediately {
+                fetchedAt[id] = environment.time.now
+                errors[id] = nil
+                notAvailable[id] = nil
+            }
             return value
         case .nothingToServe(let code):
             errors[id] = nil
