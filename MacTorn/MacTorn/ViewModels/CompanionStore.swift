@@ -1537,32 +1537,97 @@ final class CompanionStore: AccountResettable {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    static let maxItemMarketPages = 10
+
+    private func fetchCompleteItemMarketSnapshot(
+        token: UInt,
+        resetToken: UInt,
+        maxPages: Int = CompanionStore.maxItemMarketPages
+    ) async -> [UserItemMarketListing]? {
+        let previousFetchedAt = fetchedAt["user.itemmarket"]
+        var allListings: [UserItemMarketListing] = []
+        var seenListingIDs = Set<Int>()
+        var visitedOffsets = Set<Int>()
+        var currentOffset: Int? = nil
+        var pageCount = 0
+
+        while pageCount < maxPages {
+            guard isFeatureActive(.listings, token: token, resetToken: resetToken) else { return nil }
+            let query: [URLQueryItem] = currentOffset.map { [URLQueryItem(name: "offset", value: String($0))] } ?? []
+            guard let page: UserItemMarketResponse = await loadDecodable(
+                "user.itemmarket",
+                query: query,
+                feature: .listings
+            ) else {
+                if isFeatureActive(.listings, token: token, resetToken: resetToken),
+                   notAvailable["user.itemmarket"] == nil {
+                    fetchedAt["user.itemmarket"] = previousFetchedAt
+                    if pageCount > 0 && errors["user.itemmarket"] == nil {
+                        errors["user.itemmarket"] = "Could not load all Item Market pages. Showing last complete snapshot."
+                    }
+                }
+                return nil
+            }
+            guard isFeatureActive(.listings, token: token, resetToken: resetToken) else { return nil }
+
+            pageCount += 1
+            visitedOffsets.insert(currentOffset ?? 0)
+            for listing in page.itemmarket where seenListingIDs.insert(listing.id).inserted {
+                allListings.append(listing)
+            }
+
+            switch page.nextPageCursor {
+            case .end:
+                return allListings
+            case .offset(let nextOffset):
+                let previousOffset = currentOffset ?? 0
+                guard nextOffset > previousOffset, !visitedOffsets.contains(nextOffset) else {
+                    fetchedAt["user.itemmarket"] = previousFetchedAt
+                    errors["user.itemmarket"] = "Item Market pagination did not advance. Showing last complete snapshot."
+                    return nil
+                }
+                currentOffset = nextOffset
+            case .invalid:
+                fetchedAt["user.itemmarket"] = previousFetchedAt
+                errors["user.itemmarket"] = "Item Market pagination link was malformed. Showing last complete snapshot."
+                return nil
+            }
+        }
+
+        if isFeatureActive(.listings, token: token, resetToken: resetToken) {
+            fetchedAt["user.itemmarket"] = previousFetchedAt
+            errors["user.itemmarket"] = "Item Market listings exceeded the \(maxPages)-page limit. Showing last complete snapshot."
+        }
+        return nil
+    }
+
     private func refreshListings(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.listings, token: token, resetToken: resetToken) else { return }
         let itemMarketDue = environment.requester.isDue("user.itemmarket")
         let bazaarDue = environment.requester.isDue("user.bazaar")
         guard itemMarketDue || bazaarDue else { return }
 
-        async let itemMarketTask: UserItemMarketResponse? = itemMarketDue
-            ? request("user.itemmarket", feature: .listings)
+        async let itemMarketTask: [UserItemMarketListing]? = itemMarketDue
+            ? fetchCompleteItemMarketSnapshot(token: token, resetToken: resetToken)
             : nil
         async let bazaarTask: UserBazaarResponse? = bazaarDue
             ? request("user.bazaar", feature: .listings)
             : nil
 
-        let (itemMarketResponse, bazaarResponse) = await (itemMarketTask, bazaarTask)
+        let (nextItemMarket, bazaarResponse) = await (itemMarketTask, bazaarTask)
         guard isFeatureActive(.listings, token: token, resetToken: resetToken) else { return }
 
-        let nextItemMarket = itemMarketResponse?.itemmarket
         let nextBazaar = bazaarResponse?.bazaar
-        guard nextItemMarket != nil || nextBazaar != nil else { return }
+        let nextBazaarState = bazaarResponse?.state ?? .available
+        guard nextItemMarket != nil || bazaarResponse != nil else { return }
 
         if alerts.contains(.listings) {
             let change = SellerListingsChange.detect(
                 previousItemMarket: previousItemMarketQuantities,
                 currentItemMarket: nextItemMarket,
                 previousBazaar: previousBazaarQuantities,
-                currentBazaar: nextBazaar
+                currentBazaar: nextBazaar,
+                bazaarState: nextBazaarState
             )
             let snapshot = Self.listingsSnapshotDigest(
                 itemMarket: nextItemMarket ?? itemMarketListings,
@@ -1588,11 +1653,13 @@ final class CompanionStore: AccountResettable {
             }
             previousItemMarketQuantities = SellerListingsChange.itemMarketQuantities(for: nextItemMarket)
         }
-        if let nextBazaar {
-            if bazaarListings != nextBazaar {
-                bazaarListings = nextBazaar
+        if let bazaarResponse {
+            if bazaarListings != bazaarResponse.bazaar {
+                bazaarListings = bazaarResponse.bazaar
             }
-            previousBazaarQuantities = SellerListingsChange.bazaarQuantities(for: nextBazaar)
+            previousBazaarQuantities = bazaarResponse.state == .available
+                ? SellerListingsChange.bazaarQuantities(for: bazaarResponse.bazaar)
+                : nil
         }
     }
 
@@ -1774,8 +1841,9 @@ final class CompanionStore: AccountResettable {
     }
 
     private func loadDecodable<Value: Decodable>(_ id: String, to: Int? = nil, parameter: Int? = nil,
+                                                 query: [URLQueryItem] = [],
                                                  feature: Feature? = nil) async -> Value? {
-        await performLoad(id, to: to, parameter: parameter, feature: feature) { requester, query in
+        await performLoad(id, to: to, parameter: parameter, extraQuery: query, feature: feature) { requester, query in
             await requester.fetchDecodable(id, as: Value.self, parameter: parameter, query: query)
         }
     }
@@ -1789,6 +1857,7 @@ final class CompanionStore: AccountResettable {
     }
 
     private func performLoad<Value>(_ id: String, to: Int? = nil, parameter: Int? = nil,
+                                    extraQuery: [URLQueryItem] = [],
                                     feature: Feature? = nil,
                                     execute: @MainActor (TornRequester, [URLQueryItem]) async -> TornFetch<Value>) async -> Value? {
         let requester = environment.requester
@@ -1812,7 +1881,10 @@ final class CompanionStore: AccountResettable {
         let resolvedFeature = feature ?? Feature.forEndpoint(id)
         let resetToken = resetGeneration
         let featureToken = resolvedFeature.map { generation(for: $0) }
-        let query = to.map { [URLQueryItem(name: "to", value: String($0))] } ?? []
+        var query = to.map { [URLQueryItem(name: "to", value: String($0))] } ?? []
+        if !extraQuery.isEmpty {
+            query.append(contentsOf: extraQuery)
+        }
         guard let result: TornFetch<Value> = await concurrencyGate.withPermit({
             guard !Task.isCancelled, !requester.isInFlight(id) else { return .superseded }
             guard self.resetGeneration == resetToken else { return .superseded }

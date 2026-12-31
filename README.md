@@ -207,7 +207,7 @@ Notifications are separately opt-in, per module:
   plus the Torn calendar: running and upcoming events. Team data is requested only during Elimination.
 - **Money:** active trades, change alerts and on-demand offered-item details, plus opt-in
   Seller listings showing your active Item Market and Bazaar stock, pending revenue and
-  optional sales notifications.
+  optional listing-change notifications.
 - **Company:** job points, work stats, and (for company directors whose API key grants
   Company access) employee inactivity and addiction alerts, stock health, and pre-reset
   notifications before the 18:00 TCT daily tick.

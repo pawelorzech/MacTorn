@@ -715,19 +715,66 @@ struct UserItemMarketListing: Decodable, Identifiable, Equatable, Sendable {
 }
 
 struct UserItemMarketResponse: Decodable, Equatable, Sendable {
+    struct Metadata: Decodable, Equatable, Sendable {
+        struct Links: Decodable, Equatable, Sendable {
+            let next: String?
+            let prev: String?
+
+            init(next: String? = nil, prev: String? = nil) {
+                self.next = next
+                self.prev = prev
+            }
+        }
+
+        let links: Links
+
+        init(links: Links) {
+            self.links = links
+        }
+    }
+
+    /// Outcome of inspecting `_metadata.links.next` for bounded pagination.
+    enum NextPageCursor: Equatable, Sendable {
+        /// No further pages (`_metadata` absent or `links.next` is `null`/empty).
+        case end
+        /// Valid non-negative `offset` extracted from `_metadata.links.next`.
+        case offset(Int)
+        /// `links.next` was present and non-empty, but did not contain a valid non-negative integer `offset`.
+        case invalid
+    }
+
     let itemmarket: [UserItemMarketListing]
+    let metadata: Metadata?
 
     enum CodingKeys: String, CodingKey {
         case itemmarket
+        case metadata = "_metadata"
     }
 
-    init(itemmarket: [UserItemMarketListing]) {
+    init(itemmarket: [UserItemMarketListing], metadata: Metadata? = nil) {
         self.itemmarket = itemmarket
+        self.metadata = metadata
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        itemmarket = try container.decodeIfPresent([UserItemMarketListing].self, forKey: .itemmarket) ?? []
+        itemmarket = try container.decode([UserItemMarketListing].self, forKey: .itemmarket)
+        metadata = try container.decodeIfPresent(Metadata.self, forKey: .metadata)
+    }
+
+    /// Never follow server-provided URLs with a key: extract only the `offset` query integer.
+    var nextPageCursor: NextPageCursor {
+        guard let rawNext = metadata?.links.next?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawNext.isEmpty else {
+            return .end
+        }
+        guard let components = URLComponents(string: rawNext),
+              let rawOffset = components.queryItems?.first(where: { $0.name == "offset" })?.value,
+              let parsed = Int(rawOffset),
+              parsed >= 0 else {
+            return .invalid
+        }
+        return .offset(parsed)
     }
 }
 
@@ -804,32 +851,65 @@ struct UserBazaarListing: Decodable, Identifiable, Equatable, Sendable {
 }
 
 struct UserBazaarResponse: Decodable, Equatable, Sendable {
+    enum State: Equatable, Sendable {
+        /// Validated v1 array (`[]` or non-empty) or open v2 bazaar (`exists == true && is_open == true`).
+        case available
+        /// Documented v2 closed or non-existent bazaar (`exists == false || is_open == false`).
+        case closed
+    }
+
     let bazaar: [UserBazaarListing]
+    let state: State
 
     private struct V2BazaarContainer: Decodable {
-        let items: [UserBazaarListing]?
+        let exists: Bool
+        let isOpen: Bool
+        let items: [UserBazaarListing]
+
+        enum CodingKeys: String, CodingKey {
+            case exists
+            case isOpen = "is_open"
+            case items
+        }
     }
 
     enum CodingKeys: String, CodingKey {
         case bazaar
     }
 
-    init(bazaar: [UserBazaarListing]) {
+    init(bazaar: [UserBazaarListing], state: State = .available) {
         self.bazaar = bazaar
+        self.state = state
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        guard container.contains(.bazaar), !(try container.decodeNil(forKey: .bazaar)) else {
-            bazaar = []
-            return
+        guard container.contains(.bazaar) else {
+            throw DecodingError.keyNotFound(
+                CodingKeys.bazaar,
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "Missing required 'bazaar' key."
+                )
+            )
         }
-        if let v1Listings = try? container.decode([UserBazaarListing].self, forKey: .bazaar) {
-            bazaar = v1Listings
-        } else if let v2Container = try? container.decode(V2BazaarContainer.self, forKey: .bazaar) {
-            bazaar = v2Container.items ?? []
+        if try container.decodeNil(forKey: .bazaar) {
+            throw DecodingError.valueNotFound(
+                [UserBazaarListing].self,
+                DecodingError.Context(
+                    codingPath: container.codingPath + [CodingKeys.bazaar],
+                    debugDescription: "Expected array or bazaar object for 'bazaar', found null."
+                )
+            )
+        }
+        // Distinguish validated v1 array vs documented v2 object without swallowing element errors.
+        if (try? container.nestedUnkeyedContainer(forKey: .bazaar)) != nil {
+            bazaar = try container.decode([UserBazaarListing].self, forKey: .bazaar)
+            state = .available
         } else {
-            bazaar = []
+            let v2 = try container.decode(V2BazaarContainer.self, forKey: .bazaar)
+            bazaar = v2.items
+            state = (v2.exists && v2.isOpen) ? .available : .closed
         }
     }
 }
@@ -869,7 +949,9 @@ struct SellerListingsSummary: Equatable, Sendable {
 }
 
 /// Change notification payload produced when active Item Market or Bazaar quantities decrease
-/// or a Bazaar sells out completely.
+/// between complete snapshots. Because snapshot diffs cannot distinguish a sale from a manual
+/// delisting or Bazaar stock withdrawal without corroborating transaction logs, copy always
+/// describes observed decreases as "removed or sold".
 struct SellerListingsChange: Equatable, Sendable {
     let title: String
     let body: String
@@ -899,76 +981,81 @@ struct SellerListingsChange: Equatable, Sendable {
         previousItemMarket: [Int: Int]?,
         currentItemMarket: [UserItemMarketListing]?,
         previousBazaar: [Int: Int]?,
-        currentBazaar: [UserBazaarListing]?
+        currentBazaar: [UserBazaarListing]?,
+        bazaarState: UserBazaarResponse.State = .available
     ) -> SellerListingsChange? {
-        let itemMarketSold: Int
+        let itemMarketDecreased: Int
         if let previousItemMarket, let currentItemMarket {
-            itemMarketSold = soldQuantity(
+            itemMarketDecreased = decreasedQuantity(
                 previous: previousItemMarket,
                 current: itemMarketQuantities(for: currentItemMarket)
             )
         } else {
-            itemMarketSold = 0
+            itemMarketDecreased = 0
         }
 
-        let bazaarSold: Int
+        let bazaarDecreased: Int
         let previousBazaarTotal: Int
         let currentBazaarTotal: Int
-        if let previousBazaar, let currentBazaar {
+        if bazaarState == .available, let previousBazaar, let currentBazaar {
             let currentBazaarMap = bazaarQuantities(for: currentBazaar)
-            bazaarSold = soldQuantity(previous: previousBazaar, current: currentBazaarMap)
+            bazaarDecreased = decreasedQuantity(previous: previousBazaar, current: currentBazaarMap)
             previousBazaarTotal = saturatingSum(previousBazaar.values)
             currentBazaarTotal = saturatingSum(currentBazaarMap.values)
         } else {
-            bazaarSold = 0
+            bazaarDecreased = 0
             previousBazaarTotal = 0
             currentBazaarTotal = 0
         }
 
-        let bazaarSoldOut = previousBazaarTotal > 0 && currentBazaarTotal == 0
+        let bazaarCleared = bazaarState == .available && previousBazaarTotal > 0 && currentBazaarTotal == 0
 
-        if bazaarSoldOut && itemMarketSold > 0 {
-            let marketNoun = itemMarketSold == 1 ? "item" : "items"
+        if bazaarCleared && itemMarketDecreased > 0 {
+            let marketNoun = itemMarketDecreased == 1 ? "item" : "items"
+            let marketVerb = itemMarketDecreased == 1 ? "was" : "were"
             return SellerListingsChange(
-                title: "Bazaar sold out & listings sold",
-                body: "Your Bazaar sold out and \(TornFormatter.formatNumber(itemMarketSold)) Item Market \(marketNoun) sold.",
+                title: "Listings removed or sold",
+                body: "Your Bazaar is now empty and \(TornFormatter.formatNumber(itemMarketDecreased)) Item Market \(marketNoun) \(marketVerb) removed or sold.",
                 url: TornLink.bazaar
             )
         }
 
-        if bazaarSoldOut {
+        if bazaarCleared {
             let noun = previousBazaarTotal == 1 ? "item" : "items"
+            let verb = previousBazaarTotal == 1 ? "was" : "were"
             return SellerListingsChange(
-                title: "Bazaar sold out",
-                body: "All \(TornFormatter.formatNumber(previousBazaarTotal)) Bazaar \(noun) sold.",
+                title: "Bazaar now empty",
+                body: "All \(TornFormatter.formatNumber(previousBazaarTotal)) Bazaar \(noun) \(verb) removed or sold.",
                 url: TornLink.bazaar
             )
         }
 
-        if itemMarketSold > 0 && bazaarSold > 0 {
-            let (combined, overflow) = itemMarketSold.addingReportingOverflow(bazaarSold)
+        if itemMarketDecreased > 0 && bazaarDecreased > 0 {
+            let (combined, overflow) = itemMarketDecreased.addingReportingOverflow(bazaarDecreased)
             let countText = overflow ? "Multiple" : TornFormatter.formatNumber(combined)
             return SellerListingsChange(
-                title: "Listings sold",
-                body: "\(countText) listed items sold across Item Market and Bazaar.",
+                title: "Listings removed or sold",
+                body: "\(countText) listed items were removed or sold across Item Market and Bazaar.",
                 url: TornLink.itemMarket
             )
         }
 
-        if itemMarketSold > 0 {
-            let noun = itemMarketSold == 1 ? "item" : "items"
+        if itemMarketDecreased > 0 {
+            let noun = itemMarketDecreased == 1 ? "item" : "items"
+            let verb = itemMarketDecreased == 1 ? "was" : "were"
             return SellerListingsChange(
-                title: "Item Market sale",
-                body: "\(TornFormatter.formatNumber(itemMarketSold)) Item Market \(noun) sold.",
+                title: "Item Market listing changed",
+                body: "\(TornFormatter.formatNumber(itemMarketDecreased)) Item Market \(noun) \(verb) removed or sold.",
                 url: TornLink.itemMarket
             )
         }
 
-        if bazaarSold > 0 {
-            let noun = bazaarSold == 1 ? "item" : "items"
+        if bazaarDecreased > 0 {
+            let noun = bazaarDecreased == 1 ? "item" : "items"
+            let verb = bazaarDecreased == 1 ? "was" : "were"
             return SellerListingsChange(
-                title: "Bazaar sale",
-                body: "\(TornFormatter.formatNumber(bazaarSold)) Bazaar \(noun) sold.",
+                title: "Bazaar listing changed",
+                body: "\(TornFormatter.formatNumber(bazaarDecreased)) Bazaar \(noun) \(verb) removed or sold.",
                 url: TornLink.bazaar
             )
         }
@@ -976,17 +1063,17 @@ struct SellerListingsChange: Equatable, Sendable {
         return nil
     }
 
-    private static func soldQuantity(previous: [Int: Int], current: [Int: Int]) -> Int {
-        var sold = 0
+    private static func decreasedQuantity(previous: [Int: Int], current: [Int: Int]) -> Int {
+        var decreased = 0
         for (itemId, prevQty) in previous {
             let currQty = current[itemId] ?? 0
             if currQty < prevQty {
                 let delta = prevQty - currQty
-                let (sum, overflow) = sold.addingReportingOverflow(delta)
-                sold = overflow ? Int.max : sum
+                let (sum, overflow) = decreased.addingReportingOverflow(delta)
+                decreased = overflow ? Int.max : sum
             }
         }
-        return sold
+        return decreased
     }
 
     private static func saturatingSum<S: Sequence>(_ values: S) -> Int where S.Element == Int {
