@@ -495,6 +495,30 @@ final class SettingsCoordinatorTests: XCTestCase {
         appState.foreignStocks.setEnabled(false)
         appState.companion.setEnabled(.trades, false)
     }
+
+    func testGeneralSettingsCollapsedSummaries() {
+        let totalCountdowns = NextActionCategory.allCases.count
+        XCTAssertEqual(GeneralSettingsSection.nextActionSummary(hidden: []), "All \(totalCountdowns) shown")
+        XCTAssertEqual(
+            GeneralSettingsSection.nextActionSummary(hidden: [.energy, .drug]),
+            "\(totalCountdowns - 2) of \(totalCountdowns) shown"
+        )
+        XCTAssertEqual(
+            GeneralSettingsSection.nextActionSummary(hidden: Set(NextActionCategory.allCases)),
+            "None shown"
+        )
+
+        let totalIcons = StatusIconCategory.allCases.count
+        XCTAssertEqual(GeneralSettingsSection.statusIconsSummary(hidden: []), "All \(totalIcons) shown")
+        XCTAssertEqual(
+            GeneralSettingsSection.statusIconsSummary(hidden: [.health, .other]),
+            "\(totalIcons - 2) of \(totalIcons) shown"
+        )
+        XCTAssertEqual(
+            GeneralSettingsSection.statusIconsSummary(hidden: Set(StatusIconCategory.allCases)),
+            "None shown"
+        )
+    }
 }
 
 private struct FailingAPIKeyStore: APIKeyStoring {
