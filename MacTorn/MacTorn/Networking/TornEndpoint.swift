@@ -18,7 +18,8 @@ import Foundation
 /// a further cache window late. Since 2026-11-12 Torn's patch notes also give
 /// `user → properties` a one-hour global cache; it rides along in the fast poll at no extra
 /// request and its v1 response carries no cache fields, so its countdowns lag by up to that
-/// hour. MacTorn reads nothing from `user → bazaar`, which became private on 2026-11-11.
+/// hour. `user → bazaar` (which became private on 2026-11-11) is only read when the opt-in
+/// Seller listings module is enabled, using a Limited Access key.
 enum TornAPIVersion: String, Equatable, Sendable {
     case v1
     case v2

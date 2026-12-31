@@ -253,13 +253,14 @@ private final class FeatureRefreshCell {
 @MainActor @Observable
 final class CompanionStore: AccountResettable {
     enum Feature: String, CaseIterable {
-        case recruiting, stocks, competition, trades, shops, company
+        case recruiting, stocks, competition, trades, listings, shops, company
         var title: String {
             switch self {
             case .recruiting: return "Find open OC slots"
             case .stocks: return "Stock bonuses"
             case .competition: return "Competition tracker"
             case .trades: return "Trade monitor"
+            case .listings: return "Seller listings"
             case .shops: return "Travel shop prices"
             case .company: return "Company & job"
             }
@@ -272,12 +273,13 @@ final class CompanionStore: AccountResettable {
             case .stocks: return ["user.stocksv2", "torn.stocksv2"]
             case .competition: return ["user.competition", "torn.elimination"]
             case .trades: return ["user.trades"]
+            case .listings: return ["user.itemmarket", "user.bazaar"]
             case .shops: return ["torn.items"]
             case .company: return ["user.jobpoints", "user.workstats", "company.profile", "company.employees", "company.stock"]
             }
         }
 
-        var canAlert: Bool { [.recruiting, .stocks, .trades].contains(self) }
+        var canAlert: Bool { [.recruiting, .stocks, .trades, .listings].contains(self) }
 
         /// Persistent `NotificationCoordinator` key for this feature's alert baseline.
         var alertKey: String? {
@@ -285,6 +287,7 @@ final class CompanionStore: AccountResettable {
             case .recruiting: return AlertKey.companionRecruiting
             case .stocks: return AlertKey.companionStockBonuses
             case .trades: return AlertKey.companionTrades
+            case .listings: return AlertKey.companionListings
             case .competition, .shops, .company: return nil
             }
         }
@@ -353,6 +356,11 @@ final class CompanionStore: AccountResettable {
     /// Torn code 32/33 per endpoint: healthy but nothing to serve right now. Not an error.
     var notAvailable: [String: Int] = [:]
     var trades: [TradeV2] = []
+    var itemMarketListings: [UserItemMarketListing] = []
+    var bazaarListings: [UserBazaarListing] = []
+    var bazaarState: UserBazaarResponse.State?
+    @ObservationIgnored private var previousItemMarketQuantities: [Int: Int]?
+    @ObservationIgnored private var previousBazaarQuantities: [Int: Int]?
     var shops: [ShopItem] = [] {
         didSet {
             var unique = Set<String>()
@@ -583,6 +591,10 @@ final class CompanionStore: AccountResettable {
     }
 
     private func forgetAlertBaseline(_ feature: Feature) {
+        if feature == .listings {
+            previousItemMarketQuantities = nil
+            previousBazaarQuantities = nil
+        }
         guard let key = feature.alertKey else { return }
         environment.alertDispatcher.forgetBaseline(forKey: key)
     }
@@ -640,7 +652,9 @@ final class CompanionStore: AccountResettable {
         shopsLoadedAt = nil
         recruiting = []; stocks = []; stockReferences = []; competition = nil
         calendarActivities = []; calendarStartTime = nil; notAvailable = [:]
-        teams = []; trades = []; tradeDetails = [:]; shops = []; warfare = [:]; nextWarPage = [:]
+        teams = []; trades = []; tradeDetails = [:]; itemMarketListings = []; bazaarListings = []; bazaarState = nil
+        previousItemMarketQuantities = nil; previousBazaarQuantities = nil
+        shops = []; warfare = [:]; nextWarPage = [:]
         jobPoints = nil; workStats = nil; companyProfile = nil; companyEmployees = []; companyStock = []
         errors = [:]; fetchedAt = [:]
         reloadStockPriceAlerts()
@@ -667,6 +681,8 @@ final class CompanionStore: AccountResettable {
                 || environment.requester.isDue("user.calendar")
         case .trades:
             return environment.requester.isDue("user.trades")
+        case .listings:
+            return environment.requester.isDue("user.itemmarket") || environment.requester.isDue("user.bazaar")
         case .shops:
             return shopsLoadedAt.map({ environment.time.now.timeIntervalSince($0) >= ReferenceCatalogStore.itemCatalogMaxAge }) ?? true
         case .company:
@@ -745,6 +761,8 @@ final class CompanionStore: AccountResettable {
             await refreshCompetition(token: token, resetToken: resetToken)
         case .trades:
             await refreshTrades(token: token, resetToken: resetToken)
+        case .listings:
+            await refreshListings(token: token, resetToken: resetToken)
         case .shops:
             await refreshShopsFeature(token: token, resetToken: resetToken)
         case .company:
@@ -1520,6 +1538,175 @@ final class CompanionStore: AccountResettable {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    func listingsSourceStatus(
+        for endpointID: String,
+        denial: TornEndpointDenial? = nil
+    ) -> SellerListingsSourceStatus {
+        let resolvedDenial = denial ?? environment.requester.denial(endpointID)
+        if resolvedDenial != nil || notAvailable[endpointID] != nil {
+            return .unavailable
+        }
+        if fetchedAt[endpointID] != nil {
+            if endpointID == "user.bazaar" && bazaarState == .closed {
+                return .closed
+            }
+            return .available
+        }
+        if errors[endpointID] != nil {
+            return .unavailable
+        }
+        return .notLoaded
+    }
+
+    static let maxItemMarketPages = 10
+
+    private func fetchCompleteItemMarketSnapshot(
+        token: UInt,
+        resetToken: UInt,
+        maxPages: Int = CompanionStore.maxItemMarketPages
+    ) async -> [UserItemMarketListing]? {
+        var allListings: [UserItemMarketListing] = []
+        var seenListingIDs = Set<Int>()
+        var visitedOffsets = Set<Int>()
+        var currentOffset: Int? = nil
+        var pageCount = 0
+
+        while pageCount < maxPages {
+            guard isFeatureActive(.listings, token: token, resetToken: resetToken) else { return nil }
+            let query: [URLQueryItem] = currentOffset.map { [URLQueryItem(name: "offset", value: String($0))] } ?? []
+            guard let page: UserItemMarketResponse = await loadDecodable(
+                "user.itemmarket",
+                query: query,
+                feature: .listings,
+                recordSuccessImmediately: false
+            ) else {
+                if isFeatureActive(.listings, token: token, resetToken: resetToken),
+                   notAvailable["user.itemmarket"] == nil,
+                   pageCount > 0,
+                   errors["user.itemmarket"] == nil {
+                    errors["user.itemmarket"] = "Could not load all Item Market pages. Showing last complete snapshot."
+                }
+                return nil
+            }
+            guard isFeatureActive(.listings, token: token, resetToken: resetToken) else { return nil }
+
+            pageCount += 1
+            visitedOffsets.insert(currentOffset ?? 0)
+            for listing in page.itemmarket where seenListingIDs.insert(listing.id).inserted {
+                allListings.append(listing)
+            }
+
+            switch page.nextPageCursor {
+            case .end:
+                return allListings
+            case .offset(let nextOffset):
+                let previousOffset = currentOffset ?? 0
+                guard nextOffset > previousOffset, !visitedOffsets.contains(nextOffset) else {
+                    errors["user.itemmarket"] = "Item Market pagination did not advance. Showing last complete snapshot."
+                    return nil
+                }
+                currentOffset = nextOffset
+            case .invalid:
+                errors["user.itemmarket"] = "Item Market pagination link was malformed. Showing last complete snapshot."
+                return nil
+            }
+        }
+
+        if isFeatureActive(.listings, token: token, resetToken: resetToken) {
+            errors["user.itemmarket"] = "Item Market listings exceeded the \(maxPages)-page limit. Showing last complete snapshot."
+        }
+        return nil
+    }
+
+    private func refreshListings(token: UInt, resetToken: UInt) async {
+        guard isFeatureActive(.listings, token: token, resetToken: resetToken) else { return }
+        let itemMarketDue = environment.requester.isDue("user.itemmarket")
+        let bazaarDue = environment.requester.isDue("user.bazaar")
+        guard itemMarketDue || bazaarDue else { return }
+
+        async let itemMarketTask: [UserItemMarketListing]? = itemMarketDue
+            ? fetchCompleteItemMarketSnapshot(token: token, resetToken: resetToken)
+            : nil
+        async let bazaarTask: UserBazaarResponse? = bazaarDue
+            ? loadDecodable("user.bazaar", feature: .listings, recordSuccessImmediately: false)
+            : nil
+
+        let (nextItemMarket, bazaarResponse) = await (itemMarketTask, bazaarTask)
+        guard isFeatureActive(.listings, token: token, resetToken: resetToken) else { return }
+
+        let nextBazaar = bazaarResponse?.bazaar
+        let nextBazaarState = bazaarResponse?.state ?? .available
+        guard nextItemMarket != nil || bazaarResponse != nil else { return }
+
+        if alerts.contains(.listings) {
+            let change = SellerListingsChange.detect(
+                previousItemMarket: previousItemMarketQuantities,
+                currentItemMarket: nextItemMarket,
+                previousBazaar: previousBazaarQuantities,
+                currentBazaar: nextBazaar,
+                bazaarState: nextBazaarState
+            )
+            let snapshot = Self.listingsSnapshotDigest(
+                itemMarket: nextItemMarket ?? itemMarketListings,
+                bazaar: nextBazaar ?? bazaarListings
+            )
+            let snapshotChanged = environment.alertDispatcher.hasSnapshotChanged(
+                snapshot,
+                forKey: AlertKey.companionListings
+            )
+            if let change, snapshotChanged {
+                environment.alertDispatcher.sendAlert(
+                    title: change.title,
+                    body: change.body,
+                    type: .listingSold,
+                    url: change.url
+                )
+            }
+        }
+
+        let completedAt = environment.time.now
+        if let nextItemMarket {
+            if itemMarketListings != nextItemMarket {
+                itemMarketListings = nextItemMarket
+            }
+            fetchedAt["user.itemmarket"] = completedAt
+            errors["user.itemmarket"] = nil
+            notAvailable["user.itemmarket"] = nil
+            previousItemMarketQuantities = SellerListingsChange.itemMarketQuantities(for: nextItemMarket)
+        }
+        if let bazaarResponse {
+            if bazaarListings != bazaarResponse.bazaar {
+                bazaarListings = bazaarResponse.bazaar
+            }
+            if bazaarState != bazaarResponse.state {
+                bazaarState = bazaarResponse.state
+            }
+            fetchedAt["user.bazaar"] = completedAt
+            errors["user.bazaar"] = nil
+            notAvailable["user.bazaar"] = nil
+            previousBazaarQuantities = bazaarResponse.state == .available
+                ? SellerListingsChange.bazaarQuantities(for: bazaarResponse.bazaar)
+                : nil
+        }
+    }
+
+    private static func listingsSnapshotDigest(
+        itemMarket: [UserItemMarketListing],
+        bazaar: [UserBazaarListing]
+    ) -> String {
+        let marketQuantities = SellerListingsChange.itemMarketQuantities(for: itemMarket)
+        let bazaarQuantities = SellerListingsChange.bazaarQuantities(for: bazaar)
+        var hasher = SHA256()
+        for (itemId, quantity) in marketQuantities.sorted(by: { $0.key < $1.key }) {
+            hasher.update(data: Data("m:\(itemId):\(quantity)\n".utf8))
+        }
+        for (itemId, quantity) in bazaarQuantities.sorted(by: { $0.key < $1.key }) {
+            hasher.update(data: Data("b:\(itemId):\(quantity)\n".utf8))
+        }
+        let digest = hasher.finalize()
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     private func refreshShopsFeature(token: UInt, resetToken: UInt) async {
         guard isFeatureActive(.shops, token: token, resetToken: resetToken),
               shopsLoadedAt.map({ environment.time.now.timeIntervalSince($0) >= ReferenceCatalogStore.itemCatalogMaxAge }) ?? true else { return }
@@ -1681,8 +1868,17 @@ final class CompanionStore: AccountResettable {
     }
 
     private func loadDecodable<Value: Decodable>(_ id: String, to: Int? = nil, parameter: Int? = nil,
-                                                 feature: Feature? = nil) async -> Value? {
-        await performLoad(id, to: to, parameter: parameter, feature: feature) { requester, query in
+                                                 query: [URLQueryItem] = [],
+                                                 feature: Feature? = nil,
+                                                 recordSuccessImmediately: Bool = true) async -> Value? {
+        await performLoad(
+            id,
+            to: to,
+            parameter: parameter,
+            extraQuery: query,
+            feature: feature,
+            recordSuccessImmediately: recordSuccessImmediately
+        ) { requester, query in
             await requester.fetchDecodable(id, as: Value.self, parameter: parameter, query: query)
         }
     }
@@ -1696,7 +1892,9 @@ final class CompanionStore: AccountResettable {
     }
 
     private func performLoad<Value>(_ id: String, to: Int? = nil, parameter: Int? = nil,
+                                    extraQuery: [URLQueryItem] = [],
                                     feature: Feature? = nil,
+                                    recordSuccessImmediately: Bool = true,
                                     execute: @MainActor (TornRequester, [URLQueryItem]) async -> TornFetch<Value>) async -> Value? {
         let requester = environment.requester
         guard !Task.isCancelled, !requester.isInFlight(id) else { return nil }
@@ -1719,7 +1917,10 @@ final class CompanionStore: AccountResettable {
         let resolvedFeature = feature ?? Feature.forEndpoint(id)
         let resetToken = resetGeneration
         let featureToken = resolvedFeature.map { generation(for: $0) }
-        let query = to.map { [URLQueryItem(name: "to", value: String($0))] } ?? []
+        var query = to.map { [URLQueryItem(name: "to", value: String($0))] } ?? []
+        if !extraQuery.isEmpty {
+            query.append(contentsOf: extraQuery)
+        }
         guard let result: TornFetch<Value> = await concurrencyGate.withPermit({
             guard !Task.isCancelled, !requester.isInFlight(id) else { return .superseded }
             guard self.resetGeneration == resetToken else { return .superseded }
@@ -1730,9 +1931,11 @@ final class CompanionStore: AccountResettable {
         if let resolvedFeature, generation(for: resolvedFeature) != featureToken { return nil }
         switch result {
         case .loaded(let value):
-            fetchedAt[id] = environment.time.now
-            errors[id] = nil
-            notAvailable[id] = nil
+            if recordSuccessImmediately {
+                fetchedAt[id] = environment.time.now
+                errors[id] = nil
+                notAvailable[id] = nil
+            }
             return value
         case .nothingToServe(let code):
             errors[id] = nil

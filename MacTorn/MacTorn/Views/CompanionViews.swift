@@ -482,6 +482,220 @@ struct ShopPricesPanel: View {
     }
 }
 
+// MARK: - Seller Listings (Money)
+
+struct SellerListingsPanel: View {
+    @Environment(AppState.self) private var app
+    @State private var isItemMarketExpanded = true
+    @State private var isBazaarExpanded = false
+
+    var body: some View {
+        if app.companion.enabled.contains(.listings) {
+            let itemMarket = app.companion.itemMarketListings
+            let bazaar = app.companion.bazaarListings
+            let itemMarketStatus = app.companion.listingsSourceStatus(
+                for: "user.itemmarket",
+                denial: app.requester.denial("user.itemmarket")
+            )
+            let bazaarStatus = app.companion.listingsSourceStatus(
+                for: "user.bazaar",
+                denial: app.requester.denial("user.bazaar")
+            )
+            let summary = SellerListingsSummary(
+                itemMarket: itemMarket,
+                bazaar: bazaar,
+                itemMarketStatus: itemMarketStatus,
+                bazaarStatus: bazaarStatus
+            )
+            let itemMarketSummary = SellerListingsSummary.groupSummary(
+                status: itemMarketStatus,
+                count: summary.itemMarketCount,
+                value: summary.itemMarketValue,
+                isEmpty: itemMarket.isEmpty,
+                emptyLabel: "None"
+            )
+            let bazaarSummary = SellerListingsSummary.groupSummary(
+                status: bazaarStatus,
+                count: summary.bazaarCount,
+                value: summary.bazaarValue,
+                isEmpty: bazaar.isEmpty,
+                emptyLabel: "None"
+            )
+
+            BoardSection(title: "Seller listings", trailing: { ModuleFreshness(feature: .listings) }) {
+                ModuleIssues(feature: .listings)
+
+                BoardRow {
+                    HStack(alignment: .firstTextBaseline, spacing: Board.Space.m) {
+                        Text(summary.totalLabel)
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+                        Spacer(minLength: Board.Space.s)
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text(summary.totalValueText)
+                                .font(.figureValue)
+                                .foregroundStyle(Board.ink)
+                                .lineLimit(1)
+                            Text(summary.totalDetailText)
+                                .font(.boardDetail.monospacedDigit())
+                                .foregroundStyle(Board.inkSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
+                    "\(summary.totalLabel): \(summary.totalValueText), \(summary.totalDetailText)"
+                )
+                .uiTestID("uitest.money.listings.total")
+
+                CollapsibleBoardSection(
+                    title: "Item Market",
+                    summary: itemMarketSummary,
+                    expandedSummary: itemMarketSummary,
+                    isExpanded: $isItemMarketExpanded,
+                    toggleTestID: "uitest.money.listings.itemMarket.toggle"
+                ) {
+                    if itemMarketStatus == .unavailable {
+                        BoardEmptyState(
+                            title: "Item Market unavailable",
+                            detail: "Check your API key permissions or retry to load Item Market listings."
+                        )
+                    } else if itemMarketStatus == .notLoaded {
+                        BoardEmptyState(
+                            title: "Item Market not loaded",
+                            detail: "Refresh to load your active Item Market listings."
+                        )
+                    } else if itemMarket.isEmpty {
+                        BoardEmptyState(
+                            title: "No Item Market listings",
+                            detail: "Items you list on the Item Market will appear here."
+                        )
+                    } else {
+                        ForEach(itemMarket) { listing in
+                            SellerListingRow(
+                                name: listing.item.name,
+                                quantity: listing.amount,
+                                unitPrice: listing.price,
+                                lineTotal: listing.lineTotal,
+                                destination: listing.tornURL,
+                                destinationHint: "Opens Item Market in Torn"
+                            )
+                            .uiTestID("uitest.money.listings.itemMarket.\(listing.id)")
+                        }
+                    }
+                }
+                .padding(.top, Board.Space.xs)
+
+                CollapsibleBoardSection(
+                    title: "Bazaar",
+                    summary: bazaarSummary,
+                    expandedSummary: bazaarSummary,
+                    isExpanded: $isBazaarExpanded,
+                    toggleTestID: "uitest.money.listings.bazaar.toggle"
+                ) {
+                    if bazaarStatus == .unavailable {
+                        BoardEmptyState(
+                            title: "Bazaar unavailable",
+                            detail: "Check your API key permissions or retry to load Bazaar listings."
+                        )
+                    } else if bazaarStatus == .notLoaded {
+                        BoardEmptyState(
+                            title: "Bazaar not loaded",
+                            detail: "Refresh to load your Bazaar listings."
+                        )
+                    } else if bazaarStatus == .closed {
+                        BoardEmptyState(
+                            title: "Bazaar closed",
+                            detail: "Your Bazaar is closed. Open it in Torn to sell items."
+                        )
+                    } else if bazaar.isEmpty {
+                        BoardEmptyState(
+                            title: "No Bazaar listings",
+                            detail: "Your Bazaar is open with no listed items."
+                        )
+                    } else {
+                        ForEach(bazaar) { listing in
+                            SellerListingRow(
+                                name: listing.name,
+                                quantity: listing.quantity,
+                                unitPrice: listing.price,
+                                lineTotal: listing.lineTotal,
+                                destination: listing.tornURL,
+                                destinationHint: "Opens Bazaar in Torn"
+                            )
+                            .uiTestID("uitest.money.listings.bazaar.\(listing.itemId)")
+                        }
+                    }
+                }
+                .padding(.top, Board.Space.xs)
+            }
+        }
+    }
+}
+
+private struct SellerListingRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    let name: String
+    let quantity: Int
+    let unitPrice: Int
+    let lineTotal: Int?
+    let destination: URL
+    let destinationHint: String
+
+    var body: some View {
+        let formattedUnit = TornFormatter.formatMoney(unitPrice)
+        let formattedTotal = TornFormatter.formatMoney(lineTotal)
+        let formattedQty = TornFormatter.formatNumber(quantity)
+
+        BoardRow(verticalPadding: 6) {
+            Button {
+                BrowserManager.shared.open(destination)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: Board.Space.m) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(name) × \(formattedQty)")
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
+                            .lineLimit(1)
+                        Text("\(formattedUnit) ea")
+                            .font(.boardDetail.monospacedDigit())
+                            .foregroundStyle(Board.inkSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: Board.Space.s)
+                    Text(formattedTotal)
+                        .font(.figureValue)
+                        .foregroundStyle(Board.ink)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, Board.Space.xs)
+                .padding(.vertical, 2)
+                .background(
+                    isHovered ? Board.well : Color.clear,
+                    in: RoundedRectangle(cornerRadius: Board.Radius.small)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                if reduceMotion {
+                    isHovered = hovering
+                } else {
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        isHovered = hovering
+                    }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(name), quantity \(formattedQty), \(formattedUnit) each, total \(formattedTotal)")
+            .accessibilityHint(destinationHint)
+        }
+    }
+}
+
 // MARK: - Trades (Money)
 
 struct TradesPanel: View {

@@ -672,7 +672,8 @@ final class NotificationSettingsStore: AlertDispatching, AccountResettable {
              .ocOpportunity,
              .stockBonus,
              .stockPriceAlert,
-             .tradeChanged:
+             .tradeChanged,
+             .listingSold:
             return externalAlertTypeEnabledProvider?(type) ?? true
         case .ocReady: return alertPreferences.ocReadyEnabled
         case .ocMissingItem: return alertPreferences.ocMissingItemEnabled

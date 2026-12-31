@@ -475,6 +475,7 @@ enum AlertKey {
     static let companionRecruiting = "companion.recruiting"
     static let companionStockBonuses = "companion.stockBonuses"
     static let companionTrades = "companion.trades"
+    static let companionListings = "companion.listings"
     static let unreadMessages = "inbox.unreadMessages"
     static let unreadEvents = "inbox.unreadEvents"
     static let refillReminder = "refills.dailyReminder"

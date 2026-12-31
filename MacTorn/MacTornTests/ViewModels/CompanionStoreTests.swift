@@ -2893,6 +2893,813 @@ final class CompanionStoreTests: XCTestCase {
         XCTAssertTrue(ticks.contains(now.addingTimeInterval(300)))
         XCTAssertEqual(ticks.last, now.addingTimeInterval(330))
     }
+
+    // MARK: - Seller Listings
+
+    func testSellerListingsModelsDecodeAndComputeSummaryWithNumericSafety() throws {
+        let itemMarketJSON = Data(#"""
+        {
+          "itemmarket": [
+            {
+              "id": 9001,
+              "price": 840000,
+              "average_price": 835000,
+              "amount": 50,
+              "is_anonymous": false,
+              "available": 50,
+              "item": {"id": 206, "name": "Xanax", "type": "Drug"}
+            },
+            {
+              "id": 9002,
+              "price": 510000,
+              "amount": 2,
+              "item": {"id": 367, "name": "Feathery Hotel Coupon", "type": "Booster"}
+            }
+          ],
+          "_metadata": {
+            "links": {
+              "next": null,
+              "prev": null
+            }
+          }
+        }
+        """#.utf8)
+        let bazaarJSON = Data(#"""
+        {
+          "bazaar": [
+            {
+              "ID": 258,
+              "UID": 111,
+              "name": "Jaguar Plushie",
+              "type": "Plushie",
+              "quantity": 100,
+              "price": 17500,
+              "market_price": 17400
+            },
+            {
+              "ID": 180,
+              "name": "Bottle of Beer",
+              "quantity": 1,
+              "price": 900
+            }
+          ]
+        }
+        """#.utf8)
+
+        let market = try JSONDecoder().decode(UserItemMarketResponse.self, from: itemMarketJSON)
+        let bazaar = try JSONDecoder().decode(UserBazaarResponse.self, from: bazaarJSON)
+        XCTAssertEqual(market.itemmarket.count, 2)
+        XCTAssertEqual(market.itemmarket[0].lineTotal, 42_000_000)
+        XCTAssertEqual(market.itemmarket[0].tornURL, TornLink.itemMarket(itemID: 206))
+        XCTAssertEqual(bazaar.bazaar.count, 2)
+        XCTAssertEqual(bazaar.bazaar[0].lineTotal, 1_750_000)
+        XCTAssertEqual(bazaar.bazaar[0].tornURL, TornLink.bazaar)
+
+        let summary = SellerListingsSummary(itemMarket: market.itemmarket, bazaar: bazaar.bazaar)
+        XCTAssertEqual(summary.itemMarketCount, 52)
+        XCTAssertEqual(summary.itemMarketValue, 43_020_000)
+        XCTAssertEqual(summary.bazaarCount, 101)
+        XCTAssertEqual(summary.bazaarValue, 1_750_900)
+        XCTAssertEqual(summary.totalItemCount, 153)
+        XCTAssertEqual(summary.totalPendingValue, 44_770_900)
+        XCTAssertEqual(SellerListingsSummary.itemCountLabel(1), "1 item")
+        XCTAssertEqual(SellerListingsSummary.itemCountLabel(52), "52 items")
+        XCTAssertEqual(SellerListingsSummary.groupSummary(count: 0, value: 0, isEmpty: true), "None")
+
+        // Per-source status summaries never misreport partial/unavailable/closed sources as a full total.
+        let bazaarUnavailableSummary = SellerListingsSummary(
+            itemMarket: market.itemmarket,
+            bazaar: [],
+            itemMarketStatus: .available,
+            bazaarStatus: .unavailable
+        )
+        XCTAssertFalse(bazaarUnavailableSummary.isComplete)
+        XCTAssertEqual(bazaarUnavailableSummary.totalLabel, "Known subtotal")
+        XCTAssertEqual(bazaarUnavailableSummary.totalPendingValue, 43_020_000)
+        XCTAssertEqual(bazaarUnavailableSummary.totalItemCount, 52)
+        XCTAssertEqual(bazaarUnavailableSummary.totalDetailText, "52 items · Bazaar unavailable")
+        XCTAssertEqual(
+            SellerListingsSummary.groupSummary(status: .unavailable, count: nil, value: nil, isEmpty: true),
+            "Unavailable"
+        )
+
+        let bazaarClosedSummary = SellerListingsSummary(
+            itemMarket: market.itemmarket,
+            bazaar: bazaar.bazaar,
+            itemMarketStatus: .available,
+            bazaarStatus: .closed
+        )
+        XCTAssertEqual(bazaarClosedSummary.totalLabel, "Known subtotal")
+        XCTAssertEqual(bazaarClosedSummary.totalPendingValue, 43_020_000)
+        XCTAssertNil(bazaarClosedSummary.bazaarValue)
+        XCTAssertEqual(bazaarClosedSummary.totalDetailText, "52 items · Bazaar closed")
+        XCTAssertEqual(
+            SellerListingsSummary.groupSummary(status: .closed, count: nil, value: nil, isEmpty: true),
+            "Closed"
+        )
+
+        let marketDeniedSummary = SellerListingsSummary(
+            itemMarket: [],
+            bazaar: bazaar.bazaar,
+            itemMarketStatus: .unavailable,
+            bazaarStatus: .available
+        )
+        XCTAssertEqual(marketDeniedSummary.totalLabel, "Known subtotal")
+        XCTAssertEqual(marketDeniedSummary.totalPendingValue, 1_750_900)
+        XCTAssertEqual(marketDeniedSummary.totalDetailText, "101 items · Item Market unavailable")
+
+        let bothUnavailableSummary = SellerListingsSummary(
+            itemMarket: [],
+            bazaar: [],
+            itemMarketStatus: .unavailable,
+            bazaarStatus: .unavailable
+        )
+        XCTAssertEqual(bothUnavailableSummary.totalValueText, "Unavailable")
+        XCTAssertEqual(bothUnavailableSummary.totalDetailText, "Sources unavailable")
+
+        let notLoadedSummary = SellerListingsSummary(
+            itemMarket: [],
+            bazaar: [],
+            itemMarketStatus: .notLoaded,
+            bazaarStatus: .notLoaded
+        )
+        XCTAssertEqual(notLoadedSummary.totalValueText, "—")
+        XCTAssertEqual(notLoadedSummary.totalDetailText, "Not loaded yet")
+        XCTAssertEqual(
+            SellerListingsSummary.groupSummary(status: .notLoaded, count: nil, value: nil, isEmpty: true),
+            "Not loaded"
+        )
+
+        // Overflowing price * amount degrades cleanly to nil instead of trapping.
+        let huge = UserItemMarketListing(
+            id: 9999,
+            price: Int.max / 2,
+            amount: 4,
+            item: .init(id: 1, name: "Huge")
+        )
+        XCTAssertNil(huge.lineTotal)
+        let overflowSummary = SellerListingsSummary(itemMarket: [huge], bazaar: [])
+        XCTAssertNil(overflowSummary.itemMarketValue)
+        XCTAssertNil(overflowSummary.totalPendingValue)
+
+        // Validated v1 open/closed (`bazaar_is_open`) and documented v2 open/closed bazaar states decode cleanly.
+        let emptyBazaar = try JSONDecoder().decode(UserBazaarResponse.self, from: Data(#"{"bazaar":[]}"#.utf8))
+        XCTAssertTrue(emptyBazaar.bazaar.isEmpty)
+        XCTAssertEqual(emptyBazaar.state, .available)
+
+        let v1OpenIntBazaar = try JSONDecoder().decode(
+            UserBazaarResponse.self,
+            from: Data(#"{"bazaar_is_open":1,"bazaar":[]}"#.utf8)
+        )
+        XCTAssertEqual(v1OpenIntBazaar.state, .available)
+
+        let v1OpenBoolBazaar = try JSONDecoder().decode(
+            UserBazaarResponse.self,
+            from: Data(#"{"bazaar_is_open":true,"bazaar":[]}"#.utf8)
+        )
+        XCTAssertEqual(v1OpenBoolBazaar.state, .available)
+
+        let v1ClosedIntBazaar = try JSONDecoder().decode(
+            UserBazaarResponse.self,
+            from: Data(#"{"bazaar_is_open":0,"bazaar":[]}"#.utf8)
+        )
+        XCTAssertTrue(v1ClosedIntBazaar.bazaar.isEmpty)
+        XCTAssertEqual(v1ClosedIntBazaar.state, .closed)
+
+        let v1ClosedBoolBazaar = try JSONDecoder().decode(
+            UserBazaarResponse.self,
+            from: Data(#"{"bazaar_is_open":false,"bazaar":[]}"#.utf8)
+        )
+        XCTAssertTrue(v1ClosedBoolBazaar.bazaar.isEmpty)
+        XCTAssertEqual(v1ClosedBoolBazaar.state, .closed)
+
+        let closedBazaar = try JSONDecoder().decode(
+            UserBazaarResponse.self,
+            from: Data(#"{"bazaar":{"exists":true,"is_open":false,"items":[]}}"#.utf8)
+        )
+        XCTAssertTrue(closedBazaar.bazaar.isEmpty)
+        XCTAssertEqual(closedBazaar.state, .closed)
+
+        let nonExistentBazaar = try JSONDecoder().decode(
+            UserBazaarResponse.self,
+            from: Data(#"{"bazaar":{"exists":false,"is_open":false,"items":[]}}"#.utf8)
+        )
+        XCTAssertEqual(nonExistentBazaar.state, .closed)
+
+        // Missing, null, or malformed bazaar/itemmarket payloads must fail decoding instead of coercing to [].
+        for malformedBazaar in [
+            #"{}"#,
+            #"{"bazaar":null}"#,
+            #"{"bazaar":"unavailable"}"#,
+            #"{"bazaar":[{"broken":true}]}"#,
+            #"{"bazaar":{"items":[]}}"#,
+            #"{"bazaar_is_open":null,"bazaar":[]}"#,
+            #"{"bazaar_is_open":2,"bazaar":[]}"#,
+            #"{"bazaar_is_open":"yes","bazaar":[]}"#,
+        ] {
+            XCTAssertThrowsError(
+                try JSONDecoder().decode(UserBazaarResponse.self, from: Data(malformedBazaar.utf8)),
+                "expected decoding failure for \(malformedBazaar)"
+            )
+        }
+        for malformedMarket in [
+            #"{}"#,
+            #"{"itemmarket":null}"#,
+            #"{"itemmarket":[{"broken":true}],"_metadata":{"links":{"next":null,"prev":null}}}"#,
+            #"{"itemmarket":[]}"#,
+            #"{"itemmarket":[],"_metadata":null}"#,
+            #"{"itemmarket":[],"_metadata":"bad"}"#,
+            #"{"itemmarket":[],"_metadata":{}}"#,
+            #"{"itemmarket":[],"_metadata":{"links":null}}"#,
+            #"{"itemmarket":[],"_metadata":{"links":{}}}"#,
+            #"{"itemmarket":[],"_metadata":{"links":{"prev":null}}}"#,
+            #"{"itemmarket":[],"_metadata":{"links":{"next":null}}}"#,
+        ] {
+            XCTAssertThrowsError(
+                try JSONDecoder().decode(UserItemMarketResponse.self, from: Data(malformedMarket.utf8)),
+                "expected decoding failure for \(malformedMarket)"
+            )
+        }
+
+        // Metadata link cursor extraction parses only non-negative integer offset; empty string next is invalid.
+        let pagedMarket = try JSONDecoder().decode(
+            UserItemMarketResponse.self,
+            from: Data(#"{"itemmarket":[],"_metadata":{"links":{"next":"https://api.torn.com/v2/user/itemmarket?offset=100","prev":null}}}"#.utf8)
+        )
+        XCTAssertEqual(pagedMarket.nextPageCursor, .offset(100))
+
+        let endMarket = try JSONDecoder().decode(
+            UserItemMarketResponse.self,
+            from: Data(#"{"itemmarket":[],"_metadata":{"links":{"next":null,"prev":null}}}"#.utf8)
+        )
+        XCTAssertEqual(endMarket.nextPageCursor, .end)
+
+        let badLinkMarket = try JSONDecoder().decode(
+            UserItemMarketResponse.self,
+            from: Data(#"{"itemmarket":[],"_metadata":{"links":{"next":"https://api.torn.com/v2/user/itemmarket?cursor=abc","prev":null}}}"#.utf8)
+        )
+        XCTAssertEqual(badLinkMarket.nextPageCursor, .invalid)
+
+        let emptyStringNextMarket = try JSONDecoder().decode(
+            UserItemMarketResponse.self,
+            from: Data(#"{"itemmarket":[],"_metadata":{"links":{"next":"","prev":null}}}"#.utf8)
+        )
+        XCTAssertEqual(emptyStringNextMarket.nextPageCursor, .invalid)
+    }
+
+    func testListingsDisabledSpendsZeroRequestsAndEnabledFetchesBothWithThrottle() async {
+        let clock = MutableTimeSource()
+        let marketPayload = Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":null,"prev":null}}}"#.utf8)
+        let bazaarPayload = Data(#"{"bazaar_is_open":1,"bazaar":[{"ID":258,"name":"Jaguar Plushie","quantity":20,"price":17500}]}"#.utf8)
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let session = CompanionConcurrencySession(payloads: [
+            "/v2/user/itemmarket": marketPayload,
+            bazaarPath: bazaarPayload,
+        ])
+        let (store, _) = makeIsolatedStore(session: session, time: clock)
+
+        // Disabled by default -> zero network requests.
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(await session.requestCount(for: "/v2/user/itemmarket"), 0)
+        XCTAssertEqual(await session.requestCount(for: bazaarPath), 0)
+
+        // Enabling and starting fetches both endpoints immediately.
+        store.setEnabled(.listings, true)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(await session.requestCount(for: "/v2/user/itemmarket"), 1)
+        XCTAssertEqual(await session.requestCount(for: bazaarPath), 1)
+        XCTAssertEqual(store.itemMarketListings.count, 1)
+        XCTAssertEqual(store.bazaarListings.count, 1)
+
+        // Within the 120s throttle window, start() does not re-fetch.
+        clock.advance(60)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(await session.requestCount(for: "/v2/user/itemmarket"), 1)
+        XCTAssertEqual(await session.requestCount(for: bazaarPath), 1)
+
+        // After 120s, start() refreshes both endpoints.
+        clock.advance(61)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(await session.requestCount(for: "/v2/user/itemmarket"), 2)
+        XCTAssertEqual(await session.requestCount(for: bazaarPath), 2)
+
+        // reset() clears listings and errors.
+        store.reset()
+        XCTAssertTrue(store.itemMarketListings.isEmpty)
+        XCTAssertTrue(store.bazaarListings.isEmpty)
+    }
+
+    func testListingsInsufficientKeyPermissionsSurfaceErrorWithoutNetworkCalls() async {
+        let session = MockNetworkSession()
+        let app = makeApp(session)
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 2, type: "Minimal Access", faction: false),
+            user: .init(id: 42, factionId: nil),
+            selections: .init(user: ["bars", "money"], faction: [], market: [], property: [], torn: [],
+                              racing: [], forum: [], key: ["info"], company: [])
+        )
+        app.companion.setEnabled(.listings, true)
+        app.companion.start()
+        await waitForCompanion(app)
+
+        XCTAssertTrue(session.requestedURLs.isEmpty)
+        XCTAssertNotNil(app.companion.errors["user.itemmarket"])
+        XCTAssertNotNil(app.companion.errors["user.bazaar"])
+    }
+
+    func testListingsAlertsUseRemovedOrSoldWordingForDelistingAndBazaarWithdrawal() async {
+        let clock = MutableTimeSource()
+        let notifier = RecordingNotifier()
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let initialMarket = Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":50,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":null,"prev":null}}}"#.utf8)
+        let initialBazaar = Data(#"{"bazaar_is_open":1,"bazaar":[{"ID":258,"name":"Jaguar Plushie","quantity":20,"price":17500}]}"#.utf8)
+        let session = CompanionConcurrencySession(payloads: [
+            "/v2/user/itemmarket": initialMarket,
+            bazaarPath: initialBazaar,
+        ])
+        let (store, _) = makeIsolatedStore(session: session, time: clock, notifier: notifier)
+        store.setAlerts(.listings, true)
+        store.setEnabled(.listings, true)
+        store.start()
+        await waitForStore(store)
+        XCTAssertTrue(notifier.sent.isEmpty, "initial load seeds silently")
+
+        // Quantity increase must not alert.
+        await session.setPayload(
+            Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":60,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":null,"prev":null}}}"#.utf8),
+            for: "/v2/user/itemmarket"
+        )
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertTrue(notifier.sent.isEmpty, "adding stock must not trigger an alert")
+
+        // Item Market quantity decrease (sale or manual delisting) uses "removed or sold" wording.
+        await session.setPayload(
+            Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":45,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":null,"prev":null}}}"#.utf8),
+            for: "/v2/user/itemmarket"
+        )
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.last?.type, .listingSold)
+        XCTAssertEqual(notifier.sent.last?.title, "Item Market listing changed")
+        XCTAssertTrue(notifier.sent.last?.body.contains("removed or sold") == true)
+        XCTAssertEqual(notifier.sent.last?.url, TornLink.itemMarket)
+
+        // Validated open empty Bazaar (sold or withdrawn) uses "Bazaar now empty" + "removed or sold" wording.
+        await session.setPayload(Data(#"{"bazaar_is_open":1,"bazaar":[]}"#.utf8), for: bazaarPath)
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(notifier.sent.count, 2)
+        XCTAssertEqual(notifier.sent.last?.type, .listingSold)
+        XCTAssertEqual(notifier.sent.last?.title, "Bazaar now empty")
+        XCTAssertTrue(notifier.sent.last?.body.contains("removed or sold") == true)
+        XCTAssertEqual(notifier.sent.last?.url, TornLink.bazaar)
+    }
+
+    func testMalformedBazaarPayloadRetainsLastGoodSnapshotAndClosedStateSuppressesAlert() async {
+        let clock = MutableTimeSource()
+        let notifier = RecordingNotifier()
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let initialMarket = Data(#"{"itemmarket":[],"_metadata":{"links":{"next":null,"prev":null}}}"#.utf8)
+        let initialBazaar = Data(#"{"bazaar_is_open":1,"bazaar":[{"ID":258,"name":"Jaguar Plushie","quantity":20,"price":17500}]}"#.utf8)
+        let session = CompanionConcurrencySession(payloads: [
+            "/v2/user/itemmarket": initialMarket,
+            bazaarPath: initialBazaar,
+        ])
+        let (store, _) = makeIsolatedStore(session: session, time: clock, notifier: notifier)
+        store.setAlerts(.listings, true)
+        store.setEnabled(.listings, true)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(store.bazaarListings.count, 1)
+        XCTAssertEqual(store.bazaarState, .available)
+        XCTAssertEqual(store.listingsSourceStatus(for: "user.bazaar"), .available)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Missing or malformed bazaar payload must fail decoding, retain last good snapshot, and never alert.
+        for badPayload in [#"{"bazaar":null}"#, #"{}"#, #"{"bazaar":[{"broken":true}]}"#, #"{"bazaar_is_open":null,"bazaar":[]}"#] {
+            await session.setPayload(Data(badPayload.utf8), for: bazaarPath)
+            clock.advance(121)
+            store.start()
+            await waitForStore(store)
+            XCTAssertEqual(store.bazaarListings.count, 1, "last good bazaar snapshot must be retained on \(badPayload)")
+            XCTAssertEqual(store.bazaarListings.first?.quantity, 20)
+            XCTAssertNotNil(store.errors["user.bazaar"])
+            XCTAssertTrue(notifier.sent.isEmpty, "malformed bazaar payload must not trigger false alert")
+        }
+
+        // Actual v1 closed bazaar (`bazaar_is_open: 0` with empty array) must clear listings without firing sold-out/empty alert.
+        await session.setPayload(
+            Data(#"{"bazaar_is_open":0,"bazaar":[]}"#.utf8),
+            for: bazaarPath
+        )
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertTrue(store.bazaarListings.isEmpty)
+        XCTAssertEqual(store.bazaarState, .closed)
+        XCTAssertEqual(store.listingsSourceStatus(for: "user.bazaar"), .closed)
+        XCTAssertNil(store.errors["user.bazaar"])
+        XCTAssertTrue(notifier.sent.isEmpty, "v1 closed bazaar with empty array must not trigger sold-out alert")
+
+        // Re-seed open bazaar, then verify v1 boolean `bazaar_is_open: false` also suppresses alert.
+        await session.setPayload(initialBazaar, for: bazaarPath)
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(store.bazaarListings.count, 1)
+        XCTAssertEqual(store.bazaarState, .available)
+
+        await session.setPayload(
+            Data(#"{"bazaar_is_open":false,"bazaar":[]}"#.utf8),
+            for: bazaarPath
+        )
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertTrue(store.bazaarListings.isEmpty)
+        XCTAssertEqual(store.bazaarState, .closed)
+        XCTAssertTrue(notifier.sent.isEmpty, "v1 boolean closed bazaar must not trigger sold-out alert")
+
+        // Documented closed v2 bazaar state clears displayed stock without firing a false alert.
+        await session.setPayload(
+            Data(#"{"bazaar":{"exists":true,"is_open":false,"items":[]}}"#.utf8),
+            for: bazaarPath
+        )
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertTrue(store.bazaarListings.isEmpty)
+        XCTAssertEqual(store.bazaarState, .closed)
+        XCTAssertNil(store.errors["user.bazaar"])
+        XCTAssertTrue(notifier.sent.isEmpty, "documented closed bazaar state must not trigger false alert")
+    }
+
+    func testItemMarketMalformedMetadataOnFirstAndLaterPageRetainsBaselineWithoutFalseAlerts() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let notifier = RecordingNotifier()
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let session = PaginatedListingsSession()
+        await session.setResponse(Data(#"{"bazaar_is_open":1,"bazaar":[]}"#.utf8), for: bazaarPath)
+
+        let validPage1 = Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":"https://api.torn.com/v2/user/itemmarket?offset=1","prev":null}}}"#.utf8)
+        let validPage2 = Data(#"{"itemmarket":[{"id":2,"price":500000,"amount":5,"item":{"id":367,"name":"Feathery Hotel Coupon"}}],"_metadata":{"links":{"next":null,"prev":"https://api.torn.com/v2/user/itemmarket?offset=0"}}}"#.utf8)
+
+        await session.setResponse(validPage1, for: "/v2/user/itemmarket", offset: nil)
+        await session.setResponse(validPage2, for: "/v2/user/itemmarket", offset: 1)
+
+        let (store, _) = makeIsolatedStore(session: session, time: clock, notifier: notifier)
+        store.setAlerts(.listings, true)
+        store.setEnabled(.listings, true)
+        store.start()
+        await waitForStore(store)
+
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        let initialFetchedAt = store.fetchedAt["user.itemmarket"]
+        XCTAssertNotNil(initialFetchedAt)
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        let malformedMetadataPages = [
+            #"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}]}"#,
+            #"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":null}"#,
+            #"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{}}"#,
+            #"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"prev":null}}}"#,
+            #"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":"","prev":null}}}"#,
+        ]
+
+        // Malformed metadata on first page must never be accepted as complete or emit false removals.
+        for badFirstPage in malformedMetadataPages {
+            await session.setResponse(Data(badFirstPage.utf8), for: "/v2/user/itemmarket", offset: nil)
+            clock.advance(121)
+            store.start()
+            await waitForStore(store)
+            XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2], "first-page malformed metadata must retain baseline: \(badFirstPage)")
+            XCTAssertEqual(store.fetchedAt["user.itemmarket"], initialFetchedAt)
+            XCTAssertNotNil(store.errors["user.itemmarket"])
+            XCTAssertTrue(notifier.sent.isEmpty, "first-page malformed metadata must not emit false removal alert")
+        }
+
+        // Malformed metadata on a later page (page 2) must also retain baseline and emit no false removals.
+        await session.setResponse(validPage1, for: "/v2/user/itemmarket", offset: nil)
+        for badLaterPage in malformedMetadataPages {
+            await session.setResponse(Data(badLaterPage.utf8), for: "/v2/user/itemmarket", offset: 1)
+            clock.advance(121)
+            store.start()
+            await waitForStore(store)
+            XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2], "later-page malformed metadata must retain baseline: \(badLaterPage)")
+            XCTAssertEqual(store.fetchedAt["user.itemmarket"], initialFetchedAt)
+            XCTAssertNotNil(store.errors["user.itemmarket"])
+            XCTAssertTrue(notifier.sent.isEmpty, "later-page malformed metadata must not emit false removal alert")
+        }
+    }
+
+    func testListingsSourceStatusReflectsNotLoadedDeniedAvailableAndClosed() async {
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let marketPayload = Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":null,"prev":null}}}"#.utf8)
+        let session = CompanionConcurrencySession(payloads: [
+            "/v2/user/itemmarket": marketPayload,
+            bazaarPath: Data(#"{"bazaar_is_open":0,"bazaar":[]}"#.utf8),
+        ])
+        let app = makeApp(session)
+
+        // Before first fetch, both sources are notLoaded.
+        XCTAssertEqual(app.companion.listingsSourceStatus(for: "user.itemmarket"), .notLoaded)
+        XCTAssertEqual(app.companion.listingsSourceStatus(for: "user.bazaar"), .notLoaded)
+
+        // Custom key allowing itemmarket only (denying bazaar): itemmarket loads, bazaar is unavailable.
+        app.requester.testKeyInfo = TornKeyInfo(
+            access: .init(level: 3, type: "Limited Access", faction: false),
+            user: .init(id: 42, factionId: nil),
+            selections: .init(user: ["itemmarket"], faction: [], market: [], property: [], torn: [],
+                              racing: [], forum: [], key: ["info"], company: [])
+        )
+        app.companion.setEnabled(.listings, true)
+        app.companion.start()
+        await waitForCompanion(app)
+
+        XCTAssertEqual(app.companion.listingsSourceStatus(for: "user.itemmarket"), .available)
+        XCTAssertEqual(app.companion.listingsSourceStatus(for: "user.bazaar"), .unavailable)
+        let partialSummary = SellerListingsSummary(
+            itemMarket: app.companion.itemMarketListings,
+            bazaar: app.companion.bazaarListings,
+            itemMarketStatus: app.companion.listingsSourceStatus(for: "user.itemmarket"),
+            bazaarStatus: app.companion.listingsSourceStatus(for: "user.bazaar")
+        )
+        XCTAssertEqual(partialSummary.totalLabel, "Known subtotal")
+        XCTAssertEqual(partialSummary.totalPendingValue, 8_400_000)
+        XCTAssertEqual(partialSummary.totalDetailText, "10 items · Bazaar unavailable")
+    }
+
+    func testItemMarketPaginationCombinesNextPageDeduplicatesAndHandlesReorderingAndDelisting() async {
+        let clock = MutableTimeSource()
+        let notifier = RecordingNotifier()
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let session = PaginatedListingsSession()
+        await session.setResponse(Data(#"{"bazaar":[]}"#.utf8), for: bazaarPath)
+
+        // Poll 1: two pages with listing #1 duplicated across the page boundary.
+        await session.setResponse(
+            Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":"https://api.torn.com/v2/user/itemmarket?offset=1","prev":null}}}"#.utf8),
+            for: "/v2/user/itemmarket",
+            offset: nil
+        )
+        await session.setResponse(
+            Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}},{"id":2,"price":500000,"amount":5,"item":{"id":367,"name":"Feathery Hotel Coupon"}}],"_metadata":{"links":{"next":null,"prev":"https://api.torn.com/v2/user/itemmarket?offset=0"}}}"#.utf8),
+            for: "/v2/user/itemmarket",
+            offset: 1
+        )
+
+        let (store, _) = makeIsolatedStore(session: session, time: clock, notifier: notifier)
+        store.setAlerts(.listings, true)
+        store.setEnabled(.listings, true)
+        store.start()
+        await waitForStore(store)
+
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        let summary = SellerListingsSummary(itemMarket: store.itemMarketListings, bazaar: store.bazaarListings)
+        XCTAssertEqual(summary.itemMarketCount, 15)
+        XCTAssertEqual(summary.itemMarketValue, 10_900_000)
+        XCTAssertNil(store.errors["user.itemmarket"])
+        XCTAssertTrue(notifier.sent.isEmpty, "initial paginated snapshot seeds silently")
+
+        // Poll 2: listings swap pages (reordering across page boundaries) with identical quantities -> zero alerts.
+        await session.setResponse(
+            Data(#"{"itemmarket":[{"id":2,"price":500000,"amount":5,"item":{"id":367,"name":"Feathery Hotel Coupon"}}],"_metadata":{"links":{"next":"https://api.torn.com/v2/user/itemmarket?offset=1","prev":null}}}"#.utf8),
+            for: "/v2/user/itemmarket",
+            offset: nil
+        )
+        await session.setResponse(
+            Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":null,"prev":"https://api.torn.com/v2/user/itemmarket?offset=0"}}}"#.utf8),
+            for: "/v2/user/itemmarket",
+            offset: 1
+        )
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [2, 1])
+        XCTAssertTrue(notifier.sent.isEmpty, "reordering across pages must not trigger false alerts")
+
+        // Poll 3: delisting listing #2 collapses back to one page -> alerts with "removed or sold" wording.
+        await session.setResponse(
+            Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":null,"prev":null}}}"#.utf8),
+            for: "/v2/user/itemmarket",
+            offset: nil
+        )
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1])
+        XCTAssertEqual(notifier.sent.count, 1)
+        XCTAssertEqual(notifier.sent.last?.body, "5 Item Market items were removed or sold.")
+    }
+
+    func testItemMarketPaginationPartialFailureInvalidCursorAndPageLimitRetainLastGoodSnapshot() async {
+        let clock = MutableTimeSource(Date(timeIntervalSince1970: 1_700_000_000))
+        let notifier = RecordingNotifier()
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let session = PaginatedListingsSession()
+        await session.setResponse(Data(#"{"bazaar":[]}"#.utf8), for: bazaarPath)
+
+        // Poll 1: complete 2-page snapshot establishes baseline.
+        await session.setResponse(
+            Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":"https://api.torn.com/v2/user/itemmarket?offset=1","prev":null}}}"#.utf8),
+            for: "/v2/user/itemmarket",
+            offset: nil
+        )
+        await session.setResponse(
+            Data(#"{"itemmarket":[{"id":2,"price":500000,"amount":5,"item":{"id":367,"name":"Feathery Hotel Coupon"}}],"_metadata":{"links":{"next":null,"prev":null}}}"#.utf8),
+            for: "/v2/user/itemmarket",
+            offset: 1
+        )
+
+        let (store, _) = makeIsolatedStore(session: session, time: clock, notifier: notifier)
+        store.setAlerts(.listings, true)
+        store.setEnabled(.listings, true)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        let initialFetchedAt = store.fetchedAt["user.itemmarket"]
+        XCTAssertNotNil(initialFetchedAt)
+
+        // Poll 2: page 1 succeeds, page 2 fails with HTTP 500 -> retain last good snapshot, no alert.
+        await session.setResponse(Data(), statusCode: 500, for: "/v2/user/itemmarket", offset: 1)
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2], "partial page failure must not truncate stored listings")
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], initialFetchedAt)
+        XCTAssertNotNil(store.errors["user.itemmarket"])
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Poll 3: non-advancing next link -> retain last good snapshot, record error, no alert.
+        await session.setResponse(
+            Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":"https://api.torn.com/v2/user/itemmarket?offset=0","prev":null}}}"#.utf8),
+            for: "/v2/user/itemmarket",
+            offset: nil
+        )
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], initialFetchedAt)
+        XCTAssertNotNil(store.errors["user.itemmarket"])
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // Poll 4: unbounded chain exceeding maxItemMarketPages -> stops at bound, retains last good snapshot, no alert.
+        await session.clearResponses(for: "/v2/user/itemmarket")
+        await session.setDefaultNextPageGenerator(for: "/v2/user/itemmarket")
+        let requestsBeforeBound = await session.requestCount(for: "/v2/user/itemmarket")
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        let requestsAfterBound = await session.requestCount(for: "/v2/user/itemmarket")
+        XCTAssertEqual(requestsAfterBound - requestsBeforeBound, CompanionStore.maxItemMarketPages)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], initialFetchedAt)
+        XCTAssertNotNil(store.errors["user.itemmarket"])
+        XCTAssertTrue(notifier.sent.isEmpty)
+    }
+
+    func testItemMarketPaginationSuspendedPage2DefersFreshnessAndErrorClearingOnInitialAndPriorSnapshot() async throws {
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = MutableTimeSource(t1)
+        let notifier = RecordingNotifier()
+        let bazaarPath = TornEndpointRegistry.endpoint(id: "user.bazaar")!.url(key: "k")!.path
+        let session = PaginatedListingsSession()
+
+        let bazaarPayload = Data(#"{"bazaar_is_open":1,"bazaar":[{"ID":258,"UID":2580,"name":"Bottle of Beer","type":"Alcohol","quantity":50,"price":1000,"market_price":1050}]}"#.utf8)
+        let page1Payload = Data(#"{"itemmarket":[{"id":1,"price":840000,"amount":10,"item":{"id":206,"name":"Xanax"}}],"_metadata":{"links":{"next":"https://api.torn.com/v2/user/itemmarket?offset=1","prev":null}}}"#.utf8)
+        let page2Payload = Data(#"{"itemmarket":[{"id":2,"price":500000,"amount":5,"item":{"id":367,"name":"Feathery Hotel Coupon"}}],"_metadata":{"links":{"next":null,"prev":"https://api.torn.com/v2/user/itemmarket?offset=0"}}}"#.utf8)
+        let page2UpdatedPayload = Data(#"{"itemmarket":[{"id":3,"price":250000,"amount":4,"item":{"id":366,"name":"Erotic DVD"}}],"_metadata":{"links":{"next":null,"prev":"https://api.torn.com/v2/user/itemmarket?offset=0"}}}"#.utf8)
+
+        await session.setResponse(bazaarPayload, for: bazaarPath)
+        await session.setResponse(page1Payload, for: "/v2/user/itemmarket", offset: nil)
+        await session.setResponse(page2Payload, for: "/v2/user/itemmarket", offset: 1)
+        await session.suspend(for: "/v2/user/itemmarket", offset: 1)
+
+        let (store, _) = makeIsolatedStore(session: session, time: clock, notifier: notifier)
+        store.setAlerts(.listings, true)
+        store.setEnabled(.listings, true)
+
+        // 1. Initial load: page 1 succeeds and Bazaar finishes, while page 2 is suspended.
+        store.start()
+        await session.waitForSuspended(for: "/v2/user/itemmarket", offset: 1)
+
+        XCTAssertTrue(store.itemMarketListings.isEmpty, "initial partial pagination must not publish listings before completion")
+        XCTAssertNil(store.fetchedAt["user.itemmarket"], "initial page 1 success must not set fetchedAt while page 2 is suspended")
+        XCTAssertNil(store.errors["user.itemmarket"])
+        XCTAssertEqual(store.listingsSourceStatus(for: "user.itemmarket"), .notLoaded)
+        XCTAssertTrue(store.bazaarListings.isEmpty, "bazaar listings must not claim fresh before atomic commit")
+        XCTAssertNil(store.fetchedAt["user.bazaar"])
+        XCTAssertEqual(store.listingsSourceStatus(for: "user.bazaar"), .notLoaded)
+        let midInitialSummary = SellerListingsSummary(
+            itemMarket: store.itemMarketListings,
+            bazaar: store.bazaarListings,
+            itemMarketStatus: store.listingsSourceStatus(for: "user.itemmarket"),
+            bazaarStatus: store.listingsSourceStatus(for: "user.bazaar")
+        )
+        XCTAssertFalse(midInitialSummary.isComplete, "suspended initial pagination must not present a false complete $0 summary")
+        XCTAssertNil(midInitialSummary.totalPendingValue)
+        XCTAssertEqual(midInitialSummary.totalValueText, "—")
+        XCTAssertEqual(midInitialSummary.totalDetailText, "Not loaded yet")
+
+        // Resume page 2 -> complete snapshot commits atomically with fetchedAt == t1.
+        await session.resume(for: "/v2/user/itemmarket", offset: 1)
+        await waitForStore(store)
+
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        XCTAssertEqual(store.bazaarListings.map(\.itemId), [258])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t1)
+        XCTAssertEqual(store.fetchedAt["user.bazaar"], t1)
+        XCTAssertNil(store.errors["user.itemmarket"])
+        XCTAssertEqual(store.listingsSourceStatus(for: "user.itemmarket"), .available)
+        XCTAssertEqual(store.listingsSourceStatus(for: "user.bazaar"), .available)
+
+        // 2. Prior snapshot with a recorded error: next poll's page 1 succeeds while page 2 is suspended.
+        // Induce a prior error on user.itemmarket while retaining the complete [1, 2] snapshot from t1.
+        await session.setResponse(Data(), statusCode: 500, for: "/v2/user/itemmarket", offset: nil)
+        clock.advance(121)
+        store.start()
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t1)
+        let priorError = try XCTUnwrap(store.errors["user.itemmarket"])
+
+        // Restore valid page 1, suspend page 2 (which will fail with HTTP 500 when resumed).
+        await session.setResponse(page1Payload, for: "/v2/user/itemmarket", offset: nil)
+        await session.setResponse(Data(), statusCode: 500, for: "/v2/user/itemmarket", offset: 1)
+        await session.suspend(for: "/v2/user/itemmarket", offset: 1)
+        clock.advance(121)
+        store.start()
+        await session.waitForSuspended(for: "/v2/user/itemmarket", offset: 1)
+
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2], "prior snapshot must remain intact while page 2 is suspended")
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t1, "page 1 success must not bump fetchedAt on the prior snapshot while page 2 is suspended")
+        XCTAssertEqual(store.errors["user.itemmarket"], priorError, "page 1 success must not clear prior error before pagination finishes")
+
+        await session.resume(for: "/v2/user/itemmarket", offset: 1)
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t1)
+        XCTAssertNotNil(store.errors["user.itemmarket"])
+        XCTAssertTrue(notifier.sent.isEmpty)
+
+        // 3. Subsequent poll with page 2 suspended and then succeeding commits updated snapshot, new fetchedAt, and clears error atomically.
+        await session.setResponse(page2UpdatedPayload, for: "/v2/user/itemmarket", offset: 1)
+        await session.suspend(for: "/v2/user/itemmarket", offset: 1)
+        clock.advance(121)
+        let t4 = clock.now
+        store.start()
+        await session.waitForSuspended(for: "/v2/user/itemmarket", offset: 1)
+
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 2])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t1)
+        XCTAssertNotNil(store.errors["user.itemmarket"])
+
+        await session.resume(for: "/v2/user/itemmarket", offset: 1)
+        await waitForStore(store)
+        XCTAssertEqual(store.itemMarketListings.map(\.id), [1, 3])
+        XCTAssertEqual(store.fetchedAt["user.itemmarket"], t4)
+        XCTAssertNil(store.errors["user.itemmarket"])
+    }
+
+    func testSellerListingsChangeIgnoresPartialFailureAndClosedBazaar() {
+        // If Bazaar fetch failed (currentBazaar == nil), no false empty alert is produced.
+        let partialFailure = SellerListingsChange.detect(
+            previousItemMarket: [206: 10],
+            currentItemMarket: [UserItemMarketListing(id: 1, price: 840_000, amount: 10, item: .init(id: 206, name: "Xanax"))],
+            previousBazaar: [258: 50],
+            currentBazaar: nil
+        )
+        XCTAssertNil(partialFailure)
+
+        // Documented closed Bazaar state suppresses false empty/removed-or-sold alerts.
+        let closedBazaar = SellerListingsChange.detect(
+            previousItemMarket: [206: 10],
+            currentItemMarket: [UserItemMarketListing(id: 1, price: 840_000, amount: 10, item: .init(id: 206, name: "Xanax"))],
+            previousBazaar: [258: 50],
+            currentBazaar: [],
+            bazaarState: .closed
+        )
+        XCTAssertNil(closedBazaar)
+
+        // Single-item decrease uses singular grammar and "removed or sold" wording.
+        let singleDelist = SellerListingsChange.detect(
+            previousItemMarket: [206: 10],
+            currentItemMarket: [UserItemMarketListing(id: 1, price: 840_000, amount: 9, item: .init(id: 206, name: "Xanax"))],
+            previousBazaar: nil,
+            currentBazaar: nil
+        )
+        XCTAssertEqual(singleDelist?.body, "1 Item Market item was removed or sold.")
+    }
 }
 
 @MainActor
@@ -2972,6 +3779,9 @@ private actor CompanionConcurrencySession: NetworkSession {
         "/v2/torn/calendar": Data(#"{"calendar":{"competitions":[],"events":[]}}"#.utf8),
         "/v2/user/calendar": Data(#"{"calendar":{"start_time":"10:30 TCT"}}"#.utf8),
         "/v2/user/trades": Data(#"{"trades":[{"id":1,"user":{"id":1},"trader":{"id":2},"description":"Exchange","completed_at":null,"expires_at":500,"modified_at":100}]}"#.utf8),
+        "/v2/user/itemmarket": Data(#"{"itemmarket":[],"_metadata":{"links":{"next":null,"prev":null}}}"#.utf8),
+        "/user": Data(#"{"bazaar_is_open":1,"bazaar":[]}"#.utf8),
+        "/user/": Data(#"{"bazaar_is_open":1,"bazaar":[]}"#.utf8),
         "/v2/torn/items": Data(#"{"items":[{"id":2,"name":"Flower","value":{"market_price":123,"shops":[{"country":"Mexico","shop":"Flower shop","buy_price":50,"sell_price":null}]}}]}"#.utf8),
     ]
 
@@ -3038,6 +3848,97 @@ private actor CompanionConcurrencySession: NetworkSession {
 
     func requestCount(for path: String) -> Int {
         requestedPaths.filter { $0 == path }.count
+    }
+}
+
+private actor PaginatedListingsSession: NetworkSession {
+    private struct Key: Hashable {
+        let path: String
+        let offset: Int?
+    }
+
+    private var responses: [Key: (Data, Int)] = [:]
+    private var infinitePaginationPaths: Set<String> = []
+    private var suspendedKeys: Set<Key> = []
+    private var waitingByKey: [Key: [CheckedContinuation<Void, Never>]] = [:]
+    private var suspensionWaiters: [Key: [CheckedContinuation<Void, Never>]] = [:]
+    private(set) var requestedPaths: [String] = []
+
+    func setResponse(_ data: Data, statusCode: Int = 200, for path: String, offset: Int? = nil) {
+        responses[Key(path: path, offset: offset)] = (data, statusCode)
+    }
+
+    func clearResponses(for path: String) {
+        responses = responses.filter { $0.key.path != path }
+    }
+
+    func setDefaultNextPageGenerator(for path: String) {
+        infinitePaginationPaths.insert(path)
+    }
+
+    func suspend(for path: String, offset: Int? = nil) {
+        suspendedKeys.insert(Key(path: path, offset: offset))
+    }
+
+    func waitForSuspended(for path: String, offset: Int? = nil) async {
+        let key = Key(path: path, offset: offset)
+        if !(waitingByKey[key]?.isEmpty ?? true) {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            suspensionWaiters[key, default: []].append(continuation)
+        }
+    }
+
+    func resume(for path: String, offset: Int? = nil) {
+        let key = Key(path: path, offset: offset)
+        suspendedKeys.remove(key)
+        let pending = waitingByKey.removeValue(forKey: key) ?? []
+        for continuation in pending {
+            continuation.resume()
+        }
+    }
+
+    func requestCount(for path: String) -> Int {
+        requestedPaths.filter { $0 == path }.count
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = request.url!
+        let path = url.path
+        requestedPaths.append(path)
+        let offset = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first(where: { $0.name == "offset" })?
+            .value
+            .flatMap(Int.init)
+
+        let key = Key(path: path, offset: offset)
+        if suspendedKeys.contains(key) {
+            await withCheckedContinuation { continuation in
+                waitingByKey[key, default: []].append(continuation)
+                let waiters = suspensionWaiters.removeValue(forKey: key) ?? []
+                for waiter in waiters {
+                    waiter.resume()
+                }
+            }
+        }
+
+        if let entry = responses[key] {
+            let response = HTTPURLResponse(url: url, statusCode: entry.1, httpVersion: nil, headerFields: nil)!
+            return (entry.0, response)
+        }
+
+        if infinitePaginationPaths.contains(path) {
+            let currentOffset = offset ?? 0
+            let nextOffset = currentOffset + 1
+            let body = Data(#"{"itemmarket":[{"id":\#(nextOffset),"price":1000,"amount":1,"item":{"id":1,"name":"Item \#(nextOffset)"}}],"_metadata":{"links":{"next":"https://api.torn.com/v2/user/itemmarket?offset=\#(nextOffset)","prev":null}}}"#.utf8)
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (body, response)
+        }
+
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        return (Data("{}".utf8), response)
     }
 }
 

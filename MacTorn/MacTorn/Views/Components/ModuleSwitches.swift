@@ -12,6 +12,7 @@ extension CompanionStore.Feature {
         case .stocks: return "Bonus progress for your share blocks and bonuses ready to collect. Shows in Stocks."
         case .competition: return "Your side and score in the running competition. Shows in Status."
         case .trades: return "Your open trades and what is being offered. Shows in Money."
+        case .listings: return "Your active Item Market and Bazaar listings with pending revenue. Shows in Money."
         case .shops: return "What every shop sells and for how much. Shows in Travel."
         case .company: return "Job points, work stats, employee alerts, and stock health. Shows in Company."
         }
@@ -62,8 +63,21 @@ struct ModuleIssues: View {
     @Environment(\.openMacTornSettings) private var openSettings
     let feature: CompanionStore.Feature
 
+    private var permissionErrorMessages: Set<String> {
+        Set(feature.endpointIDs.compactMap { id in
+            guard let denial = app.requester.denial(id) else { return nil }
+            switch denial {
+            case .keyAccessLevelTooLow, .keyLacksSelections:
+                return denial.userExplanation
+            default:
+                return nil
+            }
+        })
+    }
+
     var body: some View {
         let errors = feature.endpointIDs.compactMap { app.companion.errors[$0] }
+        let permissionMessages = permissionErrorMessages
         if !app.connectivity.isConnected {
             BoardNotice(tone: .counting, message: "No internet connection",
                         detail: "This module refreshes when you reconnect.")
@@ -75,8 +89,17 @@ struct ModuleIssues: View {
             .padding(.top, Board.Space.s)
         } else {
             ForEach(Array(Set(errors)).sorted(), id: \.self) { error in
-                BoardNotice(tone: .counting, message: error)
+                if permissionMessages.contains(error) {
+                    BoardNotice(tone: .counting, message: error) {
+                        Button("Account Settings") { openSettings(.account) }
+                            .buttonStyle(.boardInline)
+                            .accessibilityLabel("Open Account Settings")
+                    }
                     .padding(.top, Board.Space.s)
+                } else {
+                    BoardNotice(tone: .counting, message: error)
+                        .padding(.top, Board.Space.s)
+                }
             }
         }
     }

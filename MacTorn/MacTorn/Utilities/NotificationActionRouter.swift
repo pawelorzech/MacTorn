@@ -70,7 +70,7 @@ extension NotificationType {
             return .cooldown
         case .landed, .travelApproaching, .foreignStockRestock:
             return .travel
-        case .priceAlert, .stockBonus, .stockPriceAlert, .tradeChanged, .cityBankReady:
+        case .priceAlert, .stockBonus, .stockPriceAlert, .tradeChanged, .listingSold, .cityBankReady:
             return .market
         case .newMessage, .newEvent, .forumNewPosts, .factionNewThread:
             return .inbox
@@ -95,7 +95,7 @@ extension NotificationType {
             return .travel
         case .stockBonus, .stockPriceAlert:
             return .stocks
-        case .tradeChanged, .cityBankReady, .propertyRentExpiring:
+        case .tradeChanged, .listingSold, .cityBankReady, .propertyRentExpiring:
             return .money
         case .forumNewPosts, .factionNewThread:
             return .forums
