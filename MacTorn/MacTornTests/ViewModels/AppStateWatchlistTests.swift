@@ -807,6 +807,142 @@ final class AppStateWatchlistTests: XCTestCase {
         XCTAssertEqual(appState.watchlist.items.first?.error, "Incorrect key",
                        "v2 incorrect-key error must surface")
     }
+
+    // MARK: - Watchlist Row Exact Formatting & Quick Links
+
+    func testWatchlistPriceRow_formatsNarrowMarginAlertsWithExactCurrency() {
+        let now = Date()
+
+        let xanax = WatchlistItem(
+            id: 206,
+            name: "Xanax",
+            lowestPrice: 835_400,
+            lowestPriceQuantity: 3,
+            secondLowestPrice: 835_900,
+            lastUpdated: now,
+            error: nil,
+            priceThreshold: 835_000
+        )
+        XCTAssertFalse(WatchlistPriceRow.isThresholdMet(for: xanax))
+        XCTAssertEqual(WatchlistPriceRow.priceText(for: xanax), "$835,400")
+        XCTAssertEqual(WatchlistPriceRow.alertText(for: xanax), "Alert at or under $835,000")
+
+        let fhc = WatchlistItem(
+            id: 367,
+            name: "Feathery Hotel Coupon",
+            lowestPrice: 13_440_000,
+            lowestPriceQuantity: 2,
+            secondLowestPrice: 13_480_000,
+            lastUpdated: now,
+            error: nil,
+            priceThreshold: 13_400_000
+        )
+        XCTAssertFalse(WatchlistPriceRow.isThresholdMet(for: fhc))
+        XCTAssertEqual(WatchlistPriceRow.priceText(for: fhc), "$13,440,000")
+        XCTAssertEqual(WatchlistPriceRow.alertText(for: fhc), "Alert at or under $13,400,000")
+
+        let metAlert = WatchlistItem(
+            id: 206,
+            name: "Xanax",
+            lowestPrice: 835_000,
+            lowestPriceQuantity: 1,
+            secondLowestPrice: 835_400,
+            lastUpdated: now,
+            error: nil,
+            priceThreshold: 835_000
+        )
+        XCTAssertTrue(WatchlistPriceRow.isThresholdMet(for: metAlert))
+        XCTAssertEqual(WatchlistPriceRow.priceText(for: metAlert), "$835,000")
+        XCTAssertEqual(WatchlistPriceRow.alertText(for: metAlert), "At or under your alert of $835,000")
+    }
+
+    func testWatchlistPriceRow_formatsDistinctNextPriceAndRespectsZeroEdgeCases() {
+        let now = Date()
+
+        let narrowK = WatchlistItem(
+            id: 206,
+            name: "Xanax",
+            lowestPrice: 835_000,
+            lowestPriceQuantity: 4,
+            secondLowestPrice: 835_400,
+            lastUpdated: now,
+            error: nil
+        )
+        XCTAssertEqual(
+            WatchlistPriceRow.stockParts(for: narrowK),
+            ["4 at this price", "next $835,400"]
+        )
+
+        let narrowM = WatchlistItem(
+            id: 367,
+            name: "Feathery Hotel Coupon",
+            lowestPrice: 13_400_000,
+            lowestPriceQuantity: 2,
+            secondLowestPrice: 13_440_000,
+            lastUpdated: now,
+            error: nil
+        )
+        XCTAssertEqual(
+            WatchlistPriceRow.stockParts(for: narrowM),
+            ["2 at this price", "next $13,440,000"]
+        )
+
+        let highPrice = WatchlistItem(
+            id: 1,
+            name: String(repeating: "A", count: WatchlistItem.maximumNameLength),
+            lowestPrice: 1_250_000_000,
+            lowestPriceQuantity: 1,
+            secondLowestPrice: 1_250_050_000,
+            lastUpdated: now,
+            error: nil
+        )
+        XCTAssertEqual(WatchlistPriceRow.priceText(for: highPrice), "$1,250,000,000")
+        XCTAssertEqual(
+            WatchlistPriceRow.stockParts(for: highPrice),
+            ["1 at this price", "next $1,250,050,000"]
+        )
+
+        let noSpread = WatchlistItem(
+            id: 206,
+            name: "Xanax",
+            lowestPrice: 835_000,
+            lowestPriceQuantity: 5,
+            secondLowestPrice: 835_000,
+            lastUpdated: now,
+            error: nil
+        )
+        XCTAssertEqual(WatchlistPriceRow.stockParts(for: noSpread), ["5 at this price"])
+
+        let loading = WatchlistItem(
+            id: 206,
+            name: "Xanax",
+            lowestPrice: 0,
+            lowestPriceQuantity: 0,
+            secondLowestPrice: 0,
+            lastUpdated: now,
+            error: nil
+        )
+        XCTAssertNil(WatchlistPriceRow.priceText(for: loading))
+        XCTAssertTrue(WatchlistPriceRow.stockParts(for: loading).isEmpty)
+
+        let neverUpdated = WatchlistItem(
+            id: 206,
+            name: "Xanax",
+            lowestPrice: 0,
+            lowestPriceQuantity: 0,
+            secondLowestPrice: 0,
+            lastUpdated: nil,
+            error: "No listings"
+        )
+        XCTAssertNil(WatchlistPriceRow.priceText(for: neverUpdated))
+    }
+
+    func testWatchlistView_tornLinksUseCanonicalPointsDestination() {
+        let linksByTitle = Dictionary(uniqueKeysWithValues: WatchlistView.tornLinks.map { ($0.title, $0.url) })
+        XCTAssertEqual(linksByTitle["Item market"], TornLink.itemMarket)
+        XCTAssertEqual(linksByTitle["Points market"], TornLink.points)
+        XCTAssertEqual(linksByTitle["Points market"]?.absoluteString, "https://www.torn.com/page.php?sid=points")
+    }
 }
 
 private final class ConcurrencyProbeNetworkSession: NetworkSession, @unchecked Sendable {
