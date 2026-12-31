@@ -92,20 +92,20 @@ struct ModuleSwitchList: View {
             ForEach(CompanionStore.Feature.allCases, id: \.self) { feature in
                 SwitchRow(title: feature.title, detail: feature.summary, isOn: enabled(feature))
 
-                if app.companion.enabled.contains(feature), feature == .recruiting {
-                    BoardRow {
-                        Stepper(value: Binding(
-                            get: { app.companion.minimumCPR },
-                            set: { app.companion.minimumCPR = $0 }
-                        ), in: 0...100, step: 5) {
-                            Text("Minimum pass rate: \(app.companion.minimumCPR)%")
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .controlSize(.small)
+                if feature == .recruiting {
+                    BoardDisclosure(isPresented: app.companion.enabled.contains(.recruiting)) {
+                        ThresholdStepperRow(
+                            title: "Minimum pass rate: \(app.companion.minimumCPR)%",
+                            value: Binding(
+                                get: { app.companion.minimumCPR },
+                                set: { app.companion.minimumCPR = $0 }
+                            ),
+                            range: 0...100,
+                            step: 5,
+                            accessibilityLabel: "Minimum pass rate",
+                            accessibilityValue: "\(app.companion.minimumCPR) percent"
+                        )
                     }
-                    .padding(.leading, Board.Space.l)
                 }
             }
         }

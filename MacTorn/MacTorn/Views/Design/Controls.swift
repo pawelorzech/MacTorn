@@ -289,6 +289,7 @@ struct ThresholdStepperRow: View {
     let title: String
     @Binding var value: Int
     let range: ClosedRange<Int>
+    var step: Int = 1
     let accessibilityLabel: String
     let accessibilityValue: String
     var indent: CGFloat = Board.Space.l
@@ -312,7 +313,7 @@ struct ThresholdStepperRow: View {
 
     @ViewBuilder
     private var stepperControl: some View {
-        let stepper = Stepper("", value: $value, in: range)
+        let stepper = Stepper("", value: $value, in: range, step: step)
             .labelsHidden()
             .controlSize(.small)
             .accessibilityLabel(accessibilityLabel)

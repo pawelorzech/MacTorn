@@ -4,6 +4,8 @@ struct GeneralSettingsSection: View {
     @Environment(AppState.self) private var appState
     @Environment(PreferencesStore.self) private var preferences
     @Bindable var coordinator: SettingsCoordinator
+    @State private var isNextActionConfigExpanded = false
+    @State private var isStatusIconsConfigExpanded = false
 
     var body: some View {
         @Bindable var appState = appState
@@ -23,7 +25,7 @@ struct GeneralSettingsSection: View {
                 isOn: $preferences.menuBarNextEvent
             )
 
-            if preferences.menuBarActiveChain || preferences.menuBarNextEvent {
+            BoardDisclosure(isPresented: preferences.menuBarActiveChain || preferences.menuBarNextEvent) {
                 SettingChoiceRow(title: "Menu bar detail") {
                     Picker("Menu bar detail", selection: $preferences.menuBarStyle) {
                         ForEach(MenuBarStyle.allCases, id: \.self) { style in
@@ -114,72 +116,92 @@ struct GeneralSettingsSection: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private var nextActionConfigSection: some View {
-        BoardRow {
-            DisclosureGroup {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Choose which countdowns appear under Next up on Status and in the widgets. A hidden one is not counted down anywhere on Status; Drug, Medical and Booster still show under Ready now once they are over.")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
+    static func nextActionSummary(hidden: Set<NextActionCategory>) -> String {
+        let total = NextActionCategory.allCases.count
+        let shown = NextActionCategory.allCases.filter { !hidden.contains($0) }.count
+        if shown == total {
+            return "All \(total) shown"
+        }
+        if shown == 0 {
+            return "None shown"
+        }
+        return "\(shown) of \(total) shown"
+    }
 
-                    ForEach(NextActionCategory.allCases, id: \.self) { category in
-                        Toggle(isOn: Binding(
-                            get: { !appState.hiddenNextActionCategories.contains(category) },
-                            set: { show in
-                                if show {
-                                    appState.hiddenNextActionCategories.remove(category)
-                                } else {
-                                    appState.hiddenNextActionCategories.insert(category)
-                                }
+    static func statusIconsSummary(hidden: Set<StatusIconCategory>) -> String {
+        let total = StatusIconCategory.allCases.count
+        let shown = StatusIconCategory.allCases.filter { !hidden.contains($0) }.count
+        if shown == total {
+            return "All \(total) shown"
+        }
+        if shown == 0 {
+            return "None shown"
+        }
+        return "\(shown) of \(total) shown"
+    }
+
+    private var nextActionConfigSection: some View {
+        CollapsibleBoardRow(
+            title: "Status & widget countdowns",
+            summary: Self.nextActionSummary(hidden: appState.hiddenNextActionCategories),
+            isExpanded: $isNextActionConfigExpanded
+        ) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Choose which countdowns appear under Next up on Status and in the widgets. A hidden one is not counted down anywhere on Status; Drug, Medical and Booster still show under Ready now once they are over.")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                ForEach(NextActionCategory.allCases, id: \.self) { category in
+                    Toggle(isOn: Binding(
+                        get: { !appState.hiddenNextActionCategories.contains(category) },
+                        set: { show in
+                            if show {
+                                appState.hiddenNextActionCategories.remove(category)
+                            } else {
+                                appState.hiddenNextActionCategories.insert(category)
                             }
-                        )) {
-                            Label(category.label, systemImage: category.systemImage)
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
                         }
-                        .toggleStyle(.checkbox)
+                    )) {
+                        Label(category.label, systemImage: category.systemImage)
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
                     }
+                    .toggleStyle(.checkbox)
                 }
-                .padding(.top, Board.Space.s)
-            } label: {
-                Text("Status & widget countdowns")
-                    .font(.boardStrong)
-                    .foregroundStyle(Board.ink)
             }
         }
     }
 
     private var statusIconsConfigSection: some View {
-        BoardRow {
-            DisclosureGroup {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Choose which status icon categories appear below the bars on Status. Hidden icons are omitted from the strip without changing what Torn polls.")
-                        .font(.boardDetail)
-                        .foregroundStyle(Board.inkSecondary)
+        CollapsibleBoardRow(
+            title: "Status icons",
+            summary: Self.statusIconsSummary(hidden: preferences.hiddenStatusIconCategories),
+            isExpanded: $isStatusIconsConfigExpanded
+        ) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Choose which status icon categories appear below the bars on Status. Hidden icons are omitted from the strip without changing what Torn polls.")
+                    .font(.boardDetail)
+                    .foregroundStyle(Board.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                    ForEach(StatusIconCategory.allCases) { category in
-                        Toggle(isOn: Binding(
-                            get: { !preferences.hiddenStatusIconCategories.contains(category) },
-                            set: { show in
-                                if show {
-                                    preferences.hiddenStatusIconCategories.remove(category)
-                                } else {
-                                    preferences.hiddenStatusIconCategories.insert(category)
-                                }
+                ForEach(StatusIconCategory.allCases) { category in
+                    Toggle(isOn: Binding(
+                        get: { !preferences.hiddenStatusIconCategories.contains(category) },
+                        set: { show in
+                            if show {
+                                preferences.hiddenStatusIconCategories.remove(category)
+                            } else {
+                                preferences.hiddenStatusIconCategories.insert(category)
                             }
-                        )) {
-                            Label(category.label, systemImage: category.systemImage)
-                                .font(.boardBody)
-                                .foregroundStyle(Board.ink)
                         }
-                        .toggleStyle(.checkbox)
+                    )) {
+                        Label(category.label, systemImage: category.systemImage)
+                            .font(.boardBody)
+                            .foregroundStyle(Board.ink)
                     }
+                    .toggleStyle(.checkbox)
                 }
-                .padding(.top, Board.Space.s)
-            } label: {
-                Text("Status icons")
-                    .font(.boardStrong)
-                    .foregroundStyle(Board.ink)
             }
         }
     }

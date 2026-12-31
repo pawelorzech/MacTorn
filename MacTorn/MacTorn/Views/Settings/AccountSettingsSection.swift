@@ -7,6 +7,15 @@ struct AccountSettingsSection: View {
 
     private var isFirstRun: Bool { appState.apiKey.isEmpty }
 
+    private var hasKeyValidationResult: Bool {
+        switch appState.keyValidation {
+        case .idle, .validating:
+            return false
+        case .success, .failure:
+            return true
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !isFirstRun, let player = appState.player.data, let name = player.name {
@@ -16,7 +25,7 @@ struct AccountSettingsSection: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
                 SecureField("Torn API Key", text: $coordinator.inputKey)
                     .textFieldStyle(.board)
                     .focused(settingsFocus, equals: .apiKey)
@@ -73,11 +82,17 @@ struct AccountSettingsSection: View {
                         .uiTestID("uitest.testConnection")
                     }
                 }
+                .padding(.top, 10)
 
-                keyValidationResult
+                BoardDisclosure(isPresented: hasKeyValidationResult, value: appState.keyValidation) {
+                    keyValidationResult
+                        .padding(.top, 10)
+                }
 
-                if let error = appState.accountSession.persistenceError {
+                BoardDisclosure(item: appState.accountSession.persistenceError) { error in
                     BoardNotice(tone: .alert, message: error)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 10)
                         .uiTestID("uitest.keyPersistenceError")
                 }
 
@@ -87,6 +102,7 @@ struct AccountSettingsSection: View {
                     BrowserManager.shared.open(TornLink.createAPIKey())
                 }
                 .buttonStyle(.boardInline)
+                .padding(.top, 10)
             }
             .padding(.top, Board.Space.m)
         }
