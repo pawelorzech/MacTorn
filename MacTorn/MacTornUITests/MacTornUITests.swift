@@ -993,8 +993,8 @@ final class MacTornUITests: XCTestCase {
         }
     }
 
-    /// The Company tab offers an inline Enable button when the Company module is off
-    /// and dismisses the disabled notice once activated.
+    /// The Company tab stays silent when the optional Company module is off — no inline
+    /// Enable button or disabled-module notice is rendered.
     func testCompanyTabInlineActivation() throws {
         let app = launch(fixture: "full", apiKey: "sample-company-tab-inline-user")
         let win = window(app)
@@ -1010,10 +1010,10 @@ final class MacTornUITests: XCTestCase {
         )
 
         let enableModule = win.buttons["uitest.company.enableModule"]
-        XCTAssertTrue(enableModule.waitForExistence(timeout: 10),
-                      "Company tab should show an inline Enable button when the module is off")
-        enableModule.click()
-        assertDisappears(enableModule)
+        XCTAssertFalse(
+            enableModule.exists,
+            "Company tab should not show an inline Enable button when the module is off"
+        )
     }
 
     private func assertDisappears(_ element: XCUIElement,

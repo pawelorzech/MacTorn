@@ -314,7 +314,6 @@ private struct CalendarEventRow: View {
 /// says what they are after — an item name, a country, or both.
 struct ShopPricesPanel: View {
     @Environment(AppState.self) private var app
-    @Environment(\.openMacTornSettings) private var openSettings
     @State private var country = ShopPricesPanel.anyCountry
     @State private var search = ""
 
@@ -371,18 +370,6 @@ struct ShopPricesPanel: View {
                     } else {
                         results(currentMatches)
                     }
-                }
-
-                if !app.foreignStocks.isEnabled {
-                    BoardNotice(
-                        tone: .idle,
-                        message: "Live foreign stock counts are off",
-                        detail: "Enable opt-in community feeds in Settings for live quantities and trip profit."
-                    ) {
-                        Button("Settings") { openSettings(.modules) }
-                            .buttonStyle(.boardInline)
-                    }
-                    .padding(.top, Board.Space.s)
                 }
             }
             .onAppear(perform: preselectDestination)

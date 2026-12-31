@@ -274,17 +274,6 @@ struct StocksView: View {
 
             if stocksModuleEnabled {
                 watchedStocksSection
-            } else {
-                BoardSection("Price alerts") {
-                    BoardEmptyState(
-                        title: "Price alerts are off",
-                        detail: "Turn on Stocks in Settings › Modules to watch stocks and set price targets."
-                    ) {
-                        Button("Modules Settings") { openSettings(.modules) }
-                            .buttonStyle(.boardInline)
-                            .accessibilityLabel("Open Polling & Modules Settings")
-                    }
-                }
             }
 
             BoardSection("Open in Torn") {
