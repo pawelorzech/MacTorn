@@ -493,14 +493,29 @@ struct SellerListingsPanel: View {
         if app.companion.enabled.contains(.listings) {
             let itemMarket = app.companion.itemMarketListings
             let bazaar = app.companion.bazaarListings
-            let summary = SellerListingsSummary(itemMarket: itemMarket, bazaar: bazaar)
+            let itemMarketStatus = app.companion.listingsSourceStatus(
+                for: "user.itemmarket",
+                denial: app.requester.denial("user.itemmarket")
+            )
+            let bazaarStatus = app.companion.listingsSourceStatus(
+                for: "user.bazaar",
+                denial: app.requester.denial("user.bazaar")
+            )
+            let summary = SellerListingsSummary(
+                itemMarket: itemMarket,
+                bazaar: bazaar,
+                itemMarketStatus: itemMarketStatus,
+                bazaarStatus: bazaarStatus
+            )
             let itemMarketSummary = SellerListingsSummary.groupSummary(
+                status: itemMarketStatus,
                 count: summary.itemMarketCount,
                 value: summary.itemMarketValue,
                 isEmpty: itemMarket.isEmpty,
                 emptyLabel: "None"
             )
             let bazaarSummary = SellerListingsSummary.groupSummary(
+                status: bazaarStatus,
                 count: summary.bazaarCount,
                 value: summary.bazaarValue,
                 isEmpty: bazaar.isEmpty,
@@ -512,16 +527,16 @@ struct SellerListingsPanel: View {
 
                 BoardRow {
                     HStack(alignment: .firstTextBaseline, spacing: Board.Space.m) {
-                        Text("Total pending")
+                        Text(summary.totalLabel)
                             .font(.boardBody)
                             .foregroundStyle(Board.ink)
                         Spacer(minLength: Board.Space.s)
                         VStack(alignment: .trailing, spacing: 1) {
-                            Text(TornFormatter.formatMoney(summary.totalPendingValue))
+                            Text(summary.totalValueText)
                                 .font(.figureValue)
                                 .foregroundStyle(Board.ink)
                                 .lineLimit(1)
-                            Text(SellerListingsSummary.itemCountLabel(summary.totalItemCount))
+                            Text(summary.totalDetailText)
                                 .font(.boardDetail.monospacedDigit())
                                 .foregroundStyle(Board.inkSecondary)
                                 .lineLimit(1)
@@ -530,7 +545,7 @@ struct SellerListingsPanel: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
-                    "Total pending: \(TornFormatter.formatMoney(summary.totalPendingValue)), \(SellerListingsSummary.itemCountLabel(summary.totalItemCount))"
+                    "\(summary.totalLabel): \(summary.totalValueText), \(summary.totalDetailText)"
                 )
                 .uiTestID("uitest.money.listings.total")
 
@@ -541,7 +556,17 @@ struct SellerListingsPanel: View {
                     isExpanded: $isItemMarketExpanded,
                     toggleTestID: "uitest.money.listings.itemMarket.toggle"
                 ) {
-                    if itemMarket.isEmpty {
+                    if itemMarketStatus == .unavailable {
+                        BoardEmptyState(
+                            title: "Item Market unavailable",
+                            detail: "Check your API key permissions or retry to load Item Market listings."
+                        )
+                    } else if itemMarketStatus == .notLoaded {
+                        BoardEmptyState(
+                            title: "Item Market not loaded",
+                            detail: "Refresh to load your active Item Market listings."
+                        )
+                    } else if itemMarket.isEmpty {
                         BoardEmptyState(
                             title: "No Item Market listings",
                             detail: "Items you list on the Item Market will appear here."
@@ -569,10 +594,25 @@ struct SellerListingsPanel: View {
                     isExpanded: $isBazaarExpanded,
                     toggleTestID: "uitest.money.listings.bazaar.toggle"
                 ) {
-                    if bazaar.isEmpty {
+                    if bazaarStatus == .unavailable {
+                        BoardEmptyState(
+                            title: "Bazaar unavailable",
+                            detail: "Check your API key permissions or retry to load Bazaar listings."
+                        )
+                    } else if bazaarStatus == .notLoaded {
+                        BoardEmptyState(
+                            title: "Bazaar not loaded",
+                            detail: "Refresh to load your Bazaar listings."
+                        )
+                    } else if bazaarStatus == .closed {
+                        BoardEmptyState(
+                            title: "Bazaar closed",
+                            detail: "Your Bazaar is closed. Open it in Torn to sell items."
+                        )
+                    } else if bazaar.isEmpty {
                         BoardEmptyState(
                             title: "No Bazaar listings",
-                            detail: "Your Bazaar is closed or has no listed items."
+                            detail: "Your Bazaar is open with no listed items."
                         )
                     } else {
                         ForEach(bazaar) { listing in

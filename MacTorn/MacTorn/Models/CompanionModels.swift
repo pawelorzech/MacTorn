@@ -720,9 +720,38 @@ struct UserItemMarketResponse: Decodable, Equatable, Sendable {
             let next: String?
             let prev: String?
 
+            enum CodingKeys: String, CodingKey {
+                case next
+                case prev
+            }
+
             init(next: String? = nil, prev: String? = nil) {
                 self.next = next
                 self.prev = prev
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                guard container.contains(.next) else {
+                    throw DecodingError.keyNotFound(
+                        CodingKeys.next,
+                        DecodingError.Context(
+                            codingPath: decoder.codingPath,
+                            debugDescription: "Missing required 'next' key in '_metadata.links'."
+                        )
+                    )
+                }
+                guard container.contains(.prev) else {
+                    throw DecodingError.keyNotFound(
+                        CodingKeys.prev,
+                        DecodingError.Context(
+                            codingPath: decoder.codingPath,
+                            debugDescription: "Missing required 'prev' key in '_metadata.links'."
+                        )
+                    )
+                }
+                next = try container.decodeNil(forKey: .next) ? nil : try container.decode(String.self, forKey: .next)
+                prev = try container.decodeNil(forKey: .prev) ? nil : try container.decode(String.self, forKey: .prev)
             }
         }
 
@@ -735,23 +764,26 @@ struct UserItemMarketResponse: Decodable, Equatable, Sendable {
 
     /// Outcome of inspecting `_metadata.links.next` for bounded pagination.
     enum NextPageCursor: Equatable, Sendable {
-        /// No further pages (`_metadata` absent or `links.next` is `null`/empty).
+        /// No further pages (`_metadata.links.next` is explicitly `null`).
         case end
         /// Valid non-negative `offset` extracted from `_metadata.links.next`.
         case offset(Int)
-        /// `links.next` was present and non-empty, but did not contain a valid non-negative integer `offset`.
+        /// `links.next` was non-null, but empty or missing a valid non-negative integer `offset`.
         case invalid
     }
 
     let itemmarket: [UserItemMarketListing]
-    let metadata: Metadata?
+    let metadata: Metadata
 
     enum CodingKeys: String, CodingKey {
         case itemmarket
         case metadata = "_metadata"
     }
 
-    init(itemmarket: [UserItemMarketListing], metadata: Metadata? = nil) {
+    init(
+        itemmarket: [UserItemMarketListing],
+        metadata: Metadata = Metadata(links: .init(next: nil, prev: nil))
+    ) {
         self.itemmarket = itemmarket
         self.metadata = metadata
     }
@@ -759,16 +791,17 @@ struct UserItemMarketResponse: Decodable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         itemmarket = try container.decode([UserItemMarketListing].self, forKey: .itemmarket)
-        metadata = try container.decodeIfPresent(Metadata.self, forKey: .metadata)
+        metadata = try container.decode(Metadata.self, forKey: .metadata)
     }
 
     /// Never follow server-provided URLs with a key: extract only the `offset` query integer.
     var nextPageCursor: NextPageCursor {
-        guard let rawNext = metadata?.links.next?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !rawNext.isEmpty else {
+        guard let rawNext = metadata.links.next else {
             return .end
         }
-        guard let components = URLComponents(string: rawNext),
+        let trimmed = rawNext.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
               let rawOffset = components.queryItems?.first(where: { $0.name == "offset" })?.value,
               let parsed = Int(rawOffset),
               parsed >= 0 else {
@@ -852,9 +885,9 @@ struct UserBazaarListing: Decodable, Identifiable, Equatable, Sendable {
 
 struct UserBazaarResponse: Decodable, Equatable, Sendable {
     enum State: Equatable, Sendable {
-        /// Validated v1 array (`[]` or non-empty) or open v2 bazaar (`exists == true && is_open == true`).
+        /// Validated open v1 array (`bazaar_is_open` absent or `1`/`true`) or open v2 bazaar (`exists == true && is_open == true`).
         case available
-        /// Documented v2 closed or non-existent bazaar (`exists == false || is_open == false`).
+        /// Documented closed/non-existent bazaar (v1 `bazaar_is_open == 0`/`false` or v2 `exists == false || is_open == false`).
         case closed
     }
 
@@ -875,6 +908,7 @@ struct UserBazaarResponse: Decodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case bazaar
+        case bazaarIsOpen = "bazaar_is_open"
     }
 
     init(bazaar: [UserBazaarListing], state: State = .available) {
@@ -905,7 +939,34 @@ struct UserBazaarResponse: Decodable, Equatable, Sendable {
         // Distinguish validated v1 array vs documented v2 object without swallowing element errors.
         if (try? container.nestedUnkeyedContainer(forKey: .bazaar)) != nil {
             bazaar = try container.decode([UserBazaarListing].self, forKey: .bazaar)
-            state = .available
+            if container.contains(.bazaarIsOpen) {
+                if try container.decodeNil(forKey: .bazaarIsOpen) {
+                    throw DecodingError.valueNotFound(
+                        Bool.self,
+                        DecodingError.Context(
+                            codingPath: container.codingPath + [CodingKeys.bazaarIsOpen],
+                            debugDescription: "Expected boolean or 0/1 integer for 'bazaar_is_open', found null."
+                        )
+                    )
+                }
+                let isOpen: Bool
+                if let boolValue = try? container.decode(Bool.self, forKey: .bazaarIsOpen) {
+                    isOpen = boolValue
+                } else {
+                    let intValue = try container.decode(Int.self, forKey: .bazaarIsOpen)
+                    guard intValue == 0 || intValue == 1 else {
+                        throw DecodingError.dataCorruptedError(
+                            forKey: .bazaarIsOpen,
+                            in: container,
+                            debugDescription: "Expected 0 or 1 for 'bazaar_is_open', found \(intValue)."
+                        )
+                    }
+                    isOpen = intValue == 1
+                }
+                state = isOpen ? .available : .closed
+            } else {
+                state = .available
+            }
         } else {
             let v2 = try container.decode(V2BazaarContainer.self, forKey: .bazaar)
             bazaar = v2.items
@@ -914,27 +975,119 @@ struct UserBazaarResponse: Decodable, Equatable, Sendable {
     }
 }
 
+/// Per-source availability state for the Seller listings panel.
+enum SellerListingsSourceStatus: Equatable, Sendable {
+    /// Snapshot loaded and active.
+    case available
+    /// Bazaar is closed (v1 `bazaar_is_open == 0/false` or v2 `exists == false || is_open == false`).
+    case closed
+    /// Endpoint is denied by API key permissions or failed without a valid snapshot.
+    case unavailable
+    /// Endpoint has not been fetched yet.
+    case notLoaded
+}
+
 /// Aggregated counts and pending revenue for active Item Market and Bazaar listings,
 /// computed with `NumericSafety` so overflow or negative remote values degrade to `nil`.
 struct SellerListingsSummary: Equatable, Sendable {
+    let itemMarketStatus: SellerListingsSourceStatus
+    let bazaarStatus: SellerListingsSourceStatus
     let itemMarketCount: Int?
     let itemMarketValue: Int?
     let bazaarCount: Int?
     let bazaarValue: Int?
 
+    var isComplete: Bool {
+        itemMarketStatus == .available && bazaarStatus == .available
+    }
+
     var totalItemCount: Int? {
-        NumericSafety.optionalTotal([itemMarketCount, bazaarCount])
+        switch (itemMarketStatus, bazaarStatus) {
+        case (.available, .available):
+            return NumericSafety.optionalTotal([itemMarketCount, bazaarCount])
+        case (.available, _):
+            return itemMarketCount
+        case (_, .available):
+            return bazaarCount
+        default:
+            return nil
+        }
     }
 
     var totalPendingValue: Int? {
-        NumericSafety.optionalTotal([itemMarketValue, bazaarValue])
+        switch (itemMarketStatus, bazaarStatus) {
+        case (.available, .available):
+            return NumericSafety.optionalTotal([itemMarketValue, bazaarValue])
+        case (.available, _):
+            return itemMarketValue
+        case (_, .available):
+            return bazaarValue
+        default:
+            return nil
+        }
     }
 
-    init(itemMarket: [UserItemMarketListing], bazaar: [UserBazaarListing]) {
-        self.itemMarketCount = NumericSafety.total(itemMarket.map(\.amount))
-        self.itemMarketValue = NumericSafety.optionalTotal(itemMarket.map(\.lineTotal))
-        self.bazaarCount = NumericSafety.total(bazaar.map(\.quantity))
-        self.bazaarValue = NumericSafety.optionalTotal(bazaar.map(\.lineTotal))
+    var totalLabel: String {
+        if isComplete {
+            return "Total pending"
+        }
+        if itemMarketStatus == .available || bazaarStatus == .available {
+            return "Known subtotal"
+        }
+        return "Total pending"
+    }
+
+    var totalValueText: String {
+        if itemMarketStatus != .available && bazaarStatus != .available {
+            if itemMarketStatus == .notLoaded && bazaarStatus == .notLoaded {
+                return "—"
+            }
+            return "Unavailable"
+        }
+        return TornFormatter.formatMoney(totalPendingValue)
+    }
+
+    var totalDetailText: String {
+        if isComplete {
+            return Self.itemCountLabel(totalItemCount)
+        }
+        if itemMarketStatus == .available {
+            return "\(Self.itemCountLabel(itemMarketCount)) · Bazaar \(Self.shortStatusLabel(bazaarStatus))"
+        }
+        if bazaarStatus == .available {
+            return "\(Self.itemCountLabel(bazaarCount)) · Item Market \(Self.shortStatusLabel(itemMarketStatus))"
+        }
+        if itemMarketStatus == .notLoaded && bazaarStatus == .notLoaded {
+            return "Not loaded yet"
+        }
+        if itemMarketStatus == .unavailable && bazaarStatus == .unavailable {
+            return "Sources unavailable"
+        }
+        return "Item Market \(Self.shortStatusLabel(itemMarketStatus)) · Bazaar \(Self.shortStatusLabel(bazaarStatus))"
+    }
+
+    init(
+        itemMarket: [UserItemMarketListing],
+        bazaar: [UserBazaarListing],
+        itemMarketStatus: SellerListingsSourceStatus = .available,
+        bazaarStatus: SellerListingsSourceStatus = .available
+    ) {
+        self.itemMarketStatus = itemMarketStatus
+        self.bazaarStatus = bazaarStatus
+        if itemMarketStatus == .available {
+            self.itemMarketCount = NumericSafety.total(itemMarket.map(\.amount))
+            self.itemMarketValue = NumericSafety.optionalTotal(itemMarket.map(\.lineTotal))
+        } else {
+            self.itemMarketCount = nil
+            self.itemMarketValue = nil
+        }
+        if bazaarStatus == .available {
+            self.bazaarCount = NumericSafety.total(bazaar.map(\.quantity))
+            self.bazaarValue = NumericSafety.optionalTotal(bazaar.map(\.lineTotal))
+        } else {
+            self.bazaarCount = nil
+            self.bazaarValue = nil
+        }
     }
 
     static func itemCountLabel(_ count: Int?) -> String {
@@ -942,9 +1095,33 @@ struct SellerListingsSummary: Equatable, Sendable {
         return "\(TornFormatter.formatNumber(count)) \(count == 1 ? "item" : "items")"
     }
 
-    static func groupSummary(count: Int?, value: Int?, isEmpty: Bool, emptyLabel: String = "None") -> String {
-        guard !isEmpty else { return emptyLabel }
-        return "\(itemCountLabel(count)) · \(TornFormatter.formatMoney(value))"
+    static func groupSummary(
+        status: SellerListingsSourceStatus = .available,
+        count: Int?,
+        value: Int?,
+        isEmpty: Bool,
+        emptyLabel: String = "None"
+    ) -> String {
+        switch status {
+        case .available:
+            guard !isEmpty else { return emptyLabel }
+            return "\(itemCountLabel(count)) · \(TornFormatter.formatMoney(value))"
+        case .closed:
+            return "Closed"
+        case .unavailable:
+            return "Unavailable"
+        case .notLoaded:
+            return "Not loaded"
+        }
+    }
+
+    private static func shortStatusLabel(_ status: SellerListingsSourceStatus) -> String {
+        switch status {
+        case .available: return "available"
+        case .closed: return "closed"
+        case .unavailable: return "unavailable"
+        case .notLoaded: return "pending"
+        }
     }
 }
 

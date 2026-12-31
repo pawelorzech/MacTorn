@@ -299,6 +299,7 @@ enum SnapshotFixtures {
         companion.bazaarListings = [
             UserBazaarListing(itemId: 258, name: "Jaguar Plushie", type: "Plushie", quantity: 35, price: 1_242_857),
         ]
+        companion.bazaarState = .available
         companion.stocks = decode([StockV2].self, """
         [{"id": 1, "shares": 3000000, "bonus": {"available": true, "increment": 1, "progress": 31, "frequency": 31},
           "transactions": [{"id": 1, "shares": 3000000, "price": 310.5, "timestamp": \(now - 9_000_000)}]},

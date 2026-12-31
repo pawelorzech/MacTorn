@@ -358,6 +358,7 @@ final class CompanionStore: AccountResettable {
     var trades: [TradeV2] = []
     var itemMarketListings: [UserItemMarketListing] = []
     var bazaarListings: [UserBazaarListing] = []
+    var bazaarState: UserBazaarResponse.State?
     @ObservationIgnored private var previousItemMarketQuantities: [Int: Int]?
     @ObservationIgnored private var previousBazaarQuantities: [Int: Int]?
     var shops: [ShopItem] = [] {
@@ -651,7 +652,7 @@ final class CompanionStore: AccountResettable {
         shopsLoadedAt = nil
         recruiting = []; stocks = []; stockReferences = []; competition = nil
         calendarActivities = []; calendarStartTime = nil; notAvailable = [:]
-        teams = []; trades = []; tradeDetails = [:]; itemMarketListings = []; bazaarListings = []
+        teams = []; trades = []; tradeDetails = [:]; itemMarketListings = []; bazaarListings = []; bazaarState = nil
         previousItemMarketQuantities = nil; previousBazaarQuantities = nil
         shops = []; warfare = [:]; nextWarPage = [:]
         jobPoints = nil; workStats = nil; companyProfile = nil; companyEmployees = []; companyStock = []
@@ -1537,6 +1538,26 @@ final class CompanionStore: AccountResettable {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
+    func listingsSourceStatus(
+        for endpointID: String,
+        denial: TornEndpointDenial? = nil
+    ) -> SellerListingsSourceStatus {
+        let resolvedDenial = denial ?? environment.requester.denial(endpointID)
+        if resolvedDenial != nil || notAvailable[endpointID] != nil {
+            return .unavailable
+        }
+        if fetchedAt[endpointID] != nil {
+            if endpointID == "user.bazaar" && bazaarState == .closed {
+                return .closed
+            }
+            return .available
+        }
+        if errors[endpointID] != nil {
+            return .unavailable
+        }
+        return .notLoaded
+    }
+
     static let maxItemMarketPages = 10
 
     private func fetchCompleteItemMarketSnapshot(
@@ -1656,6 +1677,9 @@ final class CompanionStore: AccountResettable {
         if let bazaarResponse {
             if bazaarListings != bazaarResponse.bazaar {
                 bazaarListings = bazaarResponse.bazaar
+            }
+            if bazaarState != bazaarResponse.state {
+                bazaarState = bazaarResponse.state
             }
             previousBazaarQuantities = bazaarResponse.state == .available
                 ? SellerListingsChange.bazaarQuantities(for: bazaarResponse.bazaar)
