@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import MacTorn
 
@@ -1262,5 +1264,147 @@ final class WatchlistHourlyCacheTests: XCTestCase {
                        "latching a price alert must persist lastAlertedPrice even when due is empty")
         XCTAssertEqual(app.watchlist.items[0].lastAlertedPrice, 1_500)
         XCTAssertEqual(localNotifier.sent.count, 1)
+    }
+
+    // MARK: - Muted Alert Notice & Row States
+
+    func testMutedAlertsNoticeVisibility_requiresDisabledMasterAndConfiguredThreshold() {
+        let withoutThreshold = WatchlistItem(
+            id: 206,
+            name: "Xanax",
+            lowestPrice: 840_000,
+            lowestPriceQuantity: 10,
+            secondLowestPrice: 845_000,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: nil
+        )
+        let withThreshold = WatchlistItem(
+            id: 367,
+            name: "FHC",
+            lowestPrice: 12_500_000,
+            lowestPriceQuantity: 2,
+            secondLowestPrice: 12_600_000,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: 12_000_000
+        )
+
+        XCTAssertFalse(
+            WatchlistView.shouldShowMutedAlertsNotice(masterEnabled: false, items: []),
+            "empty watchlist must not show muted notice"
+        )
+        XCTAssertFalse(
+            WatchlistView.shouldShowMutedAlertsNotice(masterEnabled: false, items: [withoutThreshold]),
+            "watchlist with no price thresholds must not show muted notice"
+        )
+        XCTAssertFalse(
+            WatchlistView.shouldShowMutedAlertsNotice(masterEnabled: true, items: [withThreshold]),
+            "enabled global notifications must not show muted notice"
+        )
+        XCTAssertTrue(
+            WatchlistView.shouldShowMutedAlertsNotice(masterEnabled: false, items: [withoutThreshold, withThreshold]),
+            "disabled global notifications with at least one threshold must show muted notice"
+        )
+    }
+
+    func testWatchlistPriceRow_mutedIconLabelAndAlertLine() {
+        XCTAssertEqual(WatchlistPriceRow.alertIconName(hasThreshold: false, isAlertsMuted: false), "bell")
+        XCTAssertEqual(WatchlistPriceRow.alertIconName(hasThreshold: false, isAlertsMuted: true), "bell")
+        XCTAssertEqual(WatchlistPriceRow.alertIconName(hasThreshold: true, isAlertsMuted: false), "bell.fill")
+        XCTAssertEqual(WatchlistPriceRow.alertIconName(hasThreshold: true, isAlertsMuted: true), "bell.slash")
+
+        XCTAssertEqual(
+            WatchlistPriceRow.alertButtonLabel(itemName: "Xanax", hasThreshold: false, isAlertsMuted: true),
+            "Set price alert for Xanax"
+        )
+        XCTAssertEqual(
+            WatchlistPriceRow.alertButtonLabel(itemName: "Xanax", hasThreshold: true, isAlertsMuted: false),
+            "Edit price alert for Xanax"
+        )
+        XCTAssertEqual(
+            WatchlistPriceRow.alertButtonLabel(itemName: "Xanax", hasThreshold: true, isAlertsMuted: true),
+            "Edit muted price alert for Xanax"
+        )
+
+        XCTAssertEqual(
+            WatchlistPriceRow.alertLineText(threshold: 800_000, thresholdMet: false, isAlertsMuted: false),
+            "Alert at or under $800K"
+        )
+        XCTAssertEqual(
+            WatchlistPriceRow.alertLineText(threshold: 800_000, thresholdMet: true, isAlertsMuted: false),
+            "At or under your alert of $800K"
+        )
+        XCTAssertEqual(
+            WatchlistPriceRow.alertLineText(threshold: 800_000, thresholdMet: false, isAlertsMuted: true),
+            "Alert at or under $800K · Muted"
+        )
+        XCTAssertEqual(
+            WatchlistPriceRow.alertLineText(threshold: 800_000, thresholdMet: true, isAlertsMuted: true),
+            "At or under $800K · Alerts muted"
+        )
+    }
+
+    func testWatchlistMutedNoticeRecoveryActions_turnOnAndOpenNotificationSettings() {
+        let item = WatchlistItem(
+            id: 206,
+            name: "Xanax",
+            lowestPrice: 820_000,
+            lowestPriceQuantity: 5,
+            secondLowestPrice: 825_000,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: 800_000
+        )
+        appState.watchlist.items = [item]
+        appState.alertPreferences.masterEnabled = false
+        let navigation = AppNavigationState(selectedTab: .watchlist)
+
+        XCTAssertTrue(
+            WatchlistView.shouldShowMutedAlertsNotice(
+                masterEnabled: appState.alertPreferences.masterEnabled,
+                items: appState.watchlist.items
+            )
+        )
+
+        WatchlistView.openNotificationSettings(using: navigation)
+        XCTAssertTrue(navigation.isShowingSettings)
+        XCTAssertEqual(navigation.settingsSection, .notifications)
+
+        WatchlistView.turnOnAllNotifications(in: appState)
+        XCTAssertTrue(appState.alertPreferences.masterEnabled)
+        XCTAssertFalse(
+            WatchlistView.shouldShowMutedAlertsNotice(
+                masterEnabled: appState.alertPreferences.masterEnabled,
+                items: appState.watchlist.items
+            )
+        )
+    }
+
+    func testWatchlistViewAndRow_renderCleanlyWhenAlertsMutedAndActive() {
+        let item = WatchlistItem(
+            id: 206,
+            name: "Xanax",
+            lowestPrice: 790_000,
+            lowestPriceQuantity: 3,
+            secondLowestPrice: 800_000,
+            lastUpdated: Date(),
+            error: nil,
+            priceThreshold: 800_000
+        )
+        appState.watchlist.items = [item]
+        let navigation = AppNavigationState(selectedTab: .watchlist)
+
+        for masterEnabled in [false, true] {
+            appState.alertPreferences.masterEnabled = masterEnabled
+            let host = NSHostingView(
+                rootView: WatchlistView()
+                    .environment(appState)
+                    .environment(navigation)
+            )
+            host.frame = NSRect(x: 0, y: 0, width: 360, height: 640)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertTrue(host.fittingSize.width.isFinite)
+        }
     }
 }

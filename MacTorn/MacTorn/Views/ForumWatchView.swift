@@ -4,6 +4,7 @@ import SwiftUI
 /// the notification switch and remove action kept quiet.
 struct ForumWatchView: View {
     @Environment(AppState.self) private var appState
+    @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddThread = false
     @State private var threadInput = ""
@@ -20,6 +21,10 @@ struct ForumWatchView: View {
                 ModuleStateView(state: moduleState) {
                     appState.refreshForumWatch()
                 }
+            }
+
+            if showMutedAlertsNotice {
+                mutedAlertsNotice
             }
 
             BoardSection(title: "Watched threads", trailing: {
@@ -50,6 +55,7 @@ struct ForumWatchView: View {
                     ForEach(appState.forumWatch.threads) { thread in
                         ForumThreadRow(
                             thread: thread,
+                            isAlertsMuted: isAlertsMuted,
                             onOpen: {
                                 openThread(thread.id)
                                 appState.forumWatch.markAsRead(threadID: thread.id)
@@ -102,6 +108,61 @@ struct ForumWatchView: View {
         .onDisappear {
             undo.reset()
         }
+    }
+
+    // MARK: - Muted alerts
+
+    private var isAlertsMuted: Bool {
+        !appState.alertPreferences.masterEnabled
+    }
+
+    private var showMutedAlertsNotice: Bool {
+        Self.shouldShowMutedAlertsNotice(
+            masterEnabled: appState.alertPreferences.masterEnabled,
+            threads: appState.forumWatch.threads,
+            activeCategoryID: appState.forumWatch.activeCategoryID
+        )
+    }
+
+    private var mutedAlertsNotice: some View {
+        BoardNotice(
+            tone: .idle,
+            message: "Forum alerts are muted",
+            detail: "All notifications are turned off in Settings."
+        ) {
+            VStack(alignment: .trailing, spacing: 4) {
+                Button("Turn on") {
+                    Self.turnOnAllNotifications(in: appState)
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel("Turn on all notifications")
+
+                Button("Settings") {
+                    Self.openNotificationSettings(using: navigation)
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel("Open notification settings")
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    static func shouldShowMutedAlertsNotice(
+        masterEnabled: Bool,
+        threads: [WatchedThread],
+        activeCategoryID: Int?
+    ) -> Bool {
+        !masterEnabled && (threads.contains(where: \.notificationsEnabled) || activeCategoryID != nil)
+    }
+
+    @MainActor
+    static func turnOnAllNotifications(in appState: AppState) {
+        appState.alertPreferences.masterEnabled = true
+    }
+
+    @MainActor
+    static func openNotificationSettings(using navigation: AppNavigationState?) {
+        navigation?.showSettings(.notifications)
     }
 
     // MARK: - Add thread
@@ -229,6 +290,70 @@ struct ForumWatchView: View {
         categoryInputError = nil
     }
 
+    struct CategoryStatusPresentation: Equatable {
+        let iconName: String?
+        let iconTone: Board.Tone?
+        let iconAccessibilityLabel: String?
+        let text: String
+    }
+
+    static func categoryStatusPresentation(
+        categoryID: Int,
+        lastChecked: Date?,
+        error: String?,
+        isAlertsMuted: Bool,
+        relativeDate: (Date) -> String = { TornFormatter.relativeDate($0, abbreviated: true) }
+    ) -> CategoryStatusPresentation {
+        let mutedSuffix = isAlertsMuted ? " · Alerts muted" : ""
+        if let error {
+            let baseText: String
+            if let checked = lastChecked {
+                baseText = "Watching category #\(categoryID) · Last read \(relativeDate(checked))"
+            } else {
+                baseText = "Watching category #\(categoryID) · Not read yet"
+            }
+            return CategoryStatusPresentation(
+                iconName: "exclamationmark.triangle.fill",
+                iconTone: .alert,
+                iconAccessibilityLabel: "Error: \(error)",
+                text: baseText + mutedSuffix
+            )
+        }
+
+        if let checked = lastChecked {
+            if isAlertsMuted {
+                return CategoryStatusPresentation(
+                    iconName: "bell.slash",
+                    iconTone: .idle,
+                    iconAccessibilityLabel: "Alerts muted",
+                    text: "Watching category #\(categoryID) · Checked \(relativeDate(checked)) · Alerts muted"
+                )
+            }
+            return CategoryStatusPresentation(
+                iconName: "checkmark.circle.fill",
+                iconTone: .ready,
+                iconAccessibilityLabel: "Last checked successfully",
+                text: "Watching category #\(categoryID) · Checked \(relativeDate(checked))"
+            )
+        }
+
+        if isAlertsMuted {
+            return CategoryStatusPresentation(
+                iconName: "bell.slash",
+                iconTone: .idle,
+                iconAccessibilityLabel: "Alerts muted",
+                text: "Watching category #\(categoryID) · Not checked yet · Alerts muted"
+            )
+        }
+
+        return CategoryStatusPresentation(
+            iconName: nil,
+            iconTone: nil,
+            iconAccessibilityLabel: nil,
+            text: "Watching category #\(categoryID) · Not checked yet. The first check learns existing threads; alerts start from the next new thread."
+        )
+    }
+
     @ViewBuilder
     private func categoryStatusView(for categoryID: Int) -> some View {
         VStack(alignment: .leading, spacing: Board.Space.xs) {
@@ -241,37 +366,27 @@ struct ForumWatchView: View {
                         .foregroundStyle(Board.inkSecondary)
                 }
                 .font(.boardDetail)
-            } else if let error = appState.forumWatch.categoryError {
+            } else {
+                let presentation = Self.categoryStatusPresentation(
+                    categoryID: categoryID,
+                    lastChecked: appState.forumWatch.categoryLastChecked,
+                    error: appState.forumWatch.categoryError,
+                    isAlertsMuted: isAlertsMuted
+                )
                 HStack(spacing: 4) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Board.Tone.alert.ink)
-                        .accessibilityLabel("Error: \(error)")
-                    if let checked = appState.forumWatch.categoryLastChecked {
-                        Text("Watching category #\(categoryID) · Last read " + TornFormatter.relativeDate(checked, abbreviated: true))
-                            .foregroundStyle(Board.inkSecondary)
-                    } else {
-                        Text("Watching category #\(categoryID) · Not read yet")
-                            .foregroundStyle(Board.inkSecondary)
+                    if let iconName = presentation.iconName,
+                       let iconTone = presentation.iconTone,
+                       let iconLabel = presentation.iconAccessibilityLabel {
+                        Image(systemName: iconName)
+                            .foregroundStyle(iconTone.ink)
+                            .accessibilityLabel(iconLabel)
                     }
-                }
-                .font(.boardDetail)
-                .fixedSize(horizontal: false, vertical: true)
-                .help(error)
-            } else if let checked = appState.forumWatch.categoryLastChecked {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Board.Tone.ready.ink)
-                        .accessibilityLabel("Last checked successfully")
-                    Text("Watching category #\(categoryID) · Checked " + TornFormatter.relativeDate(checked, abbreviated: true))
+                    Text(presentation.text)
                         .foregroundStyle(Board.inkSecondary)
                 }
                 .font(.boardDetail)
                 .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("Watching category #\(categoryID) · Not checked yet. The first check learns existing threads; alerts start from the next new thread.")
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .help(appState.forumWatch.categoryError ?? "")
             }
 
             if let error = appState.forumWatch.categoryError {
@@ -379,6 +494,7 @@ private struct RemovedWatchedThread {
 
 struct ForumThreadRow: View {
     let thread: WatchedThread
+    var isAlertsMuted: Bool = false
     let onOpen: () -> Void
     let onToggleNotifications: () -> Void
     let onRemove: () -> Void
@@ -398,10 +514,15 @@ struct ForumThreadRow: View {
 
                     HStack(spacing: 0) {
                         IconButton(
-                            systemImage: thread.notificationsEnabled ? "bell.fill" : "bell.slash",
-                            label: thread.notificationsEnabled
-                                ? "Notifications on for \(thread.title). Disable notifications"
-                                : "Notifications off for \(thread.title). Enable notifications",
+                            systemImage: Self.notificationIconName(
+                                notificationsEnabled: thread.notificationsEnabled,
+                                isAlertsMuted: isAlertsMuted
+                            ),
+                            label: Self.notificationButtonLabel(
+                                title: thread.title,
+                                notificationsEnabled: thread.notificationsEnabled,
+                                isAlertsMuted: isAlertsMuted
+                            ),
                             action: onToggleNotifications
                         )
                         IconButton(
@@ -418,6 +539,23 @@ struct ForumThreadRow: View {
                 }
             }
         }
+    }
+
+    static func notificationIconName(notificationsEnabled: Bool, isAlertsMuted: Bool) -> String {
+        notificationsEnabled && !isAlertsMuted ? "bell.fill" : "bell.slash"
+    }
+
+    static func notificationButtonLabel(
+        title: String,
+        notificationsEnabled: Bool,
+        isAlertsMuted: Bool
+    ) -> String {
+        guard notificationsEnabled else {
+            return "Notifications off for \(title). Enable notifications"
+        }
+        return isAlertsMuted
+            ? "Notifications on for \(title), alerts muted. Disable notifications"
+            : "Notifications on for \(title). Disable notifications"
     }
 
     private var titleButton: some View {
