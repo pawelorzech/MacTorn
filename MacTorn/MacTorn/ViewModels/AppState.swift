@@ -564,9 +564,6 @@ class AppState {
         liveNextActionStore.calendarEntriesProvider = { [weak self] in
             self?.companion.calendarEntries ?? []
         }
-        liveNextActionStore.onHiddenCategoriesChanged = { [weak self] in
-            self?.publishWidgets()
-        }
         diagnosticsStore.lastSuccessfulRefreshProvider = { [weak self] in
             self?.player.lastUpdated
         }
@@ -688,6 +685,11 @@ class AppState {
         }
         resolvedPreferences.onMenuBarNextEventChanged = { [weak self] _ in
             self?.manageLiveTimer()
+        }
+        resolvedPreferences.onHiddenNextActionCategoriesChanged = { [weak self] _ in
+            guard let self else { return }
+            self.liveNextAction.handleHiddenNextActionCategoriesChanged()
+            self.publishWidgets()
         }
 
         // When the network comes back after an outage, refresh once immediately instead of waiting up to a
