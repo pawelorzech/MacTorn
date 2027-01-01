@@ -4,6 +4,7 @@ import SwiftUI
 /// price as its figure; adding and removing are kept quiet. Shop prices live in Travel.
 struct WatchlistView: View {
     @Environment(AppState.self) private var appState
+    @Environment(AppNavigationState.self) private var navigation: AppNavigationState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddItem = false
     @State private var expandedItemID: Int?
@@ -41,6 +42,10 @@ struct WatchlistView: View {
                     addPanel
                 }
 
+                if showMutedAlertsNotice {
+                    mutedAlertsNotice
+                }
+
                 if appState.watchlist.items.isEmpty && !showAddItem {
                     BoardEmptyState(
                         title: "No items watched",
@@ -51,6 +56,7 @@ struct WatchlistView: View {
                         WatchlistPriceRow(
                             item: item,
                             isExpanded: expandedItemID == item.id,
+                            isAlertsMuted: isAlertsMuted,
                             onOpen: {
                                 openTorn(TornLink.itemMarket(itemID: item.id))
                             },
@@ -105,6 +111,63 @@ struct WatchlistView: View {
             expandedItemID = nil
             undo.reset()
         }
+    }
+
+    // MARK: - Muted alerts
+
+    private var isAlertsMuted: Bool {
+        !appState.alertPreferences.masterEnabled
+    }
+
+    private var showMutedAlertsNotice: Bool {
+        Self.shouldShowMutedAlertsNotice(
+            masterEnabled: appState.alertPreferences.masterEnabled,
+            items: appState.watchlist.items
+        )
+    }
+
+    private var mutedAlertsNotice: some View {
+        BoardNotice(
+            tone: .idle,
+            message: "Price alerts are muted",
+            detail: "All notifications are turned off in Settings."
+        ) {
+            VStack(alignment: .trailing, spacing: 4) {
+                Button("Turn on") {
+                    Self.turnOnAllNotifications(in: appState)
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel("Turn on all notifications")
+
+                Button("Settings") {
+                    Self.openNotificationSettings(using: navigation)
+                }
+                .buttonStyle(.boardInline)
+                .accessibilityLabel("Open notification settings")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .padding(.vertical, Board.Space.s)
+        .overlay(alignment: .bottom) {
+            Board.hairline.frame(height: 1)
+        }
+    }
+
+    static func shouldShowMutedAlertsNotice(
+        masterEnabled: Bool,
+        items: [WatchlistItem]
+    ) -> Bool {
+        !masterEnabled && items.contains { $0.priceThreshold != nil }
+    }
+
+    @MainActor
+    static func turnOnAllNotifications(in appState: AppState) {
+        appState.alertPreferences.masterEnabled = true
+    }
+
+    @MainActor
+    static func openNotificationSettings(using navigation: AppNavigationState?) {
+        navigation?.showSettings(.notifications)
     }
 
     // MARK: - Add item
@@ -499,6 +562,7 @@ extension UndoController where Pending == PendingWatchlistUndo {
 struct WatchlistPriceRow: View {
     let item: WatchlistItem
     let isExpanded: Bool
+    var isAlertsMuted: Bool = false
     let onOpen: () -> Void
     let onRemove: () -> Void
     let onToggleAlertEditor: () -> Void
@@ -620,25 +684,26 @@ struct WatchlistPriceRow: View {
     @ViewBuilder
     private var alertLine: some View {
         if let threshold = item.priceThreshold {
-            if thresholdMet {
-                Text("At or under your alert of \(formatPrice(threshold))")
-                    .font(.boardDetail.weight(.medium))
-                    .foregroundStyle(Board.Tone.ready.ink)
-            } else {
-                Text("Alert at or under \(formatPrice(threshold))")
-                    .font(.boardDetail)
-                    .foregroundStyle(Board.inkSecondary)
-            }
+            Text(Self.alertLineText(
+                threshold: threshold,
+                thresholdMet: thresholdMet,
+                isAlertsMuted: isAlertsMuted
+            ))
+            .font(!isAlertsMuted && thresholdMet ? .boardDetail.weight(.medium) : .boardDetail)
+            .foregroundStyle(!isAlertsMuted && thresholdMet ? Board.Tone.ready.ink : Board.inkSecondary)
         }
     }
 
     private var buttons: some View {
-        HStack(spacing: 0) {
+        let hasThreshold = item.priceThreshold != nil
+        return HStack(spacing: 0) {
             IconButton(
-                systemImage: item.priceThreshold != nil ? "bell.fill" : "bell",
-                label: item.priceThreshold != nil
-                    ? "Edit price alert for \(item.name)"
-                    : "Set price alert for \(item.name)",
+                systemImage: Self.alertIconName(hasThreshold: hasThreshold, isAlertsMuted: isAlertsMuted),
+                label: Self.alertButtonLabel(
+                    itemName: item.name,
+                    hasThreshold: hasThreshold,
+                    isAlertsMuted: isAlertsMuted
+                ),
                 action: onToggleAlertEditor
             )
             .accessibilityHint(isExpanded ? "Collapse price alert editor" : "Expand price alert editor")
@@ -651,7 +716,35 @@ struct WatchlistPriceRow: View {
         }
     }
 
+    static func alertIconName(hasThreshold: Bool, isAlertsMuted: Bool) -> String {
+        guard hasThreshold else { return "bell" }
+        return isAlertsMuted ? "bell.slash" : "bell.fill"
+    }
+
+    static func alertButtonLabel(itemName: String, hasThreshold: Bool, isAlertsMuted: Bool) -> String {
+        guard hasThreshold else { return "Set price alert for \(itemName)" }
+        return isAlertsMuted
+            ? "Edit muted price alert for \(itemName)"
+            : "Edit price alert for \(itemName)"
+    }
+
+    static func alertLineText(threshold: Int, thresholdMet: Bool, isAlertsMuted: Bool) -> String {
+        let formatted = formatPrice(threshold)
+        if isAlertsMuted {
+            return thresholdMet
+                ? "At or under \(formatted) · Alerts muted"
+                : "Alert at or under \(formatted) · Muted"
+        }
+        return thresholdMet
+            ? "At or under your alert of \(formatted)"
+            : "Alert at or under \(formatted)"
+    }
+
     private func formatPrice(_ price: Int) -> String {
+        Self.formatPrice(price)
+    }
+
+    static func formatPrice(_ price: Int) -> String {
         if price >= 1_000_000 {
             return String(format: "$%.1fM", Double(price) / 1_000_000)
         } else if price >= 1_000 {

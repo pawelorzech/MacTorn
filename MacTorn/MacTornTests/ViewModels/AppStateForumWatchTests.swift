@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import MacTorn
 
@@ -425,6 +427,184 @@ final class AppStateForumWatchTests: XCTestCase {
             WatchedThread(id: 55, title: "Healthy thread", lastKnownPostCount: 5, lastChecked: clock.now)
         ]
         XCTAssertEqual(app.forumPresentationState.kind, .stale)
+    }
+
+    // MARK: - Muted Alert Notice, Thread Rows, and Category Status
+
+    func testMutedAlertsNoticeVisibility_requiresDisabledMasterAndConfiguredForumAlerts() {
+        let disabledThread = WatchedThread(id: 1, title: "Quiet Thread", notificationsEnabled: false)
+        let enabledThread = WatchedThread(id: 2, title: "Active Thread", notificationsEnabled: true)
+
+        XCTAssertFalse(
+            ForumWatchView.shouldShowMutedAlertsNotice(
+                masterEnabled: false,
+                threads: [],
+                activeCategoryID: nil
+            ),
+            "no threads and no active category must not show muted notice"
+        )
+        XCTAssertFalse(
+            ForumWatchView.shouldShowMutedAlertsNotice(
+                masterEnabled: false,
+                threads: [disabledThread],
+                activeCategoryID: nil
+            ),
+            "only disabled thread notifications and no active category must not show muted notice"
+        )
+        XCTAssertFalse(
+            ForumWatchView.shouldShowMutedAlertsNotice(
+                masterEnabled: true,
+                threads: [enabledThread],
+                activeCategoryID: 4
+            ),
+            "enabled global notifications must not show muted notice"
+        )
+        XCTAssertTrue(
+            ForumWatchView.shouldShowMutedAlertsNotice(
+                masterEnabled: false,
+                threads: [disabledThread, enabledThread],
+                activeCategoryID: nil
+            ),
+            "disabled global notifications with an enabled thread must show muted notice"
+        )
+        XCTAssertTrue(
+            ForumWatchView.shouldShowMutedAlertsNotice(
+                masterEnabled: false,
+                threads: [],
+                activeCategoryID: 4
+            ),
+            "disabled global notifications with an active category watch must show muted notice"
+        )
+    }
+
+    func testForumThreadRow_mutedIconLabelAndToggleStillWorksWhileMuted() {
+        XCTAssertEqual(ForumThreadRow.notificationIconName(notificationsEnabled: true, isAlertsMuted: false), "bell.fill")
+        XCTAssertEqual(ForumThreadRow.notificationIconName(notificationsEnabled: true, isAlertsMuted: true), "bell.slash")
+        XCTAssertEqual(ForumThreadRow.notificationIconName(notificationsEnabled: false, isAlertsMuted: false), "bell.slash")
+        XCTAssertEqual(ForumThreadRow.notificationIconName(notificationsEnabled: false, isAlertsMuted: true), "bell.slash")
+
+        XCTAssertEqual(
+            ForumThreadRow.notificationButtonLabel(title: "Faction War", notificationsEnabled: true, isAlertsMuted: false),
+            "Notifications on for Faction War. Disable notifications"
+        )
+        XCTAssertEqual(
+            ForumThreadRow.notificationButtonLabel(title: "Faction War", notificationsEnabled: true, isAlertsMuted: true),
+            "Notifications on for Faction War, alerts muted. Disable notifications"
+        )
+        XCTAssertEqual(
+            ForumThreadRow.notificationButtonLabel(title: "Faction War", notificationsEnabled: false, isAlertsMuted: true),
+            "Notifications off for Faction War. Enable notifications"
+        )
+
+        // Per-thread toggle must remain functional while global notifications are off.
+        appState.alertPreferences.masterEnabled = false
+        appState.forumWatch.threads = [WatchedThread(id: 42, title: "Faction War", notificationsEnabled: true)]
+        appState.forumWatch.toggleNotifications(threadID: 42)
+        XCTAssertEqual(appState.forumWatch.threads.first?.notificationsEnabled, false)
+        appState.forumWatch.toggleNotifications(threadID: 42)
+        XCTAssertEqual(appState.forumWatch.threads.first?.notificationsEnabled, true)
+    }
+
+    func testCategoryStatusPresentation_reflectsMutedStateAcrossCheckedUncheckedAndErrorStates() {
+        let checkedAt = Date(timeIntervalSince1970: 1_750_000_000)
+
+        let activeChecked = ForumWatchView.categoryStatusPresentation(
+            categoryID: 4,
+            lastChecked: checkedAt,
+            error: nil,
+            isAlertsMuted: false,
+            relativeDate: { _ in "2m ago" }
+        )
+        XCTAssertEqual(activeChecked.iconName, "checkmark.circle.fill")
+        XCTAssertEqual(activeChecked.iconTone, .ready)
+        XCTAssertEqual(activeChecked.iconAccessibilityLabel, "Last checked successfully")
+        XCTAssertEqual(activeChecked.text, "Watching category #4 · Checked 2m ago")
+
+        let mutedChecked = ForumWatchView.categoryStatusPresentation(
+            categoryID: 4,
+            lastChecked: checkedAt,
+            error: nil,
+            isAlertsMuted: true,
+            relativeDate: { _ in "2m ago" }
+        )
+        XCTAssertEqual(mutedChecked.iconName, "bell.slash")
+        XCTAssertEqual(mutedChecked.iconTone, .idle)
+        XCTAssertEqual(mutedChecked.iconAccessibilityLabel, "Alerts muted")
+        XCTAssertEqual(mutedChecked.text, "Watching category #4 · Checked 2m ago · Alerts muted")
+
+        let mutedUnchecked = ForumWatchView.categoryStatusPresentation(
+            categoryID: 4,
+            lastChecked: nil,
+            error: nil,
+            isAlertsMuted: true,
+            relativeDate: { _ in "2m ago" }
+        )
+        XCTAssertEqual(mutedUnchecked.iconName, "bell.slash")
+        XCTAssertEqual(mutedUnchecked.iconTone, .idle)
+        XCTAssertEqual(mutedUnchecked.iconAccessibilityLabel, "Alerts muted")
+        XCTAssertEqual(mutedUnchecked.text, "Watching category #4 · Not checked yet · Alerts muted")
+
+        let mutedError = ForumWatchView.categoryStatusPresentation(
+            categoryID: 4,
+            lastChecked: checkedAt,
+            error: "Rate limited",
+            isAlertsMuted: true,
+            relativeDate: { _ in "5m ago" }
+        )
+        XCTAssertEqual(mutedError.iconName, "exclamationmark.triangle.fill")
+        XCTAssertEqual(mutedError.iconTone, .alert)
+        XCTAssertEqual(mutedError.iconAccessibilityLabel, "Error: Rate limited")
+        XCTAssertEqual(mutedError.text, "Watching category #4 · Last read 5m ago · Alerts muted")
+    }
+
+    func testForumWatchMutedNoticeRecoveryActions_turnOnAndOpenNotificationSettings() {
+        appState.alertPreferences.masterEnabled = false
+        appState.forumWatch.threads = [WatchedThread(id: 77, title: "Chain Watch", notificationsEnabled: true)]
+        appState.forumWatch.config = ForumWatchConfig(factionForumAutoMonitor: true, factionForumCategoryId: 4)
+        let navigation = AppNavigationState(selectedTab: .forums)
+
+        XCTAssertTrue(
+            ForumWatchView.shouldShowMutedAlertsNotice(
+                masterEnabled: appState.alertPreferences.masterEnabled,
+                threads: appState.forumWatch.threads,
+                activeCategoryID: appState.forumWatch.activeCategoryID
+            )
+        )
+
+        ForumWatchView.openNotificationSettings(using: navigation)
+        XCTAssertTrue(navigation.isShowingSettings)
+        XCTAssertEqual(navigation.settingsSection, .notifications)
+
+        ForumWatchView.turnOnAllNotifications(in: appState)
+        XCTAssertTrue(appState.alertPreferences.masterEnabled)
+        XCTAssertFalse(
+            ForumWatchView.shouldShowMutedAlertsNotice(
+                masterEnabled: appState.alertPreferences.masterEnabled,
+                threads: appState.forumWatch.threads,
+                activeCategoryID: appState.forumWatch.activeCategoryID
+            )
+        )
+    }
+
+    func testForumWatchViewAndRow_renderCleanlyWhenAlertsMutedAndActive() {
+        appState.forumWatch.threads = [
+            WatchedThread(id: 77, title: "Chain Watch", notificationsEnabled: true, lastKnownPostCount: 14, lastChecked: Date())
+        ]
+        appState.forumWatch.config = ForumWatchConfig(factionForumAutoMonitor: true, factionForumCategoryId: 4)
+        appState.forumWatch.categoryLastChecked = Date()
+        let navigation = AppNavigationState(selectedTab: .forums)
+
+        for masterEnabled in [false, true] {
+            appState.alertPreferences.masterEnabled = masterEnabled
+            let host = NSHostingView(
+                rootView: ForumWatchView()
+                    .environment(appState)
+                    .environment(navigation)
+            )
+            host.frame = NSRect(x: 0, y: 0, width: 360, height: 640)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertTrue(host.fittingSize.width.isFinite)
+        }
     }
 }
 
