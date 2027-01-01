@@ -96,16 +96,32 @@ private struct SettingsShellView: View {
         self.onDismiss = onDismiss
     }
 
+    private enum ActiveSubscreen: Equatable {
+        case main
+        case credits
+        case diagnostics
+    }
+
+    private var activeSubscreen: ActiveSubscreen {
+        if showCredits { return .credits }
+        if showDiagnostics { return .diagnostics }
+        return .main
+    }
+
     var body: some View {
-        Group {
+        ZStack(alignment: .topLeading) {
             if showCredits {
                 CreditsView(showCredits: $showCredits)
+                    .transition(.opacity)
             } else if showDiagnostics {
                 DiagnosticsView(appState: appState, showDiagnostics: $showDiagnostics)
+                    .transition(.opacity)
             } else {
                 settingsContent
+                    .transition(.opacity)
             }
         }
+        .animation(Board.Motion.panel(reduceMotion: reduceMotion), value: activeSubscreen)
         .onExitCommand(perform: handleEscape)
     }
 
@@ -140,6 +156,7 @@ private struct SettingsShellView: View {
                     }
                 }
             }
+            .animation(Board.Motion.panel(reduceMotion: reduceMotion), value: visibleSection)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .onChange(of: visibleSection) { _, newSection in
                 visitedSections.insert(newSection)
@@ -225,17 +242,16 @@ private struct SettingsShellView: View {
                         .foregroundStyle(isSelected ? Board.onAccent : Board.inkSecondary)
                         .padding(.horizontal, 2)
                         .frame(maxWidth: .infinity, minHeight: 30)
-                        .background(
-                            isSelected ? Board.accent : Color.clear,
-                            in: RoundedRectangle(cornerRadius: Board.Radius.control)
-                        )
-                        .overlay {
-                            RoundedRectangle(cornerRadius: Board.Radius.control)
-                                .strokeBorder(isSelected ? Board.accent : Board.outline, lineWidth: 1)
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: Board.Radius.control))
                 }
                 .buttonStyle(.plain)
+                .boardInteractiveChrome(
+                    cornerRadius: Board.Radius.control,
+                    baseFill: isSelected ? Board.accent : Color.clear,
+                    hoverFill: isSelected ? Board.accent : Board.well,
+                    borderColor: isSelected ? Board.accent : Board.outline,
+                    focusRingOutset: isSelected ? 2 : 0
+                )
+                .animation(Board.Motion.panel(reduceMotion: reduceMotion), value: isSelected)
                 .accessibilityLabel(section.title)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .uiTestID(section.anchorID)

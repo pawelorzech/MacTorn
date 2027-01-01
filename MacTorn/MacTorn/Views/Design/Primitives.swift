@@ -159,7 +159,7 @@ extension BoardDisclosure {
     }
 }
 
-// MARK: - Scrim
+// MARK: - Scrim & Overlays
 
 /// Full-panel backdrop behind a modal prompt: the one translucent thing in the app, and
 /// opaque under Reduce Transparency.
@@ -168,6 +168,137 @@ struct BoardScrim: View {
 
     var body: some View {
         reduceTransparency ? Board.surface : Color.black.opacity(0.4)
+    }
+}
+
+/// Modal overlay container coordinating `BoardScrim` opacity, modal card transitions,
+/// Reduce Motion fallbacks, `.accessibilityAddTraits(.isModal)`, exiting-branch
+/// interaction/accessibility suppression, and optional scrim tap dismissal.
+struct BoardOverlayContainer<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let isPresented: Bool
+    private let onScrimTap: (() -> Void)?
+    @ViewBuilder private let content: () -> Content
+
+    init(
+        isPresented: Bool,
+        onScrimTap: (() -> Void)? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.isPresented = isPresented
+        self.onScrimTap = onScrimTap
+        self.content = content
+    }
+
+    var body: some View {
+        ZStack {
+            if isPresented {
+                scrim
+                    .transition(.opacity)
+                    .zIndex(0)
+
+                content()
+                    .accessibilityAddTraits(.isModal)
+                    .transition(cardTransition)
+                    .zIndex(1)
+            }
+        }
+        .allowsHitTesting(isPresented)
+        .disabled(!isPresented)
+        .accessibilityHidden(!isPresented)
+        .animation(Board.Motion.overlay(reduceMotion: reduceMotion), value: isPresented)
+    }
+
+    @ViewBuilder
+    private var scrim: some View {
+        if let onScrimTap {
+            BoardScrim()
+                .onTapGesture {
+                    guard isPresented else { return }
+                    onScrimTap()
+                }
+        } else {
+            BoardScrim()
+        }
+    }
+
+    private var cardTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .scale(scale: 0.97).combined(with: .opacity)
+    }
+}
+
+// MARK: - Interactive Chrome
+
+/// Shared interactive hover and keyboard focus chrome for plain buttons, chips, and rows.
+///
+/// Tracks hover and keyboard focus locally so pointer movement only invalidates the
+/// hovered control. Uses `Board.Motion.hover(reduceMotion:)` (`0.12s` ease-out when
+/// Reduce Motion is off, instant when on) and renders a `Board.accent` focus ring.
+struct BoardInteractiveChromeModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
+
+    let cornerRadius: CGFloat
+    let baseFill: Color
+    let hoverFill: Color
+    let borderColor: Color?
+    let focusRingOutset: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius)
+        let focusShape = RoundedRectangle(cornerRadius: cornerRadius + focusRingOutset)
+
+        content
+            .background(isHovered ? hoverFill : baseFill, in: shape)
+            .overlay {
+                if let borderColor {
+                    shape.strokeBorder(borderColor, lineWidth: 1)
+                }
+            }
+            .overlay {
+                if isFocused {
+                    focusShape
+                        .strokeBorder(Board.accent, lineWidth: focusRingOutset > 0 ? 1.5 : 1)
+                        .padding(-focusRingOutset)
+                }
+            }
+            .contentShape(shape)
+            .focused($isFocused)
+            .onHover { hovering in
+                if let animation = Board.Motion.hover(reduceMotion: reduceMotion) {
+                    withAnimation(animation) {
+                        isHovered = hovering
+                    }
+                } else {
+                    isHovered = hovering
+                }
+            }
+    }
+}
+
+extension View {
+    /// Applies shared `0.12s` ease-out Reduce Motion-aware hover feedback and a
+    /// `Board.accent` keyboard focus ring.
+    func boardInteractiveChrome(
+        cornerRadius: CGFloat = Board.Radius.small,
+        baseFill: Color = .clear,
+        hoverFill: Color = Board.well,
+        borderColor: Color? = nil,
+        focusRingOutset: CGFloat = 0
+    ) -> some View {
+        modifier(
+            BoardInteractiveChromeModifier(
+                cornerRadius: cornerRadius,
+                baseFill: baseFill,
+                hoverFill: hoverFill,
+                borderColor: borderColor,
+                focusRingOutset: focusRingOutset
+            )
+        )
     }
 }
 
@@ -309,12 +440,12 @@ struct CollapsibleBoardSection<Content: View>: View {
         .buttonStyle(.plain)
         .focused($isFocused)
         .onHover { hovering in
-            if reduceMotion {
-                isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.12)) {
+            if let animation = Board.Motion.hover(reduceMotion: reduceMotion) {
+                withAnimation(animation) {
                     isHovered = hovering
                 }
+            } else {
+                isHovered = hovering
             }
         }
         .accessibilityLabel(accessibilityLabel ?? "\(title), \(summary)")
@@ -354,10 +485,6 @@ struct BoardRow<Content: View>: View {
 /// Use `InteractiveBoardRow` for standard `BoardRow` items. Use `InteractiveRowButton`
 /// directly when the row content (such as `CountdownRow`) already draws its own rail and hairline.
 struct InteractiveRowButton<Content: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-    @FocusState private var isFocused: Bool
-
     let accessibilityLabel: String
     let accessibilityHint: String?
     let action: () -> Void
@@ -378,29 +505,10 @@ struct InteractiveRowButton<Content: View>: View {
     var body: some View {
         Button(action: action) {
             content()
-                .background(
-                    isHovered ? Board.well : Color.clear,
-                    in: RoundedRectangle(cornerRadius: Board.Radius.small)
-                )
-                .overlay {
-                    if isFocused {
-                        RoundedRectangle(cornerRadius: Board.Radius.small)
-                            .strokeBorder(Board.accent, lineWidth: 1)
-                    }
-                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .focused($isFocused)
-        .onHover { hovering in
-            if reduceMotion {
-                isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.12)) {
-                    isHovered = hovering
-                }
-            }
-        }
+        .boardInteractiveChrome()
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(accessibilityHint ?? "")
     }
