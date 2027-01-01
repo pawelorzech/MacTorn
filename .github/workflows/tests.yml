@@ -30,11 +30,11 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
 
 jobs:
-  build-debug:
-    name: Build Debug for Testing
+  debug-build-and-test:
+    name: Debug Build and Tests
     if: github.event.pull_request.draft != true && github.event.pull_request.user.login != 'google-labs-stitch[bot]'
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -78,55 +78,10 @@ jobs:
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO
 
-      # Archive with tar so macOS bundle symlinks and executable permissions survive
-      # artifact upload/download across runners.
-      - name: Archive Debug test products
-        run: |
-          set -euo pipefail
-          tar -cf debug-build-products.tar DerivedData/Debug/Build/Products
-
-      - name: Upload Debug test products
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: debug-build-products
-          path: debug-build-products.tar
-          compression-level: 1
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 1
-
-  unit-tests:
-    name: Unit Tests and Coverage
-    needs: build-debug
-    runs-on: macos-15
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Verify toolchain
-        run: |
-          xcodebuild -version
-          test "$(xcodebuild -version | head -1)" = "Xcode 16.4"
-
-      - name: Download Debug test products
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: debug-build-products
-
-      - name: Extract Debug test products
-        run: |
-          set -euo pipefail
-          tar -xf debug-build-products.tar
-          rm -f debug-build-products.tar
-
       - name: Run unit tests with coverage
         run: |
           set -euo pipefail
-          mkdir -p TestResults
+          mkdir -p TestResults/unit
           shopt -s nullglob
           xctestruns=(DerivedData/Debug/Build/Products/*.xctestrun)
           if [[ "${#xctestruns[@]}" -ne 1 ]]; then
@@ -139,62 +94,34 @@ jobs:
             -destination 'platform=macOS' \
             -only-testing:MacTornTests \
             -parallel-testing-enabled NO \
-            -resultBundlePath TestResults/UnitTests.xcresult \
+            -resultBundlePath TestResults/unit/UnitTests.xcresult \
             -derivedDataPath DerivedData/Debug \
             -enableCodeCoverage YES \
-            | tee TestResults/unit-tests.log
+            | tee TestResults/unit/unit-tests.log
 
       # Reliability-critical modules stay >= 80% line-covered. SwiftUI views are
       # exercised by the hermetic fixture UI suite instead.
       - name: Enforce coverage gate
         run: |
           set -o pipefail
-          bash scripts/coverage-gate.sh TestResults/UnitTests.xcresult 80 \
-            | tee TestResults/coverage-gate.log
-          xcrun xccov view --report TestResults/UnitTests.xcresult \
-            > TestResults/coverage.txt
+          bash scripts/coverage-gate.sh TestResults/unit/UnitTests.xcresult 80 \
+            | tee TestResults/unit/coverage-gate.log
+          xcrun xccov view --report TestResults/unit/UnitTests.xcresult \
+            > TestResults/unit/coverage.txt
 
       - name: Upload unit-test xcresult
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: unit-test-results-${{ github.run_attempt }}
-          path: TestResults/
+          path: TestResults/unit/
           if-no-files-found: warn
           retention-days: 14
-
-  ui-tests:
-    name: Fixture UI Tests
-    needs: build-debug
-    runs-on: macos-15
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Verify toolchain
-        run: |
-          xcodebuild -version
-          test "$(xcodebuild -version | head -1)" = "Xcode 16.4"
-
-      - name: Download Debug test products
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: debug-build-products
-
-      - name: Extract Debug test products
-        run: |
-          set -euo pipefail
-          tar -xf debug-build-products.tar
-          rm -f debug-build-products.tar
 
       - name: Run hermetic fixture UI suite
         run: |
           set -euo pipefail
-          mkdir -p TestResults
+          mkdir -p TestResults/ui
           shopt -s nullglob
           xctestruns=(DerivedData/Debug/Build/Products/*.xctestrun)
           if [[ "${#xctestruns[@]}" -ne 1 ]]; then
@@ -207,16 +134,16 @@ jobs:
             -destination 'platform=macOS' \
             -only-testing:MacTornUITests \
             -parallel-testing-enabled NO \
-            -resultBundlePath TestResults/UITests.xcresult \
+            -resultBundlePath TestResults/ui/UITests.xcresult \
             -derivedDataPath DerivedData/Debug \
-            | tee TestResults/ui-tests.log
+            | tee TestResults/ui/ui-tests.log
 
       - name: Upload UI-test xcresult
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ui-test-results-${{ github.run_attempt }}
-          path: TestResults/
+          path: TestResults/ui/
           if-no-files-found: warn
           retention-days: 14
 
