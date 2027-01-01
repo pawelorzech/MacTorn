@@ -9,10 +9,31 @@ struct CommandPaletteView: View {
     @Environment(AppNavigationState.self) private var navigation
     @Environment(PreferencesStore.self) private var preferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.activeModalOverlay) private var activeModal
+    @Environment(\.isEnabled) private var isEnabled
 
     @State private var viewModel = CommandPaletteViewModel()
     @State private var lastExpiredAnnouncementAt: Date?
     @FocusState private var isSearchFocused: Bool
+
+    /// Whether this Command Palette instance currently owns modal input and may execute
+    /// actions. Requires the Command Palette to be the active modal overlay (not superseded
+    /// by Sentry opt-in or Feedback prompts), still presented in navigation state, and enabled.
+    static func canExecuteCommand(
+        activeModal: ActiveModalOverlay?,
+        isShowingCommandPalette: Bool,
+        isEnabled: Bool = true
+    ) -> Bool {
+        activeModal == .commandPalette && isShowingCommandPalette && isEnabled
+    }
+
+    private var isActiveModal: Bool {
+        Self.canExecuteCommand(
+            activeModal: activeModal,
+            isShowingCommandPalette: navigation.isShowingCommandPalette,
+            isEnabled: isEnabled
+        )
+    }
 
     private var queryBinding: Binding<String> {
         Binding(
@@ -62,31 +83,49 @@ struct CommandPaletteView: View {
         }
         .onAppear {
             lastExpiredAnnouncementAt = nil
-            viewModel.syncOnAppear(input: currentInput())
-            isSearchFocused = true
+            if isActiveModal {
+                viewModel.syncOnAppear(input: currentInput())
+                isSearchFocused = true
+            } else {
+                isSearchFocused = false
+            }
         }
-        .task {
+        .task(id: isActiveModal) {
             // Secondary focus pass for macOS MenuBarExtra popovers where first-responder
-            // assignment can settle on the next run-loop turn.
-            isSearchFocused = true
+            // assignment can settle on the next run-loop turn. Also clears focus when
+            // superseded by a higher-priority modal and restores it when returning to active.
+            isSearchFocused = isActiveModal
+        }
+        .onChange(of: isActiveModal) { _, active in
+            if active {
+                viewModel.syncOnAppear(input: currentInput())
+            }
+            isSearchFocused = active
         }
         .onKeyPress(.upArrow) {
+            guard isActiveModal else { return .ignored }
             moveSelectionAndAnnounce(by: -1)
             return .handled
         }
         .onKeyPress(.downArrow) {
+            guard isActiveModal else { return .ignored }
             moveSelectionAndAnnounce(by: 1)
             return .handled
         }
         .onKeyPress(.escape) {
+            guard isActiveModal else { return .ignored }
             dismiss()
             return .handled
         }
         .onKeyPress(.return) {
+            guard isActiveModal else { return .ignored }
             executeSelected()
             return .handled
         }
-        .onExitCommand(perform: dismiss)
+        .onExitCommand {
+            guard isActiveModal else { return }
+            dismiss()
+        }
         .uiTestID("uitest.commandPalette")
     }
 
@@ -210,6 +249,7 @@ struct CommandPaletteView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             Button("Clear Search") {
+                guard isActiveModal else { return }
                 if let count = viewModel.clearSearch() {
                     announceResultCount(count)
                 }
@@ -257,9 +297,10 @@ struct CommandPaletteView: View {
 
     private func executeValidated(targetID: String?) {
         // Return can arrive through both `onSubmit` and `onKeyPress`, and pointer clicks
-        // can race with dismissal or cross-window state changes. Every action closes the
-        // palette, so a second arrival finds it closed and does nothing.
-        guard navigation.isShowingCommandPalette else { return }
+        // can race with dismissal or higher-priority modal handoff (Sentry/Feedback).
+        // Gate execution on active modal identity, enabled state, and palette presentation
+        // so an exiting or superseded palette can never execute a stale action.
+        guard isActiveModal else { return }
         switch viewModel.resolveForActivation(targetID: targetID, freshInput: currentInput()) {
         case .execute(let item):
             execute(item)
@@ -323,6 +364,8 @@ struct CommandPaletteView: View {
     }
 
     private func dismiss() {
+        guard isActiveModal else { return }
+        isSearchFocused = false
         navigation.dismissCommandPalette()
     }
 

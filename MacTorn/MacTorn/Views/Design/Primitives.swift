@@ -172,7 +172,8 @@ struct BoardScrim: View {
 }
 
 /// Modal overlay container coordinating `BoardScrim` opacity, modal card transitions,
-/// Reduce Motion fallbacks, `.accessibilityAddTraits(.isModal)`, and optional scrim tap dismissal.
+/// Reduce Motion fallbacks, `.accessibilityAddTraits(.isModal)`, exiting-branch
+/// interaction/accessibility suppression, and optional scrim tap dismissal.
 struct BoardOverlayContainer<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -204,6 +205,8 @@ struct BoardOverlayContainer<Content: View>: View {
             }
         }
         .allowsHitTesting(isPresented)
+        .disabled(!isPresented)
+        .accessibilityHidden(!isPresented)
         .animation(Board.Motion.overlay(reduceMotion: reduceMotion), value: isPresented)
     }
 
@@ -211,7 +214,10 @@ struct BoardOverlayContainer<Content: View>: View {
     private var scrim: some View {
         if let onScrimTap {
             BoardScrim()
-                .onTapGesture(perform: onScrimTap)
+                .onTapGesture {
+                    guard isPresented else { return }
+                    onScrimTap()
+                }
         } else {
             BoardScrim()
         }

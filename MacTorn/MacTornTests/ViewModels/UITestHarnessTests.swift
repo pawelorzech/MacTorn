@@ -759,5 +759,212 @@ final class ContentViewPollIsolationTests: XCTestCase {
         )
         XCTAssertNil(Board.Motion.scroll(reduceMotion: true))
     }
+
+    func testActiveModalOverlayPriorityAndCommandPaletteExecutionGate() {
+        // Priority order: Sentry opt-in > Feedback prompt > Command Palette.
+        XCTAssertNil(ContentView.activeModalOverlay(
+            showSentryOptIn: false,
+            showFeedbackPrompt: false,
+            isShowingCommandPalette: false
+        ))
+        XCTAssertEqual(
+            ContentView.activeModalOverlay(
+                showSentryOptIn: false,
+                showFeedbackPrompt: false,
+                isShowingCommandPalette: true
+            ),
+            .commandPalette
+        )
+        XCTAssertEqual(
+            ContentView.activeModalOverlay(
+                showSentryOptIn: false,
+                showFeedbackPrompt: true,
+                isShowingCommandPalette: false
+            ),
+            .feedbackPrompt
+        )
+        XCTAssertEqual(
+            ContentView.activeModalOverlay(
+                showSentryOptIn: false,
+                showFeedbackPrompt: true,
+                isShowingCommandPalette: true
+            ),
+            .feedbackPrompt
+        )
+        XCTAssertEqual(
+            ContentView.activeModalOverlay(
+                showSentryOptIn: true,
+                showFeedbackPrompt: false,
+                isShowingCommandPalette: false
+            ),
+            .sentryOptIn
+        )
+        XCTAssertEqual(
+            ContentView.activeModalOverlay(
+                showSentryOptIn: true,
+                showFeedbackPrompt: false,
+                isShowingCommandPalette: true
+            ),
+            .sentryOptIn
+        )
+        XCTAssertEqual(
+            ContentView.activeModalOverlay(
+                showSentryOptIn: true,
+                showFeedbackPrompt: true,
+                isShowingCommandPalette: false
+            ),
+            .sentryOptIn
+        )
+        XCTAssertEqual(
+            ContentView.activeModalOverlay(
+                showSentryOptIn: true,
+                showFeedbackPrompt: true,
+                isShowingCommandPalette: true
+            ),
+            .sentryOptIn
+        )
+
+        // Command Palette execution requires active modal identity, presentation flag, and enabled state.
+        XCTAssertTrue(CommandPaletteView.canExecuteCommand(
+            activeModal: .commandPalette,
+            isShowingCommandPalette: true,
+            isEnabled: true
+        ))
+        XCTAssertFalse(CommandPaletteView.canExecuteCommand(
+            activeModal: .feedbackPrompt,
+            isShowingCommandPalette: true,
+            isEnabled: true
+        ))
+        XCTAssertFalse(CommandPaletteView.canExecuteCommand(
+            activeModal: .sentryOptIn,
+            isShowingCommandPalette: true,
+            isEnabled: true
+        ))
+        XCTAssertFalse(CommandPaletteView.canExecuteCommand(
+            activeModal: nil,
+            isShowingCommandPalette: true,
+            isEnabled: true
+        ))
+        XCTAssertFalse(CommandPaletteView.canExecuteCommand(
+            activeModal: .commandPalette,
+            isShowingCommandPalette: false,
+            isEnabled: true
+        ))
+        XCTAssertFalse(CommandPaletteView.canExecuteCommand(
+            activeModal: .commandPalette,
+            isShowingCommandPalette: true,
+            isEnabled: false
+        ))
+    }
+
+    @MainActor
+    func testNativeModalPriorityHandoffDisablesExitingPaletteAndRestoresActivePalette() {
+        let app = AppState(
+            session: MockNetworkSession(),
+            connectivity: ControllableConnectivity(connected: false),
+            defaults: .createMockDefaults()
+        )
+        defer { app.stopPolling() }
+        app.apiKey = "account_a"
+        app.player.lastUpdated = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let navigation = AppNavigationState()
+        let sentryState = SentryPromptTestState()
+        var latestActiveModal: ActiveModalOverlay?
+
+        let root = ContentView(
+            onActiveModalChange: { modal in
+                latestActiveModal = modal
+            },
+            sentryOptInOverride: Binding(
+                get: { sentryState.isPresented },
+                set: { sentryState.isPresented = $0 }
+            )
+        )
+        .macTornRoot(app, navigation: navigation)
+
+        let host = NSHostingView(rootView: root)
+        let frame = NSRect(x: 0, y: 0, width: Board.panelWidth, height: Board.panelHeight)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        window.orderBack(nil)
+        defer { window.close() }
+
+        func pump(for interval: TimeInterval = 0.05) {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(interval))
+            host.layoutSubtreeIfNeeded()
+        }
+
+        pump()
+        app.stopPolling()
+        XCTAssertNil(latestActiveModal)
+
+        // 1. Open Command Palette: active modal becomes .commandPalette and search field is enabled.
+        navigation.showCommandPalette()
+        pump()
+        XCTAssertEqual(latestActiveModal, .commandPalette)
+        let paletteFields = editableTextFields(in: host)
+        XCTAssertFalse(paletteFields.isEmpty, "Command Palette search field should be mounted when active")
+        XCTAssertTrue(paletteFields.allSatisfy(\.isEnabled), "Active Command Palette search field should be enabled")
+
+        // 2. Feedback prompt takes priority while navigation.isShowingCommandPalette stays true.
+        app.showFeedbackPrompt = true
+        pump(for: 0.02)
+        XCTAssertTrue(navigation.isShowingCommandPalette)
+        XCTAssertEqual(latestActiveModal, .feedbackPrompt)
+        XCTAssertFalse(CommandPaletteView.canExecuteCommand(
+            activeModal: latestActiveModal,
+            isShowingCommandPalette: navigation.isShowingCommandPalette,
+            isEnabled: true
+        ))
+        // Any exiting Command Palette search field still in the hierarchy during transition must be disabled.
+        for field in editableTextFields(in: host) {
+            XCTAssertFalse(field.isEnabled, "Exiting Command Palette search field must be disabled during handoff")
+        }
+
+        // 3. Sentry opt-in takes priority over both Feedback and Command Palette.
+        sentryState.isPresented = true
+        pump(for: 0.02)
+        XCTAssertEqual(latestActiveModal, .sentryOptIn)
+
+        // 4. Dismissing Sentry hands off to Feedback.
+        sentryState.isPresented = false
+        pump(for: 0.02)
+        XCTAssertEqual(latestActiveModal, .feedbackPrompt)
+
+        // 5. Dismissing Feedback hands back to Command Palette and restores enabled search field.
+        app.feedbackDismissed()
+        pump(for: 0.25)
+        XCTAssertTrue(navigation.isShowingCommandPalette)
+        XCTAssertEqual(latestActiveModal, .commandPalette)
+        let restoredFields = editableTextFields(in: host)
+        XCTAssertFalse(restoredFields.isEmpty, "Command Palette search field should be restored after Feedback closes")
+        XCTAssertTrue(restoredFields.allSatisfy(\.isEnabled), "Restored Command Palette search field should be enabled")
+
+        // 6. Dismissing Command Palette clears active modal cleanly.
+        XCTAssertTrue(navigation.dismissCommandPalette())
+        pump()
+        XCTAssertNil(latestActiveModal)
+    }
+
+    @MainActor
+    private func editableTextFields(in view: NSView) -> [NSTextField] {
+        var result: [NSTextField] = []
+        if let textField = view as? NSTextField, textField.isEditable {
+            result.append(textField)
+        }
+        for subview in view.subviews {
+            result.append(contentsOf: editableTextFields(in: subview))
+        }
+        return result
+    }
+}
+
+@Observable
+private final class SentryPromptTestState {
+    var isPresented = false
 }
 #endif

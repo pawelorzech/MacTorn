@@ -1,6 +1,26 @@
 import AppKit
 import SwiftUI
 
+/// Single source of truth for which top-level modal overlay currently owns keyboard,
+/// pointer, and accessibility interaction in `ContentView`.
+/// Priority order: `sentryOptIn` > `feedbackPrompt` > `commandPalette`.
+enum ActiveModalOverlay: Equatable, Hashable, Sendable {
+    case sentryOptIn
+    case feedbackPrompt
+    case commandPalette
+}
+
+private struct ActiveModalOverlayKey: EnvironmentKey {
+    static let defaultValue: ActiveModalOverlay? = nil
+}
+
+extension EnvironmentValues {
+    var activeModalOverlay: ActiveModalOverlay? {
+        get { self[ActiveModalOverlayKey.self] }
+        set { self[ActiveModalOverlayKey.self] = newValue }
+    }
+}
+
 /// The whole panel: the module rail on the left, and beside it either a module under its
 /// header or Settings. The menu bar and the window a widget opens both show exactly this.
 struct ContentView: View {
@@ -11,9 +31,17 @@ struct ContentView: View {
 
     #if DEBUG
     private let onBodyEvaluation: (@MainActor () -> Void)?
+    private let onActiveModalChange: (@MainActor (ActiveModalOverlay?) -> Void)?
+    private let sentryOptInOverride: Binding<Bool>?
 
-    init(onBodyEvaluation: (@MainActor () -> Void)? = nil) {
+    init(
+        onBodyEvaluation: (@MainActor () -> Void)? = nil,
+        onActiveModalChange: (@MainActor (ActiveModalOverlay?) -> Void)? = nil,
+        sentryOptInOverride: Binding<Bool>? = nil
+    ) {
         self.onBodyEvaluation = onBodyEvaluation
+        self.onActiveModalChange = onActiveModalChange
+        self.sentryOptInOverride = sentryOptInOverride
     }
     #endif
 
@@ -39,12 +67,52 @@ struct ContentView: View {
         !appState.player.hasLoadedSnapshot && appState.isLoading
     }
 
-    private var isShowingCommandPaletteOverlay: Bool {
-        navigation.isShowingCommandPalette && !showSentryOptIn && !appState.showFeedbackPrompt
+    /// Resolves the single active modal overlay according to priority order:
+    /// Sentry opt-in > Feedback prompt > Command Palette.
+    static func activeModalOverlay(
+        showSentryOptIn: Bool,
+        showFeedbackPrompt: Bool,
+        isShowingCommandPalette: Bool
+    ) -> ActiveModalOverlay? {
+        if showSentryOptIn {
+            return .sentryOptIn
+        }
+        if showFeedbackPrompt {
+            return .feedbackPrompt
+        }
+        if isShowingCommandPalette {
+            return .commandPalette
+        }
+        return nil
+    }
+
+    private var isShowingSentryOptIn: Bool {
+        #if DEBUG
+        sentryOptInOverride?.wrappedValue ?? showSentryOptIn
+        #else
+        showSentryOptIn
+        #endif
+    }
+
+    private var sentryOptInPresentationBinding: Binding<Bool> {
+        #if DEBUG
+        if let sentryOptInOverride {
+            return sentryOptInOverride
+        }
+        #endif
+        return $showSentryOptIn
+    }
+
+    private var activeModal: ActiveModalOverlay? {
+        Self.activeModalOverlay(
+            showSentryOptIn: isShowingSentryOptIn,
+            showFeedbackPrompt: appState.showFeedbackPrompt,
+            isShowingCommandPalette: navigation.isShowingCommandPalette
+        )
     }
 
     private var isShowingModalPrompt: Bool {
-        appState.showFeedbackPrompt || showSentryOptIn || isShowingCommandPaletteOverlay
+        activeModal != nil
     }
 
     private var currentTab: AppTab {
@@ -62,22 +130,31 @@ struct ContentView: View {
 
             // Feedback Prompt Overlay — the Sentry opt-in wins when both are due, so at
             // most one modal is on screen; feedback shows once the opt-in is dismissed.
-            BoardOverlayContainer(isPresented: appState.showFeedbackPrompt && !showSentryOptIn) {
+            BoardOverlayContainer(isPresented: activeModal == .feedbackPrompt) {
                 FeedbackPromptView()
             }
 
-            BoardOverlayContainer(isPresented: showSentryOptIn) {
-                SentryOptInPromptView(isPresented: $showSentryOptIn)
+            BoardOverlayContainer(isPresented: activeModal == .sentryOptIn) {
+                SentryOptInPromptView(isPresented: sentryOptInPresentationBinding)
             }
 
             // Command Palette — lowest modal priority so Sentry opt-in and Feedback prompts
             // are never blocked, and at most one modal overlay appears at a time.
             BoardOverlayContainer(
-                isPresented: isShowingCommandPaletteOverlay,
-                onScrimTap: { navigation.dismissCommandPalette() }
+                isPresented: activeModal == .commandPalette,
+                onScrimTap: {
+                    guard activeModal == .commandPalette else { return }
+                    navigation.dismissCommandPalette()
+                }
             ) {
                 CommandPaletteView()
             }
+        }
+        .environment(\.activeModalOverlay, activeModal)
+        .onChange(of: activeModal, initial: true) { _, newModal in
+            #if DEBUG
+            onActiveModalChange?(newModal)
+            #endif
         }
         .background {
             popoverShortcuts
@@ -119,7 +196,7 @@ struct ContentView: View {
                 navigation.toggleCommandPalette()
             }
             .optionalCommandShortcut(MacTornCommand.commandPalette.keyEquivalent)
-            .disabled(showSentryOptIn || appState.showFeedbackPrompt)
+            .disabled(activeModal == .sentryOptIn || activeModal == .feedbackPrompt)
 
             Button(MacTornCommand.refresh.title) {
                 appState.refreshNow()
@@ -264,19 +341,17 @@ struct ContentView: View {
     // MARK: - Events
 
     private func handleEscape() {
-        if showSentryOptIn {
+        switch activeModal {
+        case .sentryOptIn:
             SentryManager.recordPromptDecision(in: appState.defaults)
-            showSentryOptIn = false
-            return
-        }
-        if appState.showFeedbackPrompt {
+            sentryOptInPresentationBinding.wrappedValue = false
+        case .feedbackPrompt:
             appState.feedbackDismissed()
-            return
+        case .commandPalette:
+            _ = navigation.dismissCommandPalette()
+        case nil:
+            _ = navigation.dismissSettings(hasConfiguredAccount: !appState.apiKey.isEmpty)
         }
-        if navigation.dismissCommandPalette() {
-            return
-        }
-        _ = navigation.dismissSettings(hasConfiguredAccount: !appState.apiKey.isEmpty)
     }
 
     private func checkSentryOptInPrompt() {
