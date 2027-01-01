@@ -6,6 +6,7 @@ import SwiftUI
 struct ContentView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSentryOptIn = false
 
     #if DEBUG
@@ -61,30 +62,21 @@ struct ContentView: View {
 
             // Feedback Prompt Overlay — the Sentry opt-in wins when both are due, so at
             // most one modal is on screen; feedback shows once the opt-in is dismissed.
-            if appState.showFeedbackPrompt && !showSentryOptIn {
-                BoardScrim()
-
+            BoardOverlayContainer(isPresented: appState.showFeedbackPrompt && !showSentryOptIn) {
                 FeedbackPromptView()
-                    .accessibilityAddTraits(.isModal)
             }
 
-            if showSentryOptIn {
-                BoardScrim()
-
+            BoardOverlayContainer(isPresented: showSentryOptIn) {
                 SentryOptInPromptView(isPresented: $showSentryOptIn)
-                    .accessibilityAddTraits(.isModal)
             }
 
             // Command Palette — lowest modal priority so Sentry opt-in and Feedback prompts
             // are never blocked, and at most one modal overlay appears at a time.
-            if isShowingCommandPaletteOverlay {
-                BoardScrim()
-                    .onTapGesture {
-                        navigation.dismissCommandPalette()
-                    }
-
+            BoardOverlayContainer(
+                isPresented: isShowingCommandPaletteOverlay,
+                onScrimTap: { navigation.dismissCommandPalette() }
+            ) {
                 CommandPaletteView()
-                    .accessibilityAddTraits(.isModal)
             }
         }
         .background {
@@ -174,25 +166,34 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 ModuleRail()
 
-                VStack(spacing: 0) {
+                ZStack(alignment: .top) {
                     if navigation.isShowingSettings {
                         SettingsView {
                             _ = navigation.dismissSettings(hasConfiguredAccount: true)
                         }
+                        .transition(.opacity)
                     } else {
-                        ContentHeaderView(currentTab: currentTab)
+                        VStack(spacing: 0) {
+                            ContentHeaderView(currentTab: currentTab)
 
-                        if isBlockingInitialLoad {
-                            loadingState
-                        } else {
-                            // `.top`, not the default centre, so a module shorter than
-                            // the panel starts under the header instead of floating.
-                            tabContent
-                                .frame(maxHeight: .infinity, alignment: .top)
+                            if isBlockingInitialLoad {
+                                loadingState
+                            } else {
+                                // `.top`, not the default centre, so a module shorter than
+                                // the panel starts under the header instead of floating.
+                                tabContent
+                                    .frame(maxHeight: .infinity, alignment: .top)
+                            }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .animation(
+                    Board.Motion.panel(reduceMotion: reduceMotion),
+                    value: navigation.isShowingSettings
+                )
             }
         }
     }
@@ -224,12 +225,16 @@ struct ContentView: View {
 
     // MARK: - Tab Content
 
-    @ViewBuilder
     private var tabContent: some View {
-        tabContentBody
-            // A single element whose identifier tracks the active tab, so a UI test can
-            // assert navigation actually switched content.
-            .uiTestID("uitest.tabContent.\(currentTab.rawValue)")
+        ZStack(alignment: .top) {
+            tabContentBody
+                // A single element whose identifier tracks the active tab, so a UI test can
+                // assert navigation actually switched content.
+                .uiTestID("uitest.tabContent.\(currentTab.rawValue)")
+                .id(currentTab)
+                .transition(.opacity)
+        }
+        .animation(Board.Motion.panel(reduceMotion: reduceMotion), value: currentTab)
     }
 
     @ViewBuilder

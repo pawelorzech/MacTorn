@@ -729,5 +729,35 @@ final class ContentViewPollIsolationTests: XCTestCase {
             "Observed navigation change must still trigger ContentView.body re-evaluation"
         )
     }
+
+    func testBoardMotionTokensHonorReduceMotion() {
+        XCTAssertEqual(Board.Motion.hoverDuration, 0.12)
+        XCTAssertEqual(
+            Board.Motion.overlay(reduceMotion: false),
+            Board.Motion.overlay
+        )
+        XCTAssertEqual(
+            Board.Motion.overlay(reduceMotion: true),
+            .easeInOut(duration: Board.Motion.reducedDuration)
+        )
+        XCTAssertEqual(
+            Board.Motion.panel(reduceMotion: false),
+            Board.Motion.panel
+        )
+        XCTAssertEqual(
+            Board.Motion.panel(reduceMotion: true),
+            .easeInOut(duration: Board.Motion.reducedDuration)
+        )
+        XCTAssertEqual(
+            Board.Motion.hover(reduceMotion: false),
+            Board.Motion.hover
+        )
+        XCTAssertNil(Board.Motion.hover(reduceMotion: true))
+        XCTAssertEqual(
+            Board.Motion.scroll(reduceMotion: false),
+            Board.Motion.disclosure
+        )
+        XCTAssertNil(Board.Motion.scroll(reduceMotion: true))
+    }
 }
 #endif

@@ -38,12 +38,19 @@ enum Board {
 
     // MARK: Motion
 
-    /// Shared timing tokens for layout-shifting banners, disclosures, and coordinated scrolls.
+    /// Shared timing tokens for layout-shifting banners, disclosures, overlays, panel swaps,
+    /// hover highlights, and coordinated scrolls.
     enum Motion {
         /// Standard duration for banners, disclosures, and coordinated scroll alignment.
         static let duration: Double = 0.2
+        /// Standard duration for modal scrim and card transitions.
+        static let overlayDuration: Double = 0.18
+        /// Standard duration for top-level panel, tab, and Settings cross-fades.
+        static let panelDuration: Double = 0.16
         /// Reduced-motion opacity fade duration.
         static let reducedDuration: Double = 0.14
+        /// Standard duration for interactive row and control hover highlights.
+        static let hoverDuration: Double = 0.12
 
         /// Curve used for banners and disclosures when Reduce Motion is off.
         static var disclosure: Animation {
@@ -53,6 +60,36 @@ enum Board {
         /// Curve used for banners and disclosures, honoring Reduce Motion.
         static func disclosure(reduceMotion: Bool) -> Animation {
             reduceMotion ? .easeInOut(duration: reducedDuration) : disclosure
+        }
+
+        /// Curve used for modal scrim and card transitions when Reduce Motion is off.
+        static var overlay: Animation {
+            .easeOut(duration: overlayDuration)
+        }
+
+        /// Curve used for modal scrim and card transitions, honoring Reduce Motion.
+        static func overlay(reduceMotion: Bool) -> Animation {
+            reduceMotion ? .easeInOut(duration: reducedDuration) : overlay
+        }
+
+        /// Curve used for top-level panel, tab, and Settings cross-fades when Reduce Motion is off.
+        static var panel: Animation {
+            .easeInOut(duration: panelDuration)
+        }
+
+        /// Curve used for top-level panel, tab, and Settings cross-fades, honoring Reduce Motion.
+        static func panel(reduceMotion: Bool) -> Animation {
+            reduceMotion ? .easeInOut(duration: reducedDuration) : panel
+        }
+
+        /// Curve used for interactive hover highlights when Reduce Motion is off.
+        static var hover: Animation {
+            .easeOut(duration: hoverDuration)
+        }
+
+        /// Curve used for interactive hover highlights (disabled under Reduce Motion).
+        static func hover(reduceMotion: Bool) -> Animation? {
+            reduceMotion ? nil : hover
         }
 
         /// Curve used for coordinated `BoardPage` scrolling (disabled under Reduce Motion).

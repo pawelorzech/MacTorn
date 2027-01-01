@@ -8,6 +8,7 @@ struct CommandPaletteView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppNavigationState.self) private var navigation
     @Environment(PreferencesStore.self) private var preferences
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var viewModel = CommandPaletteViewModel()
     @State private var lastExpiredAnnouncementAt: Date?
@@ -32,7 +33,7 @@ struct CommandPaletteView: View {
         VStack(spacing: 0) {
             searchHeader
 
-            if let notice = viewModel.statusNotice {
+            BoardDisclosure(item: viewModel.statusNotice) { notice in
                 statusNoticeBanner(notice)
             }
 
@@ -147,7 +148,13 @@ struct CommandPaletteView: View {
             .frame(maxHeight: 340)
             .onChange(of: activeID) { _, newID in
                 guard let newID else { return }
-                proxy.scrollTo(newID, anchor: .center)
+                if let animation = Board.Motion.scroll(reduceMotion: reduceMotion) {
+                    withAnimation(animation) {
+                        proxy.scrollTo(newID, anchor: .center)
+                    }
+                } else {
+                    proxy.scrollTo(newID, anchor: .center)
+                }
             }
         }
     }
@@ -362,8 +369,6 @@ private struct CommandPaletteRowView: View {
     let isSelected: Bool
     let onActivate: @MainActor () -> Void
 
-    @State private var isHovered = false
-
     var body: some View {
         Button(action: onActivate) {
             HStack(spacing: Board.Space.s) {
@@ -393,7 +398,6 @@ private struct CommandPaletteRowView: View {
             .padding(.horizontal, Board.Space.m)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(rowBackground)
             .overlay(alignment: .leading) {
                 if isSelected {
                     Board.accent.frame(width: 2)
@@ -405,20 +409,16 @@ private struct CommandPaletteRowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            isHovered = hovering
-        }
+        .boardInteractiveChrome(
+            cornerRadius: 0,
+            baseFill: isSelected ? Board.well : Board.surface,
+            hoverFill: isSelected ? Board.well : Board.rail
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(CommandPaletteEngine.accessibilityHint(for: item))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .uiTestID("uitest.commandPalette.row.\(item.id)")
-    }
-
-    private var rowBackground: Color {
-        if isSelected { return Board.well }
-        if isHovered { return Board.rail }
-        return Board.surface
     }
 
     @ViewBuilder
