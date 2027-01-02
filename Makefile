@@ -76,7 +76,7 @@ build: icon-check
 		CODE_SIGN_IDENTITY="-" \
 		CODE_SIGNING_REQUIRED=NO
 
-# Build Debug test products once for xcodebuild test-without-building (mirrors CI build-debug)
+# Build Debug test products once for xcodebuild test-without-building (mirrors CI debug-build-and-test)
 build-for-testing:
 	rm -f '$(DEBUG_DERIVED_DATA)'/Build/Products/*.xctestrun
 	xcodebuild build-for-testing \

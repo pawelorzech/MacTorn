@@ -13,7 +13,7 @@ Run these targets from the repository root:
 
 | Command | Purpose |
 | --- | --- |
-| `make build-for-testing` | Build Debug test products and `.xctestrun` into `DerivedData/Debug` with code coverage enabled (mirrors CI `build-debug`). |
+| `make build-for-testing` | Build Debug test products and `.xctestrun` into `DerivedData/Debug` with code coverage enabled (mirrors CI `debug-build-and-test`). |
 | `make test` | Run all unit tests (`MacTornTests`) with code signing disabled. |
 | `make test-ui` | Run the hermetic fixture-driven UI test suite (`MacTornUITests`). |
 | `make analyze` | Run Xcode static analysis (`xcodebuild analyze`) on the Debug configuration. |
@@ -26,9 +26,10 @@ Run these targets from the repository root:
 
 ## CI Pipeline Structure (`.github/workflows/tests.yml`)
 
-- **`build-debug` (`Build Debug for Testing`)**: Restores `DerivedData/SourcePackages` and `DerivedData/Debug`, compiles the Debug scheme once with `xcodebuild build-for-testing -enableCodeCoverage YES`, and uploads `DerivedData/Debug/Build/Products` as a short-lived (`1` day) artifact.
-- **`unit-tests` (`Unit Tests and Coverage`)** and **`ui-tests` (`Fixture UI Tests`)**: Depend on `build-debug`, extract the shared Debug test products, and run `xcodebuild test-without-building -xctestrun DerivedData/Debug/Build/Products/*.xctestrun` (`-only-testing:MacTornTests` with coverage gate and `-only-testing:MacTornUITests`, respectively).
-- **`analyze-and-release` (`Analyze and Universal Ad-hoc Release`)**: Runs in parallel with `build-debug`, caching `DerivedData/SourcePackages`, `DerivedData/Analyze`, and `DerivedData/Release` while running `validate-app-icon.sh`, `xcodebuild analyze`, universal ad-hoc Release build, `lipo`, `codesign`, and `verify-entitlements.sh`.
+Two parallel single-wave `macos-15` jobs run on every push to `main` and non-draft pull request:
+
+- **`debug-build-and-test` (`Debug Build and Tests`)**: Restores `DerivedData/SourcePackages` and `DerivedData/Debug`, compiles the Debug scheme once with `xcodebuild build-for-testing -enableCodeCoverage YES`, runs `xcodebuild test-without-building -xctestrun DerivedData/Debug/Build/Products/*.xctestrun` for `-only-testing:MacTornTests` (with the `>= 80%` coverage gate) and `-only-testing:MacTornUITests` on the same runner, and uploads isolated `unit-test-results-*` and `ui-test-results-*` artifacts.
+- **`analyze-and-release` (`Analyze and Universal Ad-hoc Release`)**: Runs in parallel with `debug-build-and-test`, caching `DerivedData/SourcePackages`, `DerivedData/Analyze`, and `DerivedData/Release` while running `validate-app-icon.sh`, `xcodebuild analyze`, universal ad-hoc Release build, `lipo`, `codesign`, and `verify-entitlements.sh`.
 
 To mirror CI's `build-for-testing` -> `test-without-building` flow locally:
 
